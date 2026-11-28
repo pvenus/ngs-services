@@ -74,6 +74,19 @@ class Tests(unittest.TestCase):
             self.assertEqual((status,raw,headers['Cache-Control']),(200,expected,'no-store'))
         self.assertEqual((self.project/'private.json').read_bytes(),b'private')
 
+    def test_info_layout_is_canonical_and_legacy_root_stays_compatible(self):
+        info=self.project/'info';info.mkdir()
+        config=b'{"name":"from-info"}'
+        (info/'project.json').write_bytes(config)
+        (info/'icon.png').write_bytes(self.icon)
+        preferred=entry('project.json',config)
+        self.assertEqual(self.compare(self.best),(200,{'groups':[{'projectId':'binari','files':[preferred]}],'unavailable':[]}))
+        self.assertEqual(self.call('/binari/files/project.json?sha256='+preferred['sha256'])[:2],(200,config))
+        (self.project/'project.json').unlink()
+        (self.project/'icon.png').unlink()
+        self.assertEqual(json.loads(self.call()[1]),{'projects':['binari']})
+        self.assertEqual(self.call('/binari/files/icon.png?sha256='+self.best[1]['sha256'])[:2],(200,self.icon))
+
     def test_group_result_is_independent_and_unchanged_omitted(self):
         second=self.root/'second';second.mkdir();(second/'project.json').write_bytes(b'{"second":true}')
         expected={'projectId':'second','files':[entry('project.json',b'{"second":true}')]}

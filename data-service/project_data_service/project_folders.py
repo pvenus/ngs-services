@@ -63,16 +63,38 @@ class ProjectFolders:
                 raise FolderError(409,'PROJECT_FOLDER_CHANGED')
         finally:os.close(fd)
 
+    @contextmanager
+    def _project_info(self,project):
+        # Legacy project roots remain readable until canonical metadata is
+        # published under info/. Never fall back past an unsafe info directory.
+        try:fd=os.open('info',DIR_FLAGS,dir_fd=project)
+        except FileNotFoundError:
+            yield project
+            return
+        except OSError as exc:raise FolderError(409,'PROJECT_FOLDER_UNSAFE') from exc
+        try:
+            before=os.fstat(fd)
+            if before.st_dev!=os.fstat(project).st_dev:
+                raise FolderError(409,'PROJECT_FOLDER_UNSAFE')
+            try:os.stat('project.json',dir_fd=fd,follow_symlinks=False)
+            except FileNotFoundError:yield project
+            else:yield fd
+            try:current=os.stat('info',dir_fd=project,follow_symlinks=False)
+            except FileNotFoundError as exc:raise FolderError(409,'PROJECT_FOLDER_CHANGED') from exc
+            if self._identity(before)!=self._identity(current):
+                raise FolderError(409,'PROJECT_FOLDER_CHANGED')
+        finally:os.close(fd)
+
     def projects(self):
         with self._root() as root:
             found=[]
             for project in sorted(os.listdir(root)):
                 if not PROJECT.fullmatch(project):continue
                 try:
-                    with self._project(root,project) as folder:
-                        s=os.stat('project.json',dir_fd=folder,follow_symlinks=False)
-                        if stat.S_ISREG(s.st_mode) and s.st_nlink==1 and 0<s.st_size<=LIMITS['project.json']:
-                            found.append(project)
+                    with self._project(root,project) as folder,self._project_info(folder) as info:
+                        s=os.stat('project.json',dir_fd=info,follow_symlinks=False)
+                        valid=stat.S_ISREG(s.st_mode) and s.st_nlink==1 and 0<s.st_size<=LIMITS['project.json']
+                    if valid:found.append(project)
                 except FileNotFoundError:continue
                 except FolderError as exc:
                     if exc.status not in (404,409):raise
@@ -121,10 +143,10 @@ class ProjectFolders:
         return present
 
     def _compare(self,root,project,present):
-        with self._project(root,project) as fd:
+        with self._project(root,project) as fd,self._project_info(fd) as info:
             result=[]
             for name in LIMITS:
-                value=self._file(fd,name)
+                value=self._file(info,name)
                 if name=='project.json' and value is None:
                     raise FolderError(404,'PROJECT_FOLDER_NOT_FOUND')
                 if value is not None and value[1]!=present.get(name):
@@ -156,8 +178,8 @@ class ProjectFolders:
         return {'groups':changed,'unavailable':unavailable}
 
     def fetch(self,project,name,expected):
-        with self._root() as root,self._project(root,project) as fd:
-            value=self._file(fd,name)
+        with self._root() as root,self._project(root,project) as fd,self._project_info(fd) as info:
+            value=self._file(info,name)
         if value is None or value[1]!=expected:raise FolderError(409,'PROJECT_FILE_CHANGED')
         return value[0]
 

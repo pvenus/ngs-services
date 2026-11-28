@@ -57,9 +57,76 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.http({'jsonrpc':'2.0','method':'notifications/initialized'})[:2],(202,None))
         self.assertEqual(self.rpc('ping')['result'],{})
         tools=self.rpc('tools/list')['result']['tools']
-        self.assertEqual({t['name']for t in tools},{'npc_project_folders_list','npc_folders_compare','npc_folder_file_chunk'})
+        self.assertEqual({t['name']for t in tools},{'npc_project_folders_list','npc_project_sync_folders','npc_folders_compare','npc_folder_file_chunk'})
         self.assertTrue(all(t['annotations']['readOnlyHint'] and t['outputSchema']['type']=='object' for t in tools))
         self.assertEqual(self.value('npc_project_folders_list'),{'projects':['binari']})
+
+    def test_sync_discovery_only_lists_direct_visible_directories(self):
+        project=self.file.parent
+        (project/'zeta'/'nested').mkdir(parents=True)
+        (project/'alpha').mkdir()
+        (project/'beta').symlink_to(project/'alpha')
+        listdir=os.listdir
+        def shallow(fd):
+            self.assertEqual(os.fstat(fd).st_ino,project.stat().st_ino)
+            return listdir(fd)
+        with patch.object(recursive_folders.os,'listdir',side_effect=shallow), \
+             patch.object(recursive_folders,'_read',side_effect=AssertionError('file read')):
+            self.assertEqual(self.value('npc_project_sync_folders',scope='binari'),
+                             {'scope':'binari','folders':['alpha','zeta']})
+        self.assertTrue(self.tool('npc_project_sync_folders',scope='binari/zeta')['isError'])
+
+    def test_folder_compare_confines_inventory_and_deletion(self):
+        project=self.file.parent
+        (project/'target'/'nested').mkdir(parents=True)
+        (project/'target'/'nested'/'new').write_bytes(b'new')
+        (project/'target'/'same').write_bytes(self.data)
+        (project/'unrelated').mkdir()
+        (project/'unrelated'/'unsafe').symlink_to(self.file)
+        gone={'path':'target/old','sha256':'a'*64}
+        args={'scope':'binari','folder':'target','includeDeleted':True}
+        with patch.object(recursive_folders,'_read',wraps=recursive_folders._read) as read:
+            answer=self.value('npc_folders_compare',**args,files=[gone,{'path':'target/same','sha256':self.sha}])
+            self.assertEqual([c.args[1] for c in read.call_args_list],['new','same'])
+        self.assertEqual(answer,{'scope':'binari','groups':[{'folder':'target','files':[{
+            'path':'target/nested/new','sha256':hashlib.sha256(b'new').hexdigest(),'size':3}]}],'deleted':[gone]})
+        for folder,path in [('target','unrelated/old'),('target','target'),('','target/old'),('target/nested','target/nested/old'),('..','target/old')]:
+            self.assertTrue(self.tool('npc_folders_compare',scope='binari',folder=folder,includeDeleted=True,
+                                      files=[dict(gone,path=path)])['isError'])
+        root_gone=dict(gone,path='legacy.bin')
+        root=self.value('npc_folders_compare',scope='binari',folder='',includeDeleted=True,files=[root_gone])
+        self.assertEqual(root['deleted'],[root_gone])
+        self.assertEqual({r['path'] for group in root['groups'] for r in group['files']},{'guide.bin','project.json'})
+
+    def test_deleted_folder_requires_existing_project_and_refuses_links(self):
+        project=self.file.parent
+        old={'path':'removed/old','sha256':'a'*64}
+        args={'scope':'binari','folder':'removed','includeDeleted':True,'files':[old]}
+        self.assertEqual(self.value('npc_folders_compare',**args),{'scope':'binari','groups':[],'deleted':[old]})
+        directed={'scope':'binari','folder':'removed','files':[]}
+        self.assertTrue(self.tool('npc_folders_compare',**directed)['isError'])
+        (project/'removed').symlink_to(project)
+        self.assertTrue(self.tool('npc_folders_compare',**args)['isError'])
+        project.rename(project.with_name('offline'))
+        self.assertTrue(self.tool('npc_folders_compare',**args)['isError'])
+
+    def test_scoped_moved_source_refuses_absence_and_ignores_unrelated_checkpoints(self):
+        project=self.file.parent
+        target=project/'target';target.mkdir()
+        (target/'one').write_bytes(b'one')
+        local=configured(project.parent,'127.0.0.1')
+        local.read_checkpoints=((('binari','unrelated'),'.owned-tx.json'),)
+        old={'path':'target/old','sha256':'a'*64}
+        request={'scope':'binari','folder':'target','includeDeleted':True,'files':[old]}
+        self.assertEqual(recursive_folders.compare(local,request)['deleted'],[old])
+        original=recursive_folders._inventory
+        def move(fd,**kwargs):
+            out=original(fd,**kwargs)
+            if kwargs['hash_files']:target.rename(project/'renamed')
+            return out
+        with patch.object(recursive_folders,'_inventory',side_effect=move), \
+             self.assertRaisesRegex(recursive_folders.FolderError,'FOLDER_SOURCE_CHANGED'):
+            recursive_folders.compare(local,request)
 
     def test_root_compare_blocks_root_but_not_scoped_compare(self):
         entered=threading.Event();release=threading.Event();completed=[]
@@ -259,7 +326,7 @@ class Tests(unittest.TestCase):
         supplied=[{'path':path,'sha256':sha} for path,sha in
                   [('z.png','c'*64),('guide.bin',self.sha),('a/one.png','a'*64),
                    ('a.png','b'*64),('project.json','d'*64)]]
-        flags=self.rpc('tools/list')['result']['tools'][1]
+        flags=next(tool for tool in self.rpc('tools/list')['result']['tools'] if tool['name']==name)
         self.assertEqual(flags['inputSchema']['properties']['includeDeleted'],{'type':'boolean','const':True})
         self.assertEqual(flags['inputSchema']['required'],['scope','files'])
         self.assertNotIn('deleted',flags['outputSchema']['required'])

@@ -8,6 +8,7 @@ VERSION='2025-06-18'
 _FILE='npc_folder_file_chunk'
 _COMPARE='npc_folders_compare'
 _LIST='npc_project_folders_list'
+_SYNC_FOLDERS='npc_project_sync_folders'
 
 
 def object_(**fields):
@@ -27,7 +28,9 @@ _PATH={'type':'string','maxLength':files.MAX_PATH_BYTES}
 _HASH={'type':'string','pattern':'^[a-f0-9]{64}$'}
 _ANNOTATIONS={'readOnlyHint':True,'destructiveHint':False,'idempotentHint':True,'openWorldHint':False}
 _LIST_ARGS=object_()
+_SYNC_ARGS=object_(scope=_PATH)
 _COMPARE_ARGS=object_(scope=_PATH,files=array(object_(path=_PATH,sha256=_HASH),files.MAX_ENTRIES))
+_COMPARE_ARGS['properties']['folder']={'type':'string','maxLength':255,'description':'One top-level folder name; empty selects direct project files only.'}
 _COMPARE_ARGS['properties']['includeDeleted']={'type':'boolean','const':True}
 _COMPARE_OUT=object_(scope=_PATH,groups=array(object_(folder=_PATH,files=array(object_(path=_PATH,sha256=_HASH,size=integer(files.MAX_TRANSFER_INTEGER))))))
 _COMPARE_OUT['properties']['deleted']=array(object_(path=_PATH,sha256=_HASH),files.MAX_ENTRIES)
@@ -35,7 +38,7 @@ _FILE_ARGS=object_(scope=_PATH,path=_PATH,sha256=_HASH,offset=integer(files.MAX_
 TOOLS=[
     {'name':_LIST,'description':'List active canonical project folders. Read only.',
      'inputSchema':_LIST_ARGS,'outputSchema':object_(projects=array(_TEXT)),'annotations':_ANNOTATIONS},
-    {'name':_COMPARE,'description':'Compare public canonical files recursively under one scope. Returns changed or missing files; opt in to also report supplied paths absent from the source. This tool does not delete.',
+    {'name':_COMPARE,'description':'Compare public canonical files recursively under one scope, optionally limited to one top-level project folder. Returns changed or missing files; opt in to also report supplied paths absent from the source. This tool does not delete.',
      'inputSchema':_COMPARE_ARGS,
      'outputSchema':_COMPARE_OUT,
      'annotations':_ANNOTATIONS},
@@ -43,6 +46,9 @@ TOOLS=[
      'inputSchema':_FILE_ARGS,
      'outputSchema':object_(scope=_PATH,path=_PATH,sha256=_HASH,size=integer(files.MAX_TRANSFER_INTEGER),
                           offset=integer(files.MAX_TRANSFER_INTEGER),nextOffset={'type':['integer','null']},base64=_TEXT),
+     'annotations':_ANNOTATIONS},
+    {'name':_SYNC_FOLDERS,'description':'List visible top-level folder names for one canonical project without recursive inventory. Read only.',
+     'inputSchema':_SYNC_ARGS,'outputSchema':object_(scope=_PATH,folders=array(_PATH,files.MAX_DIRS)),
      'annotations':_ANNOTATIONS},
 ]
 
@@ -60,14 +66,16 @@ def _text(value):
 
 
 def _call(handler,id,folders,name,args):
-    mapping={_LIST:_LIST_ARGS,_COMPARE:_COMPARE_ARGS,_FILE:_FILE_ARGS}
+    mapping={_LIST:_LIST_ARGS,_SYNC_FOLDERS:_SYNC_ARGS,_COMPARE:_COMPARE_ARGS,_FILE:_FILE_ARGS}
     if not isinstance(name,str) or name not in mapping:return _error(handler,id,-32602,'Unknown tool')
     required=set(mapping[name]['required'])
-    if (type(args) is not dict or (set(args)!=required and
-        not (name==_COMPARE and set(args)==required|{'includeDeleted'} and args['includeDeleted'] is True))):
+    allowed=set(mapping[name]['properties'])
+    if (type(args) is not dict or not required<=set(args) or not set(args)<=allowed
+            or 'includeDeleted' in args and args['includeDeleted'] is not True):
         return _error(handler,id,-32602,'Invalid tool arguments')
     try:
         if name==_LIST:value={'projects':folders.projects()}
+        elif name==_SYNC_FOLDERS:value=files.sync_folders(folders,args['scope'])
         elif name==_COMPARE:value=files.compare(folders,args,operation='mcp_compare')
         else:
             with files.fetch_capacity(args['scope']).hold('mcp_file_chunk',args['scope']):

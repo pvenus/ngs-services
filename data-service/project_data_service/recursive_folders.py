@@ -12,7 +12,7 @@ from time import monotonic_ns
 from uuid import uuid4
 from urllib.parse import parse_qs
 
-from .project_folders import DIR_FLAGS,FILE_FLAGS,FolderError,SHA
+from .project_folders import DIR_FLAGS,FILE_FLAGS,FolderError,PROJECT,SHA
 
 PREFIX='/v1/folders'
 MAX_ENTRIES=32768
@@ -210,7 +210,7 @@ def _read(fd,name,initial,*,keep=False,window=None):
     return digest,raw
 
 
-def _inventory(fd,*,hash_files,scope_depth):
+def _inventory(fd,*,hash_files,scope_depth,root_only=False):
     meta={};hashes={};path_bytes=files=dirs=0
     def walk(folder,base=()):
         nonlocal path_bytes,files,dirs
@@ -226,6 +226,7 @@ def _inventory(fd,*,hash_files,scope_depth):
             if path_bytes>8*1024*1024 or len(path)+scope_depth>64:
                 _bad(409,'FOLDER_TREE_LIMIT')
             item=os.stat(name,dir_fd=folder,follow_symlinks=False)
+            if root_only and stat.S_ISDIR(item.st_mode):continue
             if item.st_dev!=parent.st_dev:_bad(409,'FOLDER_SOURCE_UNSAFE')
             if stat.S_ISDIR(item.st_mode):
                 with _under(folder,(name,))as child:
@@ -263,47 +264,120 @@ def _checkpoint(folders,root,paths):
     return tuple(out)
 
 
+def _verify_root(folders,root):
+    with folders._root() as current:
+        a,b=os.fstat(root),os.fstat(current)
+        if (a.st_dev,a.st_ino)!=(b.st_dev,b.st_ino):_bad()
+
+
+def _verify_project_device(root,project):
+    if os.fstat(project).st_dev!=os.fstat(root).st_dev:_bad(409,'FOLDER_SOURCE_UNSAFE')
+
+
+def sync_folders(folders,scope):
+    paths=_parts(scope)
+    if len(paths)!=1 or not PROJECT.fullmatch(paths[0]):_bad(400,'FOLDER_PATH_INVALID')
+    with folders._root() as root,folders._project(root,scope) as project:
+        _verify_project_device(root,project)
+        before=os.fstat(project);names=[]
+        for name in sorted(os.listdir(project)):
+            if name.startswith('.'):continue
+            item=os.stat(name,dir_fd=project,follow_symlinks=False)
+            # Do not advertise symlinks, regular files, or nested folders.
+            if not stat.S_ISDIR(item.st_mode):continue
+            if item.st_dev!=before.st_dev:_bad(409,'FOLDER_SOURCE_UNSAFE')
+            try:_parts(name)
+            except FolderError:_bad(409,'FOLDER_SOURCE_UNSAFE')
+            names.append(name)
+            if len(names)>MAX_DIRS:_bad(409,'FOLDER_TREE_LIMIT')
+        if _stat(os.fstat(project))!=_stat(before):_bad()
+        _verify_root(folders,root)
+    return {'scope':scope,'folders':names}
+
+
+def _compare_folder(folders,root,paths,folder,*,include_deleted):
+    target=paths+folder
+    # Open and verify the project separately even when the selected folder was
+    # removed. An unavailable project/mount is not evidence of deletion.
+    with folders._project(root,paths[0]) as project:
+        _verify_project_device(root,project)
+        # Root-only reads must never probe descendant domain checkpoints.
+        opened=False
+        parent=os.fstat(project)
+        try:
+            with _under(project,folder) as directory:
+                opened=True
+                checkpoint=_checkpoint(folders,root,target) if folder else ()
+                options={'scope_depth':len(target),'root_only':not folder}
+                before,actual=_inventory(directory,hash_files=True,**options)
+                with _under(project,folder) as check:
+                    after,_=_inventory(check,hash_files=False,**options)
+                if before!=after:_bad()
+                if folder and checkpoint!=_checkpoint(folders,root,target):_bad()
+        except FileNotFoundError:
+            # Missing after a successful open is a race; require two negative
+            # checks under the same canonical parent before reporting absence.
+            if opened or not folder:_bad()
+            try:os.stat(folder[0],dir_fd=project,follow_symlinks=False)
+            except FileNotFoundError:
+                if not include_deleted:_bad(404,'FOLDER_SCOPE_NOT_FOUND')
+                if _stat(os.fstat(project))!=_stat(parent):_bad()
+                actual={}
+            else:_bad()
+        _verify_root(folders,root)
+    return {folder+key:value for key,value in actual.items()}
+
+
 def compare(folders,value,*,operation='internal_compare'):
     fields={'scope','files'}
-    include_deleted=(type(value) is dict and set(value)==fields|{'includeDeleted'}
-                     and value['includeDeleted'] is True)
-    if (type(value) is not dict or (set(value)!=fields and not include_deleted)
+    if (type(value) is not dict or not fields<=set(value)
+        or set(value)-fields-{'includeDeleted','folder'}
+        or 'includeDeleted' in value and value['includeDeleted'] is not True
         or type(value['files']) is not list or len(value['files'])>MAX_ENTRIES):
         _bad(400,'FOLDER_COMPARE_INVALID')
+    include_deleted=value.get('includeDeleted',False)
     paths=_parts(value['scope'],empty=True);seen={}
+    folder=_parts(value['folder'],empty=True) if 'folder' in value else None
+    if folder is not None and (len(folder)>1 or len(paths)!=1 or not PROJECT.fullmatch(paths[0])):
+        _bad(400,'FOLDER_COMPARE_INVALID')
     for item in value['files']:
         if (type(item) is not dict or set(item)!={'path','sha256'} or not isinstance(item['sha256'],str)
                 or not SHA.fullmatch(item['sha256'])):_bad(400,'FOLDER_COMPARE_INVALID')
         key=_parts(item['path'])
-        if key in seen or include_deleted and len(paths)+len(key)>64:_bad(400,'FOLDER_COMPARE_INVALID')
+        if (key in seen or (include_deleted or folder is not None) and len(paths)+len(key)>64
+                or folder==() and len(key)!=1
+                or folder and (key[:1]!=folder or len(key)<2)):
+            _bad(400,'FOLDER_COMPARE_INVALID')
         seen[key]=item['sha256']
-    capacity=_ROOT_COMPARE if _root_scope(paths) else _SCOPED_COMPARE
-    with capacity.hold(operation,value['scope']),folders._root() as root:
-        checkpoint=_checkpoint(folders,root,paths)
-        opened=False
-        try:
-            with _under(root,paths)as directory:
-                opened=True
-                before,actual=_inventory(directory,hash_files=True,scope_depth=len(paths))
-                with _under(root,paths)as check:
-                    after,_=_inventory(check,hash_files=False,scope_depth=len(paths))
-                if before!=after:_bad()
-        except FileNotFoundError:
-            # A scope lost after we successfully opened it is a race, not proof of absence.
-            if paths and (not include_deleted or not opened):
-                try:
-                    with _under(root,paths):pass
-                except FileNotFoundError:
-                    if not include_deleted:_bad(404,'FOLDER_SCOPE_NOT_FOUND')
-                    actual={}
+    if folder is not None:
+        with _SCOPED_COMPARE.hold(operation,'/'.join(paths+folder)),folders._root() as root:
+            actual=_compare_folder(folders,root,paths,folder,include_deleted=include_deleted)
+    else:
+        capacity=_ROOT_COMPARE if _root_scope(paths) else _SCOPED_COMPARE
+        with capacity.hold(operation,value['scope']),folders._root() as root:
+            checkpoint=_checkpoint(folders,root,paths)
+            opened=False
+            try:
+                with _under(root,paths)as directory:
+                    opened=True
+                    before,actual=_inventory(directory,hash_files=True,scope_depth=len(paths))
+                    with _under(root,paths)as check:
+                        after,_=_inventory(check,hash_files=False,scope_depth=len(paths))
+                    if before!=after:_bad()
+            except FileNotFoundError:
+                # A scope lost after we successfully opened it is a race, not proof of absence.
+                if paths and (not include_deleted or not opened):
+                    try:
+                        with _under(root,paths):pass
+                    except FileNotFoundError:
+                        if not include_deleted:_bad(404,'FOLDER_SCOPE_NOT_FOUND')
+                        actual={}
+                    else:_bad()
                 else:_bad()
-            else:_bad()
-        if include_deleted:
-            # Refuse deletion evidence from a detached/replaced canonical root.
-            with folders._root() as current:
-                a,b=os.fstat(root),os.fstat(current)
-                if (a.st_dev,a.st_ino)!=(b.st_dev,b.st_ino):_bad()
-        if checkpoint!=_checkpoint(folders,root,paths):_bad()
+            if include_deleted:
+                # Refuse deletion evidence from a detached/replaced canonical root.
+                _verify_root(folders,root)
+            if checkpoint!=_checkpoint(folders,root,paths):_bad()
     groups={}
     for key,(sha,size) in actual.items():
         if seen.get(key)!=sha:
