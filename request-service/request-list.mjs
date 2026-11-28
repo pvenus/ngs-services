@@ -1,3 +1,4 @@
+import {titleType} from './title-contract.mjs';
 import {fileUpdateType} from './file-update-envelope.mjs';
 import {assemblyTypes} from './assembly-contract.mjs';
 import {mapTypes} from './map-contract.mjs';
@@ -67,6 +68,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${propImageType}' THEN json_extract(payload_json,'$.propId')
    WHEN '${motion2DRequestType}' THEN json_extract(payload_json,'$.variantPresetId')
    WHEN '${npcAnimationRegenerateType}' THEN json_extract(payload_json,'$.npcId')
+   WHEN '${titleType}' THEN official_request_id
    WHEN '${assemblyTypes[0]}' THEN official_request_id
    WHEN '${assemblyTypes[1]}' THEN json_extract(payload_json,'$.assemblyId')
    WHEN '${mapTypes[0]}' THEN official_request_id
@@ -85,11 +87,12 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${audioSeparateType}' THEN '음원 분리'
    WHEN '${motion2DRequestType}' THEN json_extract(payload_json,'$.label')
    WHEN '${npcAnimationRegenerateType}' THEN '애니메이션 생성'
+   WHEN '${titleType}' THEN json_extract(payload_json,'$.title')
    WHEN '${assemblyTypes[0]}' THEN json_extract(payload_json,'$.title')
    WHEN '${assemblyTypes[1]}' THEN '조립·플레이 수정'
    WHEN '${mapTypes[0]}' THEN json_extract(payload_json,'$.graph.title')
    WHEN '${mapTypes[1]}' THEN json_extract(payload_json,'$.graph.title')
-   WHEN '${fileUpdateType}' THEN '파일 수정 · '||json_extract(payload_json,'$.content.title')
+   WHEN '${fileUpdateType}' THEN '파일 수정 · '||coalesce(json_extract(payload_json,'$.content.title'),json_extract(payload_json,'$.content.displayName'))
    WHEN '${propRegenerateType}' THEN '프랍 재생성'
    WHEN '${propScaleType}' THEN '프랍 배율 생성'
    WHEN '${propAnimationType}' THEN '프랍 애니메이션 추가'

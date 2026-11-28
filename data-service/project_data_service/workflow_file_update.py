@@ -1,5 +1,7 @@
 """One official full JSON metadata replacement, through typed storage adapters."""
-import time
+import hashlib,time
+from .title_contract import MAX_REV as TITLE_MAX_REV,result_ref as title_ref,title_meta,state as title_state
+from .workflow_title import storage as title_storage
 from .workflow_save_reservation import save_handoff
 from .filex_read import canonical,digest
 from .workflow_cinematic import WorkflowCinematic,CinematicConflict,need,keys,match,serve as serve_workflow
@@ -17,6 +19,7 @@ SCHEMA='ngs.file-update.v1'
 KEY='file_update'
 MAP_ROOT='canonical-files/binari/cinematics/maps'
 ASSEMBLY_ROOT='canonical-files/binari/cinematics/assemblies'
+TITLE_ROOT='canonical-files/binari/ui/titles'
 
 def valid_pin(p):
     return keys(p,('revision','officialRequestId')) and type(p['revision']) is int and 1<=p['revision']<SAFE_INT and match(p['officialRequestId'],OFFICIAL)
@@ -104,7 +107,20 @@ class AssemblyMetadata:
         next_state={**prior,'revision':rev,'updatedAt':int(time.time()*1000),'officialRequestId':oid,'puzzles':rows}
         return provider.storage(ASSEMBLY_WRITER+'/metadata-update',{'expected':expected,'state':next_state})
 
-ADAPTERS={MAP_ROOT:MapMetadata(),ASSEMBLY_ROOT:AssemblyMetadata()}
+class TitleMetadata:
+    def accepts_id(self,aid):return match(aid,OFFICIAL)
+    def validate(self,content):need(title_meta(content))
+    def result_ref(self,aid,rev):return title_ref(aid,rev)
+    def read(self,provider,aid,rev):
+        return title_storage(provider.title_factory,'read',{'id':aid,'revision':rev})
+    def matches(self,result,oid,aid,rev,content,*,provider=None):
+        return title_state(result) and result=={'id':aid,'officialRequestId':oid,'revision':rev,'content':content}
+    def write(self,provider,oid,p):
+        aid=p['target']['path'];rev=p['expected']['revision']+1
+        return title_storage(provider.title_factory,'publish',{'expected':p['expected'],'state':
+            {'id':aid,'officialRequestId':oid,'revision':rev,'content':p['content']}})
+
+ADAPTERS={MAP_ROOT:MapMetadata(),ASSEMBLY_ROOT:AssemblyMetadata(),TITLE_ROOT:TitleMetadata()}
 
 def planned(db,oid):
     need(match(oid,OFFICIAL))
@@ -114,26 +130,31 @@ def planned(db,oid):
     raw=run['payload'].encode()
     p=strict_json(raw)
     need(len(raw)<=60*1024 and keys(p,('schemaVersion','projectId','target','expected','content')) and
-         p['schemaVersion']==SCHEMA and p['projectId']=='binari' and canonical(p)==raw and digest(p)==run['payload_sha256'])
+         p['schemaVersion']==SCHEMA and p['projectId']=='binari' and hashlib.sha256(raw).hexdigest()==run['payload_sha256'])
     target=p['target']
     need(keys(target,('root','path','kind')) and type(target['root']) is str and target['root'] in ADAPTERS and
          target['kind']=='metadata' and target['path']!=oid and valid_pin(p['expected']))
     adapter=ADAPTERS[target['root']]
+    is_title=target['root']==TITLE_ROOT
+    need(is_title or canonical(p)==raw and digest(p)==run['payload_sha256'])
     need(adapter.accepts_id(target['path']) and
-         (target['root']!=ASSEMBLY_ROOT or p['expected']['revision']<ASSEMBLY_MAX_REV))
+         (target['root']!=ASSEMBLY_ROOT or p['expected']['revision']<ASSEMBLY_MAX_REV) and
+         (not is_title or p['expected']['revision']<TITLE_MAX_REV))
     adapter.validate(p['content'])
     tasks=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 2',(oid,)).fetchall()
     need(len(tasks)==1);task=tasks[0]
     need(task['task_id']=='workflow.task.'+digest([oid,KEY]) and task['task_key']==KEY and
          task['task_type']==TYPE and task['worker_type']=='file' and
          all(task[col] is None for col in task.keys() if col.startswith('depends_on_task_id')) and
-         task['task_input'].encode()==canonical({k:p[k] for k in ('target','expected','content')}))
+         (strict_json(task['task_input'].encode())=={k:p[k] for k in ('target','expected','content')} if is_title else
+          task['task_input'].encode()==canonical({k:p[k] for k in ('target','expected','content')})))
     return run,task,(p,adapter)
 
 class WorkflowFileUpdate(WorkflowCinematic):
-    def __init__(self,planner,*,writer_factory=None,prop_factory=None):
+    def __init__(self,planner,*,writer_factory=None,prop_factory=None,title_factory=None):
         super().__init__(planner,writer_factory=writer_factory)
         self.prop_factory=prop_factory or (lambda:connect('props'))
+        self.title_factory=title_factory or (lambda:connect('ui'))
     def verify_prop_pins(self,pins,*,unavailable='FILE_UPDATE_ASSEMBLY_PROP_UNAVAILABLE',decorations=False):
         if not pins:return
         with self.prop_factory() as tx:
@@ -161,10 +182,15 @@ class WorkflowFileUpdate(WorkflowCinematic):
             result=adapter.read(self,mid,rev)
         else:
             need(op=='publish' and keys(packet,('claim',)))
-            with exact_claim(self.planner,packet['claim'],planned) as (oid,(p,adapter)), save_handoff(self.planner,packet['claim']):
+            with exact_claim(self.planner,packet['claim'],planned) as (oid,(p,adapter)):
                 mid=p['target']['path'];rev=p['expected']['revision']+1
                 result_ref=adapter.result_ref(mid,rev)
-                result=adapter.write(self,oid,p)
+                owns_completion=p['target']['root']==TITLE_ROOT
+                with save_handoff(self.planner,packet['claim'],require_reservation=owns_completion) as reservation:
+                    result=adapter.write(self,oid,p)
+                    if owns_completion:
+                        need(adapter.matches(result,oid,mid,rev,p['content'],provider=self))
+                        reservation.complete(result_ref)
         need(adapter.matches(result,oid,mid,rev,p['content'],provider=self))
         return {'ok':True,'resultRef':result_ref}
 

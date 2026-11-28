@@ -2,6 +2,7 @@
 Root is a dedicated deployment binding, never supplied by a worker.
 """
 import base64, hashlib, io, json, re, struct, wave, zlib
+from pathlib import Path
 from server import Store, Conflict
 
 from media_validation import SCOPE,wire,sha,require,validate,png
@@ -957,3 +958,169 @@ class UiAssetStore(MediaStore):
      try:os.fsync(fd)
      finally:os.close(fd)
   return m
+
+
+# Portable title metadata under the existing UI authority.
+title_CONTENT='ngs.title-meta.v1'
+title_MAX_REV=2**53-2
+title_LIMIT=16384
+title_OFFICIAL=r'request\.official\.[a-f0-9]{64}'
+title_AUDIO=r'(?:request\.official|audio\.import)\.[a-f0-9]{64}'
+title_SHA=r'[a-f0-9]{64}'
+title_LAYOUT={
+ 'leftRatio':1,'topRatio':1,'logoWidthRatio':1,'buttonWidthRatio':1,'maxLogoWidth':4096,
+ 'fallbackLogoHeight':1024,'minButtonWidth':4096,'maxButtonWidth':4096,'buttonHeightRatio':5,
+ 'buttonSpacing':512,'logoSpacing':512,'leftSafePadding':512,'topSafePadding':512,'bottomSafePadding':512,
+ 'revealRisePixels':512,'replayWidth':2048,'replayHeight':1024,'replayBottom':1024}
+title_POSITIVE=('logoWidthRatio','buttonWidthRatio','maxLogoWidth','maxButtonWidth','buttonHeightRatio')
+
+def title_keys(v,fields):return type(v) is dict and set(v)==set(fields)
+def title_match(v,pattern):return type(v) is str and re.fullmatch(pattern,v) is not None
+def title_num(v,a,b):return type(v) in (int,float) and a<=v<=b
+def title_integer(v,a,b):return type(v) is int and a<=v<=b
+def title_text(v,max_size,min_size=1):
+    return (type(v) is str and min_size<=len(v)<=max_size and v==v.strip().strip('\ufeff').strip() and
+            not re.search(r'[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]',v))
+def title_opt(v,fn):return v is None or fn(v)
+def title_pin(v,pat=title_OFFICIAL):return title_keys(v,('id','sha256')) and title_match(v['id'],pat) and title_match(v['sha256'],title_SHA)
+def title_typography(v):
+    return (title_keys(v,('mode','fontSize','color','letterSpacing','alignment')) and
+            v['mode'] in ('image','text','overlay') and title_integer(v['fontSize'],1,200) and
+            title_match(v['color'],r'#[a-fA-F0-9]{6}(?:[a-fA-F0-9]{2})?') and title_num(v['letterSpacing'],-20,50) and
+            v['alignment'] in ('left','center','right'))
+def title_ease(v):return v in ('linear','smooth')
+def title_fit(v):return v in ('cover','contain')
+def title_layout(v):
+    return (title_keys(v,title_LAYOUT) and all(title_num(v[k],0,max_value) for k,max_value in title_LAYOUT.items()) and
+            all(v[k]>0 for k in title_POSITIVE) and v['maxButtonWidth']>=v['minButtonWidth'])
+def title_background(v):
+    return (title_keys(v,('sequence','fit','entryFit','entryFitSeconds','entryFitCurve','loopMode','framePercent','loopSpeed','fadeSeconds')) and
+            title_pin(v['sequence']) and title_fit(v['fit']) and title_fit(v['entryFit']) and title_num(v['entryFitSeconds'],0,20) and
+            title_ease(v['entryFitCurve']) and v['loopMode'] in ('loop','pingpong') and title_integer(v['framePercent'],0,100) and
+            title_num(v['loopSpeed'],.05,8) and title_num(v['fadeSeconds'],0,20))
+def title_opening(v):
+    return (title_keys(v,('fadeSeconds','hudRevealSeconds','fadeCurve','hudRevealCurve')) and
+            title_num(v['fadeSeconds'],0,20) and title_num(v['hudRevealSeconds'],0,10) and title_ease(v['fadeCurve']) and title_ease(v['hudRevealCurve']))
+def title_closing(v):
+    return (title_keys(v,('hudHideSeconds','hudHideCurve','fadeCurve','replayText')) and title_num(v['hudHideSeconds'],0,10) and
+            title_ease(v['hudHideCurve']) and title_ease(v['fadeCurve']) and title_text(v['replayText'],50,0))
+def title_bgm(v):
+    return (title_keys(v,('asset','volume','loopMode')) and title_pin(v['asset'],title_AUDIO) and
+            title_num(v['volume'],0,1) and v['loopMode'] in ('loop','once'))
+def title_buttons(v):
+    return (type(v) is list and 1<=len(v)<=2 and all(
+        title_keys(b,('action','text','asset','typography')) and b['action']==action and title_text(b['text'],50) and
+        title_opt(b['asset'],title_pin) and title_typography(b['typography']) for b,action in zip(v,('enter','quit'))))
+def title_meta(v):
+    return (title_keys(v,('schemaVersion','displayName','logo','background','bgm','buttons','titleTypography','opening','closing','layout')) and
+            v['schemaVersion']==title_CONTENT and title_text(v['displayName'],80) and title_opt(v['logo'],title_pin) and title_background(v['background']) and
+            title_opt(v['bgm'],title_bgm) and title_buttons(v['buttons']) and title_typography(v['titleTypography']) and title_opening(v['opening']) and
+            title_closing(v['closing']) and title_layout(v['layout']))
+def title_state(v):
+    return (title_keys(v,('id','revision','officialRequestId','content')) and title_match(v['id'],title_OFFICIAL) and
+            title_integer(v['revision'],1,title_MAX_REV) and title_match(v['officialRequestId'],title_OFFICIAL) and
+            (v['id']==v['officialRequestId'])==(v['revision']==1) and title_meta(v['content']))
+def title_wire(v):return json.dumps(v,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False).encode()
+
+
+title_PATH='/v1/workflow/ui/titles'
+
+def title_need(ok):
+    if not ok:raise ValueError('TITLE_STORAGE_INVALID')
+
+def title_safe(root,*parts):
+    p=Path(root);title_need(not p.is_symlink())
+    for part in parts:
+        title_need(type(part)is str and part not in ('.','..') and not any(x in part for x in '/\\\x00'))
+        p=p/part
+        title_need(not p.is_symlink())
+    return p
+
+def title_read(store,path,limit=title_LIMIT):
+    return json.loads(CinematicStore._read(store,path,limit))
+
+def title_dir(store,identity):
+    title_need(title_match(identity,title_OFFICIAL));return title_safe(store.root,'titles',identity)
+
+def title_published(store,base,revision=None):
+    path=title_safe(base,'metadata.json') if revision is None else title_safe(base,'.revisions',str(revision)+'.json')
+    v=title_read(store,path)
+    title_need(title_state(v) and v['id']==base.name and (revision is None or v['revision']==revision))
+    return v
+
+def title_pinned_bytes(store,path,pin,limit):
+    raw=CinematicStore._read(store,path,limit)
+    if hashlib.sha256(raw).hexdigest()!=pin['sha256']:raise Conflict('TITLE_PIN_UNAVAILABLE')
+    return raw
+
+def title_verify_pins(store,content):
+    """Validate only fixed project asset shapes; never return bytes across scopes."""
+    project=store.root.parent
+    cinema=title_safe(project,'cinematics')
+    p=content['background']['sequence'];oid=p['id']
+    try:
+        loc=title_safe(cinema,'scene-index','sequences',oid+'.json')
+        try:entry=title_read(store,loc,256)
+        except FileNotFoundError:entry=None
+        if entry is None:path=title_safe(cinema,'sequences',oid,'manifest.json')
+        else:
+            title_need(title_keys(entry,('sourceSha256',)) and title_match(entry['sourceSha256'],title_SHA))
+            path=title_safe(cinema,'scenes',entry['sourceSha256'],'sequences',oid,'manifest.json')
+        manifest=json.loads(title_pinned_bytes(store,path,p,65536))
+        title_need(type(manifest)is dict and manifest.get('schemaVersion')=='ngs.cinematic-sequence-result.v1' and
+             manifest.get('projectId')=='binari' and manifest.get('officialRequestId')==oid and
+             'group' not in manifest and manifest.get('masterFps')==24 and
+             title_integer(manifest.get('frameCount'),1,2000) and type(manifest.get('frames'))is list and
+             len(manifest['frames'])==manifest['frameCount'] and type(manifest.get('playback'))is dict and
+             title_integer(manifest['playback'].get('durationFrames'),1,1440) and
+             (content['background']['framePercent']==0 or manifest['frameCount']==1 or manifest['playback']['durationFrames']>=2))
+        if entry is not None:title_need(manifest.get('sourceSha256')==entry['sourceSha256'])
+        if content['bgm']:
+            p=content['bgm']['asset'];oid=p['id'];base=title_safe(project,'audio',oid)
+            m=title_read(store,title_safe(base,'metadata.json'),32768)
+            title_need(type(m)is dict and m.get('projectId')=='binari' and
+                 (m.get('schemaVersion')=='ngs.audio-import-result.v1' and m.get('id')==oid if oid.startswith('audio.import.')
+                  else m.get('officialRequestId')==oid) and type(m.get('audio'))is dict and m['audio'].get('sha256')==p['sha256'])
+            title_pinned_bytes(store,title_safe(base,'audio.wav'),p,24*1024*1024)
+        for kind,p in [('logo',content['logo']),*(('button',b['asset']) for b in content['buttons'])]:
+            if p is None:continue
+            m=store.ui_asset_result({'officialRequestId':p['id']})
+            title_need(m.get('kind')==kind and m.get('sha256')==p['sha256'])
+    except (FileNotFoundError,NotADirectoryError,ValueError,TypeError,AttributeError):
+        raise Conflict('TITLE_PIN_UNAVAILABLE') from None
+
+def title_call(store,op,packet):
+    if op=='revision':
+        title_need(title_keys(packet,('id','revision')) and title_integer(packet['revision'],1,title_MAX_REV))
+        base=title_dir(store,packet['id'])
+        with store.lock():
+            h=title_published(store,base)
+            if h['revision']<packet['revision']:raise FileNotFoundError('title revision not published')
+            return h if h['revision']==packet['revision'] else title_published(store,base,packet['revision'])
+    title_need(op=='publish' and title_keys(packet,('expected','state')) and title_state(packet['state']))
+    result=packet['state'];expected=packet['expected'];rev=result['revision'];base=title_dir(store,result['id'])
+    if expected is None:title_need(rev==1)
+    else:
+        title_need(title_keys(expected,('revision','officialRequestId')) and title_integer(expected['revision'],1,title_MAX_REV-1) and
+             expected['revision']+1==rev and title_match(expected['officialRequestId'],title_OFFICIAL))
+    def checked_head():
+        try:h=title_published(store,base)
+        except FileNotFoundError:h=None
+        if h is not None and h['revision']>=rev:
+            old=h if h['revision']==rev else title_published(store,base,rev)
+            if old!=result:raise Conflict('TITLE_REVISION_CONFLICT')
+            return old
+        head_pin={k:h[k] for k in ('revision','officialRequestId')} if h else None
+        if head_pin!=expected:raise Conflict('TITLE_REVISION_CONFLICT')
+        return None
+    with store.lock():
+        if checked_head() is not None:return result
+    title_verify_pins(store,result['content'])
+    with store.lock():
+        if checked_head() is not None:return result
+        raw=title_wire(result)+b'\n';title_need(len(raw)<=title_LIMIT)
+        # A hidden history entry may be orphaned by interruption. The public
+        # exact metadata object is the single atomic publication commit point.
+        store.write(title_safe(base,'.revisions',str(rev)+'.json'),raw)
+        store.write(title_safe(base,'metadata.json'),raw)
+        return result

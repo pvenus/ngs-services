@@ -451,14 +451,15 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                         return self.reply(200,store.portrait_asset(aid))
                     return self.reply(404,{'error':'NOT_FOUND'})
                 if hasattr(store,'ui_asset_publish'):
-                    from media_store import UI_ROUTE,CINEMATIC_BODY
-                    routes={UI_ROUTE:store.ui_asset_publish,UI_ROUTE+'/result':store.ui_asset_result}
+                    from media_store import UI_ROUTE,CINEMATIC_BODY,title_PATH,title_call
+                    routes={UI_ROUTE:store.ui_asset_publish,UI_ROUTE+'/result':store.ui_asset_result,
+                            title_PATH:lambda p:title_call(store,'publish',p),title_PATH+'/revision':lambda p:title_call(store,'revision',p)}
                     action=routes.get(url.path)
                     if self.command!='POST' or action is None:return self.reply(404,{'error':'NOT_FOUND'})
                     n=self.headers.get('Content-Length','')
                     if (url.query or self.headers.get('Origin') is not None or self.headers.get('Transfer-Encoding') is not None or
                         self.headers.get_all('Content-Length')!=[n] or self.headers.get('Content-Type')!='application/json' or
-                        not n.isascii() or not n.isdecimal() or len(n)>9 or not 0<int(n)<=(CINEMATIC_BODY if url.path==UI_ROUTE else 4096)):
+                        not n.isascii() or not n.isdecimal() or len(n)>9 or not 0<int(n)<=(CINEMATIC_BODY if url.path==UI_ROUTE else 32768 if url.path==title_PATH else 4096)):
                         raise ValueError('ui asset transport')
                     def distinct(items):
                         out=dict(items)

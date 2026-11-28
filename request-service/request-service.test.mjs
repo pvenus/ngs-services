@@ -474,7 +474,7 @@ const conceptExisting=(operation,categoryId='concept.test-fixture')=>({...legacy
 test('exact concept envelopes reject mismatched families, unsafe placement, legacy extras and malformed text',async t=>{
  const {directory,path}=folder(t),{submit,rpc}=await listener(t,directory);
  const schema=(await rpc('tools/list',{})).result.tools[0].inputSchema;
- assert.deepEqual(schema.properties.requestType.enum,['npc.workflow','concept.category.workflow','npc.planning.update','npc.planning.add','audio.generate','audio.delete','audio.separate','motion-preset.convert-2d','npc.animation.regenerate','map.generate','map.update','assembly.generate','assembly.update','file.update']);
+ assert.deepEqual(schema.properties.requestType.enum,['npc.workflow','concept.category.workflow','npc.planning.update','npc.planning.add','audio.generate','audio.delete','audio.separate','motion-preset.convert-2d','npc.animation.regenerate','map.generate','map.update','assembly.generate','assembly.update','file.update','title.generate']);
  assert.deepEqual(schema.oneOf[1].properties.payload.required,['schemaVersion','projectId','operation','categoryId','groupId','title','outline','requirements']);
  const expected={error:'NGS_CONCEPT_CATEGORY_PAYLOAD_INVALID',status:400};
  for(const bad of [
@@ -1077,4 +1077,24 @@ test('typed assembly file.update validates bowl portal conditions with the exist
  assert.equal(plan.tasks[0].type,'file.update');
  assert.deepEqual(plan.tasks[0].input.content,payload.content);
  assert.deepEqual(spiritPlan.tasks[0].input.content.puzzles[0],spirit);
+});
+
+test('formal portable title generation and exact title-metadata replacement are listed for OPS and Planner',async t=>{
+ const {directory}=folder(t),api=await listener(t,directory);
+ const p=JSON.parse(readFileSync(new URL('../contracts/title-generate.v1.fixture.json',import.meta.url)));
+ const result=await api.submit({sourceId:'local',requestType:'title.generate',idempotencyKey:'title-fixture',payload:p});
+ const {officialRequestId}=result.result.structuredContent;
+ const bad={...p,content:{...p.content,background:{...p.content.background,framePercent:-1}}};
+ assert.equal((await api.submit({sourceId:'local',requestType:'title.generate',idempotencyKey:'bad-title-fixture',payload:bad})).result.structuredContent.error,'NGS_TITLE_PAYLOAD_INVALID');
+ const u={schemaVersion:'ngs.file-update.v1',projectId:'binari',
+  target:{root:'canonical-files/binari/ui/titles',path:officialRequestId,kind:'metadata'},
+  expected:{revision:1,officialRequestId},content:{...p.content,displayName:'새 타이틀'}};
+ const edit=await api.submit({sourceId:'local',requestType:'file.update',idempotencyKey:'title-edit-fixture',payload:u});
+ assert.equal(edit.result.structuredContent.status,'registered');
+ const ops=(await api.list({limit:10})).result.structuredContent.requests;
+ assert.equal(ops.find(r=>r.officialRequestId===officialRequestId).targetName,p.title);
+ assert.equal(ops.find(r=>r.requestType==='file.update').targetName,'파일 수정 · 새 타이틀');
+ const planned=(await api.workflow({limit:10})).result.structuredContent.requests;
+ assert.deepEqual(planned.find(r=>r.requestType==='title.generate').payload,p);
+ assert.deepEqual(planned.find(r=>r.requestType==='file.update').payload,u);
 });

@@ -1,0 +1,104 @@
+{
+  "schemaVersion": "ngs.title-generate.v1",
+  "projectId": "binari",
+  "title": "비나리",
+  "intent": "검증용 타이틀 문서",
+  "content": {
+    "schemaVersion": "ngs.title-meta.v1",
+    "displayName": "비나리",
+    "logo": {
+      "id": "request.official.eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+      "sha256": "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
+    },
+    "background": {
+      "sequence": {
+        "id": "request.official.cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "fit": "cover",
+      "entryFit": "contain",
+      "entryFitSeconds": 3,
+      "entryFitCurve": "smooth",
+      "loopMode": "pingpong",
+      "framePercent": 0,
+      "loopSpeed": 1,
+      "fadeSeconds": 3
+    },
+    "bgm": {
+      "asset": {
+        "id": "audio.import.dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd",
+        "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+      },
+      "volume": 0.77,
+      "loopMode": "loop"
+    },
+    "buttons": [
+      {
+        "action": "enter",
+        "text": "들어가기",
+        "asset": {
+          "id": "request.official.ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+          "sha256": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+        },
+        "typography": {
+          "mode": "text",
+          "fontSize": 28,
+          "color": "#FFF4DC",
+          "letterSpacing": 0,
+          "alignment": "center"
+        }
+      },
+      {
+        "action": "quit",
+        "text": "끄기",
+        "asset": null,
+        "typography": {
+          "mode": "text",
+          "fontSize": 28,
+          "color": "#FFF4DC",
+          "letterSpacing": 0,
+          "alignment": "center"
+        }
+      }
+    ],
+    "titleTypography": {
+      "mode": "text",
+      "fontSize": 48,
+      "color": "#FFF4DC",
+      "letterSpacing": 0,
+      "alignment": "left"
+    },
+    "opening": {
+      "fadeSeconds": 5,
+      "hudRevealSeconds": 1.2,
+      "fadeCurve": "smooth",
+      "hudRevealCurve": "smooth"
+    },
+    "closing": {
+      "hudHideSeconds": 1.65,
+      "hudHideCurve": "smooth",
+      "fadeCurve": "linear",
+      "replayText": "다시 보기"
+    },
+    "layout": {
+      "leftRatio": 0.1,
+      "topRatio": 0.3,
+      "logoWidthRatio": 0.56,
+      "buttonWidthRatio": 0.16,
+      "maxLogoWidth": 390,
+      "fallbackLogoHeight": 54,
+      "minButtonWidth": 128,
+      "maxButtonWidth": 190,
+      "buttonHeightRatio": 0.47,
+      "buttonSpacing": 9,
+      "logoSpacing": 14,
+      "leftSafePadding": 18,
+      "topSafePadding": 12,
+      "bottomSafePadding": 20,
+      "revealRisePixels": 0.000001,
+      "replayWidth": 110,
+      "replayHeight": 39,
+      "replayBottom": 68
+    }
+  }
+}

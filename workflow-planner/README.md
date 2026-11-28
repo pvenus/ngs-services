@@ -154,3 +154,6 @@ primary prerequisite and record the same request's representative portrait
 as the second prerequisite. PDS continues checking the representative
 portrait for older requests too. OPS retains the legacy `dependsOn` value
 and adds an ordered `dependencies` array for multi-edge steps.
+
+### Unity title metadata
+`title.generate` (`ngs.title-generate.v1`) admits one fully authored portable title document. The document worker emits one validated document; it never uses a model. PDS binds the save to the exact claim and verifies the published sequence manifest and any supplied UI/audio SHA-256 references in existing Filex scopes. Only PDS completes the task. `file.update` with target `canonical-files/binari/ui/titles` uses the same checks and must bind the current revision and writer request ID. The published head at `ui/titles/<id>/metadata.json` consists only of `id`, `revision`, `officialRequestId`, and `content`. Hidden immutable revisions support Planner readback, but are not synchronized to consumers.
