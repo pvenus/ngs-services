@@ -24,6 +24,19 @@ class FolderError(ValueError):
         super().__init__(code)
 
 
+def validate_project_header(name,raw):
+    if name not in LIMITS or not 0<len(raw)<=LIMITS[name]:
+        raise FolderError(409,'PROJECT_FILE_UNSAFE')
+    try:
+        if name=='project.json':
+            if not isinstance(json.loads(raw.decode('utf-8')),dict):raise ValueError()
+        else:
+            from .media_validation import png
+            png(raw)
+    except (ValueError,UnicodeError,OverflowError,RecursionError) as exc:
+        raise FolderError(409,'PROJECT_FILE_INVALID') from exc
+
+
 class ProjectFolders:
     def __init__(self,root,*,validate_mount=True):
         path=Path(root)
@@ -119,14 +132,7 @@ class ProjectFolders:
             except FileNotFoundError as exc:raise FolderError(409,'PROJECT_FILE_CHANGED') from exc
             if len(raw)!=before.st_size or self._identity(before)!=self._identity(current) or self._identity(before)!=self._identity(os.fstat(f.fileno())):
                 raise FolderError(409,'PROJECT_FILE_CHANGED')
-        try:
-            if name=='project.json':
-                if not isinstance(json.loads(raw.decode('utf-8')),dict):raise ValueError()
-            else:
-                from .media_validation import png
-                png(raw)
-        except (ValueError,UnicodeError,OverflowError,RecursionError) as exc:
-            raise FolderError(409,'PROJECT_FILE_INVALID') from exc
+        validate_project_header(name,raw)
         return raw,hashlib.sha256(raw).hexdigest()
 
     @staticmethod

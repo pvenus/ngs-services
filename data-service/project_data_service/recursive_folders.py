@@ -12,7 +12,7 @@ from time import monotonic_ns
 from uuid import uuid4
 from urllib.parse import parse_qs
 
-from .project_folders import DIR_FLAGS,FILE_FLAGS,FolderError,PROJECT,SHA
+from .project_folders import DIR_FLAGS,FILE_FLAGS,FolderError,PROJECT,SHA,LIMITS,validate_project_header
 
 PREFIX='/v1/folders'
 MAX_ENTRIES=32768
@@ -210,7 +210,21 @@ def _read(fd,name,initial,*,keep=False,window=None):
     return digest,raw
 
 
-def _inventory(fd,*,hash_files,scope_depth,root_only=False):
+def _header(parts):
+    if (len(parts)==3 and parts[1]=='info' and PROJECT.fullmatch(parts[0])
+            and parts[2] in LIMITS):
+        return parts[2]
+    return None
+
+
+def _read_header(fd,name,item):
+    if not 0<item.st_size<=LIMITS[name]:_bad(409,'PROJECT_FILE_UNSAFE')
+    sha,raw=_read(fd,name,item,keep=True)
+    validate_project_header(name,raw)
+    return sha,raw
+
+
+def _inventory(fd,*,hash_files,scope_parts,root_only=False):
     meta={};hashes={};path_bytes=files=dirs=0
     def walk(folder,base=()):
         nonlocal path_bytes,files,dirs
@@ -223,7 +237,7 @@ def _inventory(fd,*,hash_files,scope_depth,root_only=False):
             try:_parts(key)
             except FolderError:_bad(409,'FOLDER_SOURCE_UNSAFE')
             path_bytes+=len(key.encode('utf-8'))
-            if path_bytes>8*1024*1024 or len(path)+scope_depth>64:
+            if path_bytes>8*1024*1024 or len(path)+len(scope_parts)>64:
                 _bad(409,'FOLDER_TREE_LIMIT')
             item=os.stat(name,dir_fd=folder,follow_symlinks=False)
             if root_only and stat.S_ISDIR(item.st_mode):continue
@@ -237,7 +251,9 @@ def _inventory(fd,*,hash_files,scope_depth,root_only=False):
                 files+=1
                 if files>MAX_ENTRIES:_bad(409,'FOLDER_TREE_LIMIT')
                 meta[path]=_stat(item)
-                if hash_files:hashes[path]=(_read(folder,name,item)[0],item.st_size)
+                if hash_files:
+                    digest=_read_header(folder,name,item)[0] if _header(scope_parts+path) else _read(folder,name,item)[0]
+                    hashes[path]=(digest,item.st_size)
             else:_bad(409,'FOLDER_SOURCE_UNSAFE')
         if _stat(os.fstat(folder))!=_stat(parent):_bad()
     walk(fd)
@@ -308,7 +324,7 @@ def _compare_folder(folders,root,paths,folder,*,include_deleted):
             with _under(project,folder) as directory:
                 opened=True
                 checkpoint=_checkpoint(folders,root,target) if folder else ()
-                options={'scope_depth':len(target),'root_only':not folder}
+                options={'scope_parts':target,'root_only':not folder}
                 before,actual=_inventory(directory,hash_files=True,**options)
                 with _under(project,folder) as check:
                     after,_=_inventory(check,hash_files=False,**options)
@@ -360,9 +376,9 @@ def compare(folders,value,*,operation='internal_compare'):
             try:
                 with _under(root,paths)as directory:
                     opened=True
-                    before,actual=_inventory(directory,hash_files=True,scope_depth=len(paths))
+                    before,actual=_inventory(directory,hash_files=True,scope_parts=paths)
                     with _under(root,paths)as check:
-                        after,_=_inventory(check,hash_files=False,scope_depth=len(paths))
+                        after,_=_inventory(check,hash_files=False,scope_parts=paths)
                     if before!=after:_bad()
             except FileNotFoundError:
                 # A scope lost after we successfully opened it is a race, not proof of absence.
@@ -401,9 +417,11 @@ def _fetch(folders,scope,path,hash_,offset=None):
                 initial=os.stat(name,dir_fd=directory,follow_symlinks=False)
                 if not stat.S_ISREG(initial.st_mode) or initial.st_nlink!=1:
                     _bad(409,'FOLDER_SOURCE_UNSAFE')
-                if offset is not None:
-                    if offset>initial.st_size:_bad(416,'FOLDER_OFFSET_INVALID')
-                    sha,raw=_read(directory,name,initial,keep=True,window=(offset,offset+CHUNK))
+                if offset is not None and offset>initial.st_size:_bad(416,'FOLDER_OFFSET_INVALID')
+                if _header(parents+(name,)):
+                    sha,raw=_read_header(directory,name,initial)
+                    if offset is not None:raw=raw[offset:offset+CHUNK]
+                elif offset is not None:sha,raw=_read(directory,name,initial,keep=True,window=(offset,offset+CHUNK))
                 else:sha,raw=_read(directory,name,initial,keep=True)
                 with _under(root,parents)as check:
                     if _stat(os.fstat(check))!=_stat(os.fstat(directory)):_bad()

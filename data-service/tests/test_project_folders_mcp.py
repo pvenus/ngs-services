@@ -98,6 +98,19 @@ class Tests(unittest.TestCase):
         self.assertEqual(root['deleted'],[root_gone])
         self.assertEqual({r['path'] for group in root['groups'] for r in group['files']},{'guide.bin','project.json'})
 
+    def test_info_header_validation_is_identical_on_scoped_compare_and_pinned_read(self):
+        info=self.file.parent/'info';info.mkdir()
+        bad=b'[]';candidate=info/'project.json';candidate.write_bytes(bad)
+        args={'scope':'binari','folder':'info','files':[]}
+        self.assertTrue(self.tool('npc_folders_compare',**args)['isError'])
+        self.assertTrue(self.tool('npc_folders_compare',scope='binari/info',files=[])['isError'])
+        self.assertTrue(self.tool('npc_folder_file_chunk',scope='binari',path='info/project.json',
+                                  sha256=hashlib.sha256(bad).hexdigest(),offset=0)['isError'])
+        candidate.write_bytes(b'{}')
+        self.assertEqual(self.value('npc_folders_compare',**args)['groups'][0]['files'][0]['path'],'info/project.json')
+        (info/'icon.png').write_bytes(b'not a PNG')
+        self.assertTrue(self.tool('npc_folders_compare',**args)['isError'])
+
     def test_deleted_folder_requires_existing_project_and_refuses_links(self):
         project=self.file.parent
         old={'path':'removed/old','sha256':'a'*64}
