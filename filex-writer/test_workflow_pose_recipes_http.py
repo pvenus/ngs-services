@@ -80,7 +80,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(result,200,body)
         self.done(self.c)
 
-    def test_basic_v2_publishes_representative_without_any_idle_or_combat_slots(self):
+    def test_basic_v2_has_blank_idle_preset_without_idle_or_combat_generation(self):
         fixture.Tests.plan(self)
         with sqlite3.connect(self.db) as db:
             payload=json.loads(db.execute('SELECT payload FROM workflow_runs').fetchone()[0])
@@ -91,11 +91,6 @@ class Tests(unittest.TestCase):
             self.c['payloadSha256']=media.digest(payload)
             db.execute('UPDATE workflow_runs SET schema_version=?,payload=?,payload_sha256=?',
                        (REPRESENTATIVE_ONLY_SCHEMA,media.encoded(payload).decode(),self.c['payloadSha256']))
-        self.art['profile']['planningCategories']=[
-            row for row in self.art['profile']['planningCategories']
-            if row.get('planningRole')!='portrait.idle']
-        self.art['profile']['planningPreset']['visibleCategoryIds']=[
-            row['id'] for row in self.art['profile']['planningCategories']]
         code,body=self.preset()
         self.assertEqual(code,200,body)
         self.done(self.c)
@@ -103,7 +98,14 @@ class Tests(unittest.TestCase):
         self.assertTrue(raw)
         files=self.writer.documents_snapshot()['documents']
         owner={k:v for k,v in files.items() if k.startswith(OWNER+'/')}
-        self.assertEqual(len([k for k in owner if '/planning/' in k]),3)
+        plans=[body for key,body in owner.items() if '/planning/' in key]
+        self.assertEqual(len(plans),4)
+        idle=[item for item in plans if item.get('planningRole')=='portrait.idle']
+        self.assertEqual(len(idle),1)
+        self.assertEqual(idle[0]['name'],'아이들 포즈 기획')
+        self.assertEqual(idle[0]['content'],'')
+        self.assertFalse(any(item.get('planningRole')=='portrait.combat' for item in plans))
+        self.assertFalse(any('/assets/portraits/idle/' in key for key in self.writer.owner_files(OWNER)))
         forbidden=self.plan_claim('idle',rep)
         self.assertEqual(self.post({'claim':forbidden,'inputMode':'folder-snapshot'},path=PLAN+'idle/read')[0],403)
 

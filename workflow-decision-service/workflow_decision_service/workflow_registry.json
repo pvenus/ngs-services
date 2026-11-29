@@ -82,7 +82,7 @@
     {
       "id": "npc.basic.preset",
       "workerId": "document",
-      "description": "Create the fresh NPC profile and the three core planning categories only.",
+      "description": "Create the fresh NPC profile and its empty planning presets, including Idle Pose Planning. Do not auto-write the idle content or create idle images.",
       "generationKind": "candidate",
       "inputs": [
         "approved basic NPC request"

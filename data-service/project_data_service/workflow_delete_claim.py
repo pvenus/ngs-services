@@ -465,7 +465,11 @@ class PrivatePlannerClaim:
         if key=='delete':
             yield identity,c,tuple(slots.values()),selected_poses is not None
         elif key=='preset':
-            yield identity,c,delete_predecessor,set() if representative_only else {'idle','combat'} if basic and payload.get('includeCombat') else selected_poses
+            # Representative-only names the generation graph, not the
+            # blank planning categories. Use the default preset registry;
+            # the block above still prohibits idle planning/image tasks.
+            recipe_poses=None if representative_only else {'idle','combat'} if basic and payload.get('includeCombat') else selected_poses
+            yield identity,c,delete_predecessor,recipe_poses
         elif media_binding is not None:
             yield identity,c,media_binding
         elif chain_result:
