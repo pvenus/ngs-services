@@ -2,7 +2,7 @@
 export const fileDeleteType='file.delete',fileDeleteSchema='ngs.file-delete.v1',fileDeleteTaskKey='file_delete';
 export const propDeleteRoot='canonical-files/binari/props';
 export const npcPortraitGroupDeleteRoot='canonical-files/binari/npcs/portrait-groups';
-export const npcPortraitGroupDeletePath=/^(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}\/(?:standard-(?:idle|combat)|named-(?!(?:representative|idle|combat|con|prn|aux|nul|com[1-9]|lpt[1-9])$)[a-z0-9][a-z0-9_-]{0,47})$/u;
+export const npcPortraitGroupDeletePath=/^(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}\/(?:standard-(?:idle|combat)|named-(?!(?:representative|con|prn|aux|nul|com[1-9]|lpt[1-9])$)[a-z0-9][a-z0-9_-]{0,47})$/u;
 export const validNpcPortraitGroupDeletePath=path=>typeof path==='string'&&path===path.trim()&&npcPortraitGroupDeletePath.test(path);
 export const npcDeleteRoot='canonical-files/binari/npcs';
 export const motionPresetDeleteRoot='canonical-files/binari/motion-presets';

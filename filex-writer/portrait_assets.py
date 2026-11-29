@@ -364,7 +364,7 @@ def portrait_production(store,b,a=None):
 
 
 PORTRAIT_GROUP_ROOT='canonical-files/binari/npcs/portrait-groups'
-DELETABLE_SOURCE=r'(?:standard-(?:idle|combat)|named-(?!(?:representative|idle|combat|'+DEVICE+r')$)'+KEY+r')'
+DELETABLE_SOURCE=r'(?:standard-(?:idle|combat)|named-(?!(?:representative|'+DEVICE+r')$)'+KEY+r')'
 
 def paired_portrait_plan(store,prefix,docs,owner_docs,meta,entry,state):
     # Old add v1/v2 wrote a custom plan with an ID derived from the parent
