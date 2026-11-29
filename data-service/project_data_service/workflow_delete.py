@@ -81,7 +81,7 @@ class WorkflowDelete:
                 if creation_task is not None and b['generationId']!=expected_generation:
                     raise PinnedDeleteRejected('NPC delete receipt generation differs')
                 return b
-            snap,marker,_=self.source._read()
+            snap,marker,_=self.source._read(documents_only=True) if creation_task is not None else self.source._read()
             if creation_task is not None:
                 owner=snap['documents'].get(identity['npcId']+'/metadata.json',{})
                 basis=owner.get('creationBasis')
@@ -160,7 +160,7 @@ class WorkflowDelete:
                 if pose_recipe:
                     require(self.pose_recipes_ready and transport.capabilities().get('workflowCombatPortraitWriteV1') is True,
                             'WORKFLOW_POSE_RECIPES_NOT_READY')
-                snapshot,marker,doc=self.source._read()
+                snapshot,marker,doc=self.source._read(documents_only=True) if target is not None else self.source._read()
                 require(marker['revision']==revision and snapshot['sourceVersion']==b['expectedSourceVersion'],
                         'WORKFLOW_DELETE_SOURCE_CHANGED')
                 require(sum(x['id']==owner for x in doc['characters'])==1,'WORKFLOW_DELETE_TARGET_REQUIRED')

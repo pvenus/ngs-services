@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import shutil
 import sqlite3
+from unittest.mock import patch
 
 from test_workflow_native_media_http import NativeFixture
 from test_workflow_delete_http import digest,encoded
@@ -46,7 +47,8 @@ class PinnedNpcDelete(NativeFixture):
         self.assertEqual(self.post(wrong_owner,path=PATH),(409,{'error':'STORAGE_DELETE_STALE_TARGET'}))
         self.assertEqual(before,self.writer.owner_files(owner))
         claim=self.delete_claim('b',owner,creation)
-        ok,result=self.post(claim,path=PATH)
+        with patch.object(self.writer,'snapshot_unlocked',side_effect=AssertionError('cannot scan other NPC media during a folder delete')):
+            ok,result=self.post(claim,path=PATH)
         self.assertEqual(ok,200,result)
         self.assertTrue(result['targetAbsent'])
         self.assertEqual(self.writer.owner_files(owner),{})

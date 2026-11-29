@@ -316,7 +316,8 @@ class FencedOwnedNPCStore(NPCPlanningMarkdown,WorkflowNativeMedia,PortraitAssets
             state=self.state(owner);self.require_no_cleanup(state)
             if state['state']!='active' or state['generationId']!=generation:
                 raise Conflict('workflow delete generation changed')
-            source=self.snapshot_unlocked()
+            # A folder delete validates the selected owner's bytes in its recovery backup.
+            source=self.documents_snapshot_unlocked() if move is not None else self.snapshot_unlocked()
             if source['sourceVersion']!=binding['expectedSourceVersion']:
                 raise Conflict('workflow delete source changed')
             old=source['documents']['metadata.json'].get('_pdsCurrent',{})
@@ -358,7 +359,8 @@ class FencedOwnedNPCStore(NPCPlanningMarkdown,WorkflowNativeMedia,PortraitAssets
             raise Conflict('workflow folder recovery changed')
     def workflow_delete_absence(self,receipt,owner,generation,*,folder_move=False):
         state=self.state(owner)
-        current=self.snapshot_unlocked()['documents']['metadata.json']
+        current=(json.loads(self.safe('metadata.json').read_bytes()) if folder_move
+                 else self.snapshot_unlocked()['documents']['metadata.json'])
         if (state['generationId']!=generation or state['state']!='deleted'
             or owner in current['characterOrder'] or self.owner_files(owner)):
             raise Conflict('workflow delete target absence unconfirmed')

@@ -427,7 +427,8 @@ class OwnedNPCStore(NPCStore):
                 r=json.loads(rp.read_bytes())
                 if r['inputHash']!=input_hash or r['payloadHash']!=payload_hash:raise Conflict('request reused')
                 return r
-            s=self.snapshot_unlocked()
+            # The catalog CAS uses the metadata digest; scoped backup verifies the target data.
+            s=self.documents_snapshot_unlocked() if move is not None else self.snapshot_unlocked()
             if s['sourceVersion']!=expected_source:raise Conflict('stale delete')
             old=s['documents']['metadata.json'];expected=copy.deepcopy(old)
             if character_id not in old['characterOrder']:raise ValueError('unknown owner')
