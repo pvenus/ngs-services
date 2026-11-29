@@ -160,7 +160,8 @@ def authorize_for(planner,root):
             need(target['kind']=='directory' and re.fullmatch(MAP_ID,target['path']) and keys(expected,('sha256',))
                  and type(expected['sha256']) is str and re.fullmatch('[a-f0-9]{64}',expected['sha256']))
         elif root==BACKGROUND_ROOT:
-            need(target['kind']=='file' and re.fullmatch(r'[a-f0-9]{64}\.(?:png|json)',target['path']) and keys(expected,('sourceRequestId',))
+            need((target['kind']=='directory' and re.fullmatch(r'[a-f0-9]{64}',target['path']) or
+                  target['kind']=='file' and re.fullmatch(r'[a-f0-9]{64}\.(?:png|json)',target['path'])) and keys(expected,('sourceRequestId',))
                  and type(expected['sourceRequestId']) is str and re.fullmatch(r'request\.official\.[a-f0-9]{64}',expected['sourceRequestId']))
         elif root in (MAP_ROOT,ASSEMBLY_ROOT):
             need(target['kind']=='directory' and re.fullmatch(MAP_ID,target['path']) and

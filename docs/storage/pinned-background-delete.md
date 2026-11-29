@@ -1,13 +1,15 @@
 # Background entry removal
-A published background in the flat legacy collection consists of its content-addressed PNG and JSON metadata.
-NGS submits **two independent common `file.delete` requests** for a selected item: one exact `<sha256>.png` and
-one exact `<sha256>.json` under `canonical-files/binari/cinematics/backgrounds`. Each request pins
-`expected.sourceRequestId` from that item's published metadata. There is one target per request; never pass
-the collection directory. Both requests may be processed in either order; track partial admission/completion separately.
-The shared file worker uses the common authorized PDS/Filex path. A Filex-owned private tombstone ties the two
-targets to the published bytes and prevents late background publisher replays from recreating the retired digest.
-Private generation receipts and the common recoverable quarantine are not published or synchronized as catalog items.
-A different digest can still be published; exact retired bytes cannot be reused as a live background.
-Enable only where PDS `PDS_WORKFLOW_BACKGROUND_DELETE=1`, shared Filex cinematics scope and generic
-file-worker transport are configured. The dedicated PDS check is GET `/v1/storage/delete-target/background`.
-The older shared readiness reply intentionally does not advertise this newly handled root.
+NGS submits one official `file.delete` with a directory under
+`canonical-files/binari/cinematics/backgrounds`, the selected background image's SHA-256
+as the relative target path, and the selected publication's exact `expected.sourceRequestId`.
+The existing file-delete knowledge, planner, file worker, PDS and dedicated background
+readiness route are shared, with no new worker or request type.
+
+Filex resolves the connected publications from deterministic workflow publication IDs; it
+never trusts folder membership or sends separate leaf deletes from the browser. It moves all
+owned source folders (including hidden drafts) to one timestamped archive, retires their
+publication digests, and updates the active catalog in its existing recoverable transaction.
+Images merely used as external references and independently stored animation packages are
+not part of this image family archive. Historical leaf requests are accepted for replay or
+already queued versions but are no longer emitted by NGS. Folder commands require the
+folder catalog migration to be complete. No backup is published in the active catalog.

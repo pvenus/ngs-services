@@ -67,7 +67,7 @@ export function validateFileDelete(value,projectId){
     t.path.length===81&&source.test(t.path)&&exact(p,['sha256'])&&
     typeof p.sha256==='string'&&p.sha256.length===64&&sha.test(p.sha256))
   expected={sha256:p.sha256};
- if(common&&t.kind==='file'&&t.root===backgroundDeleteRoot&&background.test(t.path)&&exact(p,['sourceRequestId'])&&
+ if(common&&t.root===backgroundDeleteRoot&&(t.kind==='directory'&&t.path.length===64&&sha.test(t.path)||t.kind==='file'&&background.test(t.path))&&exact(p,['sourceRequestId'])&&
     typeof p.sourceRequestId==='string'&&p.sourceRequestId.length===81&&source.test(p.sourceRequestId))expected={sourceRequestId:p.sourceRequestId};
  if(common&&t.root===cinematicDeleteRoot&&exact(p,['sourceSha256'])&&typeof p.sourceSha256==='string'&&
     p.sourceSha256.length===64&&sha.test(p.sourceSha256)&&cinematicDeleteTarget(t.path,t.kind,p.sourceSha256))

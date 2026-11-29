@@ -26,7 +26,7 @@ test('NPC plans one physical target pinned to the published creation task',()=>{
   [{type:'file.delete',workerType:'file',input:{target,expected}}]);
 });
 
-test('background flat pair is planned as two independent one-file requests',()=>{
+test('background folder plans one task and accepts historical ingress on rollout',()=>{
  const root='canonical-files/binari/cinematics/backgrounds',hash='e'.repeat(64);
  const expected={sourceRequestId:'request.official.'+'a'.repeat(64)};
  const payload={schemaVersion:'ngs.file-delete.v1',projectId:'binari',expected};
@@ -39,7 +39,10 @@ test('background flat pair is planned as two independent one-file requests',()=>
   assert.equal(result.tasks.length,1);
   assert.deepEqual(result.tasks[0].input,{target,expected});
  }
- assert.throws(()=>plan({root,path:hash,kind:'directory'},'d'));
+ const target={root,path:hash,kind:'directory'};
+ const result=plan(target,'d');
+ assert.equal(result.tasks.length,1);
+ assert.deepEqual(result.tasks[0].input,{target,expected});
  assert.throws(()=>plan({root,path:hash+'.mp4',kind:'file'},'d'));
 });
 

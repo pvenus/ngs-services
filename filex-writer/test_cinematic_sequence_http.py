@@ -428,6 +428,47 @@ s.acknowledge(oid);s.db.prepare("UPDATE workflow_tasks SET status='running',upda
         call('',generation,503,base=base)
         self.assertFalse(metadata.exists() or image.exists())
 
+    def test_background_directory_delete_publication_via_pds_and_no_resurrection(self):
+        from project_data_service.workflow_file_delete import BACKGROUND_ROOT
+        from project_data_service.single_target_delete import PATH as DELETE_PATH
+        from project_data_service.filex_read import canonical,digest
+        root,db,claim,call,_,_=self.sequence(background=True)
+        raw=png(1,1536,1024); h=sha(raw)
+        artifact={'sha256':h,'bytes':len(raw),'width':1536,'height':1024,'base64':base64.b64encode(raw).decode()}
+        generation={'claim':claim,'artifact':artifact}
+        base=PROJECT_ORIGIN+BACKGROUND
+        call('',generation,base=base)
+        from media_store import CinematicProjectStore
+        CinematicProjectStore(root).migrate_background_layout()
+        self.assertEqual(call('/background',None,base=DELETE_PATH)['roots'],[BACKGROUND_ROOT])
+        self.assertEqual(call('',None,base=DELETE_PATH)['roots'],[])
+        def offer(label,source=OID):
+            oid='request.official.'+label*64
+            tid='workflow.task.'+digest([oid,'file_delete'])
+            t={'root':BACKGROUND_ROOT,'path':h,'kind':'directory'}
+            inp={'target':t,'expected':{'sourceRequestId':source}}
+            p={'schemaVersion':'ngs.file-delete.v1','projectId':'binari',**inp}
+            with sqlite3.connect(db) as conn:
+                conn.execute("INSERT INTO workflow_runs VALUES(?,?,?,?,?,?,1,'planned',1,NULL)",
+                             (oid,'binari','file.delete',p['schemaVersion'],canonical(p).decode(),digest(p)))
+                conn.execute("INSERT INTO workflow_tasks (task_id,official_request_id,task_key,task_type,worker_type,task_input,depends_on_task_id,updated_at,result_ref,status) VALUES(?,?,'file_delete','file.delete','file',?,NULL,20,NULL,'running')",
+                             (tid,oid,canonical(inp).decode()))
+            return {'target':t,'claim':{'officialRequestId':oid,'taskId':tid,'projectId':'binari',
+                                       'payloadSha256':digest(p),'claimStamp':20}}
+        call('',offer('5','request.official.'+'6'*64),409,base=DELETE_PATH)
+        folder=root/'backgrounds'/h
+        self.assertEqual((folder/'source.png').read_bytes(),raw)
+        deletion=offer('7')
+        receipt=call('',deletion,base=DELETE_PATH)
+        self.assertTrue(receipt['targetAbsent'])
+        self.assertFalse(folder.exists())
+        self.assertEqual(call('',deletion,base=DELETE_PATH),receipt)
+        archives=list((root/'backgrounds'/'.versions').glob('*/target/'+h+'/source.png'))
+        self.assertEqual(len(archives),1)
+        self.assertEqual(archives[0].read_bytes(),raw)
+        call('',generation,503,base=base)
+        self.assertFalse(folder.exists())
+
     def test_source_reconcile_fences_late_publish_and_preserves_already_stored_png(self):
         root,db,claim,call,_,_=self.sequence(source_job=True)
         base=PROJECT_ORIGIN+SOURCE

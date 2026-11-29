@@ -953,13 +953,15 @@ class CinematicProjectStore(CinematicPlaybackStore):
   try:
    require(type(command)is dict and set(command)=={'operationId','target','expected'},'background deletion envelope')
    target=validate_target(command['target']); expected=command['expected']; operation=command['operationId']
-   require(target['root']==BACKGROUND_DELETE_ROOT and target['kind']=='file' and
-           cinematic_match(target['path'],r'[a-f0-9]{64}\.(?:png|json)') and
+   require(target['root']==BACKGROUND_DELETE_ROOT and
+           (target['kind']=='directory' and cinematic_match(target['path'],CINEMATIC_DIGEST) or
+            target['kind']=='file' and cinematic_match(target['path'],r'[a-f0-9]{64}\.(?:png|json)')) and
            type(expected)is dict and set(expected)=={'sourceRequestId'} and
            cinematic_match(expected['sourceRequestId'],CINEMATIC_ID) and
            cinematic_match(operation,r'workflow\.task\.[a-f0-9]{64}'),'background deletion binding')
   except (ValueError,KeyError) as exc:raise PinnedDeleteRejected('background deletion rejected before moving') from exc
   digest=target['path'].split('.')[0];oid=expected['sourceRequestId']
+  if target['kind']=='directory':return self.remove_background_folder(command,digest,oid)
   if self.background_catalog() is not None:
    with self.background_item_lock(digest),self.lock():
     return self._remove_background_item(command,digest,oid)
@@ -994,6 +996,87 @@ class CinematicProjectStore(CinematicPlaybackStore):
    return SingleTargetDelete(SimpleNamespace(root=root),BACKGROUND_DELETE_ROOT).remove_locked(
     {'operationId':operation,'target':target})
 
+ def remove_background_folder(self,command,digest,oid):
+  from single_target_delete import PinnedDeleteRejected
+  operation=command['operationId']
+  proof=sha(wire([BACKGROUND_DELETE_ROOT,operation]))
+  result={'ok':True,'operationId':operation,'targetAbsent':True,'recoveryId':proof}
+  receipt='.background-folder-operations/'+proof+'.json'
+  try:
+   with self.lock():
+    catalog=self.background_catalog()
+    require(catalog is not None,'background folder migration required')
+    if self.layout_path(receipt).is_file():
+     record=json.loads(self._read(self.layout_path(receipt),8192))
+     require(record['command']==command and record['members'],'background folder command changed')
+     epoch=record['version']
+     require(re.fullmatch(r'\d{8}T\d{6}\.\d{3}Z',epoch),'background archive binding')
+     for h,manifest_hash in record['members'].items():
+      require(cinematic_match(h,CINEMATIC_DIGEST) and not self.layout_path('backgrounds/'+h).exists(),
+              'background item reappeared')
+      archived=self.layout_path('backgrounds/.versions/'+epoch+'/target/'+h)
+      raw=self._read(archived/'source.json',8192)
+      m=source_entry(json.loads(raw),True)
+      require(sha(raw)==manifest_hash and m['sha256']==h,'background archive metadata changed')
+      source_image(self._read(archived/'source.png',BACKGROUND_MAX),m)
+     return result
+
+    owner=self._result_source(oid,True)
+    require(owner['sha256']==digest,'background folder ownership changed')
+    members=[owner]
+    if owner['schemaVersion']==BACKGROUND_VARIANT_SCHEMA:
+     require(owner['variant']=='pixel' and owner['parentRequestId']==oid,'background folder target not canonical')
+     peers={}
+     for variant,key in {'original':'background_original','spiritual':'background_spiritual',
+                         'pixel-draft':'background_pixel_generate'}.items():
+      item=self._result_source('request.official.'+sha(wire([oid,key])),True)
+      require(item.get('parentRequestId')==oid and item.get('variant')==variant,'background family binding changed')
+      peers[variant]=item
+     require(owner['sourceSha256']==peers['pixel-draft']['sha256'] and
+             peers['pixel-draft']['sourceSha256']==peers['original']['sha256'] and
+             peers['spiritual']['sourceSha256']==peers['original']['sha256'],'background family references changed')
+     members.extend(peers.values())
+    elif owner['title'].endswith(' · 픽셀 보정'):
+     title=owner['title'].removesuffix(' · 픽셀 보정')
+     for key,suffix in (('background_cinematic_source',' · 시네마틱 원본'),
+                        ('background_pixel_generate',' · 픽셀 생성본')):
+      derived_oid='request.official.'+sha(wire([oid,key]))
+      if not self._private_result('.background-receipts',derived_oid).exists():continue
+      publication=source_entry(json.loads(self._read(self._private_result('.background-receipts',derived_oid),8192)),True)
+      if publication['sha256'] not in catalog['entries'] and self._background_delete_marker(publication['sha256']).exists():
+       continue # A leaf from the previous contract already retired this member.
+      item=self._result_source(derived_oid,True)
+      require(item['schemaVersion']==BACKGROUND_SCHEMA and item['title']==title+suffix,'legacy background family binding changed')
+      members.append(item)
+
+    version=self.archive_slot()
+    used=set()
+    while self.layout_path('backgrounds/.versions/'+version).exists():
+     used.add(version)
+     version=self.archive_slot(used)
+    backup='backgrounds/.versions/'+version
+    moves=[];records=[];manifest_hashes={}
+    for m in members:
+     h=m['sha256'];folder='backgrounds/'+h
+     raw=self._read(self.layout_path(folder+'/source.json'),8192)
+     require(wire(m)==raw and h not in manifest_hashes and
+             catalog['entries'].get(h)=={'sha256':sha(raw)} and
+             {path.name for path in self.layout_path(folder).iterdir()}=={'source.json','source.png'},
+             'background folder ownership or contents changed')
+     manifest_hashes[h]=sha(raw)
+     target=backup+'/target/'+h
+     moves.append((folder,target))
+     records.extend(((self._background_delete_marker(h).relative_to(self.root).as_posix(),m),
+         ('.background-folder-removals/'+h+'.json',{'sourceRequestId':m['officialRequestId'],'sourceSha256':h,
+          'manifestSha256':sha(raw),'version':version,'grouped':True})))
+     catalog['entries'].pop(h)
+    catalog['itemIds']=sorted(catalog['entries'])
+    archive={'command':command,'version':version,'members':manifest_hashes}
+    self.background_transaction(catalog,moves,[*records,(receipt,archive),(backup+'/archive.json',archive)])
+    return result
+  except (Conflict,FileNotFoundError,KeyError,ValueError) as exc:
+   raise PinnedDeleteRejected('background folder changed before moving') from exc
+
  def _remove_background_item(self,command,h,oid):
   # The existing official workflow sends the two pinned file requests.
   # The first archives the complete owner; the second verifies the same
@@ -1010,7 +1093,7 @@ class CinematicProjectStore(CinematicPlaybackStore):
    if (prior.get('sourceRequestId')!=oid or self.layout_path(canonical).exists() or
        not isinstance(prior.get('version'),str) or not re.fullmatch(r'\d{8}T\d{6}\.\d{3}Z',prior['version'])):
     raise PinnedDeleteRejected('background deleted item changed')
-   backup='backgrounds/.versions/'+prior['version']+'/target'
+   backup='backgrounds/.versions/'+prior['version']+'/target'+('/'+h if prior.get('grouped') is True else '')
    manifest=self._read(self.layout_path(backup+'/source.json'),8192)
    m=source_entry(json.loads(manifest),True)
    require(sha(manifest)==prior['manifestSha256'] and m['sha256']==h,'background archive binding')
