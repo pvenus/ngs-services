@@ -49,7 +49,7 @@ class LifecycleTests(unittest.TestCase):
  def test_backup_preview_verified_owner_json_only(self):
   receipt=self.deleted();p=self.s.backup_preview(receipt['backupId'])
   self.assertTrue(p['backupVerified']);self.assertEqual(p['characterId'],'npc');self.assertEqual(p['backupManifestHash'],receipt['backupManifestHash']);self.assertEqual(set(p['documents']),{'npc/metadata.json'})
-  (self.root/'.deleted'/receipt['backupId']/'files/npc/assets/portraits/combat/pixel.png').write_bytes(b'bad')
+  (self.s.archive_version_dir(self.s.archive_reference(receipt['backupId'])['version'])/'target/assets/portraits/combat/pixel.png').write_bytes(b'bad')
   with self.assertRaises(Conflict):self.s.backup_preview(receipt['backupId'])
 del Fixture
 if __name__=='__main__':unittest.main()

@@ -2,7 +2,8 @@
 JSON, binary slots and manifests recover through one roll-forward journal.
 No existing deployment selects this implementation automatically.
 """
-import base64,copy,hashlib,json,os,re,shutil
+import base64,copy,hashlib,json,os,re,shutil,stat,time
+from datetime import datetime, timezone
 from pathlib import Path
 from contextlib import contextmanager
 from npc_store import NPCStore,NPC_PREFIX,encoded,digest
@@ -102,10 +103,10 @@ class OwnedNPCStore(NPCStore):
         receipt=tx['receipt']
         if receipt is None:
             if tx['requestId'] is not None or tx['removes']:raise Conflict('invalid current-write journal')
-        elif receipt.get('backupId'):
-            self.verified_backup(receipt['backupId'])
         if tx.get('move') is not None:
             self.recover_owner_folder_move(tx)
+        if receipt is not None and receipt.get('backupId'):
+            self.verified_backup(receipt['backupId'])
         for i,item in enumerate(tx['writes']):
             p=self.safe(item['path']);actual=hashlib.sha256(p.read_bytes()).hexdigest()if p.exists()else None
             if actual==item['sha256']:continue
@@ -225,7 +226,8 @@ class OwnedNPCStore(NPCStore):
         expected={'operationId':receipt['requestId'],'target':{'root':NPC_PREFIX.rstrip('/'),'path':owner,'kind':'directory'}}
         if command!=expected or tx['removes'] or tx['requestId']!=command['operationId'] or not receipt.get('workflowDeleteBindingHash'):
             raise Conflict('owner folder journal binding')
-        manifest,_=self.verified_restorable_backup(receipt['backupId'])
+        stamp=self.receipt_archive_version(receipt)
+        manifest,_=self.verified_restorable_backup(receipt['backupId'],prepared_owner=owner if stamp else None)
         if manifest['characterId']!=owner or digest(manifest)!=receipt['backupManifestHash']:
             raise Conflict('owner folder backup changed')
         wanted={path:sha for path,sha in manifest['files'].items() if path!='metadata.json'}
@@ -235,17 +237,107 @@ class OwnedNPCStore(NPCStore):
         original=self.safe(owner)
         if original.exists() and not verified(original):
             raise Conflict('owner folder changed before quarantine')
-        applied=SingleTargetDelete(self,NPC_PREFIX.rstrip('/')).remove_locked(command)
-        if applied['recoveryId']!=receipt['storageRecoveryId'] or not verified(self.safe('.storage-quarantine/'+applied['recoveryId']+'/target')):
+        archive=SingleTargetDelete(self,NPC_PREFIX.rstrip('/'),archive='.versions',slot=stamp) if stamp else SingleTargetDelete(self,NPC_PREFIX.rstrip('/'))
+        applied=archive.remove_locked(command)
+        if applied['recoveryId']!=receipt['storageRecoveryId'] or not verified(self.archived_owner_path(receipt)):
             raise Conflict('owner folder quarantine unverified')
-    def verified_backup(self,backup_id):
+
+    def archive_version_dir(self,stamp):
+        from single_target_delete import STAMP
+        if type(stamp) is not str or not STAMP.fullmatch(stamp):raise ValueError('NPC archive version')
+        return self.safe('.versions/'+stamp)
+
+    def reserve_archive_version(self,ms=None):
+        base=self.safe('.versions')
+        base.mkdir(mode=0o700,exist_ok=True)
+        st=base.lstat()
+        if st.st_uid!=os.getuid() or stat.S_IMODE(st.st_mode)!=0o700 or not stat.S_ISDIR(st.st_mode):
+            raise Conflict('NPC version directory permissions')
+        now=time.time_ns()//1_000_000 if ms is None else ms
+        for offset in range(1000):
+            candidate=now+offset
+            stamp=datetime.fromtimestamp(candidate//1000,timezone.utc).strftime('%Y%m%dT%H%M%S')+f'.{candidate%1000:03d}Z'
+            try:self.archive_version_dir(stamp).mkdir(mode=0o700)
+            except FileExistsError:continue
+            return stamp
+        raise Conflict('NPC version time collision')
+
+    def archive_index_path(self,backup_id):
         if not re.fullmatch('[0-9a-f]{64}',str(backup_id)):raise ValueError('backup id')
-        base=self.safe('.deleted/'+backup_id);m=json.loads((base/'manifest.json').read_bytes());data={}
+        return self.safe('.versions/by-id/'+backup_id+'.json')
+
+    def archive_reference(self,backup_id):
+        marker=self.archive_index_path(backup_id)
+        if not marker.exists():return None
+        row=json.loads(marker.read_bytes())
+        if (not isinstance(row,dict) or set(row)!={'version','backupId','manifestHash'}
+            or row['backupId']!=backup_id or not re.fullmatch('[0-9a-f]{64}',str(row['manifestHash']))):
+            raise Conflict('NPC version reference')
+        self.archive_version_dir(row['version'])
+        return row
+
+    def receipt_archive_version(self,receipt):
+        row=self.archive_reference(receipt['backupId'])
+        stamp=receipt.get('archiveVersion')
+        if row is None:
+            if stamp is None:return None
+            raise Conflict('NPC archive version receipt')
+        if ((stamp is not None and stamp!=row['version'])
+                or row['manifestHash']!=receipt.get('backupManifestHash')):
+            raise Conflict('NPC archive version receipt')
+        return row['version']
+
+    def archived_owner_path(self,receipt):
+        stamp=self.receipt_archive_version(receipt)
+        recovery=receipt.get('storageRecoveryId')
+        if not re.fullmatch('[0-9a-f]{64}',str(recovery)):raise Conflict('NPC archive recovery ID')
+        return self.safe('.versions/'+stamp+'/target' if stamp else '.storage-quarantine/'+recovery+'/target')
+
+    def verify_archived_move_record(self,receipt,owner):
+        from contextlib import ExitStack
+        from single_target_delete import DIRFD,open_dir,read_record
+        stamp=self.receipt_archive_version(receipt)
+        if stamp is None:return
+        req=receipt['requestId'];root_scope=NPC_PREFIX.rstrip('/')
+        expected=hashlib.sha256(json.dumps([root_scope,req],separators=(',',':')).encode()).hexdigest()
+        if expected!=receipt['storageRecoveryId']:raise Conflict('NPC archive recovery ID mismatch')
+        with ExitStack() as stack:
+            root=os.open(self.root,DIRFD);stack.callback(os.close,root);dev=os.fstat(root).st_dev
+            base=open_dir(stack,root,'.versions',dev,private=True)
+            slot=open_dir(stack,base,stamp,dev,private=True)
+            record=read_record(slot)
+        if not record or (record.get('operationId'),record.get('target'),record.get('state'))!=(req,{'root':root_scope,'path':owner,'kind':'directory'},'moved'):
+            raise Conflict('NPC archive move receipt mismatch')
+
+    def verified_legacy_backup(self,backup_id):
+        self.archive_index_path(backup_id) # Exact identifier only.
+        base='.deleted/'+backup_id
+        m=json.loads(self.safe(base+'/manifest.json').read_bytes());data={}
         for rel,h in m['files'].items():
-            p=self.safe('.deleted/'+backup_id+'/files/'+rel);b=p.read_bytes()
+            b=self.safe(base+'/files/'+rel).read_bytes()
             if hashlib.sha256(b).hexdigest()!=h:raise Conflict('backup integrity')
             data[rel]=b
         return m,data
+
+    def verified_backup(self,backup_id,*,prepared_owner=None):
+        row=self.archive_reference(backup_id)
+        if row is None:return self.verified_legacy_backup(backup_id)
+        slot='.versions/'+row['version']
+        m=json.loads(self.safe(slot+'/manifest.json').read_bytes())
+        owner=m.get('characterId')
+        if (m.get('schemaVersion')!='npc-owned-backup.v1' or digest(m)!=row['manifestHash']
+                or not isinstance(owner,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}',owner)):
+            raise Conflict('NPC archive manifest binding')
+        source=self.safe(slot+'/target')
+        if not source.exists() and prepared_owner==owner:
+            source=self.safe(owner)
+        if not source.is_dir():raise Conflict('NPC archive target missing')
+        data=self.scoped_owner_files(source,owner,single_volume=True)
+        data['metadata.json']=self.safe(slot+'/catalog.json').read_bytes()
+        if {rel:hashlib.sha256(b).hexdigest() for rel,b in data.items()}!=m['files']:
+            raise Conflict('NPC archive tree integrity')
+        return m,data
+
     def verify_owner_closure(self,owner,files):
         """Verify declared current dependencies, not historic provenance/shared data."""
         docs={k[len(owner)+1:]:planning_projection(k,json.loads(v),files.__getitem__) for k,v in files.items() if k.startswith(owner+'/') and k.endswith('.json') and not any(x.startswith('.') for x in k.split('/'))}
@@ -256,8 +348,8 @@ class OwnedNPCStore(NPCStore):
             data=files.get(owner+'/'+slot)
             if data is None or hashlib.sha256(data).hexdigest()!=item['sha256']:raise Conflict('owner closure missing or corrupt asset')
         return {'slotCount':len(expected['slots']),'ownerManifestHash':digest(expected),'nonSlotReferences':expected['nonSlotReferences'],'scope':'declared-current-owner-dependencies'}
-    def verified_restorable_backup(self,backup_id):
-        manifest,data=self.verified_backup(backup_id)
+    def verified_restorable_backup(self,backup_id,*,prepared_owner=None):
+        manifest,data=self.verified_backup(backup_id,prepared_owner=prepared_owner)
         owner=manifest.get('characterId')
         if manifest.get('schemaVersion')!='npc-owned-backup.v1':raise Conflict('backup not restorable owned schema')
         if not isinstance(owner,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}',owner):raise Conflict('backup owner identity')
@@ -272,13 +364,18 @@ class OwnedNPCStore(NPCStore):
         files['metadata.json']=self.safe('metadata.json').read_bytes()
         bid=hashlib.sha256(request_id.encode()).hexdigest()
         manifest={'schemaVersion':'npc-owned-backup.v1','characterId':owner,'sourceVersion':expected_source,'files':{k:hashlib.sha256(v).hexdigest() for k,v in files.items()}}
-        base=self.safe('.deleted/'+bid)
-        if (base/'manifest.json').exists():
-            prior,data=self.verified_restorable_backup(bid)
+        if self.archive_reference(bid) is not None or self.safe('.deleted/'+bid+'/manifest.json').exists():
+            prior,data=self.verified_restorable_backup(bid,prepared_owner=owner if single_volume else None)
             if prior!=manifest or data!=files:raise Conflict('staged backup changed')
         else:
-            for rel,b in files.items():self.write(self.safe('.deleted/'+bid+'/files/'+rel),b)
-            self.write(base/'manifest.json',encoded(manifest));self.verified_restorable_backup(bid)
+            stamp=self.reserve_archive_version()
+            slot='.versions/'+stamp
+            self.write(self.safe(slot+'/catalog.json'),files['metadata.json'])
+            if not single_volume:
+                shutil.copytree(self.safe(owner),self.safe(slot+'/target'))
+            self.write(self.safe(slot+'/manifest.json'),encoded(manifest))
+            self.write(self.archive_index_path(bid),encoded({'version':stamp,'backupId':bid,'manifestHash':digest(manifest)}))
+            self.verified_restorable_backup(bid,prepared_owner=owner if single_volume else None)
         return bid,manifest,files,closure
     def delete_character(self,request_id,input_hash,character_id,expected_source,metadata_after,*,move=None):
         payload_hash=digest([character_id,expected_source,metadata_after])
@@ -303,7 +400,8 @@ class OwnedNPCStore(NPCStore):
             receipt={'requestId':request_id,'inputHash':input_hash,'payloadHash':payload_hash,'status':'committed','backupVerified':True,'backupId':backup_id,'backupManifestHash':digest(manifest),'backupFileCount':len(files),'deletedCharacter':character_id,'resultMetadata':metadata_after.get('_pdsCurrent'),'ownerManifestHash':digest(self.manifests()[character_id]),'dependencyClosure':closure}
             if move is not None:
                 storage_id=hashlib.sha256(json.dumps([NPC_PREFIX.rstrip('/'),request_id],separators=(',',':')).encode()).hexdigest()
-                return self.commit_owned(request_id,{**receipt,'storageRecoveryId':storage_id},
+                row=self.archive_reference(backup_id)
+                return self.commit_owned(request_id,{**receipt,'storageRecoveryId':storage_id,**({'archiveVersion':row['version']} if row else {})},
                                          {'metadata.json':encoded(metadata_after)},move=move)
             return self.commit_owned(request_id,receipt,{'metadata.json':encoded(metadata_after)},[k for k in files if k!='metadata.json'])
     def restore_character(self,request_id,input_hash,backup_id,expected_source,metadata_after):

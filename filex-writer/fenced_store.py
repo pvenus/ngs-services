@@ -350,7 +350,8 @@ class FencedOwnedNPCStore(NPCPlanningMarkdown,WorkflowNativeMedia,PortraitAssets
             raise Conflict('workflow folder recovery identity')
         manifest,_=self.verified_restorable_backup(receipt['backupId'])
         expected={k:v for k,v in manifest['files'].items() if k!='metadata.json'}
-        saved=self.safe('.storage-quarantine/'+rid+'/target')
+        self.verify_archived_move_record(receipt,owner)
+        saved=self.archived_owner_path(receipt)
         found={k:hashlib.sha256(v).hexdigest() for k,v in self.scoped_owner_files(saved,owner,single_volume=True).items()}
         if manifest['characterId']!=owner or digest(manifest)!=receipt.get('backupManifestHash') or found!=expected:
             raise Conflict('workflow folder recovery changed')

@@ -52,7 +52,7 @@ try{
  const receiptFile=join(root,'.requests',row('delete').task_id+'.json');
  const {sha}=await load(plannerDir,'envelope.mjs');
  const receipt=JSON.parse(readFileSync(existsSync(receiptFile)?receiptFile:join(root,'.requests',sha(row('delete').task_id)+'.json'),'utf8'));
- const saved=join(root,'.storage-quarantine',receipt.storageRecoveryId,'target');
+ const saved=join(root,'.versions',receipt.archiveVersion,'target');
  assert.equal(statSync(saved).ino,inode);assert(existsSync(join(saved,'nested','empty')));
  assert.equal(receipt.generationId,oldGeneration);
  const publication=await preset();

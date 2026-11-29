@@ -84,7 +84,7 @@ class Tests(unittest.TestCase):
         original=self.writer.owner_files('npc.test')
         before=self.db.read_bytes()
         code,ack=self.remove();self.assertEqual(code,200);self.assertEqual(self.remove(),(200,ack))
-        saved=self.writer.root/'.storage-quarantine'/ack['recoveryId']/'target'
+        saved=self.writer.archived_owner_path(self.writer.receipt(self.c['taskId']))
         self.assertEqual(saved.stat().st_ino,before_inode)
         self.assertTrue((saved/'nested'/'empty').is_dir())
         self.assertEqual(self.writer.scoped_owner_files(saved,'npc.test'),original)
@@ -112,7 +112,7 @@ class Tests(unittest.TestCase):
                        {**self.target,'path':'npc.test/planning'},{**self.target,'path':'../npc.other'}):
             self.assertEqual(self.remove(target)[0],403)
         self.assertEqual(self.remove(claim={**self.c,'claimStamp':1})[0],403)
-        self.assertFalse((self.writer.root/'.storage-quarantine').exists())
+        self.assertFalse((self.writer.root/'.versions').exists())
         self.assertFalse((self.writer.root/'.owned-tx.json').exists())
 
     def test_reply_loss_after_move_recovers_catalog_and_generation_through_normal_read(self):
@@ -133,7 +133,7 @@ class Tests(unittest.TestCase):
             self.assertEqual(self.writer.generation('npc.test')['state'],'deleted')
         self.assertEqual(calls[0],calls[1])
         self.assertEqual(self.remove(),(200,calls[0]))
-        saved=self.writer.root/'.storage-quarantine'/calls[0]['recoveryId']/'target'
+        saved=self.writer.archived_owner_path(self.writer.receipt(self.c['taskId']))
         self.assertEqual(saved.stat().st_ino,inode)
 
     def test_raw_reader_refuses_pending_journal_before_tombstones_or_chunk(self):
@@ -227,7 +227,7 @@ class LegacyReplacementTests(unittest.TestCase):
         self.assertEqual((meta['id'],meta['slug']),(self.owner,'seojin'))
         self.assertFalse((self.writer.root/'npc.seojin').exists())
         self.assertEqual(self.writer.owner_files('npc.other'),self.sibling)
-        recovery=self.writer.root/'.storage-quarantine'/ack['recoveryId']/'target'
+        recovery=self.writer.archived_owner_path(self.writer.receipt(self.c['taskId']))
         self.assertEqual(self.writer.scoped_owner_files(recovery,self.owner),self.prior)
         self.assertEqual(self.remove()[0],403)
         with self.assertRaises(Conflict): self.writer.admit(self.owner,self.g,'old.after.replace')

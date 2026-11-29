@@ -1,6 +1,9 @@
 """Exercise the actual planned-claim PDS -> Filex whole-NPC transaction."""
 import copy
+import importlib.util
 import json
+from pathlib import Path
+import shutil
 import sqlite3
 
 from test_workflow_native_media_http import NativeFixture
@@ -69,3 +72,53 @@ class PinnedNpcDelete(NativeFixture):
         self.assertEqual(self.writer.owner_files(owner),replacement)
         self.assertIn(owner,self.writer.snapshot()['documents']['metadata.json']['characterOrder'])
 
+
+
+    def test_historical_folder_move_roundtrips_without_old_roots(self):
+        from server import Conflict
+
+        self.configure()
+        owner=self.c['npcId']
+        before=self.writer.owner_files(owner)
+        creation=json.loads(before[owner+'/metadata.json'])['creationBasis']['requestId']
+        claim=self.delete_claim('e',owner,creation)
+        rid=claim['claim']['taskId']
+        status,response=self.post(claim,path=PATH)
+        self.assertEqual(status,200,response)
+        receipt=self.writer.receipt(rid)
+        bid=receipt['backupId']; version=receipt.pop('archiveVersion')
+        self.assertRegex(version,r'^[0-9]{8}T[0-9]{6}\.[0-9]{3}Z$')
+        self.assertFalse((self.writer.root/'.deleted').exists())
+        self.assertFalse((self.writer.root/'.storage-quarantine').exists())
+        manifest,data=self.writer.verified_restorable_backup(bid)
+
+        # Reconstruct pre-change physical storage and its original receipt.
+        legacy=self.writer.root/'.deleted'/bid
+        for key,value in data.items():self.writer.write(legacy/'files'/key,value)
+        self.writer.write(legacy/'manifest.json',encoded(manifest))
+        old_slot=self.writer.root/'.storage-quarantine'/response['recoveryId']
+        old_slot.mkdir(mode=0o700,parents=True)
+        slot=self.writer.archive_version_dir(version)
+        (slot/'target').rename(old_slot/'target')
+        (slot/'operation.json').rename(old_slot/'operation.json')
+        shutil.rmtree(self.writer.root/'.versions')
+        self.writer.write(self.writer.receipt_path(rid),encoded(receipt))
+        self.assertEqual(self.post(claim,path=PATH),(200,response))
+
+        script=Path(__file__).resolve().parents[1]/'tools/migrate_npc_versions.py'
+        spec=importlib.util.spec_from_file_location('migrate_npc_versions_test',script)
+        m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
+        entries,legacy_excluded=m.plan(self.writer)
+        self.assertEqual(len(entries),1);self.assertEqual(legacy_excluded,[])
+        m.install_verified(self.writer,entries)
+        self.assertEqual(m.plan(self.writer),(entries,[]))
+        m.install_verified(self.writer,entries)
+        for name in ('.deleted','.storage-quarantine'):
+            shutil.rmtree(self.writer.root/name)
+        self.assertEqual(self.writer.verified_restorable_backup(bid),(manifest,data))
+        self.assertEqual(self.writer.scoped_owner_files(self.writer.archived_owner_path(receipt),owner),before)
+        self.assertIn(owner+'/metadata.json',self.writer.backup_preview(bid)['documents'])
+        self.assertEqual(self.post(claim,path=PATH),(200,response))
+        archived=self.writer.archived_owner_path(receipt)
+        self.writer.write(archived/'metadata.json',b'{}')
+        with self.assertRaises(Conflict):self.writer.backup_preview(bid)

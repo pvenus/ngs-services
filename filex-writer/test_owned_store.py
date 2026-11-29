@@ -29,10 +29,10 @@ class Tests(unittest.TestCase):
   receipt=self.s.delete_character('delete1','h','npc',snap['sourceVersion'],meta)
   self.assertFalse(self.s.owner_files('npc'));self.assertEqual(self.s.snapshot()['assets'],[])
   snap=self.s.snapshot();self.s.restore_character('restore1','h',receipt['backupId'],snap['sourceVersion'],{'characterOrder':['npc'],'generationEpoch':'restore1'})
-  self.assertEqual(self.s.owner_files('npc'),before);self.assertEqual(self.s.asset(a)['sha256'],a[:-4]);self.assertTrue((self.root/'.deleted'/receipt['backupId']/'manifest.json').exists())
+  self.assertEqual(self.s.owner_files('npc'),before);self.assertEqual(self.s.asset(a)['sha256'],a[:-4]);self.assertTrue((self.s.archive_version_dir(self.s.archive_reference(receipt['backupId'])['version'])/'manifest.json').exists())
  def test_corrupt_backup_blocks_restore(self):
   a=self.put(b'x');self.commit(a);snap=self.s.snapshot();r=self.s.delete_character('d','h','npc',snap['sourceVersion'],{'characterOrder':[],'generationEpoch':'d'})
-  (self.root/'.deleted'/r['backupId']/'files/npc/assets/portraits/combat/pixel.png').write_bytes(b'bad')
+  (self.s.archive_version_dir(self.s.archive_reference(r['backupId'])['version'])/'target/assets/portraits/combat/pixel.png').write_bytes(b'bad')
   with self.assertRaises(Conflict):self.s.restore_character('r','h',r['backupId'],self.s.snapshot()['sourceVersion'],{'characterOrder':['npc'],'generationEpoch':'r'})
  def test_symlink_escape(self):
   (self.root/'npc/assets').symlink_to('/tmp',target_is_directory=True)
@@ -55,7 +55,7 @@ class Tests(unittest.TestCase):
  def test_backup_corrupt_before_recovery_blocks_metadata_write(self):
   a=self.put(b'x');self.commit(a);snap=self.s.snapshot();before=(self.root/'metadata.json').read_bytes();old=self.s.recover_owned;self.s.recover_owned=lambda:None
   r=self.s.delete_character('d','h','npc',snap['sourceVersion'],{'characterOrder':[],'generationEpoch':'d'});self.s.recover_owned=old
-  (self.root/'.deleted'/r['backupId']/'files/npc/assets/portraits/combat/pixel.png').write_bytes(b'corrupt')
+  (self.s.archive_version_dir(self.s.archive_reference(r['backupId'])['version'])/'target/assets/portraits/combat/pixel.png').write_bytes(b'corrupt')
   with self.assertRaises(Conflict):self.s.snapshot()
   self.assertEqual((self.root/'metadata.json').read_bytes(),before);self.assertTrue((self.root/'npc/assets/portraits/combat/pixel.png').exists())
  def test_other_owner_and_global_unchanged(self):

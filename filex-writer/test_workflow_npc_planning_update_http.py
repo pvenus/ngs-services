@@ -121,7 +121,7 @@ class Tests(unittest.TestCase):
         result,ack=self.post({'claim':claim,'target':{'root':NPC_ROOT,'path':'npc.fresh','kind':'directory'}},path=DELETE)
         self.assertEqual(result,200)
         relative='planning/'+category_id+'/content.md'
-        old=self.writer.root/'.storage-quarantine'/ack['recoveryId']/'target'/relative
+        old=self.writer.archived_owner_path(self.writer.receipt(tid))/relative
         self.assertEqual(old.read_text(),content)
         r=self.writer.receipt(tid)
         self.assertEqual(self.writer.backup_preview(r['backupId'])['documents']['npc.fresh/planning/'+category_id+'.json']['content'],content)
