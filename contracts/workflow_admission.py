@@ -3,6 +3,15 @@ import re
 
 def validate_aggregate(request,request_type):
  schema=request.get('schemaVersion')
+ if request_type=='npc.portrait.add':
+  if (schema!='ngs.npc-portrait-add.v1' or set(request)!={'schemaVersion','projectId','npcId','key','name','requirements'} or
+      request.get('projectId')!='binari' or not isinstance(request.get('npcId'),str) or not re.fullmatch(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}',request['npcId']) or
+      not isinstance(request.get('key'),str) or not re.fullmatch('[a-z0-9][a-z0-9_-]{0,47}',request['key']) or
+      re.fullmatch('con|prn|aux|nul|com[1-9]|lpt[1-9]',request['key']) or
+      any(not isinstance(request.get(k),str) or not 1<=len(request[k])<=limit or request[k]!=request[k].strip()
+          for k,limit in (('name',100),('requirements',3500)))):
+   raise ValueError('NPC_NAMED_PORTRAIT_REQUEST_INVALID')
+  return
  if schema=='ngs.npc-portrait-cascade.v1':
   required={'schemaVersion','projectId','requestType','intent','characterRef','incarnation','resultCount','setActive','posePreset'}
   if ('includeCombat'in request and type(request['includeCombat'])is not bool) or set(request)-{'includeCombat'}!=required or request.get('requestType')!=request_type or request_type!='npc.regenerate-portrait-set' or request.get('projectId')!='binari' or request.get('posePreset')!='representative' or type(request.get('resultCount'))is not int or request['resultCount']!=1 or request.get('setActive')is not False or not isinstance(request.get('intent'),str) or len(request['intent'].strip())<5:raise ValueError('NPC_PORTRAIT_CASCADE_REQUEST_INVALID')

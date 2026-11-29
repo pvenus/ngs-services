@@ -12,6 +12,8 @@ ROUTES=(BASE,BASE+'/read')
 TYPE='npc.portrait.add'
 SCHEMA='ngs.npc-portrait-add.v1'
 TASK='npc_portrait_add'
+PLAN='planning_add'
+def category(oid):return 'category.add.'+digest([oid,'named-portrait-plan'])[:32]
 FIELDS=('npcId','key','name','requirements')
 CAP='workflowNamedPortraitV1'
 def valid_text(v,n,single=False):
@@ -39,15 +41,21 @@ class WorkflowNamedPortrait(WorkflowCinematic):
              and valid_text(p['name'],100,True) and valid_text(p['requirements'],3500))
         inp={k:p[k] for k in FIELDS}
         tasks=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 2',(oid,)).fetchall()
-        need(len(tasks)==1);t=tasks[0]
+        need(len(tasks)==2)
+        doc=next((q for q in tasks if q['task_key']==PLAN),None)
+        t=next((q for q in tasks if q['task_key']==TASK),None)
+        docid='workflow.task.'+digest([oid,PLAN])
+        need(doc is not None and t is not None and doc['task_id']==docid and doc['task_type']=='npc.planning.add'
+             and doc['worker_type']=='document' and doc['depends_on_task_id'] is None and doc['status']=='completed'
+             and strict_json(doc['task_input'].encode())=={'npcId':p['npcId'],'categoryId':category(oid)})
         need(t['task_id']=='workflow.task.'+digest([oid,TASK]) and t['task_key']==TASK and t['task_type']==TYPE
-             and t['worker_type']=='image' and t['depends_on_task_id'] is None and strict_json(t['task_input'].encode())==inp)
+             and t['worker_type']=='image' and t['depends_on_task_id']==docid and strict_json(t['task_input'].encode())==inp)
         return r,t,inp
 
     def operate(self,op,p):
         need(op in ('read','publish') and keys(p,('claim','artifact') if op=='publish' else ('claim',)))
         with exact_claim(self.planner,p['claim'],self.graph) as (oid,inp):
-            binding={**{k:inp[k] for k in ('npcId','key','name')},'officialRequestId':oid}
+            binding={**{k:inp[k] for k in ('npcId','key','name')},'officialRequestId':oid,'categoryId':category(oid)}
             if op=='read':
                 with self.writer_factory() as tx: return {**inp,**tx.call('POST',RPC+'/read',{'binding':binding})}
             need(keys(p['artifact'],('basis','base64','sha256')))

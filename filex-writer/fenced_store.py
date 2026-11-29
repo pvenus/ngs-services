@@ -952,7 +952,7 @@ class ScopedNPCStore(FencedOwnedNPCStore):
             self.write(path,raw)
             # Object identity pins the prepared immutable bytes to the actual
             # bytes accepted by the final, fresh dependency check.
-            prepared[id(raw)]=(raw,path,aid[:-4])
+            prepared[id(raw)]=(raw,path,aid.rsplit('.',1)[0])
 
     def prepared_owned_entry(self,rel,data):
         pending=getattr(self._local,'prepared_files',None)

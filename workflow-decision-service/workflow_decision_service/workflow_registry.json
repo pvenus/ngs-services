@@ -1,9 +1,65 @@
 {
   "actions": [
     {
+      "id": "npc.portrait.plan",
+      "workerId": "document",
+      "description": "Write and publish one additional NPC portrait planning document. The image stage waits for the exact planned document.",
+      "generationKind": "candidate",
+      "inputs": [
+        "NPC identity",
+        "current representative PNG",
+        "current visual plan",
+        "structured name/key/requirements"
+      ],
+      "outputs": [
+        "one Korean NPC planning Markdown document",
+        "verified Filex receipt"
+      ],
+      "preconditions": [
+        "active NPC",
+        "unique folder key",
+        "pinned representative and visual plan"
+      ],
+      "provides": [
+        "npc.portrait.named-plan"
+      ],
+      "requires": [],
+      "dependsOn": [],
+      "variations": [],
+      "candidateCount": 1,
+      "modelCalls": 1,
+      "outputPolicy": {
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail",
+        "count": 1,
+        "kind": "single-result",
+        "selection": "none"
+      },
+      "requiredUserFields": [
+        "npcId",
+        "key",
+        "name",
+        "requirements"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.npc-portrait-add.v1"
+        },
+        "projectId": {
+          "type": "string",
+          "const": "binari"
+        },
+        "requirements": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    {
       "id": "npc.portrait.add",
       "workerId": "image",
-      "description": "Create exactly one original full-body named portrait on the official local queue. Use the verified current representative PNG, current art plan, exact NPC identity and the submitted pose requirements. The key is a stable reusable animation-reference identifier. PDS and Filex publish create-only under the owner portraits/key/image.png slot; preserve existing portraits and reject a duplicate key or changed reference/incarnation. No video, pixel conversion, eight-way generation, or model-generated planning document.",
+      "description": "Generate one additional original NPC image using the exact published portrait planning document and current representative portrait. Persist through PDS/Filex under the key. No eight-way or video generation.",
       "generationKind": "candidate",
       "inputs": [
         "NPC identity",
@@ -24,8 +80,12 @@
       "provides": [
         "npc.portrait.named"
       ],
-      "requires": [],
-      "dependsOn": [],
+      "requires": [
+        "npc.portrait.named-plan"
+      ],
+      "dependsOn": [
+        "npc.portrait.plan"
+      ],
       "variations": [],
       "candidateCount": 1,
       "modelCalls": 1,
@@ -2502,7 +2562,7 @@
 }
   ],
   "requestTypes": {
-    "npc.portrait.add": {"eligibleStageIds": ["npc.portrait.add"], "stageIds": ["npc.portrait.add"]},
+    "npc.portrait.add": {"eligibleStageIds": ["npc.portrait.plan", "npc.portrait.add"], "stageIds": ["npc.portrait.plan", "npc.portrait.add"]},
     "audio.effect.generate":{"stageIds":["audio.effect.generate","audio.effect.trim"],"eligibleStageIds":["audio.effect.generate","audio.effect.trim"]},
     "title.generate":{"stageIds":["title.generate"],"eligibleStageIds":["title.generate"]},
     "assembly.generate":{"stageIds":["assembly.generate"],"eligibleStageIds":["assembly.generate"]},

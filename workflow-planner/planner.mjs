@@ -1,3 +1,4 @@
+import {namedPortraitCategory} from './named-portrait-plan.mjs';
 import {namedPortraitType,namedPortraitSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
 import {titleType,titleTask,titleRef,validateTitleGenerate} from './title-contract.mjs';
 import {fileUpdateType,fileUpdateTaskKey,fileUpdateRef,validateFileUpdate} from './file-update-envelope.mjs';
@@ -84,9 +85,14 @@ export function buildPlan(row,{pixelPortraits=true,multiDependencies=false,split
 }
 
 function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true){
- if(row.requestType===namedPortraitType)return {payload,tasks:[{
-  id:'workflow.task.'+sha(canonical([row.officialRequestId,namedPortraitTask])),key:namedPortraitTask,type:namedPortraitType,
-  workerType:'image',dependsOn:null,input:Object.fromEntries(namedPortraitFields.map(key=>[key,row.payload[key]]))}]};
+ if(row.requestType===namedPortraitType){
+  const official=row.officialRequestId,id=key=>'workflow.task.'+sha(canonical([official,key]));
+  const doc={id:id('planning_add'),key:'planning_add',type:'npc.planning.add',workerType:'document',dependsOn:null,
+   input:{npcId:row.payload.npcId,categoryId:namedPortraitCategory(official)}};
+  const img={id:id(namedPortraitTask),key:namedPortraitTask,type:namedPortraitType,workerType:'image',dependsOn:doc.id,
+   input:Object.fromEntries(namedPortraitFields.map(key=>[key,row.payload[key]]))};
+  return {payload,tasks:[doc,img]};
+ }
  if(row.requestType===titleType)return {payload,tasks:[{
   id:'workflow.task.'+sha(canonical([row.officialRequestId,titleTask])),key:titleTask,type:titleType,
   workerType:'document',dependsOn:null,input:row.payload,
@@ -396,7 +402,7 @@ function backgroundAnimationRows(run,plan,rows){
 const backgroundStageProof=({row,stage,resultRef})=>stage==='publish'?row.result_ref===resultRef:
  /^background\.transient\.[a-f0-9]{64}$/u.test(row.result_ref??'');
 const failurePolicies=new Map([
- [namedPortraitType,hasExhaustedSingleTask],
+ [namedPortraitType,hasExhaustedRegenerationGraph],
  [npcAnimationRegenerateType,hasExhaustedRegenerationGraph],
  [audioSeparateType,hasExhaustedSingleTask],
  [audioEffectType,(run,readTasks)=>hasExhaustedRegenerationGraph(run,readTasks)||hasExhaustedSingleTask(run,readTasks)],
@@ -457,7 +463,30 @@ export class PlannerStore{
     updated_at INTEGER NOT NULL, reason TEXT
   ) STRICT;
   ${createWorkflowTasksSql};`);
-  try{migrateWorkflowRetryCount(this.db);migrateWorkflowAudioTask(this.db);migrateNpcPortraitReadOwner(this.db);migrateWorkflowRetryPolicy(this.db);migrateWorkflowDependencies(this.db);migrateWorkflowSaveStage(this.db);}catch(e){this.db.close();throw e;}
+  try{migrateWorkflowRetryCount(this.db);migrateWorkflowAudioTask(this.db);migrateNpcPortraitReadOwner(this.db);migrateWorkflowRetryPolicy(this.db);migrateWorkflowDependencies(this.db);migrateWorkflowSaveStage(this.db);this.upgradeNamedPortraitPlans();}catch(e){this.db.close();throw e;}
+ }
+ // The original local release could not access the Filex input endpoint.
+ // Upgrade only unpublished, unclaimed, exact one-task requests. Keep the official
+ // ID, input, image task identity, and failure history; never touch running/saved work.
+ upgradeNamedPortraitPlans(){
+  this.db.exec('BEGIN IMMEDIATE');
+  try{
+   const runs=this.db.prepare(`SELECT * FROM workflow_runs WHERE request_type=? AND state IN ('planned','awaiting_rs') AND reason IS NULL`).all(namedPortraitType);
+   const list=this.db.prepare('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 3');
+   for(const r of runs){
+    const pp=restoreStoredPlan(r),rows=list.all(r.official_request_id);
+    if(!pp||rows.length!==1)continue;
+    const [doc,image]=pp.tasks,[old]=rows;
+    if(!exactStoredTask(old,{...image,dependsOn:null})||!['failed','pending'].includes(old.status)||
+     old.result_ref!==null||old.save_started_at!==null||old.portrait_read_owner_pid!==null)continue;
+    const when=Date.now();
+    this.db.prepare("INSERT INTO workflow_tasks(task_id,official_request_id,task_key,task_type,worker_type,task_input,depends_on_task_id,updated_at,retry_limit) VALUES(?,?,?,?,?,?,NULL,?,?)")
+     .run(doc.id,r.official_request_id,doc.key,doc.type,doc.workerType,canonical(doc.input),when,FAST_RETRY_LIMIT);
+    ensure(this.db.prepare("UPDATE workflow_tasks SET depends_on_task_id=?,status='pending' WHERE task_id=? AND official_request_id=? AND updated_at=? AND status IN ('failed','pending') AND depends_on_task_id IS NULL AND result_ref IS NULL AND save_started_at IS NULL")
+     .run(doc.id,image.id,r.official_request_id,old.updated_at).changes===1,'WORKFLOW_NAMED_PORTRAIT_MIGRATION_CHANGED');
+   }
+   this.db.exec('COMMIT');
+  }catch(e){this.db.exec('ROLLBACK');throw e;}
  }
  stage(row){
   const payload=checkRow(row);
@@ -516,8 +545,8 @@ export class PlannerStore{
    const evidence=this.db.prepare('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT ?');
    for(const row of candidates){
     if(row.request_type===namedPortraitType){
-     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,2);
-     if(plan&&rows.length===1&&exactStoredTask(rows[0],plan.tasks[0])&&rows[0].result_ref===namedPortraitRef(plan.tasks[0].input))
+     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,3);
+     if(plan&&rows.length===2&&plan.tasks.every(t=>rows.some(q=>exactStoredTask(q,t)))&&rows.find(q=>q.task_key===namedPortraitTask)?.result_ref===namedPortraitRef(plan.tasks[1].input))
       result.push({official_request_id:row.official_request_id});
      continue;
     }

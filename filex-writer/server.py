@@ -361,8 +361,8 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                     data=json.loads(raw)
                     if type(data) is not dict or set(data)!=({'binding'} if reading else {'binding','artifact'}):
                         raise ValueError('named portrait envelope')
-                    from named_portrait import operate
-                    return self.reply(200,operate(store,data['binding'],None if reading else data['artifact']))
+                    from portrait_assets import named_portrait
+                    return self.reply(200,named_portrait(store,data['binding'],None if reading else data['artifact']))
 
                 if url.path in ('/v1/workflow/npc-planning-update','/v1/workflow/npc-planning-update/read',
                                  '/v1/workflow/npc-planning-add','/v1/workflow/npc-planning-add/read'):
