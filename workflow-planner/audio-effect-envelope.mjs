@@ -2,6 +2,9 @@
 export const audioEffectType='audio.effect.generate';
 export const audioEffectSchema='ngs.audio-effect-generate.v1';
 export const audioEffectTask='audio_effect_generate';
+export const audioEffectTrimType='audio.effect.trim';
+export const audioEffectTrimTask='audio_effect_trim';
+export const audioEffectStageRef=(id,hash)=>'workflow-stage/audio-effect/'+id+'/'+hash+'.wav';
 export const audioEffectInvalid='NGS_AUDIO_EFFECT_PAYLOAD_INVALID';
 export const audioEffectRef=id=>'canonical-files/binari/audio/effect/'+id+'/metadata.json';
 const fields=['durationSeconds','projectId','prompt','schemaVersion','title'];

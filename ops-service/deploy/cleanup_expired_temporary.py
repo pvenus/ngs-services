@@ -14,6 +14,7 @@ import pwd
 import plistlib
 import re
 import shutil
+import sqlite3
 import stat
 import subprocess
 import time
@@ -1097,7 +1098,54 @@ def cleanup_ops_releases(home, **opts):
 # Each deployment root must supply its own provenance, live selector, rollback
 # and shared producer-lock policy. Register only reviewed roots here; never add
 # deployed trees to the simpler temporary-file rules above.
+def cleanup_effect_stages(home, *, dry_run=False, now=None):
+    """The daily OPS job retires only immutable raw WAVs after terminal RS acknowledgment."""
+    result=dict(removed=0,eligible=0,allocatedBytes=0,errors=0)
+    base=home/'Workspaces/Workers/data/workflow-planner'
+    root=base/'audio-effect-stage'
+    cutoff=(time.time() if now is None else now)-24*60*60
+    try:
+        if not root.exists() and not root.is_symlink():return result
+        with open_directory(root) as fd:
+            owner=os.geteuid()
+            st=os.fstat(fd)
+            if st.st_uid!=owner or stat.S_IMODE(st.st_mode)!=0o700:raise ValueError('private audio stage required')
+            db_path=base/'workflow.sqlite'
+            db_st=db_path.lstat()
+            if (db_path.resolve(strict=True)!=db_path or not stat.S_ISREG(db_st.st_mode) or
+                db_st.st_uid!=owner or db_st.st_nlink!=1 or stat.S_IMODE(db_st.st_mode)!=0o600):
+                raise ValueError('private workflow DB required')
+            db=sqlite3.connect(db_path.as_uri()+'?mode=ro',uri=True,timeout=2)
+            try:
+                db.execute('PRAGMA query_only=ON')
+                with os.scandir(fd) as entries:
+                    for entry in entries:
+                        m=re.fullmatch(r'(request\.official\.[0-9a-f]{64})\.([0-9a-f]{64})\.wav',entry.name)
+                        if not m:continue
+                        st=entry.stat(follow_symlinks=False)
+                        if (not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or st.st_uid!=owner or
+                            stat.S_IMODE(st.st_mode)!=0o600 or st.st_mtime>cutoff):continue
+                        confirmed=db.execute("""SELECT 1 FROM workflow_runs r
+                          WHERE r.official_request_id=? AND r.request_type='audio.effect.generate'
+                          AND r.reason IN ('RS_COMPLETED','WORKFLOW_TASK_RETRIES_EXHAUSTED')
+                          AND r.updated_at<=? AND NOT EXISTS (SELECT 1 FROM workflow_tasks t
+                            WHERE t.official_request_id=r.official_request_id AND t.status='running')""",
+                          (m.group(1),int(cutoff*1000))).fetchone()
+                        if not confirmed:continue
+                        final=os.stat(entry.name,dir_fd=fd,follow_symlinks=False)
+                        if (identity(final),final.st_mtime_ns,final.st_ctime_ns)!=(identity(st),st.st_mtime_ns,st.st_ctime_ns):continue
+                        result['eligible']+=1
+                        if not dry_run:
+                            os.unlink(entry.name,dir_fd=fd)
+                            result['removed']+=1
+                            result['allocatedBytes']+=st.st_blocks*512
+            finally:db.close()
+    except (OSError,ValueError,sqlite3.Error):result['errors']+=1
+    return result
+
+
 DEPLOYED_RETENTION_POLICIES = (
+    ('audio-effect-raw-stages', cleanup_effect_stages),
     ('ngs-expanded-releases', cleanup_ngs),
     ('ngs-legacy-expanded-releases', cleanup_legacy_ngs),
     ('worker-expanded-releases', cleanup_worker_releases),

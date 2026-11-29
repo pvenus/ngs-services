@@ -381,3 +381,32 @@ class LegacyProcessPinTests(unittest.TestCase):
         other = b'p' + str(os.getpid() + 1).encode() + b'\x00\n' + b'f8\x00n' + os.fsencode(workspace / 'runtime-space-2222222') + b'\x00\n'
         with patch('cleanup_expired_temporary.subprocess.run', return_value=subprocess.CompletedProcess([], 0, first + other, b'')):
             self.assertEqual(process_release_pins(workspace), {'runtime-space-2222222'})
+
+class AudioEffectStageCleanupTests(unittest.TestCase):
+    def test_only_old_private_stages_with_acknowledged_terminal_run_are_removed(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as t:
+            home=Path(t).resolve()
+            root=home/'Workspaces/Workers/data/workflow-planner/audio-effect-stage'
+            root.mkdir(mode=0o700,parents=True)
+            db_path=root.parent/'workflow.sqlite'
+            now=1_700_000_000
+            ids=['request.official.'+i*64 for i in 'abcd']
+            with sqlite3.connect(db_path) as db:
+                db.execute('CREATE TABLE workflow_runs(official_request_id,request_type,reason,updated_at)')
+                db.execute('CREATE TABLE workflow_tasks(official_request_id,status)')
+                for i,reason in enumerate(['RS_COMPLETED',None,'WORKFLOW_TASK_RETRIES_EXHAUSTED','RS_COMPLETED']):
+                    db.execute("INSERT INTO workflow_runs VALUES(?,'audio.effect.generate',?,?)",
+                               (ids[i],reason,(now-(3600 if i==3 else 90000))*1000))
+                db.execute("INSERT INTO workflow_tasks VALUES(?,'running')",(ids[2],))
+            db_path.chmod(0o600)
+            files=[root/(id+'.'+'a'*64+'.wav') for id in ids]
+            for p in files:
+                p.write_bytes(b'wav');p.chmod(0o600);os.utime(p,(now-91000,now-91000))
+            link=root/(ids[0]+'.'+'b'*64+'.wav');link.symlink_to(files[0])
+            preview=cleanup_module.cleanup_effect_stages(home,dry_run=True,now=now)
+            self.assertEqual((preview['eligible'],preview['removed'],preview['errors']),(1,0,0))
+            done=cleanup_module.cleanup_effect_stages(home,now=now)
+            self.assertEqual((done['eligible'],done['removed'],done['errors']),(1,1,0))
+            self.assertFalse(files[0].exists());self.assertTrue(all(p.exists() for p in files[1:]))
+            self.assertTrue(link.is_symlink())

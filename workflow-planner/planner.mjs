@@ -12,7 +12,7 @@ import {npcPlanningUpdateType,npcPlanningUpdateTaskKey,validateNPCPlanningUpdate
 
 import {npcPlanningAddType,npcPlanningAddTaskKey,validateNPCPlanningAdd} from './npc-planning-add-envelope.mjs';
 
-import {audioEffectType,audioEffectTask,audioEffectInvalid,audioEffectRef,validateAudioEffect} from './audio-effect-envelope.mjs';
+import {audioEffectType,audioEffectTask,audioEffectTrimType,audioEffectTrimTask,audioEffectInvalid,audioEffectRef,audioEffectStageRef,validateAudioEffect} from './audio-effect-envelope.mjs';
 import {audioRequestType,audioTaskKey,validateAudioGenerate} from './audio-generate-envelope.mjs';
 import {audioDeleteType,audioDeleteTaskKey,validateAudioDelete} from './audio-delete-envelope.mjs';
 import {audioSeparateType,audioSeparateTaskKey,validateAudioSeparate} from './audio-separate-envelope.mjs';
@@ -77,11 +77,11 @@ export function checkRow(row){
  return payload;
 }
 
-export function buildPlan(row,{pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales}={}){
- return materializePlan(row,checkRow(row),pixelPortraits,multiDependencies,splitPropScales,replacePropScales);
+export function buildPlan(row,{pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true}={}){
+ return materializePlan(row,checkRow(row),pixelPortraits,multiDependencies,splitPropScales,replacePropScales,trimEffect);
 }
 
-function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales){
+function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true){
  if(row.requestType===titleType)return {payload,tasks:[{
   id:'workflow.task.'+sha(canonical([row.officialRequestId,titleTask])),key:titleTask,type:titleType,
   workerType:'document',dependsOn:null,input:row.payload,
@@ -186,7 +186,9 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
  if(row.requestType===audioEffectType){
   const task={id:'workflow.task.'+sha(canonical([row.officialRequestId,audioEffectTask])),key:audioEffectTask,
     type:audioEffectType,workerType:'audio',dependsOn:null,input:{durationSeconds:row.payload.durationSeconds}};
-  return {payload,tasks:[task]};
+  const trim={id:'workflow.task.'+sha(canonical([row.officialRequestId,audioEffectTrimTask])),key:audioEffectTrimTask,
+   type:audioEffectTrimType,workerType:'postprocess',dependsOn:task.id,input:{profile:'edge-silence-v1'}};
+  return {payload,tasks:trimEffect?[task,trim]:[task]};
  }
  if(row.requestType===audioRequestType){
   const {kind,conceptId}=row.payload;
@@ -297,11 +299,11 @@ export function migrateNpcPortraitReadOwner(db){
 // A legal worker transition cannot make this exact graph runnable again. In
 // particular, a running claim is never inferred to have failed, and a failed
 // task below the cap is still live even while its retry cooldown is in effect.
-function restoreStoredPlan(run,{multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales}={}){
+function restoreStoredPlan(run,{multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true}={}){
  try{
   const plan=buildPlan({officialRequestId:run.official_request_id,projectId:run.project_id,
    requestType:run.request_type,schemaVersion:run.schema_version,payload:JSON.parse(run.payload),
-   payloadSha256:run.payload_sha256,status:'registered',registeredAt:run.registered_at},{multiDependencies,splitPropScales,replacePropScales});
+   payloadSha256:run.payload_sha256,status:'registered',registeredAt:run.registered_at},{multiDependencies,splitPropScales,replacePropScales,trimEffect});
   return plan.payload===run.payload?plan:null;
  }catch{return null;}
 }
@@ -329,7 +331,7 @@ function hasExhaustedRegenerationGraph(run,readTasks){
 }
 
 function hasExhaustedSingleTask(run,readTasks){
- const plan=restoreStoredPlan(run);
+ const plan=restoreStoredPlan(run,{trimEffect:false});
  if(!plan||plan.tasks.length!==1)return false;
  const rows=readTasks.all(run.official_request_id,2);
  return rows.length===1&&exactStoredTask(rows[0],plan.tasks[0])&&
@@ -391,7 +393,7 @@ const backgroundStageProof=({row,stage,resultRef})=>stage==='publish'?row.result
 const failurePolicies=new Map([
  [npcAnimationRegenerateType,hasExhaustedRegenerationGraph],
  [audioSeparateType,hasExhaustedSingleTask],
- [audioEffectType,hasExhaustedSingleTask],
+ [audioEffectType,(run,readTasks)=>hasExhaustedRegenerationGraph(run,readTasks)||hasExhaustedSingleTask(run,readTasks)],
  [propImageType,hasExhaustedSingleTask],
  [cinematicType,hasExhaustedSingleTask],
  [cinematicSequenceType,hasExhaustedSingleTask],
@@ -517,9 +519,14 @@ export class PlannerStore{
      continue;
     }
     if(row.request_type===audioEffectType){
-     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,2);
-     if(plan&&rows.length===1&&exactStoredTask(rows[0],plan.tasks[0])&&rows[0].result_ref===audioEffectRef(row.official_request_id))
-      result.push({official_request_id:row.official_request_id});
+     const id=row.official_request_id,rows=evidence.all(id,3);
+     const plan=restoreStoredPlan(row,{trimEffect:rows.length===2});
+     const generation=rows.find(t=>t.task_key===audioEffectTask),trim=rows.find(t=>t.task_key===audioEffectTrimTask);
+     const rawHash=generation?.result_ref?.split('/').at(-1)?.slice(0,-4);
+     if(plan&&rows.length===plan.tasks.length&&exactStoredTask(generation,plan.tasks[0])&&
+      (rows.length===1?generation.result_ref===audioEffectRef(id):
+       /^[0-9a-f]{64}$/.test(rawHash??'')&&generation.result_ref===audioEffectStageRef(id,rawHash)&&
+       exactStoredTask(trim,plan.tasks[1])&&trim.result_ref===audioEffectRef(id)))result.push({official_request_id:id});
      continue;
     }
     if(row.request_type===titleType){

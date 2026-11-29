@@ -10,7 +10,7 @@ from project_data_service.http_server import Handler
 from project_data_service.workflow_delete_claim import PrivatePlannerClaim
 from project_data_service.workflow_file_update import WorkflowFileUpdate,PATH as UPDATE
 from project_data_service.workflow_title import WorkflowTitle,PATH,CAP
-from project_data_service.workflow_audio_effect import AudioEffect,PATH as EFFECT,SCHEMA as EFFECT_CAP
+from project_data_service.workflow_audio_effect import AudioEffect,PATH as EFFECT,SCHEMA as EFFECT_CAP,STAGE as EFFECT_STAGE,READ as EFFECT_READ,TRIM as EFFECT_TRIM
 from test_workflow_audio_http import wav as effect_wav,audio as effect_artifact
 from test_scope_registry import UnifiedFixture
 REPO=Path(__file__).resolve().parents[1]
@@ -55,8 +55,8 @@ const [path,officialRequestId,body,requestType,claim]=process.argv.slice(1),payl
 const {schemaVersion,payloadSha256}=validateOfficialSubmit({sourceId:'local',idempotencyKey:officialRequestId,payload,requestType});
 s.stage({officialRequestId,requestType,projectId:'binari',schemaVersion,payload,payloadSha256,registeredAt:1,status:'registered'});
 s.acknowledge(officialRequestId);
-if(claim==='1')s.db.prepare("UPDATE workflow_tasks SET status='running',updated_at=11 WHERE official_request_id=?").run(officialRequestId);
-console.log(JSON.stringify({officialRequestId,projectId:'binari',taskId:s.db.prepare('SELECT task_id FROM workflow_tasks WHERE official_request_id=?').get(officialRequestId).task_id,payloadSha256,claimStamp:11}));s.close();"""
+if(claim==='1')s.db.prepare("UPDATE workflow_tasks SET status='running',updated_at=11 WHERE official_request_id=? AND depends_on_task_id IS NULL").run(officialRequestId);
+console.log(JSON.stringify({officialRequestId,projectId:'binari',taskId:s.db.prepare('SELECT task_id FROM workflow_tasks WHERE official_request_id=? AND depends_on_task_id IS NULL').get(officialRequestId).task_id,payloadSha256,claimStamp:11}));s.close();"""
         def stage(char,body,kind,claim=True):
             return json.loads(subprocess.check_output(['node','--input-type=module','-e',script,str(db),OID(char),json.dumps(body),kind,str(int(claim))],cwd=REPO))
         worker_root=Path(os.environ['NGS_TITLE_E2E_WORKERS']) if os.environ.get('NGS_TITLE_E2E_WORKERS') else None
@@ -112,19 +112,53 @@ console.log(JSON.stringify({officialRequestId,projectId:'binari',taskId:s.db.pre
         self.assertEqual(call(EFFECT),{'enabled':True,'schemaVersion':EFFECT_CAP})
         request={'schemaVersion':'ngs.audio-effect-generate.v1','projectId':'binari','title':'작은 방울',
                  'prompt':'A single bronze bell click','durationSeconds':.75}
-        cue=stage('e',request,'audio.effect.generate')
-        cue_wav=effect_wav(seconds=.75,hz=44100,amplitude=200)
+        cue=stage('e',request,'audio.effect.generate',claim=not worker_root)
+        active=effect_wav(seconds=.25,hz=8000,amplitude=200)
+        cue_wav=effect_wav(seconds=.75,hz=8000,amplitude=0)
+        cue_wav=cue_wav[:44+4000]+active[44:]+cue_wav[-4000:]
         cue_body={'claim':cue,'artifact':effect_artifact(cue_wav)}
-        rejected=call(EFFECT,{'claim':{**cue,'claimStamp':1},'artifact':cue_body['artifact']},422)
+        rejected=call(EFFECT_STAGE,{'claim':{**cue,'claimStamp':1},'artifact':cue_body['artifact']},422)
         self.assertEqual(rejected,{'error':'WORKFLOW_AUDIO_REJECTED_BEFORE_WRITE'})
         cue_id=cue['officialRequestId'];expected='canonical-files/binari/audio/effect/'+cue_id+'/metadata.json'
-        self.assertEqual(call(EFFECT,cue_body),{'ok':True,'resultRef':expected})
+        call(EFFECT,cue_body,422)  # two-stage plans cannot bypass postprocessing
+        raw_ref='workflow-stage/audio-effect/'+cue_id+'/'+sha(cue_wav)+'.wav'
+        if worker_root:
+            js_audio="""const [dbPath,officialRequestId,taskId,url,blob]=process.argv.slice(1);
+const {runAudioFromPath}=await import('./workflow-production/candidate-audio-resident/audio-worker.mjs');
+const stageEffect=async(claim,artifact)=>{const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({claim,artifact})});if(r.ok)return r.json();throw Error(await r.text());};
+console.log(JSON.stringify(await runAudioFromPath({dbPath,officialRequestId,taskId,pds:{stageEffect},adapters:{effect:()=>({wav:Buffer.from(blob,'base64')})}})));"""
+            reported=json.loads(subprocess.check_output(['node','--input-type=module','-e',js_audio,str(db),cue_id,cue['taskId'],
+                origin+EFFECT_STAGE,cue_body['artifact']['base64']],cwd=worker_root))
+            self.assertEqual((reported['state'],reported['resultRef']),('handed_off',raw_ref))
+        else:
+            self.assertEqual(call(EFFECT_STAGE,cue_body),{'ok':True,'resultRef':raw_ref})
         cue_path=self.data/'audio'/'effect'/cue_id
-        self.assertEqual((cue_path/'audio.wav').read_bytes(),cue_wav)
+        self.assertFalse(cue_path.exists())
+        with sqlite3.connect(db) as sql:
+            trim=sql.execute("SELECT task_id FROM workflow_tasks WHERE official_request_id=? AND task_key='audio_effect_trim'",(cue_id,)).fetchone()[0]
+            if not worker_root:sql.execute("UPDATE workflow_tasks SET status='running',updated_at=13 WHERE task_id=?",(trim,))
+        if worker_root:
+            js="""const [dbPath,officialRequestId,taskId,url]=process.argv.slice(1);
+const {runEffectTrim,nextEffectTrim}=await import('./workflow-production/postprocess/effect-silence-worker.mjs');
+const send=(suffix,body)=>fetch(url+suffix,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(async r=>{if(r.ok)return r.json();throw Error(await r.text())});
+const next=nextEffectTrim(dbPath);
+if(next?.officialRequestId!==officialRequestId||next.taskId!==taskId)throw Error('trim not selected');
+console.log(JSON.stringify(await runEffectTrim({dbPath,officialRequestId,taskId,pds:{read:claim=>send('/read',{claim}),publish:body=>send('',body)}})));"""
+            reported=json.loads(subprocess.check_output(['node','--input-type=module','-e',js,str(db),cue_id,trim,origin+EFFECT_TRIM],cwd=worker_root))
+            self.assertEqual(reported['state'],'completed',reported)
+        else:
+            claim={**cue,'taskId':trim,'claimStamp':13}
+            self.assertEqual(call(EFFECT_READ,{'claim':claim}),cue_body['artifact'])
+            call(EFFECT_TRIM,{'claim':claim,'artifact':effect_artifact(active),'sourceSha256':sha(cue_wav),'startFrame':0},422)
+            self.assertEqual(call(EFFECT_TRIM,{'claim':claim,'artifact':effect_artifact(active),'sourceSha256':sha(cue_wav),'startFrame':2000}),
+                             {'ok':True,'resultRef':expected})
+        cue_wav=(cue_path/'audio.wav').read_bytes()
         stored=json.loads((cue_path/'metadata.json').read_bytes())
         self.assertEqual((stored['kind'],stored['durationSeconds'],stored['audio']['sha256']),('effect',.75,sha(cue_wav)))
+        self.assertEqual(stored['audio']['frames'],2048 if worker_root else 2000)
+        self.assertEqual(stored['taskId'],trim)
         self.assertFalse((self.data/'audio'/cue_id).exists())
-        call(EFFECT,cue_body,422)  # cannot overwrite a completed claim
+        call(EFFECT_STAGE,cue_body,422)  # cannot overwrite a completed claim
         update['content']['buttons']=[{**c['buttons'][0],'sound':{'asset':{'id':cue_id,'sha256':sha(cue_wav)},'volume':.7}},*c['buttons'][1:]]
         changed=stage('a',update,'file.update',claim=not worker_root)
         second=run_agent(changed,update=True)
@@ -142,4 +176,4 @@ console.log(JSON.stringify({officialRequestId,projectId:'binari',taskId:s.db.pre
         self.assertFalse((self.data/'ui'/'titles'/bad['officialRequestId']).exists())
         with sqlite3.connect(db) as sql:
             rows=sql.execute('SELECT status,save_started_at FROM workflow_tasks ORDER BY official_request_id').fetchall()
-        self.assertEqual(rows,[('failed',None),('failed',None),('completed',None),('completed',None),('completed',None)])
+        self.assertEqual(rows,[('failed',None),('failed',None),('completed',None),('completed',None),('completed',None),('completed',None)])

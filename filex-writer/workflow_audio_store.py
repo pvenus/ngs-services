@@ -364,17 +364,21 @@ class AudioResult:
     def effect_publish(self,value):
         require(type(value) is dict and set(value)=={'binding','artifact'})
         b,a=value['binding'],value['artifact']
-        require(type(b) is dict and set(b)=={'officialRequestId','taskId','projectId','payloadSha256','kind','title','durationSeconds'}
+        fields={'officialRequestId','taskId','projectId','payloadSha256','kind','title','durationSeconds'}
+        trimmed=type(b) is dict and 'trimmedDurationSeconds' in b
+        require(type(b) is dict and set(b)==(fields|{'trimmedDurationSeconds'} if trimmed else fields)
                 and b['projectId']=='binari' and match(b['officialRequestId'],OFFICIAL)
                 and match(b['payloadSha256'],SHA) and b['kind']=='effect'
-                and b['taskId']=='workflow.task.'+digest([b['officialRequestId'],'audio_effect_generate'])
+                and b['taskId']=='workflow.task.'+digest([b['officialRequestId'],'audio_effect_trim' if trimmed else 'audio_effect_generate'])
                 and type(b['title']) is str and 1<=len(b['title'])<=120 and b['title']==b['title'].strip()
                 and not re.search(r'[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]',b['title'])
                 and type(b['durationSeconds']) in (float,int) and .25<=b['durationSeconds']<=8
                 and type(a) is dict and set(a)=={'mimeType','sha256','bytes','base64'}
                 and type(a['bytes']) is int and a['bytes']<=EFFECT_LIMIT)
-        raw,info=wav_artifact(a,b['durationSeconds'],tolerance=.025)
-        meta={'schemaVersion':'workflow.audio-result.v1',**b,'audio':{'path':'audio.wav',**info}}
+        seconds=b.get('trimmedDurationSeconds',b['durationSeconds'])
+        require(type(seconds) in (int,float) and 0<seconds<=b['durationSeconds']+.025)
+        raw,info=wav_artifact(a,seconds,tolerance=1e-9 if trimmed else .025)
+        meta={'schemaVersion':'workflow.audio-result.v1',**{k:b[k] for k in fields},'audio':{'path':'audio.wav',**info}}
         with self.store.lock():
             self.check_root()
             group=self.root/'effect'

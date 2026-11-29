@@ -64,6 +64,12 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_CINEMATIC_CROP_ADAPTER_CONTRACT')
+  elif worker=='postprocess' and action['id']=='audio.effect.trim':
+   if (action.get('modelCalls')!=0 or action['dependsOn']!=['audio.effect.generate'] or
+       action['requires']!=['audio.effect.raw'] or action['provides']!=['audio.effect'] or
+       action.get('selectable') is not False or policy.get('kind')!='single-result' or policy.get('count')!=1 or
+       policy.get('selection')!='none' or policy.get('apply')!='authorized-mutation'):
+    raise ValueError('LAYA_AUDIO_EFFECT_TRIM_ADAPTER_CONTRACT')
   elif worker in ('image','postprocess'):
    expected=BACKGROUND_QUEUE_ADAPTERS.get(action['id'])
    if (expected!=(worker,action.get('modelCalls')) or
@@ -75,7 +81,8 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
   elif worker=='audio':
    mode=action['id']
    if (mode!='audio.effect.generate' or action.get('modelCalls')!=1 or action['dependsOn']!=[] or
-       registry['requestTypes'].get(mode,{}).get('stageIds')!=[mode] or
+       registry['requestTypes'].get(mode,{}).get('stageIds')!=[mode,'audio.effect.trim'] or
+       action['provides']!=['audio.effect.raw'] or
        action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','const':'ngs.audio-effect-generate.v1'} or
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):

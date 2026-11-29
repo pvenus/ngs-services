@@ -2256,19 +2256,97 @@
 {
   "candidateCount": 1,
   "dependsOn": [],
-  "description": "사용자가 지정한 제목, 음향 묘사와 길이로 기존 음원 워커의 로컬 효과음 모델을 한 번 실행한다. BGM이나 보컬 작업과 라우팅·저장을 혼용하지 않는다. WAV 1개를 PDS로 건네고, Filex 저장 이후 PDS가 완료 상태를 기록한다.",
+  "description": "지정된 묘사와 길이로 로컬 효과음 모델을 한 번 실행하고 원본 PCM WAV를 비공개 PDS 중간 결과로만 전달한다. 게시하지 않는다.",
   "generationKind": "candidate",
   "id": "audio.effect.generate",
-  "inputs": ["authorized title", "sound effect prompt", "requested duration"],
+  "inputs": [
+    "authorized title",
+    "sound effect prompt",
+    "requested duration"
+  ],
   "modelCalls": 1,
-  "outputPolicy": {"kind":"single-result","count":1,"selection":"none","apply":"authorized-mutation","authorization":"same-authorized-actor-target-and-action-or-fail"},
-  "outputs": ["one signed-request-bound WAV and metadata under audio/effect"],
-  "provides": ["audio.effect"],
+  "outputPolicy": {
+    "kind": "single-result",
+    "count": 1,
+    "selection": "none",
+    "apply": "authorized-mutation",
+    "authorization": "same-authorized-actor-target-and-action-or-fail"
+  },
+  "outputs": [
+    "immutable request-bound PCM16 WAV stage"
+  ],
+  "provides": [
+    "audio.effect.raw"
+  ],
   "requires": [],
   "selectable": true,
   "workerId": "audio",
-  "requiredUserFields": ["title", "prompt"],
-  "requestRequirements": {"schemaVersion":{"type":"string","const":"ngs.audio-effect-generate.v1"},"projectId":{"type":"string","const":"binari"},"durationSeconds":{"type":"number","minimum":0.25,"maximum":8}}
+  "requiredUserFields": [
+    "title",
+    "prompt"
+  ],
+  "requestRequirements": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "ngs.audio-effect-generate.v1"
+    },
+    "projectId": {
+      "type": "string",
+      "const": "binari"
+    },
+    "durationSeconds": {
+      "type": "number",
+      "minimum": 0.25,
+      "maximum": 8
+    }
+  }
+},
+{
+  "candidateCount": 1,
+  "dependsOn": [
+    "audio.effect.generate"
+  ],
+  "description": "후처리 워커에서 WAV 앞뒤 무음만 잘라 원래 표본과 중간 무음을 보존한다. PDS가 Filex 게시와 완료 상태를 담당한다. 모델은 호출하지 않는다.",
+  "generationKind": "structure",
+  "id": "audio.effect.trim",
+  "inputs": [
+    "verified matching raw WAV stage"
+  ],
+  "modelCalls": 0,
+  "outputPolicy": {
+    "kind": "single-result",
+    "count": 1,
+    "selection": "none",
+    "apply": "authorized-mutation",
+    "authorization": "same-authorized-actor-target-and-action-or-fail"
+  },
+  "outputs": [
+    "one trimmed WAV and metadata under audio/effect"
+  ],
+  "provides": [
+    "audio.effect"
+  ],
+  "requires": [
+    "audio.effect.raw"
+  ],
+  "selectable": false,
+  "workerId": "postprocess",
+  "requiredUserFields": [],
+  "requestRequirements": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "ngs.audio-effect-generate.v1"
+    },
+    "projectId": {
+      "type": "string",
+      "const": "binari"
+    },
+    "durationSeconds": {
+      "type": "number",
+      "minimum": 0.25,
+      "maximum": 8
+    }
+  }
 },
 {
   "candidateCount": 1,
@@ -2367,7 +2445,7 @@
 }
   ],
   "requestTypes": {
-    "audio.effect.generate":{"stageIds":["audio.effect.generate"],"eligibleStageIds":["audio.effect.generate"]},
+    "audio.effect.generate":{"stageIds":["audio.effect.generate","audio.effect.trim"],"eligibleStageIds":["audio.effect.generate","audio.effect.trim"]},
     "title.generate":{"stageIds":["title.generate"],"eligibleStageIds":["title.generate"]},
     "assembly.generate":{"stageIds":["assembly.generate"],"eligibleStageIds":["assembly.generate"]},
     "assembly.update":{"stageIds":["assembly.update"],"eligibleStageIds":["assembly.update"]},

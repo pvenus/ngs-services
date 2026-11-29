@@ -104,8 +104,8 @@ class Handler(DomainHandler):
         from .workflow_audio_separate import PATH as separate_path,serve as audio_separate
         if media_path in (separate_path,separate_path+'/read',separate_path+'/asset'):return audio_separate(self)
 
-        from .workflow_audio_effect import PATH as effect_path,serve as audio_effect
-        if media_path==effect_path:return audio_effect(self)
+        from .workflow_audio_effect import ROUTES as effect_routes,serve as audio_effect
+        if media_path in effect_routes:return audio_effect(self)
         from .workflow_audio import PATH as audio_workflow_path,serve as audio_workflow
         if media_path in (audio_workflow_path,audio_workflow_path+'/read'):return audio_workflow(self)
 
