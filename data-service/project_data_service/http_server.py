@@ -84,9 +84,10 @@ class Handler(DomainHandler):
         if media_path in playback_routes:return cinematic_playback(self)
         from .workflow_cinematic_project import ROUTES as cinematic_project_routes,serve as cinematic_project
         if media_path in cinematic_project_routes:return cinematic_project(self)
-        from .workflow_named_portrait import ROUTES as named_portrait_routes,serve as named_portrait,EIGHT_ROUTES,serve_eight
+        from .workflow_named_portrait import ROUTES as named_portrait_routes,serve as named_portrait,EIGHT_ROUTES,serve_eight,PROD_ROUTES,serve_production
         if media_path in named_portrait_routes:return named_portrait(self)
         if media_path in EIGHT_ROUTES:return serve_eight(self)
+        if media_path in PROD_ROUTES:return serve_production(self)
         from .workflow_ui_asset import ROUTES as ui_routes,serve as workflow_ui
         if media_path in ui_routes:return workflow_ui(self)
         from .workflow_prop_animation_remove import ROUTES as animation_remove_routes,serve as prop_animation_remove
@@ -836,9 +837,10 @@ def serve(storage_root: Path, host: str, port: int):
         from .workflow_portrait_representative import RepresentativePortrait
         if not hasattr(server,'workflow_delete'):raise ValueError('WORKFLOW_PORTRAIT_PLANNER_PIN_REQUIRED')
         server.workflow_portrait_representative=RepresentativePortrait(app.domains.npcs,planner)
-        from .workflow_named_portrait import WorkflowNamedPortrait,WorkflowPortraitEightWay
+        from .workflow_named_portrait import WorkflowNamedPortrait,WorkflowPortraitEightWay,WorkflowPortraitProduction
         server.workflow_named_portrait=WorkflowNamedPortrait(planner,app.domains.npcs)
         server.workflow_portrait_eight_way=WorkflowPortraitEightWay(planner,app.domains.npcs)
+        server.workflow_portrait_production=WorkflowPortraitProduction(planner,app.domains.npcs)
     for mode,suffix in (('idle','IDLE_REFERENCE'),('direction','DIRECTION')):
         enabled=os.environ.get('PDS_WORKFLOW_PORTRAIT_'+suffix,'0')
         if enabled not in ('0','1'):raise ValueError('WORKFLOW_PORTRAIT_OPT_IN')

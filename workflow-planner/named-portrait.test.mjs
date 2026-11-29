@@ -51,3 +51,20 @@ test('8-way intake plans only raw image operations for each distinct checked, ha
  assert.throws(()=>validateEight({...payload,prompt:'unsupported'}));
  assert.throws(()=>validateEight({...payload,portraits:[{id:'../portrait',sha256:'a'.repeat(64)}]}));
 });
+
+test('production portrait holds exact predecessor for each of nine images, with no legacy resize profile',async()=>{
+ const {productionSchema,productionType,productionDirections,productionKey,productionRef}=await import('./portrait-production-contract.mjs');
+ const payload={projectId:'binari',schemaVersion:productionSchema,npcId:'npc.fixture',key:'combat-quarter',name:'전투 시험',requirements:'기존 인물의 낮은 검술 자세'};
+ const officialRequestId='request.official.'+'b'.repeat(64),payloadSha256=sha(canonical(payload));
+ const {tasks}=buildPlan({officialRequestId,projectId:'binari',requestType:'npc.portrait.add',schemaVersion:productionSchema,payload,payloadSha256,status:'registered',registeredAt:1});
+ const stage=tasks.filter(t=>t.type===productionType);
+ assert.equal(tasks.length,37);assert.equal(stage.length,35);
+ const byKey=new Map(tasks.map(x=>[x.key,x]));
+ for(const d of productionDirections){
+  const raw=d==='center'?byKey.get('npc_portrait_add'):byKey.get(productionKey('original',d)),
+        quarter=byKey.get(productionKey('quarter',d)),paint=byKey.get(productionKey('pixel-source',d)),clean=byKey.get(productionKey('pixel',d));
+  assert.equal(raw.workerType,'image');assert.equal(quarter.workerType,'postprocess');assert.equal(paint.workerType,'image');assert.equal(clean.workerType,'postprocess');
+  assert.equal(quarter.dependsOn,raw.id);assert.equal(paint.dependsOn,quarter.id);assert.equal(clean.dependsOn,paint.id);
+  assert.match(productionRef(clean.input),/\/pixel\.png$/u);
+ }
+});

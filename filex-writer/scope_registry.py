@@ -38,6 +38,7 @@ _NPC_POST={'/v1/asset','/v1/batch','/v1/cas','/v1/create-character','/v1/restore
  '/v1/workflow/npc-planning-add','/v1/workflow/npc-planning-add/read',
  '/v1/workflow/npc-portrait-add','/v1/workflow/npc-portrait-add/read',
  '/v1/workflow/npc-portrait-eight-way','/v1/workflow/npc-portrait-eight-way/read',
+ '/v1/workflow/npc-portrait-production','/v1/workflow/npc-portrait-production/read',
  '/v1/workflow/npc-planning-update','/v1/workflow/npc-planning-update/read',
  '/v1/workflow/plan-current','/v1/workflow/plan-idle','/v1/workflow/plan-representative',
  '/v1/workflow/portrait-representative','/v1/workflow/portrait-idle-reference','/v1/workflow/portrait-direction',

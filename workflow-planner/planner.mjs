@@ -1,3 +1,4 @@
+import {productionSchema,productionType,productionGraph,productionRef} from './portrait-production-contract.mjs';
 import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight} from './portrait-eight-contract.mjs';
 import {namedPortraitCategory} from './named-portrait-plan.mjs';
 import {namedPortraitType,namedPortraitSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
@@ -96,7 +97,10 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
    input:{npcId:row.payload.npcId,categoryId:namedPortraitCategory(official)}};
   const img={id:id(namedPortraitTask),key:namedPortraitTask,type:namedPortraitType,workerType:'image',dependsOn:doc.id,
    input:Object.fromEntries(namedPortraitFields.map(key=>[key,row.payload[key]]))};
-  return {payload,tasks:[doc,img]};
+  const extra=row.schemaVersion===productionSchema?productionGraph(row.payload).map(stage=>({
+   id:id(stage.key),key:stage.key,type:productionType,workerType:stage.workerType,dependsOn:id(stage.depends),input:stage.input
+  })):[];
+  return {payload,tasks:[doc,img,...extra]};
  }
  if(row.requestType===titleType)return {payload,tasks:[{
   id:'workflow.task.'+sha(canonical([row.officialRequestId,titleTask])),key:titleTask,type:titleType,
@@ -408,7 +412,19 @@ const backgroundStageProof=({row,stage,resultRef})=>stage==='publish'?row.result
  /^background\.transient\.[a-f0-9]{64}$/u.test(row.result_ref??'');
 const failurePolicies=new Map([
  [eightType,hasExhaustedRegenerationGraph],
- [namedPortraitType,hasExhaustedRegenerationGraph],
+ [namedPortraitType,(run,readTasks)=>{
+  const plan=restoreStoredPlan(run);
+  if(!plan)return false;
+  const rows=readTasks.all(run.official_request_id,plan.tasks.length+1),map=new Map(rows.map(t=>[t.task_id,t]));
+  if(rows.length!==plan.tasks.length||!rows.some(exhausted))return false;
+  const blocked=new Set();
+  return plan.tasks.every(task=>{
+   const row=map.get(task.id);
+   if(!exactStoredTask(row,task))return false;
+   if(exhausted(row)||row.status==='pending'&&blocked.has(task.dependsOn)){blocked.add(task.id);return true;}
+   return row.status==='completed';
+  });
+ }],
  [npcAnimationRegenerateType,hasExhaustedRegenerationGraph],
  [audioSeparateType,hasExhaustedSingleTask],
  [audioEffectType,(run,readTasks)=>hasExhaustedRegenerationGraph(run,readTasks)||hasExhaustedSingleTask(run,readTasks)],
@@ -481,7 +497,7 @@ export class PlannerStore{
    const list=this.db.prepare('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 3');
    for(const r of runs){
     const pp=restoreStoredPlan(r),rows=list.all(r.official_request_id);
-    if(!pp||rows.length!==1)continue;
+    if(!pp||rows.length!==1||r.schema_version===productionSchema)continue;
     const [doc,image]=pp.tasks,[old]=rows;
     if(!exactStoredTask(old,{...image,dependsOn:null})||!['failed','pending'].includes(old.status)||
      old.result_ref!==null||old.save_started_at!==null||old.portrait_read_owner_pid!==null)continue;
@@ -560,8 +576,12 @@ export class PlannerStore{
      continue;
     }
     if(row.request_type===namedPortraitType){
-     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,3);
-     if(plan&&rows.length===2&&plan.tasks.every(t=>rows.some(q=>exactStoredTask(q,t)))&&rows.find(q=>q.task_key===namedPortraitTask)?.result_ref===namedPortraitRef(plan.tasks[1].input))
+     const plan=restoreStoredPlan(row);
+     if(!plan)continue;
+     const rows=evidence.all(row.official_request_id,plan.tasks.length+1),byId=new Map(rows.map(q=>[q.task_id,q]));
+     if(rows.length===plan.tasks.length&&plan.tasks.every(t=>exactStoredTask(byId.get(t.id),t)&&
+        (t.type===productionType?byId.get(t.id).result_ref===productionRef(t.input):
+          t.type===namedPortraitType?byId.get(t.id).result_ref===namedPortraitRef(t.input):byId.get(t.id).result_ref===null)))
       result.push({official_request_id:row.official_request_id});
      continue;
     }

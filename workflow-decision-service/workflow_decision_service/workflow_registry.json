@@ -1,6 +1,222 @@
 {
   "actions": [
     {
+      "id": "npc.portrait.production.original",
+      "workerId": "image",
+      "description": "Generate eight fresh directional original PNGs matching the new center dimensions and exact identity.",
+      "generationKind": "candidate",
+      "inputs": [
+        "same-request published predecessor PNGs",
+        "current owner and exact stage geometry"
+      ],
+      "outputs": [
+        "one complete nine-position stage set (center originates from the exact named original)",
+        "PDS/Filex verified stage publications"
+      ],
+      "preconditions": [
+        "same-request predecessor hash verified"
+      ],
+      "provides": [
+        "npc.portrait.production.original.published"
+      ],
+      "requires": [],
+      "dependsOn": [
+        "npc.portrait.add"
+      ],
+      "variations": [],
+      "candidateCount": 1,
+      "modelCalls": 8,
+      "outputPolicy": {
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail",
+        "count": 1,
+        "kind": "single-result",
+        "selection": "none"
+      },
+      "requiredUserFields": [
+        "npcId",
+        "key",
+        "name",
+        "requirements"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.npc-portrait-add.v2"
+        },
+        "projectId": {
+          "type": "string",
+          "const": "binari"
+        },
+        "requirements": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    {
+      "id": "npc.portrait.production.quarter",
+      "workerId": "postprocess",
+      "description": "Downscale fresh center and all eight fresh directions by one quarter in each dimension. No model calls.",
+      "generationKind": "candidate",
+      "inputs": [
+        "same-request published predecessor PNGs",
+        "current owner and exact stage geometry"
+      ],
+      "outputs": [
+        "one complete nine-position stage set (center originates from the exact named original)",
+        "PDS/Filex verified stage publications"
+      ],
+      "preconditions": [
+        "same-request predecessor hash verified"
+      ],
+      "provides": [
+        "npc.portrait.production.quarter.published"
+      ],
+      "requires": [],
+      "dependsOn": [
+        "npc.portrait.production.original"
+      ],
+      "variations": [],
+      "candidateCount": 1,
+      "modelCalls": 0,
+      "outputPolicy": {
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail",
+        "count": 1,
+        "kind": "single-result",
+        "selection": "none"
+      },
+      "requiredUserFields": [
+        "npcId",
+        "key",
+        "name",
+        "requirements"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.npc-portrait-add.v2"
+        },
+        "projectId": {
+          "type": "string",
+          "const": "binari"
+        },
+        "requirements": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    {
+      "id": "npc.portrait.production.pixel-source",
+      "workerId": "image",
+      "description": "Generate nine SD pixel reference images from the nine quarter-scale originals, on an identical logical canvas.",
+      "generationKind": "candidate",
+      "inputs": [
+        "same-request published predecessor PNGs",
+        "current owner and exact stage geometry"
+      ],
+      "outputs": [
+        "one complete nine-position stage set (center originates from the exact named original)",
+        "PDS/Filex verified stage publications"
+      ],
+      "preconditions": [
+        "same-request predecessor hash verified"
+      ],
+      "provides": [
+        "npc.portrait.production.pixel-source.published"
+      ],
+      "requires": [],
+      "dependsOn": [
+        "npc.portrait.production.quarter"
+      ],
+      "variations": [],
+      "candidateCount": 1,
+      "modelCalls": 9,
+      "outputPolicy": {
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail",
+        "count": 1,
+        "kind": "single-result",
+        "selection": "none"
+      },
+      "requiredUserFields": [
+        "npcId",
+        "key",
+        "name",
+        "requirements"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.npc-portrait-add.v2"
+        },
+        "projectId": {
+          "type": "string",
+          "const": "binari"
+        },
+        "requirements": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    {
+      "id": "npc.portrait.production.pixel",
+      "workerId": "postprocess",
+      "description": "Apply deterministic no-resize palette and alpha cleanup to all nine generated pixel references.",
+      "generationKind": "candidate",
+      "inputs": [
+        "same-request published predecessor PNGs",
+        "current owner and exact stage geometry"
+      ],
+      "outputs": [
+        "one complete nine-position stage set (center originates from the exact named original)",
+        "PDS/Filex verified stage publications"
+      ],
+      "preconditions": [
+        "same-request predecessor hash verified"
+      ],
+      "provides": [
+        "npc.portrait.production.pixel.published"
+      ],
+      "requires": [],
+      "dependsOn": [
+        "npc.portrait.production.pixel-source"
+      ],
+      "variations": [],
+      "candidateCount": 1,
+      "modelCalls": 0,
+      "outputPolicy": {
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail",
+        "count": 1,
+        "kind": "single-result",
+        "selection": "none"
+      },
+      "requiredUserFields": [
+        "npcId",
+        "key",
+        "name",
+        "requirements"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.npc-portrait-add.v2"
+        },
+        "projectId": {
+          "type": "string",
+          "const": "binari"
+        },
+        "requirements": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    {
       "id": "npc.portrait.eight-way",
       "workerId": "image",
       "description": "Generate exactly eight full-resolution original directional PNG images for each explicitly selected, hash-pinned NPC portrait. Use the existing reference rotation and eight compass directions, with no user prompt or document generation. No pixel art, resize, or animation work. Each direction is an independent bounded image task and publishes through PDS/Filex to a stable NPC reference/direction slot. New requests replace previous directional originals for that slot, preserving the center and legacy pixel assets. The newest registered request wins if two identical slots finish out of order.",
@@ -91,7 +307,10 @@
       "requestRequirements": {
         "schemaVersion": {
           "type": "string",
-          "const": "ngs.npc-portrait-add.v1"
+          "enum": [
+            "ngs.npc-portrait-add.v1",
+            "ngs.npc-portrait-add.v2"
+          ]
         },
         "projectId": {
           "type": "string",
@@ -152,7 +371,10 @@
       "requestRequirements": {
         "schemaVersion": {
           "type": "string",
-          "const": "ngs.npc-portrait-add.v1"
+          "enum": [
+            "ngs.npc-portrait-add.v1",
+            "ngs.npc-portrait-add.v2"
+          ]
         },
         "projectId": {
           "type": "string",
@@ -2610,7 +2832,7 @@
   ],
   "requestTypes": {
     "npc.portrait.eight-way": {"requestContract": {"kind":"eight-way-portrait"}, "eligibleStageIds": ["npc.portrait.eight-way"], "stageIds": ["npc.portrait.eight-way"]},
-    "npc.portrait.add": {"eligibleStageIds": ["npc.portrait.plan", "npc.portrait.add"], "stageIds": ["npc.portrait.plan", "npc.portrait.add"]},
+    "npc.portrait.add": {"eligibleStageIds": ["npc.portrait.plan", "npc.portrait.add"], "stageIds": ["npc.portrait.plan", "npc.portrait.add"], "stageSchemas": {"ngs.npc-portrait-add.v1": ["npc.portrait.plan", "npc.portrait.add"], "ngs.npc-portrait-add.v2": ["npc.portrait.plan", "npc.portrait.add", "npc.portrait.production.original", "npc.portrait.production.quarter", "npc.portrait.production.pixel-source", "npc.portrait.production.pixel"]}},
     "audio.effect.generate":{"stageIds":["audio.effect.generate","audio.effect.trim"],"eligibleStageIds":["audio.effect.generate","audio.effect.trim"]},
     "title.generate":{"stageIds":["title.generate"],"eligibleStageIds":["title.generate"]},
     "assembly.generate":{"stageIds":["assembly.generate"],"eligibleStageIds":["assembly.generate"]},

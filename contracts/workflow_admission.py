@@ -4,7 +4,7 @@ import re
 def validate_aggregate(request,request_type):
  schema=request.get('schemaVersion')
  if request_type=='npc.portrait.add':
-  if (schema!='ngs.npc-portrait-add.v1' or set(request)!={'schemaVersion','projectId','npcId','key','name','requirements'} or
+  if (schema not in ('ngs.npc-portrait-add.v1','ngs.npc-portrait-add.v2') or set(request)!={'schemaVersion','projectId','npcId','key','name','requirements'} or
       request.get('projectId')!='binari' or not isinstance(request.get('npcId'),str) or not re.fullmatch(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}',request['npcId']) or
       not isinstance(request.get('key'),str) or not re.fullmatch('[a-z0-9][a-z0-9_-]{0,47}',request['key']) or
       re.fullmatch('con|prn|aux|nul|com[1-9]|lpt[1-9]',request['key']) or

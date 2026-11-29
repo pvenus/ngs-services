@@ -45,6 +45,10 @@ def select_workflow(payload,snapshot):
         a.validate_route_request(request, registry['requestTypes'][request_type].get('requestContract'))
         if route['mode']!=mode:raise ValueError('LAYA_REQUEST_MODE_MISMATCH')
         ids=route['targetStageIds']
+        by_schema=registry['requestTypes'][request_type].get('stageSchemas')
+        if by_schema:
+            if request['schemaVersion'] not in by_schema:raise ValueError('WORKFLOW_REGISTERED_SCHEMA_UNSUPPORTED')
+            ids=by_schema[request['schemaVersion']]
         variants=registry['requestTypes'][request_type].get('stageVariants',[])
         matched=[v for v in variants if all(k in request and type(request[k])is type(value) and request[k]==value for k,value in v['when'].items())]
         if len(matched)>1:raise ValueError('WORKFLOW_REGISTERED_ROUTE_AMBIGUOUS')

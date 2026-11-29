@@ -41,6 +41,11 @@ def validate_registry(registry):
  for spec in registry.get('requestTypes',{}).values():
   ids=spec.get('stageIds')
   if not isinstance(ids,list) or not ids or len(ids)!=len(set(ids)) or not set(ids)<=by.keys():raise ValueError('LAYA_REQUEST_TYPE_INVALID')
+  by_schema=spec.get('stageSchemas',{})
+  if not isinstance(by_schema,dict) or any(not isinstance(schema,str) or not isinstance(selected,list) or len(selected)<2 or
+       len(selected)!=len(set(selected)) or not set(selected)<=by.keys() or
+       any(not set(by[i]['dependsOn'])<=set(selected) for i in selected) for schema,selected in by_schema.items()):
+   raise ValueError('LAYA_SCHEMA_STAGE_INVALID')
   for variant in spec.get('stageVariants',[]):
    if not isinstance(variant,dict) or set(variant)!={'when','stageIds'} or not isinstance(variant['when'],dict) or not variant['when'] or any(not isinstance(k,str) or type(v)is not bool for k,v in variant['when'].items()):raise ValueError('WORKFLOW_STAGE_VARIANT_INVALID')
    chosen=variant['stageIds']
@@ -78,11 +83,21 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_EIGHT_WAY_PORTRAIT_ADAPTER_CONTRACT')
+  elif action['id'].startswith('npc.portrait.production.'):
+   profiles={'original':('image',8,'npc.portrait.add'),'quarter':('postprocess',0,'npc.portrait.production.original'),
+       'pixel-source':('image',9,'npc.portrait.production.quarter'),'pixel':('postprocess',0,'npc.portrait.production.pixel-source')}
+   part=action['id'].removeprefix('npc.portrait.production.')
+   if part not in profiles:raise ValueError('LAYA_PORTRAIT_PRODUCTION_UNREGISTERED')
+   lane,count,parent=profiles[part]
+   if (worker!=lane or action.get('modelCalls')!=count or action['dependsOn']!=[parent] or
+       policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
+       policy.get('apply')!='authorized-mutation'):
+    raise ValueError('LAYA_PORTRAIT_PRODUCTION_ADAPTER_CONTRACT')
   elif action['id'] in ('npc.portrait.plan','npc.portrait.add'):
    stages=['npc.portrait.plan','npc.portrait.add'];is_doc=action['id']==stages[0]
    if (worker!=('document' if is_doc else 'image') or action.get('modelCalls')!=1 or action['dependsOn']!=([] if is_doc else stages[:1]) or
        registry['requestTypes'].get(stages[1],{}).get('stageIds')!=stages or
-       action.get('requestRequirements',{}).get('schemaVersion',{}).get('const')!='ngs.npc-portrait-add.v1' or
+       action.get('requestRequirements',{}).get('schemaVersion',{}).get('enum')!=['ngs.npc-portrait-add.v1','ngs.npc-portrait-add.v2'] or
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_NAMED_PORTRAIT_ADAPTER_CONTRACT')

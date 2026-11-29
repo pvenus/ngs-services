@@ -1,3 +1,4 @@
+import {productionSchema} from './portrait-production-contract.mjs';
 export const namedPortraitType='npc.portrait.add';
 export const namedPortraitSchema='ngs.npc-portrait-add.v1';
 export const namedPortraitTask='npc_portrait_add';
@@ -12,7 +13,7 @@ export const namedPortraitInput=v=>v&&typeof v==='object'&&Object.keys(v).length
  !/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])$/u.test(v.key)&&
  safeText(v.name,1,100)&&!/[\r\n\t\u2028\u2029]/u.test(v.name)&&safeText(v.requirements,1,3500);
 export function validateNamedPortrait(v,project='binari'){
- if(!v||v.schemaVersion!==namedPortraitSchema||v.projectId!==project||project!=='binari')throw Error('NGS_NAMED_PORTRAIT_INVALID');
+ if(!v||![namedPortraitSchema,productionSchema].includes(v.schemaVersion)||v.projectId!==project||project!=='binari')throw Error('NGS_NAMED_PORTRAIT_INVALID');
  const {schemaVersion,projectId,...input}=v;
  if(!namedPortraitInput(input))throw Error('NGS_NAMED_PORTRAIT_INVALID');
  return JSON.stringify(Object.fromEntries(Object.entries(v).sort(([a],[b])=>a<b?-1:a>b?1:0)));

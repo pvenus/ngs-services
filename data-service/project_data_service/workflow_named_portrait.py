@@ -11,6 +11,7 @@ RPC='/v1/workflow/npc-portrait-add'
 ROUTES=(BASE,BASE+'/read')
 TYPE='npc.portrait.add'
 SCHEMA='ngs.npc-portrait-add.v1'
+PROD_SCHEMA='ngs.npc-portrait-add.v2'
 TASK='npc_portrait_add'
 PLAN='planning_add'
 def category(oid):return 'category.add.'+digest([oid,'named-portrait-plan'])[:32]
@@ -34,13 +35,13 @@ class WorkflowNamedPortrait(WorkflowCinematic):
         need(r is not None and r['request_type']==TYPE and r['schema_version']==SCHEMA and r['project_id']=='binari'
              and r['state']=='planned' and r['reason'] is None)
         raw=r['payload'].encode();p=strict_json(raw)
-        need(keys(p,('schemaVersion','projectId',*FIELDS)) and p['schemaVersion']==SCHEMA and p['projectId']=='binari'
+        need(keys(p,('schemaVersion','projectId',*FIELDS)) and p['schemaVersion']==r['schema_version'] and p['projectId']=='binari'
              and hashlib.sha256(raw).hexdigest()==r['payload_sha256'] and canonical(p)==raw
              and match(p['npcId'],r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}')
              and match(p['key'],r'[a-z0-9][a-z0-9_-]{0,47}') and not match(p['key'],r'con|prn|aux|nul|com[1-9]|lpt[1-9]')
              and valid_text(p['name'],100,True) and valid_text(p['requirements'],3500))
         inp={k:p[k] for k in FIELDS}
-        tasks=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 2',(oid,)).fetchall()
+        tasks=db.execute("SELECT * FROM workflow_tasks WHERE official_request_id=? AND task_key IN ('planning_add','npc_portrait_add') LIMIT 2",(oid,)).fetchall()
         need(len(tasks)==2)
         doc=next((q for q in tasks if q['task_key']==PLAN),None)
         t=next((q for q in tasks if q['task_key']==TASK),None)
@@ -122,3 +123,54 @@ class WorkflowPortraitEightWay(WorkflowNamedPortrait):
 def serve_eight(handler):
     return serve_internal(handler,attribute='workflow_portrait_eight_way',path=EIGHT_BASE,
                           capability='workflow.npc-portrait-eight-way.v1',body_limits={EIGHT_BASE:MAX_BODY})
+
+PROD_TYPE='npc.portrait.production-stage'
+PROD_BASE='/v1/npcs/ownership/workflow-portrait-production'
+PROD_RPC='/v1/workflow/npc-portrait-production'
+PROD_ROUTES=(PROD_BASE,PROD_BASE+'/read')
+PROD_STAGES=('original','quarter','pixel-source','pixel')
+PROD_DIRECTIONS=('center',*EIGHT_DIRECTIONS)
+def prod_key(stage,direction):
+    return 'portrait_prod_'+stage.replace('-','_')+'_'+direction
+
+class WorkflowPortraitProduction(WorkflowNamedPortrait):
+    def ready(self):
+        with self.planner.snapshot():pass
+        with self.writer_factory() as tx:return tx.capabilities().get('workflowPortraitProductionV1') is True
+
+    def graph(self,db,oid,taskid):
+        r,center,p=super().graph(db,oid)
+        need(r['schema_version']==PROD_SCHEMA and center['status']=='completed' and
+             center['result_ref']==f"binari/npcs/{p['npcId']}/assets/portraits/{p['key']}/image.png")
+        rows=db.execute('SELECT * FROM workflow_tasks WHERE task_id=? AND official_request_id=?',(taskid,oid)).fetchone()
+        need(rows is not None)
+        i=strict_json(rows['task_input'].encode())
+        need(keys(i,('npcId','key','stage','direction')) and i['npcId']==p['npcId'] and i['key']==p['key'] and
+             i['stage'] in PROD_STAGES and i['direction'] in PROD_DIRECTIONS and (i['stage'],i['direction'])!=('original','center'))
+        stage,d=i['stage'],i['direction'];index=PROD_STAGES.index(stage);key=prod_key(stage,d)
+        dep_key=TASK if index==0 or (stage,d)==('quarter','center') else prod_key(PROD_STAGES[index-1],d)
+        parent='workflow.task.'+digest([oid,dep_key])
+        need(rows['task_id']=='workflow.task.'+digest([oid,key]) and rows['task_key']==key and rows['task_type']==PROD_TYPE
+             and rows['worker_type']==('postprocess' if stage in ('quarter','pixel') else 'image') and rows['depends_on_task_id']==parent)
+        depends=db.execute("SELECT task_key,status,result_ref FROM workflow_tasks WHERE task_id=? AND official_request_id=?",(parent,oid)).fetchone()
+        ref=center['result_ref'] if dep_key==TASK else f"binari/npcs/{i['npcId']}/assets/portraits/production/{i['key']}/{d}/{PROD_STAGES[index-1]}.png"
+        need(depends is not None and depends['task_key']==dep_key and depends['status']=='completed' and depends['result_ref']==ref)
+        return r,rows,i
+
+    def operate(self,op,p):
+        need(op in ('read','publish') and keys(p,('claim','artifact') if op=='publish' else ('claim',))
+             and type(p['claim']) is dict and type(p['claim'].get('taskId')) is str)
+        with exact_claim(self.planner,p['claim'],lambda db,oid:self.graph(db,oid,p['claim']['taskId'])) as (oid,i):
+            binding={**i,'officialRequestId':oid}
+            if op=='read':
+                with self.writer_factory() as tx:return {**i,**tx.call('POST',PROD_RPC+'/read',{'binding':binding})}
+            need(keys(p['artifact'],('basis','base64','sha256')))
+            result={'ok':True,'resultRef':f"binari/npcs/{i['npcId']}/assets/portraits/production/{i['key']}/{i['direction']}/{i['stage']}.png"}
+            with save_handoff(self.planner,p['claim'],require_reservation=True) as reservation:
+                with self.writer_factory() as tx:need(tx.call('POST',PROD_RPC,{'binding':binding,'artifact':p['artifact']})==result)
+                reservation.complete(result['resultRef'])
+            return result
+
+def serve_production(handler):
+    return serve_internal(handler,attribute='workflow_portrait_production',path=PROD_BASE,
+                          capability='workflow.npc-portrait-production.v1',body_limits={PROD_BASE:MAX_BODY})

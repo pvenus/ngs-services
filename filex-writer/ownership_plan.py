@@ -34,6 +34,15 @@ def plan(character_id,documents):
   for d,row in directions.items():
    if d not in ('n','ne','e','se','s','sw','w','nw') or type(row)is not dict or set(row)!={'sourceSha256','assetId','registeredAt','officialRequestId'} or not re.fullmatch(r'[0-9a-f]{64}\.png',row.get('assetId','')):raise ValueError('eight way direction')
    add('portraits/eight-way/'+source+'/'+d,row['assetId'])
+ production=meta.get('portraitProduction',{})
+ if type(production) is not dict:raise ValueError('portrait production')
+ for key,directions in production.items():
+  if not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,47}',key) or type(directions)is not dict:raise ValueError('portrait production key')
+  for d,stages in directions.items():
+   if d not in ('center','n','ne','e','se','s','sw','w','nw') or type(stages)is not dict:raise ValueError('portrait production direction')
+   for stage,row in stages.items():
+    if stage not in ('original','quarter','pixel-source','pixel') or (stage,d)==('original','center') or type(row)is not dict or set(row)!={'assetId','officialRequestId','sourceSha256','width','height'} or not re.fullmatch(r'[0-9a-f]{64}\.png',row.get('assetId','')):raise ValueError('portrait production stage')
+    add('portraits/production/'+key+'/'+d+'/'+stage,row['assetId'])
  for path,obj in documents.items():
   stem=path.removesuffix('.json')
   if isinstance(obj,dict) and obj.get('schemaVersion') in (directional.SCHEMA,directional.WORKFLOW_SCHEMA) and not path.startswith(directional.NAMESPACE):

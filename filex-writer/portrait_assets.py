@@ -222,3 +222,98 @@ def portrait_eight_way(store,b,a=None):
         OwnedNPCStore.commit_owned(store,None,None,{prefix+slot:raw,prefix+'.owned-assets.json':encoded(manifest),
             prefix+'metadata.json':encoded(updated),'metadata.json':encoded(next_root)})
         return result
+
+PROD_STAGES=('original','quarter','pixel-source','pixel')
+PROD_DIRECTIONS=('center',*DIRECTIONS)
+
+def _portrait_dimensions(raw):
+    if len(raw)<57 or raw[:16]!=b'\x89PNG\r\n\x1a\n\0\0\0\rIHDR':
+        raise ValueError('NPC_PRODUCTION_PNG')
+    return (int.from_bytes(raw[16:20],'big'),int.from_bytes(raw[20:24],'big'))
+
+def _production_basis(store, docs, b):
+    owner=b['npcId'];prefix=owner+'/';key=b['key'];d=b['direction'];stage=b['stage'];oid=b['officialRequestId']
+    state=store.state(owner);store.require_no_cleanup(state)
+    meta=docs[prefix+'metadata.json']
+    entry=meta.get('namedPortraits',{}).get(key,{})
+    if state['state']!='active' or state['npcId']!=owner or meta['id']!=owner or entry.get('officialRequestId')!=oid:
+        raise Conflict('NPC_PRODUCTION_NOT_FRESH_CENTER')
+    center=store.safe(prefix+'assets/portraits/'+key+'/image.png')
+    def asset(path,aid):
+        if not matches(aid,HASH+r'\.png') or not path.is_file() or path.stat().st_size>MAX:
+            raise Conflict('NPC_PRODUCTION_SOURCE_REQUIRED')
+        raw=path.read_bytes()
+        if hashlib.sha256(raw).hexdigest()!=aid[:-4]:raise Conflict('NPC_PRODUCTION_SOURCE_HASH')
+        return raw
+    center_raw=asset(center,entry.get('assetId'))
+    mw,mh=_portrait_dimensions(center_raw)
+    if min(mw,mh)<4 or max(mw,mh)>4096 or mw*mh>8388608:raise Conflict('NPC_PRODUCTION_MASTER_SIZE')
+    canvas=(mw,mh) if stage=='original' else ((mw+2)//4,(mh+2)//4)
+    idx=PROD_STAGES.index(stage)
+    track=meta.get('portraitProduction',{}).get(key,{}).get(d,{})
+    if stage=='original' or (stage,d)==('quarter','center'):
+        source_raw=center_raw;aid=entry['assetId']
+    else:
+        predecessor=PROD_STAGES[idx-1]
+        pin=track.get(predecessor,{})
+        if pin.get('officialRequestId')!=oid:raise Conflict('NPC_PRODUCTION_PREDECESSOR_CHANGED')
+        aid=pin.get('assetId')
+        source_raw=asset(store.safe(prefix+'assets/portraits/production/'+key+'/'+d+'/'+predecessor+'.png'),aid)
+    if _portrait_dimensions(source_raw)!=((mw,mh) if idx<2 else canvas):
+        raise Conflict('NPC_PRODUCTION_PREDECESSOR_SIZE')
+    character={k:str(meta.get(k) or owner) for k in ('name','role','slug')}
+    character.update(npcId=owner,actId=str(meta.get('actId') or docs['metadata.json'].get('actId') or 'unspecified'),
+                     chapterId=str((meta.get('chapters') or ['unspecified'])[0]))
+    identity=[state['generationId'],oid,stage,d,entry['assetId'],aid,list(canvas),character]
+    return source_raw,aid,character,canvas,digest(identity)
+
+def portrait_production(store,b,a=None):
+    if not(type(b)is dict and set(b)=={'npcId','key','direction','stage','officialRequestId'} and
+           matches(b['npcId'],NPC) and matches(b['key'],KEY) and not matches(b['key'],DEVICE) and
+           b['direction'] in PROD_DIRECTIONS and b['stage'] in PROD_STAGES and
+           (b['stage'],b['direction'])!=('original','center') and matches(b['officialRequestId'],OID)):
+        raise ValueError('NPC_PRODUCTION_BINDING')
+    owner=b['npcId'];prefix=owner+'/';key=b['key'];d=b['direction'];stage=b['stage']
+    slot='assets/portraits/production/'+key+'/'+d+'/'+stage+'.png'
+    if a is None:
+        with store.lock():
+            store.require_no_migration()
+            source,aid,character,(w,h),basis=_production_basis(store,store.documents_unlocked(owner),b)
+        return {'basis':basis,'character':character,'width':w,'height':h,
+                'reference':{'assetId':aid,'sha256':aid[:-4],'base64':base64.b64encode(source).decode()}}
+    if not(type(a)is dict and set(a)=={'basis','base64','sha256'} and matches(a['basis'],HASH) and
+           matches(a['sha256'],HASH) and type(a['base64'])is str and 0<len(a['base64'])<=4*((MAX+2)//3)):
+        raise ValueError('NPC_PRODUCTION_ARTIFACT')
+    raw=base64.b64decode(a['base64'],validate=True)
+    if not 0<len(raw)<=MAX or hashlib.sha256(raw).hexdigest()!=a['sha256']:raise ValueError('NPC_PRODUCTION_HASH')
+    from media_validation import png
+    png(raw);w,h=_portrait_dimensions(raw);aid=a['sha256']+'.png'
+    with store.stage_owner_payload(owner,{aid:raw}),store.lock():
+        store.require_no_migration()
+        docs=store.documents_unlocked();root=docs['metadata.json'];meta=docs[prefix+'metadata.json']
+        _,source_aid,_,canvas,basis=_production_basis(store,docs,b)
+        if basis!=a['basis'] or canvas!=(w,h):raise Conflict('NPC_PRODUCTION_WRONG_BASIS_OR_GEOMETRY')
+        groups=meta.get('portraitProduction',{});group=groups.get(key,{});track=group.get(d,{})
+        entry={'assetId':aid,'officialRequestId':b['officialRequestId'],'sourceSha256':source_aid[:-4],'width':w,'height':h}
+        result={'ok':True,'resultRef':'binari/npcs/'+prefix+slot}
+        current=track.get(stage)
+        if current:
+            if current==entry and hashlib.sha256(store.safe(prefix+slot).read_bytes()).hexdigest()==a['sha256']:return result
+            if any(current.get(k)!=entry[k] for k in ('officialRequestId','sourceSha256','width','height')):
+                raise Conflict('NPC_PRODUCTION_STAGE_ALREADY_COMMITTED')
+        owner_docs={p.removeprefix(prefix):v for p,v in docs.items() if p.startswith(prefix)}
+        from ownership_plan import plan
+        if store.manifests().get(owner)!=plan(owner,owner_docs):raise Conflict('NPC_PRODUCTION_OWNER_CHANGED')
+        updated={**meta,'portraitProduction':{**groups,key:{**group,d:{**track,stage:entry}}}}
+        new_docs={**docs,prefix+'metadata.json':updated}
+        manifest=plan(owner,{**owner_docs,'metadata.json':updated})
+        from npc_document import decode
+        document=decode(new_docs);document.pop('_pdsCurrent',None)
+        next_root={**root,'_pdsCurrent':{'revision':root['_pdsCurrent']['revision']+1,
+            'savedAt':datetime.now(timezone.utc).isoformat(),'note':'Workflow portrait production '+stage,
+            'operationHash':digest([b,a['basis'],a['sha256']]),'documentHash':digest(document)}}
+        store.check_document_hash({**new_docs,'metadata.json':next_root})
+        from owned_store import OwnedNPCStore
+        OwnedNPCStore.commit_owned(store,None,None,{prefix+slot:raw,prefix+'.owned-assets.json':encoded(manifest),
+            prefix+'metadata.json':encoded(updated),'metadata.json':encoded(next_root)})
+        return result

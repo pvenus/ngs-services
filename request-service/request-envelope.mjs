@@ -1,3 +1,4 @@
+import {productionSchema,productionType,productionGraph,productionRef} from './portrait-production-contract.mjs';
 import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight} from './portrait-eight-contract.mjs';
 import {namedPortraitType,namedPortraitSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
 import {titleType,titleGenerateSchema,validateTitleGenerate} from './title-contract.mjs';
@@ -29,7 +30,7 @@ import {cinematicType,cinematicSchema,validateCinematic,cinematicSequenceType,ci
 const fields=['sourceId','requestType','idempotencyKey','payload'];
 const workflowFamilies=new Map([
  [eightType,{schemas:[eightSchema],validate:validateEight}],
- [namedPortraitType,{schemas:[namedPortraitSchema],validate:validateNamedPortrait}],
+ [namedPortraitType,{schemas:[namedPortraitSchema,productionSchema],validate:validateNamedPortrait}],
  [titleType,{schemas:[titleGenerateSchema],validate:validateTitleGenerate}],
  ...assemblyTypes.map((type,i)=>[type,{schemas:i===0?[assemblySchemas[0],...assemblySchemas.slice(2)]:[assemblySchemas[1]],validate:v=>validateAssembly(v,type)}]),
  [fileUpdateType,{schemas:[fileUpdateSchema],validate:validateFileUpdate}],
