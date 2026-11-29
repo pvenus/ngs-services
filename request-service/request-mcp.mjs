@@ -5,7 +5,7 @@ import {titleType,titleUpdateRoot,titleMetaPayloadSchema,titleGeneratePayloadSch
 import {fileUpdateType,fileUpdateSchema,mapUpdateRoot,assemblyUpdateRoot} from './file-update-envelope.mjs';
 import {assemblyTypes,assemblyPayloadSchemas,assemblyContentSchema} from './assembly-contract.mjs';
 import {mapTypes,mapPayloadSchemas} from './map-contract.mjs';
-import {fileDeleteType,fileDeleteSchema,propDeleteRoot,npcDeleteRoot,npcPortraitGroupDeleteRoot,npcPortraitGroupDeletePath,backgroundDeleteRoot,cinematicDeleteRoot,mapDeleteRoot,assemblyDeleteRoot,motionPresetDeleteRoot,uiDeleteRoot,titleDeleteRoot,validateFileDelete} from './file-delete-envelope.mjs';
+import {fileDeleteType,fileDeleteSchema,propDeleteRoot,npcDeleteRoot,npcAnimationItemDeleteRoot,npcAnimationItemDeletePath,npcPortraitGroupDeleteRoot,npcPortraitGroupDeletePath,backgroundDeleteRoot,cinematicDeleteRoot,mapDeleteRoot,assemblyDeleteRoot,motionPresetDeleteRoot,uiDeleteRoot,titleDeleteRoot,validateFileDelete} from './file-delete-envelope.mjs';
 /** Same-host, stateless Streamable HTTP MCP. Register, list and track durable requests without executing them. */
 import {cancelTool,basicSchemaVersion,representativeOnlySchemaVersion,legacyOneStopSchemas,selectionSchemas,motionPresetIdPattern as selectedMotionIdPattern,motionSelectionPoses,submitTool,updateStatusTool,workflowStatuses} from './one-stop-envelope.mjs';
 import {conceptCategoryRequestType,conceptCategorySchema,conceptCategoryAddIdPattern,conceptCategoryIdPattern,conceptCategoryGroupIdPattern} from './concept-category-envelope.mjs';
@@ -135,6 +135,11 @@ const npcPortraitGroupFileDeletePayload={...fileDeletePayload,properties:{...fil
   root:{const:npcPortraitGroupDeleteRoot},path:{type:'string',pattern:npcPortraitGroupDeletePath.source}}},
  expected:{type:'object',additionalProperties:false,required:['sourceSha256'],
   properties:{sourceSha256:{type:'string',pattern:'^[a-f0-9]{64}$',minLength:64,maxLength:64}}}}};
+const npcAnimationItemFileDeletePayload={...fileDeletePayload,properties:{...fileDeletePayload.properties,
+ target:{...fileDeletePayload.properties.target,properties:{...fileDeletePayload.properties.target.properties,
+  root:{const:npcAnimationItemDeleteRoot},path:{type:'string',pattern:npcAnimationItemDeletePath.source}}},
+ expected:{type:'object',additionalProperties:false,required:['officialRequestId','sha256'],
+  properties:{officialRequestId:{type:'string',pattern:'^request[.]official[.][a-f0-9]{64}$'},sha256:{type:'string',pattern:'^[a-f0-9]{64}$'}}}}};
 const motionPresetFileDeletePayload={...fileDeletePayload,properties:{...fileDeletePayload.properties,
  target:{...fileDeletePayload.properties.target,properties:{...fileDeletePayload.properties.target.properties,
   root:{const:motionPresetDeleteRoot},path:{type:'string',pattern:'^(?!(?:[Mm][Ee][Tt][Aa]|[Aa][Ss][Ss][Ee][Tt][Ss]|[Pp][Rr][Ee][Ss][Ee][Tt][Ss])$)[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'}}},
@@ -356,6 +361,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
   const deleteShapes=[];
   if(await deleteReady(propDeleteRoot))deleteShapes.push(fileDeletePayload);
   if(await deleteReady(npcDeleteRoot))deleteShapes.push(npcFileDeletePayload);
+  if(await deleteReady(npcAnimationItemDeleteRoot))deleteShapes.push(npcAnimationItemFileDeletePayload);
   if(await deleteReady(npcPortraitGroupDeleteRoot))deleteShapes.push(npcPortraitGroupFileDeletePayload);
   if(await deleteReady(motionPresetDeleteRoot))deleteShapes.push(motionPresetFileDeletePayload);
   for(const root of [uiDeleteRoot,titleDeleteRoot])if(await deleteReady(root))deleteShapes.push(uiCatalogFileDeletePayload(root));

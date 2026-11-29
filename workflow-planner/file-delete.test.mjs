@@ -96,3 +96,16 @@ test('nonrepresentative NPC portrait groups plan one scoped exact delete and pro
  }
  assert.throws(()=>plan({schemaVersion,projectId,target,expected:{sourceSha256:'A'.repeat(64)}}));
 });
+
+test('named NPC animation folder deletion is planned as one exact pinned operation',()=>{
+ const target={root:'canonical-files/binari/npcs/animation-items',path:'npc.seojin/animation.'+'a'.repeat(64),kind:'directory'};
+ const expected={officialRequestId:'request.official.'+'b'.repeat(64),sha256:'c'.repeat(64)};
+ const schemaVersion='ngs.file-delete.v1',projectId='binari';
+ const plan=payload=>buildPlan({officialRequestId:'request.official.'+'e'.repeat(64),requestType:'file.delete',
+  schemaVersion,projectId,payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:1});
+ assert.deepEqual(plan({schemaVersion,projectId,target,expected}).tasks.map(({key,workerType,input})=>({key,workerType,input})),
+  [{key:'file_delete',workerType:'file',input:{target,expected}}]);
+ for(const path of ['npc.seojin','npc.seojin/../animation.'+'a'.repeat(64),target.path+'/raw/'])
+  assert.throws(()=>plan({schemaVersion,projectId,target:{...target,path},expected}));
+ assert.throws(()=>plan({schemaVersion,projectId,target,expected:{...expected,revision:1}}));
+});

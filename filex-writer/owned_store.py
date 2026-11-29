@@ -109,7 +109,10 @@ class OwnedNPCStore(NPCStore):
         if receipt is None:
             if tx['requestId'] is not None or tx['removes']:raise Conflict('invalid current-write journal')
         if tx.get('move') is not None:
-            self.recover_owner_folder_move(tx)
+            if receipt.get('npcAnimationDeleteBinding'):
+                from workflow_native_media import recover_named_animation_move
+                recover_named_animation_move(self,tx)
+            else:self.recover_owner_folder_move(tx)
         if receipt is not None and receipt.get('backupId'):
             self.verified_backup(receipt['backupId'])
         for i,item in enumerate(tx['writes']):

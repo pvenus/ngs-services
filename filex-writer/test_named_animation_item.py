@@ -104,4 +104,39 @@ class NamedItem(old.RegenerationTests):
             self.assertEqual(self.writer_call(old.ANIMATION,a,raw),{'ok':True})
         self.assertNotEqual(*handles.values())
 
+    def test_partial_named_item_moves_as_one_folder_and_cannot_be_republished(self):
+        from workflow_native_media import ANIMATION_DELETE_ROOT
+        self.seed_original();pin=self.prepare_source()
+        first=identity('영안 발동');second=identity('걷기')
+        a,raw,buffers=self.packet_named(first,pin,'1')
+        b,other,_=self.packet_named(second,pin,'2')
+        self.assertEqual(self.writer_call(old.ANIMATION,a,raw),{'ok':True})
+        self.assertEqual(self.writer_call(old.ANIMATION,b,other),{'ok':True})
+        store=self.writer;owner=self.owner
+        prefix=owner+'/'+canonical.root(first)
+        group=store.snapshot()['documents'][prefix+'metadata.json']
+        self.assertEqual(set(group['directions']),{'e'})
+        command={'operationId':'workflow.task.'+'f'*64,
+            'target':{'root':ANIMATION_DELETE_ROOT,'path':owner+'/'+first['id'],'kind':'directory'},
+            'expected':{'officialRequestId':a['officialRequestId'],'sha256':digest(group)}}
+        factory=self.pds.workflow_native_media.source.store.factory
+        with factory() as conn:
+            self.assertIs(conn.capabilities()['workflowPinnedNpcAnimationItemDeleteV1'],True)
+            with self.assertRaises(Exception):
+                conn.call('POST','/v1/storage/delete-target',{**command,'expected':{**command['expected'],'sha256':'a'*64}})
+            result=conn.call('POST','/v1/storage/delete-target',command)
+            self.assertTrue(result['targetAbsent'])
+            self.assertEqual(conn.call('POST','/v1/storage/delete-target',command),result)
+        self.assertFalse(store.safe(prefix.rstrip('/')).exists())
+        current=store.snapshot()['documents']
+        self.assertEqual(set(current[owner+'/metadata.json']['animationItems']),{second['id']})
+        record=__import__('json').loads(store.receipt_path(command['operationId']).read_bytes())
+        archived=store.archive_version_dir(record['npcAnimationArchiveVersion'])/'target'
+        self.assertEqual((archived/'assets/raw/e/raw-0.png').read_bytes(),buffers[0])
+        self.assertEqual((archived/'metadata.json').read_bytes(),encoded(group))
+        with self.assertRaisesRegex(ValueError,'HTTP_400'):
+            self.writer_call(old.ANIMATION+'/read',self.bind('animation','1',animation=first,portraitExpansion=pin,direction='n'))
+        c,raw,_=self.packet_named(first,pin,'3','n')
+        self.assertEqual(self.writer_call(old.ANIMATION,c,raw),{'ok':True})
+
 if __name__=='__main__':unittest.main()

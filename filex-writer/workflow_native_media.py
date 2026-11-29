@@ -1,5 +1,8 @@
 """Direct current-slot publication for formal native-PNG workflow tasks."""
 import base64
+from contextlib import nullcontext
+import os
+import stat
 from datetime import datetime,timezone
 import hashlib
 import json
@@ -11,7 +14,8 @@ import native_pixel_direction as pixel_contract
 from native_pixel_direction import named_animation as named
 from media_validation import png
 from npc_document import decode
-from npc_store import encoded,digest
+from npc_store import NPC_PREFIX,encoded,digest
+from single_target_delete import PinnedDeleteRejected,SingleTargetDelete
 from ownership_plan import plan
 from server import Conflict
 
@@ -326,6 +330,7 @@ class WorkflowNativeMedia:
                 'regeneration portrait bytes')
         suffix=f'{pose}/{motion}/{direction}'
         if item:
+            require(not self.safe(animation_delete_fence_path(state['generationId'],owner,item['id'],oid)).exists(),'named animation result is deleted')
             ident=named.root(item)+'metadata.json'
             groups=meta.get('animationItems',{})
             require(type(groups) is dict,'named animation index')
@@ -720,3 +725,117 @@ class WorkflowNativeMedia:
             require(sha+'.png'==aid and (count is None or len(data)==count) and total<=MAX_ASSETS,'processed asset proof')
             by_id[aid]=data
         return {alpha_path:alpha,pix_path:pixel},by_id
+
+
+# A named animation deletion uses the same owner journal as publication.
+ANIMATION_DELETE_ROOT=NPC_PREFIX+'animation-items'
+ANIMATION_DELETE_PATH=re.compile(r'(?:npc|character|entity|enemy)\.[a-z0-9._-]{2,80}/animation\.[a-f0-9]{64}')
+ANIMATION_DELETE_HASH=re.compile(r'[a-f0-9]{64}')
+ANIMATION_DELETE_OFFICIAL=re.compile(r'request\.official\.[a-f0-9]{64}')
+ANIMATION_DELETE_TASK=re.compile(r'workflow\.task\.[a-f0-9]{64}')
+
+def delete_matches(pattern,value):
+    return type(value)is str and pattern.fullmatch(value) is not None
+
+def animation_delete_fence_path(generation,owner,item,oid):
+    return '.animation-delete-fences/'+digest([generation,owner,item,oid])+'.json'
+
+def animation_archive(store,slot):
+    return SingleTargetDelete(store,ANIMATION_DELETE_ROOT,archive='.versions',slot=slot)
+
+def animation_folder_inventory(folder):
+    """Hash each exact file without copying or retaining the full animation in RAM."""
+    expected_dev=folder.stat(follow_symlinks=False).st_dev
+    if not stat.S_ISDIR(folder.lstat().st_mode):
+        raise Conflict('NPC_ANIMATION_DELETE_FOLDER_TYPE')
+    out={}
+    for dirpath, dirs, files, fd in os.fwalk(folder,follow_symlinks=False):
+        for name in dirs + files:
+            info=os.stat(name,dir_fd=fd,follow_symlinks=False)
+            if info.st_dev!=expected_dev or not (stat.S_ISDIR(info.st_mode) and name in dirs or
+                stat.S_ISREG(info.st_mode) and info.st_nlink==1 and name in files):
+                raise Conflict('NPC_ANIMATION_DELETE_UNSAFE_ENTRY')
+            if name in files:
+                with os.fdopen(os.open(name,os.O_RDONLY|os.O_NOFOLLOW,dir_fd=fd),'rb') as stream:
+                    out[(os.path.relpath(dirpath,folder)+'/'+name).removeprefix('./')]=hashlib.file_digest(stream,'sha256').hexdigest()
+    return out
+
+def recover_named_animation_move(store,tx):
+    receipt=tx['receipt'];move=tx['move'];target=receipt.get('npcAnimationDeleteTarget')
+    if (not delete_matches(ANIMATION_DELETE_PATH,target) or not delete_matches(ANIMATION_DELETE_TASK,receipt.get('requestId')) or
+        tx['requestId']!=receipt['requestId'] or tx['removes'] or
+        move!=named_animation_physical_move(receipt['requestId'],*target.split('/'))):
+        raise Conflict('NPC_ANIMATION_DELETE_JOURNAL_BINDING')
+    stamp=receipt['npcAnimationArchiveVersion'];guard=animation_archive(store,stamp)
+    source=store.safe(move['target']['path']);wanted=receipt['npcAnimationArchiveFiles']
+    if source.exists() and animation_folder_inventory(source)!=wanted:
+        raise Conflict('NPC_ANIMATION_DELETE_FOLDER_CHANGED')
+    applied=guard.remove_locked(move)
+    backup=store.archive_version_dir(stamp)/'target'
+    if applied!=receipt['result'] or animation_folder_inventory(backup)!=wanted:
+        raise Conflict('NPC_ANIMATION_DELETE_ARCHIVE_CHANGED')
+
+def named_animation_physical_move(task,owner,item):
+    return {'operationId':task,'target':{'root':ANIMATION_DELETE_ROOT,'path':owner+'/animation-items/'+item,'kind':'directory'}}
+
+def remove_named_animation(store,command):
+    if type(command)is not dict or set(command)!={'operationId','target','expected'}:
+        raise ValueError('NPC_ANIMATION_DELETE_COMMAND')
+    target,expected,task=command['target'],command['expected'],command['operationId']
+    if (type(target)is not dict or set(target)!={'root','path','kind'} or target['root']!=ANIMATION_DELETE_ROOT or target['kind']!='directory'
+        or not delete_matches(ANIMATION_DELETE_PATH,target['path']) or type(expected)is not dict or set(expected)!={'officialRequestId','sha256'}
+        or not delete_matches(ANIMATION_DELETE_OFFICIAL,expected['officialRequestId']) or not delete_matches(ANIMATION_DELETE_HASH,expected['sha256']) or not delete_matches(ANIMATION_DELETE_TASK,task)):
+        raise ValueError('NPC_ANIMATION_DELETE_BINDING')
+    owner,item=target['path'].split('/');prefix=owner+'/';scope=named.root({'id':item});oid=expected['officialRequestId']
+    binding=digest(command);move=named_animation_physical_move(task,owner,item)
+    lock=getattr(store,'owner_lock',None)
+    with (lock(owner) if lock else nullcontext()),store.lock():
+        store.require_no_migration()
+        state=store.state(owner);store.require_no_cleanup(state)
+        docs=store.documents_unlocked();root=docs['metadata.json'];meta=docs.get(prefix+'metadata.json',{})
+        if state.get('state')!='active' or meta.get('id')!=owner or owner not in root['characterOrder']:
+            raise PinnedDeleteRejected('NPC_ANIMATION_DELETE_OWNER_CHANGED')
+        generation=state['generationId'];index=meta.get('animationItems',{})
+        folder=store.safe(move['target']['path']);prior=store.receipt_path(task)
+        if prior.exists():
+            receipt=json.loads(prior.read_bytes())
+            if receipt.get('npcAnimationDeleteBinding')!=binding or receipt.get('generationId')!=generation or item in index or folder.exists():
+                raise PinnedDeleteRejected('NPC_ANIMATION_DELETE_REPLAY_CHANGED')
+            stamp=receipt['npcAnimationArchiveVersion']
+            animation_archive(store,stamp).verify_recovery_locked(move,receipt['result']['recoveryId'])
+            if animation_folder_inventory(store.archive_version_dir(stamp)/'target')!=receipt['npcAnimationArchiveFiles']:
+                raise Conflict('NPC_ANIMATION_DELETE_ARCHIVE_CHANGED')
+            return receipt['result']
+        group=index.get(item)
+        if (type(group)is not dict or group.get('officialRequestId')!=oid or group.get('generationId')!=generation
+            or docs.get(prefix+scope+'metadata.json')!=group or digest(group)!=expected['sha256']):
+            raise PinnedDeleteRejected('NPC_ANIMATION_DELETE_RESULT_CHANGED')
+        owner_docs={k.removeprefix(prefix):v for k,v in docs.items() if k.startswith(prefix)}
+        prior_plan=plan(owner,owner_docs)
+        if store.manifests().get(owner)!=prior_plan:raise Conflict('NPC_ANIMATION_DELETE_OWNER_MANIFEST')
+        updated={**meta,'animationItems':{key:value for key,value in index.items() if key!=item}}
+        following={k:v for k,v in owner_docs.items() if not k.startswith(scope)}
+        following['metadata.json']=updated
+        result_plan=plan(owner,following)
+        if result_plan['slots']!={k:v for k,v in prior_plan['slots'].items() if not k.startswith(scope)} or result_plan['nonSlotReferences']!=prior_plan['nonSlotReferences']:
+            raise Conflict('NPC_ANIMATION_DELETE_SLOT_SCOPE')
+        wanted={k.removeprefix(scope):digest(v) for k,v in owner_docs.items() if k.startswith(scope)}
+        wanted.update({k.removeprefix(scope):v['sha256'] for k,v in prior_plan['slots'].items() if k.startswith(scope)})
+        if animation_folder_inventory(folder)!=wanted:raise Conflict('NPC_ANIMATION_DELETE_FOLDER_CHANGED')
+        next_docs={k:v for k,v in docs.items() if not k.startswith(prefix+scope)}
+        next_docs[prefix+'metadata.json']=updated
+        document=decode(next_docs);document.pop('_pdsCurrent',None)
+        signed_root={**root,'_pdsCurrent':{'revision':root['_pdsCurrent']['revision']+1,
+            'savedAt':datetime.now(timezone.utc).isoformat(),'note':'Workflow NPC animation item delete',
+            'operationHash':binding,'documentHash':digest(document)}}
+        store.check_document_hash({**next_docs,'metadata.json':signed_root})
+        stamp=store.reserve_archive_version()
+        recovery=hashlib.sha256(json.dumps([ANIMATION_DELETE_ROOT,task],separators=(',',':')).encode()).hexdigest()
+        result={'ok':True,'operationId':task,'targetAbsent':True,'recoveryId':recovery}
+        receipt={'requestId':task,'generationId':generation,'npcAnimationDeleteBinding':binding,
+            'npcAnimationDeleteTarget':target['path'],'npcAnimationArchiveVersion':stamp,
+            'npcAnimationArchiveFiles':wanted,'result':result}
+        writes={prefix+'metadata.json':encoded(updated),prefix+'.owned-assets.json':encoded(result_plan),
+                'metadata.json':encoded(signed_root),animation_delete_fence_path(generation,owner,item,oid):encoded({'requestId':task})}
+        store.commit_owned(task,receipt,writes,move=move)
+        return result

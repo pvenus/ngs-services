@@ -19,6 +19,7 @@ EFFECT_ROOT='canonical-files/binari/effect'
 CINEMATIC_ROOT='canonical-files/binari/cinematics'
 NPC_ROOT='canonical-files/binari/npcs'
 NPC_PORTRAIT_GROUP_ROOT=NPC_ROOT+'/portrait-groups'
+NPC_ANIMATION_ITEM_ROOT=NPC_ROOT+'/animation-items'
 PORTRAIT_GROUP_PATH=r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}/(?:standard-(?:idle|combat)|named-(?!(?:representative|con|prn|aux|nul|com[1-9]|lpt[1-9])$)[a-z0-9][a-z0-9_-]{0,47})'
 MOTION_ROOT='canonical-files/binari/motion-presets'
 MOTION_ID=r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}'
@@ -172,6 +173,19 @@ def authorize_for(planner,root):
                  and preset.lower() not in ('meta','presets','assets') and keys(expected,('presetSha256',))
                  and type(expected['presetSha256']) is str and re.fullmatch('[a-f0-9]{64}',expected['presetSha256'])
                  and not active_motion_dependency(db,preset))
+        elif root==NPC_ANIMATION_ITEM_ROOT:
+            need(target['kind']=='directory' and re.fullmatch(NPC_ID+r'/animation\.[a-f0-9]{64}',target['path']) and
+                 keys(expected,('officialRequestId','sha256')) and type(expected['officialRequestId']) is str and
+                 re.fullmatch(MAP_ID,expected['officialRequestId']) and type(expected['sha256']) is str and
+                 re.fullmatch('[a-f0-9]{64}',expected['sha256']))
+            owner=target['path'].split('/')[0]
+            # Only still-active work for this exact result request, never other NPC animations.
+            active=db.execute("""SELECT 1 FROM workflow_runs r JOIN workflow_tasks t USING(official_request_id)
+              WHERE r.project_id='binari' AND r.official_request_id=? AND r.request_type='npc.animation.generate-named'
+               AND json_extract(r.payload,'$.npcId')=? AND r.reason IS NULL AND r.state IN ('planned','awaiting_rs')
+               AND (t.status IN ('pending','running','saving') OR t.status='failed' AND t.retry_count<t.retry_limit)
+               LIMIT 1""",(expected['officialRequestId'],owner)).fetchone()
+            need(active is None)
         elif root==NPC_PORTRAIT_GROUP_ROOT:
             need(target['kind']=='directory' and re.fullmatch(PORTRAIT_GROUP_PATH,target['path']) and
                  keys(expected,('sourceSha256',)) and type(expected['sourceSha256']) is str and
