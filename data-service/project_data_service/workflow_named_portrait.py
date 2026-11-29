@@ -32,7 +32,7 @@ class WorkflowNamedPortrait(WorkflowCinematic):
 
     def graph(self,db,oid):
         r=db.execute('SELECT * FROM workflow_runs WHERE official_request_id=?',(oid,)).fetchone()
-        need(r is not None and r['request_type']==TYPE and r['schema_version']==SCHEMA and r['project_id']=='binari'
+        need(r is not None and r['request_type']==TYPE and r['schema_version'] in (SCHEMA,PROD_SCHEMA) and r['project_id']=='binari'
              and r['state']=='planned' and r['reason'] is None)
         raw=r['payload'].encode();p=strict_json(raw)
         need(keys(p,('schemaVersion','projectId',*FIELDS)) and p['schemaVersion']==r['schema_version'] and p['projectId']=='binari'
