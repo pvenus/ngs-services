@@ -423,7 +423,7 @@ def compare(folders,value,*,operation='internal_compare'):
     groups={}
     for key,(sha,size) in actual.items():
         if seen.get(key)!=sha:
-            groups.setdefault(key[0] if len(key)>1 else '',[]).append({'path':'/'.join(key),'sha256':sha,'size':size})
+            groups.setdefault('/'.join(folder) if folder is not None else key[0] if len(key)>1 else '',[]).append({'path':'/'.join(key),'sha256':sha,'size':size})
     result={'scope':value['scope'],'groups':[{'folder':folder,'files':groups[folder]} for folder in sorted(groups)]}
     if include_deleted:
         removed=sorted(('/'.join(key),sha) for key,sha in seen.items() if key not in actual)
