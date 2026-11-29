@@ -1,6 +1,6 @@
 import {productionSchema,productionType,productionGraph,productionRef} from './portrait-production-contract.mjs';
 import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,eightExpansionSchema} from './portrait-eight-contract.mjs';
-import {namedPortraitType,namedPortraitSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
+import {namedPortraitType,namedPortraitSchema,namedPortraitDirectSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
 import {titleType,titleUpdateRoot,titleMetaPayloadSchema,titleGeneratePayloadSchema} from './title-contract.mjs';
 import {fileUpdateType,fileUpdateSchema,mapUpdateRoot,assemblyUpdateRoot} from './file-update-envelope.mjs';
 import {assemblyTypes,assemblyPayloadSchemas,assemblyContentSchema} from './assembly-contract.mjs';
@@ -197,7 +197,7 @@ const tool={
       npcId:{type:'string',pattern:eightNpcPattern},portraits:{type:'array',minItems:1,maxItems:32,items:{type:'object',additionalProperties:false,
        required:['id','sha256'],properties:{id:{type:'string',pattern:eightIdPattern},sha256:{type:'string',pattern:'^[a-f0-9]{64}$'}}}}}}}},
   {properties:{requestType:{const:namedPortraitType},payload:{type:'object',additionalProperties:false,
-    required:['schemaVersion','projectId',...namedPortraitFields],properties:{schemaVersion:{enum:[namedPortraitSchema,productionSchema]},projectId:{const:'binari'},
+    required:['schemaVersion','projectId',...namedPortraitFields],properties:{schemaVersion:{enum:[namedPortraitSchema,productionSchema,namedPortraitDirectSchema]},projectId:{const:'binari'},
       npcId:{type:'string',pattern:namedPortraitNpcPattern},key:{type:'string',pattern:namedPortraitKeyPattern},
       name:{type:'string',minLength:1,maxLength:100},requirements:{type:'string',minLength:1,maxLength:3500}}}}},
   {properties:{requestType:{const:npcPlanningAddType},payload:npcPlanningAddPayload}},

@@ -1,7 +1,7 @@
 import {productionSchema,productionType,productionGraph,productionRef} from './portrait-production-contract.mjs';
 import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,eightExpansionSchema,expansionGraph} from './portrait-eight-contract.mjs';
 import {namedPortraitCategory} from './named-portrait-plan.mjs';
-import {namedPortraitType,namedPortraitSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
+import {namedPortraitType,namedPortraitSchema,namedPortraitDirectSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
 import {titleType,titleTask,titleRef,validateTitleGenerate} from './title-contract.mjs';
 import {fileUpdateType,fileUpdateTaskKey,fileUpdateRef,validateFileUpdate} from './file-update-envelope.mjs';
 import {assemblyTypes,assemblyStage,assemblyRef,validateAssembly} from './assembly-contract.mjs';
@@ -104,7 +104,7 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
   const extra=row.schemaVersion===productionSchema?productionGraph(row.payload).map(stage=>({
    id:id(stage.key),key:stage.key,type:productionType,workerType:stage.workerType,dependsOn:id(stage.depends),input:stage.input
   })):[];
-  return {payload,tasks:[doc,img,...extra]};
+  return {payload,tasks:row.schemaVersion===namedPortraitDirectSchema?[{...img,dependsOn:null}]:[doc,img,...extra]};
  }
  if(row.requestType===titleType)return {payload,tasks:[{
   id:'workflow.task.'+sha(canonical([row.officialRequestId,titleTask])),key:titleTask,type:titleType,
@@ -499,7 +499,7 @@ export class PlannerStore{
  upgradeNamedPortraitPlans(){
   this.db.exec('BEGIN IMMEDIATE');
   try{
-   const runs=this.db.prepare(`SELECT * FROM workflow_runs WHERE request_type=? AND state IN ('planned','awaiting_rs') AND reason IS NULL`).all(namedPortraitType);
+   const runs=this.db.prepare(`SELECT * FROM workflow_runs WHERE request_type=? AND schema_version=? AND state IN ('planned','awaiting_rs') AND reason IS NULL`).all(namedPortraitType,namedPortraitSchema);
    const list=this.db.prepare('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 3');
    for(const r of runs){
     const pp=restoreStoredPlan(r),rows=list.all(r.official_request_id);

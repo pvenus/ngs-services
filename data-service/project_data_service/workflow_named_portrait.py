@@ -14,6 +14,7 @@ ROUTES=(BASE,BASE+'/read')
 TYPE='npc.portrait.add'
 SCHEMA='ngs.npc-portrait-add.v1'
 PROD_SCHEMA='ngs.npc-portrait-add.v2'
+DIRECT_SCHEMA='ngs.npc-portrait-add.v3'
 TASK='npc_portrait_add'
 PLAN='planning_add'
 def category(oid):return 'category.add.'+digest([oid,'named-portrait-plan'])[:32]
@@ -45,7 +46,7 @@ class WorkflowNamedPortrait(WorkflowCinematic):
 
     def graph(self,db,oid):
         r=db.execute('SELECT * FROM workflow_runs WHERE official_request_id=?',(oid,)).fetchone()
-        need(r is not None and r['request_type']==TYPE and r['schema_version'] in (SCHEMA,PROD_SCHEMA) and r['project_id']=='binari'
+        need(r is not None and r['request_type']==TYPE and r['schema_version'] in (SCHEMA,PROD_SCHEMA,DIRECT_SCHEMA) and r['project_id']=='binari'
              and r['state']=='planned' and r['reason'] is None)
         raw=r['payload'].encode();p=strict_json(raw)
         need(keys(p,('schemaVersion','projectId',*FIELDS)) and p['schemaVersion']==r['schema_version'] and p['projectId']=='binari'
@@ -55,21 +56,31 @@ class WorkflowNamedPortrait(WorkflowCinematic):
              and valid_text(p['name'],100,True) and valid_text(p['requirements'],3500))
         inp={k:p[k] for k in FIELDS}
         tasks=db.execute("SELECT * FROM workflow_tasks WHERE official_request_id=? AND task_key IN ('planning_add','npc_portrait_add') LIMIT 2",(oid,)).fetchall()
-        need(len(tasks)==2)
-        doc=next((q for q in tasks if q['task_key']==PLAN),None)
+        direct=r['schema_version']==DIRECT_SCHEMA
+        need(len(tasks)==(1 if direct else 2))
+        if direct:
+            need(db.execute('SELECT count(*) FROM workflow_tasks WHERE official_request_id=?',(oid,)).fetchone()[0]==1)
         t=next((q for q in tasks if q['task_key']==TASK),None)
-        docid='workflow.task.'+digest([oid,PLAN])
-        need(doc is not None and t is not None and doc['task_id']==docid and doc['task_type']=='npc.planning.add'
-             and doc['worker_type']=='document' and doc['depends_on_task_id'] is None and doc['status']=='completed'
-             and strict_json(doc['task_input'].encode())=={'npcId':p['npcId'],'categoryId':category(oid)})
-        need(t['task_id']=='workflow.task.'+digest([oid,TASK]) and t['task_key']==TASK and t['task_type']==TYPE
+        docid=None if direct else 'workflow.task.'+digest([oid,PLAN])
+        if not direct:
+            doc=next((q for q in tasks if q['task_key']==PLAN),None)
+            need(doc is not None and doc['task_id']==docid and doc['task_type']=='npc.planning.add'
+                 and doc['worker_type']=='document' and doc['depends_on_task_id'] is None and doc['status']=='completed'
+                 and strict_json(doc['task_input'].encode())=={'npcId':p['npcId'],'categoryId':category(oid)})
+        need(t is not None and t['task_id']=='workflow.task.'+digest([oid,TASK]) and t['task_type']==TYPE
              and t['worker_type']=='image' and t['depends_on_task_id']==docid and strict_json(t['task_input'].encode())==inp)
         return r,t,inp
 
+    def _bound_graph(self,db,oid):
+        r,t,inp=self.graph(db,oid)
+        return r,t,(inp,r['schema_version']==DIRECT_SCHEMA)
+
     def operate(self,op,p):
         need(op in ('read','publish') and keys(p,('claim','artifact') if op=='publish' else ('claim',)))
-        with exact_claim(self.planner,p['claim'],self.graph) as (oid,inp):
-            binding={**{k:inp[k] for k in ('npcId','key','name')},'officialRequestId':oid,'categoryId':category(oid)}
+        with exact_claim(self.planner,p['claim'],self._bound_graph) as (oid,verified):
+            inp,direct=verified
+            binding={**{k:inp[k] for k in ('npcId','key','name')},'officialRequestId':oid,
+                     **({'requirements':inp['requirements']} if direct else {'categoryId':category(oid)})}
             if op=='read':
                 return {**inp,**portrait_filex_call(self.writer_factory,RPC+'/read',{'binding':binding})}
             need(keys(p['artifact'],('basis','base64','sha256')))

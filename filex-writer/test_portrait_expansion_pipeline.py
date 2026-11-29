@@ -144,3 +144,48 @@ class Expansion(UnifiedFixture):
         self.assertEqual(s.safe(archive+'/assets/portraits/expansions/'+source+'/center/quarter.png').read_bytes(),out)
         self.assertEqual(s.safe(folder+'assets/portraits/representative/portrait.png').read_bytes(),representative)
         self.assertEqual(s.safe(folder+'assets/animation-sequences/idle/walk/e/raw-0.png').read_bytes(),frames[0])
+
+    def test_direct_portrait_uses_request_text_and_creates_no_planning_document(self):
+        from test_npc_portrait_group_delete import PortraitDelete
+        from npc_planning_markdown import planning_write_bytes
+        from project_data_service.workflow_named_portrait import WorkflowNamedPortrait, DIRECT_SCHEMA
+        s,owner,_=PortraitDelete.setup_npc(self);prefix=owner+'/'
+        meta=s.documents_unlocked(owner)[prefix+'metadata.json']
+        reference='category.art'
+        meta['planningCategoryOrder']=[reference]
+        meta.update(name='테스트 NPC',role='마을 주민',slug='fixture')
+        art={'id':reference,'uuid':'art','name':'공용 아트','planningRole':'portrait.art','content':'짙은 먹색과 한지 질감.'}
+        for fn,raw in planning_write_bytes('planning/'+reference+'.json',art).items():
+            s.write(s.safe(prefix+fn),raw)
+        s.write(s.safe(prefix+'metadata.json'),encoded(meta))
+        docs={k.removeprefix(prefix):v for k,v in s.documents_unlocked(owner).items() if k.startswith(prefix)}
+        s.write(s.safe(prefix+'.owned-assets.json'),encoded(plan(owner,docs)))
+        path=self.root/'direct.db';db=sqlite3.connect(path);self.addCleanup(db.close);path.chmod(0o600)
+        db.executescript("""
+        CREATE TABLE workflow_runs(official_request_id,project_id,request_type,schema_version,state,reason,payload,payload_sha256,registered_at);
+        CREATE TABLE workflow_tasks(official_request_id,task_id,task_key,task_type,worker_type,depends_on_task_id,task_input,status,result_ref,updated_at,save_started_at);
+        """)
+        planner=PrivatePlannerClaim(str(path),path.stat().st_dev,path.stat().st_ino)
+        def factory():
+            return FilexCASTransport({'schemaVersion':'pds-filex-cas.v1','projectId':'binari','enabled':True,
+                'endpoint':self.origin,'tokenFile':str(self.secret/'npc'/'writer_token'),'writerScope':'npc'})
+        svc=WorkflowNamedPortrait(planner,SimpleNamespace(store=SimpleNamespace(factory=factory)))
+        inp={'npcId':owner,'key':'focused','name':'집중','requirements':'턱을 당기고 오른쪽을 바라봅니다.\n기존 의복은 그대로 둡니다.'}
+        oid='request.official.'+'d'*64;body={'schemaVersion':DIRECT_SCHEMA,'projectId':'binari',**inp}
+        tid='workflow.task.'+digest([oid,'npc_portrait_add']);ph=digest(body)
+        db.execute('INSERT INTO workflow_runs VALUES(?,?,?,?,?,?,?,?,?)',
+                   (oid,'binari','npc.portrait.add',DIRECT_SCHEMA,'planned',None,encoded(body).decode(),ph,1))
+        db.execute('INSERT INTO workflow_tasks VALUES(?,?,?,?,?,?,?,?,?,?,NULL)',
+                   (oid,tid,'npc_portrait_add','npc.portrait.add','image',None,encoded(inp).decode(),'running',None,2));db.commit()
+        claim={'officialRequestId':oid,'taskId':tid,'projectId':'binari','payloadSha256':ph,'claimStamp':2}
+        before={p:x for p,x in s.owner_files(owner).items() if '/planning/' in p}
+        bound=svc.operate('read',{'claim':claim})
+        self.assertEqual(bound['poseDirection'],inp['requirements'])
+        self.assertEqual(bound['artDirection'],art['content'])
+        img=png(12,8,122)
+        a={'basis':bound['basis'],'base64':b64encode(img).decode(),'sha256':sha256(img).hexdigest()}
+        self.assertEqual(svc.operate('publish',{'claim':claim,'artifact':a})['resultRef'],
+                         f'binari/npcs/{owner}/assets/portraits/focused/image.png')
+        self.assertEqual(s.safe(prefix+'assets/portraits/focused/image.png').read_bytes(),img)
+        self.assertEqual(before,{p:x for p,x in s.owner_files(owner).items() if '/planning/' in p})
+        self.assertEqual(db.execute('SELECT task_key,status FROM workflow_tasks').fetchall(),[('npc_portrait_add','completed')])

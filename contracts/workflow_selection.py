@@ -38,22 +38,24 @@ def select_workflow(payload,snapshot):
     if 'requestType'in request and request['requestType']!=request_type:
         raise SelectionError('WORKFLOW_REQUEST_TYPE_CONFLICT')
     try:
-        if mode=='aggregate':a.validate_aggregate(request,request_type)
+        if mode=='aggregate' or request_type=='npc.portrait.add':a.validate_aggregate(request,request_type)
         a.validate_pose_selection(request)
         registry,source=snapshot();r.validate_active_registry(registry)
         route=r.classify(request_type,registry)
         a.validate_route_request(request, registry['requestTypes'][request_type].get('requestContract'))
-        if route['mode']!=mode:raise ValueError('LAYA_REQUEST_MODE_MISMATCH')
         ids=route['targetStageIds']
         by_schema=registry['requestTypes'][request_type].get('stageSchemas')
         if by_schema:
             if request['schemaVersion'] not in by_schema:raise ValueError('WORKFLOW_REGISTERED_SCHEMA_UNSUPPORTED')
             ids=by_schema[request['schemaVersion']]
+        single_schema=bool(by_schema and len(ids)==1)
+        if route['mode']!=mode and not (mode=='single' and single_schema):raise ValueError('LAYA_REQUEST_MODE_MISMATCH')
+        eligible=ids if single_schema else route['eligibleStageIds']
         variants=registry['requestTypes'][request_type].get('stageVariants',[])
         matched=[v for v in variants if all(k in request and type(request[k])is type(value) and request[k]==value for k,value in v['when'].items())]
         if len(matched)>1:raise ValueError('WORKFLOW_REGISTERED_ROUTE_AMBIGUOUS')
         if matched:ids=matched[0]['stageIds']
-        if mode=='single' and (len(route['eligibleStageIds'])!=1 or route['eligibleStageIds']!=ids):
+        if mode=='single' and (len(eligible)!=1 or eligible!=ids):
             raise ValueError('WORKFLOW_REGISTERED_ROUTE_AMBIGUOUS')
         if mode=='aggregate':ids=_order(ids,registry)
         if registry.get('selectionPolicy',{}).get('executionContract')!='worker-count.v1':

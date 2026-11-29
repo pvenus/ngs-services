@@ -117,3 +117,19 @@ test('8-way v2 accepts exact terminal proof and fails a chain with multiple bloc
  assert.deepEqual(store.terminalReady().map(x=>x.official_request_id),[completed.r.officialRequestId]);
  assert.deepEqual(store.terminalFailures().map(x=>x.official_request_id),[failed.r.officialRequestId]);
 });
+
+test('direct named portrait stages one image, and restarting does not add the retired planning step',t=>{
+ const payload={projectId:'binari',schemaVersion:'ngs.npc-portrait-add.v3',npcId:'npc.fixture',key:'quiet',name:'차분',requirements:'기준 이미지에서 시선과 어깨만 조정합니다.'};
+ const requestType='npc.portrait.add',row={officialRequestId:'request.official.'+'f'.repeat(64),projectId:'binari',
+  schemaVersion:payload.schemaVersion,payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:10,requestType};
+ assert.equal(validateOfficialSubmit({sourceId:'local',requestType,idempotencyKey:'direct-fixture',payload}).payload,canonical(payload));
+ const {tasks:[t0,...extra]}=buildPlan(row);
+ assert.equal(extra.length,0);assert.equal(t0.workerType,'image');assert.equal(t0.dependsOn,null);
+ assert.equal(t0.input.requirements,payload.requirements);
+ const folder=mkdtempSync(join(tmpdir(),'named-direct-restart-')),path=join(folder,'plan.db');
+ t.after(()=>rmSync(folder,{recursive:true,force:true}));
+ let s=new PlannerStore(path);
+ s.stage(row);s.acknowledge(row.officialRequestId);s.db.close();
+ s=new PlannerStore(path);t.after(()=>s.db.close());
+ assert.deepEqual(s.db.prepare('SELECT task_key,depends_on_task_id FROM workflow_tasks').all().map(x=>[x.task_key,x.depends_on_task_id]),[['npc_portrait_add',null]]);
+});

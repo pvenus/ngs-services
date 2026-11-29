@@ -56,7 +56,14 @@ HASH=r'[a-f0-9]{64}'
 MAX=8*1024*1024
 def matches(v,pat):return type(v) is str and re.fullmatch(pat,v)
 def validate(b):
-    if not (type(b) is dict and set(b)=={'npcId','key','name','officialRequestId','categoryId'} and matches(b['categoryId'],r'category\.add\.[a-f0-9]{32}') and
+    base={'npcId','key','name','officialRequestId'}
+    direct=type(b)is dict and set(b)==base|{'requirements'}
+    if direct:
+        text=b['requirements']
+        if (type(text)is not str or not 1<=len(text)<=3500 or text!=text.strip() or
+                any((ord(c)<32 and ord(c) not in (9,10,13)) or 127<=ord(c)<=159 or 0xd800<=ord(c)<=0xdfff for c in text)):
+            raise ValueError('NPC_NAMED_PORTRAIT_REQUIREMENTS')
+    if not (type(b)is dict and (direct or set(b)==base|{'categoryId'} and matches(b['categoryId'],r'category\.add\.[a-f0-9]{32}')) and
         matches(b['npcId'],NPC) and matches(b['key'],KEY) and not matches(b['key'],DEVICE) and
         matches(b['officialRequestId'],OID) and type(b['name']) is str and 1<=len(b['name'])<=100 and
         b['name']==b['name'].strip() and not re.search(r'[\x00-\x1f\x7f-\x9f\ud800-\udfff\u2028\u2029]',b['name'])):
@@ -79,6 +86,10 @@ def source(store,docs,b):
     if not identity['actId']: identity['actId']='unspecified'
     if any(type(x) is not str or not x for x in identity.values()):
         raise Conflict('NPC_NAMED_PORTRAIT_IDENTITY_INVALID')
+    if 'requirements' in b:
+        pose=b['requirements']
+        basis=digest(['direct-portrait.v3',b['officialRequestId'],b['key'],b['name'],state['generationId'],aid,art[0],identity,pose])
+        return ref,aid,art[0],identity,basis,pose
     cid=b['categoryId']; plan_row=docs.get(prefix+'planning/'+cid+'.json',{})
     pose=plan_row.get('content')
     prior='workflow.task.'+digest([b['officialRequestId'],'planning_add'])
@@ -355,6 +366,52 @@ def portrait_production(store,b,a=None):
 PORTRAIT_GROUP_ROOT='canonical-files/binari/npcs/portrait-groups'
 DELETABLE_SOURCE=r'(?:standard-(?:idle|combat)|named-(?!(?:representative|idle|combat|'+DEVICE+r')$)'+KEY+r')'
 
+def paired_portrait_plan(store,prefix,docs,owner_docs,meta,entry,state):
+    # Old add v1/v2 wrote a custom plan with an ID derived from the parent
+    # request and a receipt on the planning task. Current direct add does not.
+    from npc_planning_markdown import markdown_path,planning_projection
+    oid=entry.get('officialRequestId');name=entry.get('name')
+    if not matches(oid,OID) or type(name) is not str:return None
+    cid='category.add.'+digest([oid,'named-portrait-plan'])[:32]
+    rel='planning/'+cid+'.json';row=owner_docs.get(rel)
+    order=meta.get('planningCategoryOrder',[])
+    if (type(row)is not dict or set(row)!={'id','uuid','name','planningRole','content'} or
+        row['id']!=cid or row['uuid']!=cid.removeprefix('category.') or row['name']!=name+' 포트레이트 기획' or
+        row['planningRole']!='custom' or type(row['content'])is not str or type(order)is not list or order.count(cid)!=1):
+        return None
+    tid='workflow.task.'+digest([oid,'planning_add'])
+    try:receipt=store.receipt(tid)
+    except FileNotFoundError:return None
+    if (receipt.get('requestId')!=tid or receipt.get('status')!='committed' or receipt.get('categoryId')!=cid or
+        receipt.get('generationId')!=state['generationId'] or
+        not matches(receipt.get('sha256'),HASH)):
+        return None
+    # The receipt and generation identify the private category even after
+    # a body edit. Archive the current bytes, not the original draft.
+    # Never discard a plan shared by another structured document. The only
+    # references we remove are its owner-local display indexes.
+    def refers(v):
+        if type(v)is dict:return cid in v or any(refers(value) for value in v.values())
+        if type(v)is list:return any(refers(value) for value in v)
+        return v==cid
+    preset=meta.get('planningPreset')
+    scrubbed={k:v for k,v in meta.items() if k!='planningCategoryOrder'}
+    if type(preset)is dict:scrubbed['planningPreset']={k:v for k,v in preset.items() if k!='visibleCategoryIds'}
+    if refers(scrubbed) or any(refers(doc) for path,doc in docs.items() if path not in (prefix+'metadata.json',prefix+rel)):
+        return None
+    physical=store.safe(prefix+rel);md=markdown_path(rel);markdown=store.safe(prefix+md)
+    if not physical.is_file() or physical.is_symlink():raise Conflict('NPC_PORTRAIT_DELETE_PLAN_CHANGED')
+    body=json.loads(physical.read_bytes())
+    reads={}
+    def read(path):
+        if path!=md or not markdown.is_file() or markdown.is_symlink():raise Conflict('NPC_PORTRAIT_DELETE_PLAN_CHANGED')
+        reads[md]=markdown.read_bytes()
+        return reads[md]
+    if planning_projection(prefix+rel,body,lambda path:read(path.removeprefix(prefix)))!=row:
+        raise Conflict('NPC_PORTRAIT_DELETE_PLAN_CHANGED')
+    if not reads and (markdown.exists() or markdown.is_symlink()):return None
+    return cid,rel,reads
+
 def remove_portrait_group(store,command):
     """Archive one exact portrait group and update its ownership in the same journal."""
     from contextlib import nullcontext
@@ -392,6 +449,15 @@ def remove_portrait_group(store,command):
                 key in centers or source_id in meta.get('portraitEightWay',{}) or source_id in meta.get('portraitExpansions',{}) or
                 family=='named' and key in meta.get('portraitProduction',{})):
                 raise PinnedDeleteRejected('NPC_PORTRAIT_DELETE_REPLAY_CHANGED')
+            cid=receipt.get('pairedPlanningCategoryId')
+            if cid:
+                from npc_planning_markdown import markdown_path
+                path=prefix+'planning/'+cid+'.json'
+                preset=meta.get('planningPreset')
+                visible=preset.get('visibleCategoryIds',[]) if type(preset)is dict else []
+                if (path in docs or store.safe(markdown_path(path)).exists() or
+                    cid in meta.get('planningCategoryOrder',[]) or cid in visible):
+                    raise PinnedDeleteRejected('NPC_PORTRAIT_DELETE_REPLAY_CHANGED')
             proof=store.safe(backup+'/manifest.json').read_bytes()
             if hashlib.sha256(proof).hexdigest()!=receipt.get('archiveSha256'):
                 raise Conflict('NPC_PORTRAIT_DELETE_ARCHIVE_CHANGED')
@@ -410,9 +476,17 @@ def remove_portrait_group(store,command):
         updated={**meta,field:without(centers,key)}
         if 'portraitEightWay' in meta:updated['portraitEightWay']=without(meta['portraitEightWay'],source_id)
         if 'portraitExpansions' in meta:updated['portraitExpansions']=without(meta['portraitExpansions'],source_id)
-        removed_docs={}
+        removed_docs={};paired_markdown={};paired_category=None
         if family=='named':
             if 'portraitProduction' in meta:updated['portraitProduction']=without(meta['portraitProduction'],key)
+            paired=paired_portrait_plan(store,prefix,docs,owner_docs,meta,centers[key],state)
+            if paired:
+                paired_category,rel,paired_markdown=paired
+                removed_docs[rel]=owner_docs[rel]
+                updated['planningCategoryOrder']=[i for i in meta['planningCategoryOrder'] if i!=paired_category]
+                preset=meta.get('planningPreset')
+                if type(preset)is dict and type(preset.get('visibleCategoryIds'))is list:
+                    updated['planningPreset']={**preset,'visibleCategoryIds':[i for i in preset['visibleCategoryIds'] if i!=paired_category]}
         else:
             for path,body in owner_docs.items():
                 if path.startswith('pose-views/'+key+'/'):removed_docs[path]=body
@@ -446,7 +520,7 @@ def remove_portrait_group(store,command):
                     if alias.get('asset',{}).get('canonicalAssetId') in unserved:
                         raise PinnedDeleteRejected('NPC_PORTRAIT_LEGACY_ALIAS_REQUIRES_GROUP')
 
-        removes=removed|set(removed_docs);archived={}
+        removes=removed|set(removed_docs)|set(paired_markdown);archived={}
         for path in sorted(removes):
             src=store.safe(prefix+path)
             if not src.is_file() or src.is_symlink():raise Conflict('NPC_PORTRAIT_DELETE_FILE_MISSING')
@@ -455,8 +529,12 @@ def remove_portrait_group(store,command):
             data=src.read_bytes()
             if path in removed and hashlib.sha256(data).hexdigest()!=current['slots'][path]['sha256']:
                 raise Conflict('NPC_PORTRAIT_DELETE_FILE_CHANGED')
-            if path in removed_docs and json.loads(data)!=removed_docs[path]:
-                raise Conflict('NPC_PORTRAIT_DELETE_SIDECAR_CHANGED')
+            if path in paired_markdown and data!=paired_markdown[path]:
+                raise Conflict('NPC_PORTRAIT_DELETE_PLAN_CHANGED')
+            if path in removed_docs:
+                from npc_planning_markdown import planning_projection
+                row=planning_projection(prefix+path,json.loads(data),lambda key:paired_markdown.get(key.removeprefix(prefix)))
+                if row!=removed_docs[path]:raise Conflict('NPC_PORTRAIT_DELETE_SIDECAR_CHANGED')
             archived[path]=data
         archived['metadata.json']=encoded(meta)
         archived['.owned-assets.json']=encoded(current)
@@ -472,7 +550,8 @@ def remove_portrait_group(store,command):
         store.check_document_hash({**new_docs,'metadata.json':next_root})
         result={'ok':True,'operationId':rid,'targetAbsent':True,'recoveryId':digest([owner,source_id,rid])}
         receipt={'requestId':rid,'portraitGroupDeleteBinding':binding,'generationId':state['generationId'],
-                 'archiveSha256':hashlib.sha256(proof).hexdigest(),'result':result}
+                 'archiveSha256':hashlib.sha256(proof).hexdigest(),'result':result,
+                 **({'pairedPlanningCategoryId':paired_category} if paired_category else {})}
         writes={backup+'/'+path:data for path,data in archived.items()}
         writes[backup+'/manifest.json']=proof
         writes.update({prefix+'metadata.json':encoded(updated),prefix+'.owned-assets.json':encoded(remaining),
