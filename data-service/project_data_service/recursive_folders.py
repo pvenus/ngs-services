@@ -273,7 +273,7 @@ def _checkpoint(folders,root,paths):
                 try:os.stat(journal,dir_fd=domain,follow_symlinks=False)
                 except FileNotFoundError:pass
                 else:_bad(409,'FOLDER_DOMAIN_COMMIT_IN_PROGRESS')
-                if scope[-1]=='concept':
+                if scope[-1] in ('concept','npcs'):
                     with _under(domain,('meta',)) as catalog:
                         current=os.stat('content.json',dir_fd=catalog,follow_symlinks=False)
                 else:
@@ -309,8 +309,8 @@ def sync_folders(folders,scope):
             try:_parts(name)
             except FolderError:_bad(409,'FOLDER_SOURCE_UNSAFE')
             names.append(name)
-            if name=='concept':
-                with _under(project,('concept',)) as domain:
+            if name in ('concept','npcs'):
+                with _under(project,(name,)) as domain:
                     checkpoint=_stat(os.fstat(domain))
                     for child in sorted(os.listdir(domain)):
                         if child.startswith('.'):continue
@@ -318,7 +318,7 @@ def sync_folders(folders,scope):
                         if not stat.S_ISDIR(entry.st_mode):continue
                         if entry.st_dev!=before.st_dev or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}',child):
                             _bad(409,'FOLDER_SOURCE_UNSAFE')
-                        names.append('concept/'+child)
+                        names.append(name+'/'+child)
                     if checkpoint!=_stat(os.fstat(domain)):_bad()
             if len(names)>MAX_DIRS:_bad(409,'FOLDER_TREE_LIMIT')
         if _stat(os.fstat(project))!=_stat(before):_bad()
@@ -339,7 +339,7 @@ def _compare_folder(folders,root,paths,folder,*,include_deleted):
             with _under(project,folder) as directory:
                 opened=True
                 checkpoint=_checkpoint(folders,root,target) if folder else ()
-                options={'scope_parts':target,'root_only':not folder or folder==('concept',)}
+                options={'scope_parts':target,'root_only':not folder or folder in (('concept',),('npcs',))}
                 before,actual=_inventory(directory,hash_files=True,**options)
                 with _under(project,folder) as check:
                     after,_=_inventory(check,hash_files=False,**options)
@@ -379,7 +379,7 @@ def compare(folders,value,*,operation='internal_compare'):
     include_deleted=value.get('includeDeleted',False)
     paths=_parts(value['scope'],empty=True);seen={}
     folder=_parts(value['folder'],empty=True) if 'folder' in value else None
-    if folder is not None and ((len(folder)>1 and not (len(folder)==2 and folder[0]=='concept' and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}',folder[1]))) or len(paths)!=1 or not PROJECT.fullmatch(paths[0])):
+    if folder is not None and ((len(folder)>1 and not (len(folder)==2 and folder[0] in ('concept','npcs') and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}',folder[1]))) or len(paths)!=1 or not PROJECT.fullmatch(paths[0])):
         _bad(400,'FOLDER_COMPARE_INVALID')
     for item in value['files']:
         if (type(item) is not dict or set(item)!={'path','sha256'} or not isinstance(item['sha256'],str)
@@ -388,7 +388,7 @@ def compare(folders,value,*,operation='internal_compare'):
         if (key in seen or (include_deleted or folder is not None) and len(paths)+len(key)>64
                 or folder==() and len(key)!=1
                 or folder and (key[:len(folder)]!=folder or len(key)<=len(folder))
-                or folder==('concept',) and len(key)!=2):
+                or folder in (('concept',),('npcs',)) and len(key)!=2):
             _bad(400,'FOLDER_COMPARE_INVALID')
         seen[key]=item['sha256']
     if folder is not None:

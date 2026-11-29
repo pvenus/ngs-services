@@ -19,6 +19,13 @@ from npc_assets import NPCAssets
 from native_pixel_direction import PATH as PIXEL_DIRECTION_PATH, SCHEMA as PIXEL_DIRECTION_SCHEMA
 
 class NPCStore(NPCAssets, Store):
+    catalog_path='metadata.json'
+    def physical_relative(self,relative):
+        return self.catalog_path if relative=='metadata.json' else relative
+    def logical_relative(self,relative):
+        if relative==self.catalog_path:return 'metadata.json'
+        if self.catalog_path!='metadata.json' and relative=='metadata.json':return None
+        return relative
     def path(self,key):
         if not isinstance(key,str) or not key.startswith(NPC_PREFIX): raise ValueError('namespace')
         relative=key[len(NPC_PREFIX):]
@@ -27,7 +34,7 @@ class NPCStore(NPCAssets, Store):
             or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}/(?:metadata\.json|planning/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json|animation-experiments/eight-up-run-4x2(?:-matched-reference)?\.json|pose-views/(?:representative|combat|idle)/(?:pixel|portrait)/(?:n|ne|e|se|s|sw|w|nw)\.json|animation-frames/(?:representative|combat|idle)/[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?:/half)?\.json|animation-processed/(?:representative|combat|idle)/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json|animation-alpha/(?:representative|combat|idle)/[A-Za-z0-9][A-Za-z0-9._-]{0,127}/(?:n|ne|e|se|s|sw|w|nw)\.json|animation-sequences/(?:representative|combat|idle)/[A-Za-z0-9][A-Za-z0-9._-]{0,127}/(?:n|ne|e|se|s|sw|w|nw)\.json|animations/(?:representative|combat|idle)/[A-Za-z0-9][A-Za-z0-9._-]{0,127}/(?:n|ne|e|se|s|sw|w|nw)\.json)',relative)):
             raise ValueError('path')
         path=self.root
-        for part in relative.split('/'):
+        for part in self.physical_relative(relative).split('/'):
             path=path/part
             if path.is_symlink(): raise ValueError('symlink')
         return path
@@ -95,7 +102,8 @@ class NPCStore(NPCAssets, Store):
     def snapshot_unlocked(self):
         documents={}
         for path in sorted(self.root.rglob('*.json')):
-            relative=path.relative_to(self.root).as_posix()
+            relative=self.logical_relative(path.relative_to(self.root).as_posix())
+            if relative is None:continue
             if any(p.startswith('.') for p in relative.split('/')): continue
             self.path(NPC_PREFIX+relative)
             documents[relative]=json.loads(path.read_bytes())

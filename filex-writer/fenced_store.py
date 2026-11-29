@@ -899,3 +899,16 @@ class FencedOwnedNPCStore(NPCPlanningMarkdown,WorkflowNativeMedia,PortraitAssets
                     self.path(NPC_PREFIX+path);documents[path]=planning_projection(path,json.loads(raw),data.__getitem__)
             if owner+'/metadata.json' not in documents:raise Conflict('incomplete backup owner')
             return {'backupId':backup_id,'characterId':owner,'backupManifestHash':digest(manifest),'backupVerified':True,'documents':documents}
+
+class ScopedNPCStore(FencedOwnedNPCStore):
+    """Physical catalog/lock layout for the unified NPC writer.
+
+    The journal still spans the owner, generation state and global catalog.
+    Keep that publication serialized until owner-local journals are ready.
+    """
+    catalog_path='meta/content.json'
+
+    def catalog_lock(self):
+        root=self.safe('.locks')
+        root.mkdir(mode=0o700,exist_ok=True)
+        return self.lock_at(self.safe('.locks/meta.lock'))

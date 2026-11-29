@@ -16,15 +16,17 @@ class OwnedNPCStore(NPCStore):
     def safe(self,relative):
         if not isinstance(relative,str) or not relative or relative.startswith('/') or any(x in ('','..','.') for x in relative.split('/')):raise ValueError('relative path')
         p=self.root
-        for part in relative.split('/'):
+        for part in self.physical_relative(relative).split('/'):
             p=p/part
             if p.is_symlink():raise ValueError('symlink')
         return p
     @contextmanager
     def lock(self):
-        with Store.lock(self):
+        with self.catalog_lock():
             self.recover_batch();self.recover_delete();self.recover_owned()
             yield
+    def catalog_lock(self):
+        return Store.lock(self)
     def manifests(self):
         out={}
         for p in self.root.glob('*/.owned-assets.json'):
@@ -39,7 +41,7 @@ class OwnedNPCStore(NPCStore):
         # Staged bytes are accepted only for publication validation. They are
         # excluded from snapshot/publication. Legacy source remains read-only
         # until an explicit migration cleanup separately authorizes removal.
-        for prefix in ('.pending-assets/','assets/'):
+        for prefix in ('.pending-assets/',) if self.catalog_path!='metadata.json' else ('.pending-assets/','assets/'):
             p=self.safe(prefix+asset_id)
             if p.exists():return p
         raise FileNotFoundError(asset_id)
@@ -62,7 +64,8 @@ class OwnedNPCStore(NPCStore):
     def documents_unlocked(self):
         documents={}
         for p in sorted(self.root.rglob('*.json')):
-            rel=p.relative_to(self.root).as_posix()
+            rel=self.logical_relative(p.relative_to(self.root).as_posix())
+            if rel is None:continue
             if any(x.startswith('.') for x in rel.split('/')):continue
             self.path(NPC_PREFIX+rel);value=json.loads(p.read_bytes())
             if PLANNING.fullmatch(rel) and 'contentFormat' not in value and self.safe(markdown_path(rel)).exists():
