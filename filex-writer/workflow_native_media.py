@@ -8,7 +8,7 @@ import re
 import struct
 
 import native_pixel_direction as pixel_contract
-import named_animation_item as named
+from native_pixel_direction import named_animation as named
 from media_validation import png
 from npc_document import decode
 from npc_store import encoded,digest

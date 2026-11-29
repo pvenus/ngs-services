@@ -17,7 +17,8 @@ def digest(obj): return hashlib.sha256(encoded(obj)).hexdigest()
 
 from npc_assets import NPCAssets
 from native_pixel_direction import PATH as PIXEL_DIRECTION_PATH, SCHEMA as PIXEL_DIRECTION_SCHEMA
-from named_animation_item import PATH as NAMED_ANIMATION_PATH
+from native_pixel_direction import named_animation
+NAMED_ANIMATION_PATH=named_animation.PATH
 
 class NPCStore(NPCAssets, Store):
     catalog_path='metadata.json'

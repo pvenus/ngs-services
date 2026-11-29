@@ -1,7 +1,8 @@
 """Read-only PDS ownership planner. Never treats trace references as current slots."""
 import hashlib,json,re
 import native_pixel_direction as directional
-from named_animation_item import ITEM_ROOT,owned_slots
+from native_pixel_direction import named_animation
+ITEM_ROOT,owned_slots=named_animation.ITEM_ROOT,named_animation.owned_slots
 ASSET=re.compile(r'^[0-9a-f]{64}\.(png|jpg|webp|mp4)$')
 SAFE=re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$')
 def digest(x):return hashlib.sha256(json.dumps(x,sort_keys=True,separators=(',',':')).encode()).hexdigest()

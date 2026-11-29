@@ -2,7 +2,7 @@
 import hashlib
 import unittest
 
-import named_animation_item as canonical
+from native_pixel_direction import named_animation as canonical
 from ownership_plan import plan
 from npc_document import decode
 import test_workflow_motion_regeneration as old
