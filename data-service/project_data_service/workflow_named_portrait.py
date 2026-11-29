@@ -85,6 +85,7 @@ def serve(handler):
 
 EIGHT_TYPE='npc.portrait.eight-way'
 EIGHT_SCHEMA='ngs.npc-portrait-eight-way.v1'
+EXPANSION_SCHEMA='ngs.npc-portrait-eight-way.v2'
 EIGHT_BASE='/v1/npcs/ownership/workflow-portrait-eight-way'
 EIGHT_RPC='/v1/workflow/npc-portrait-eight-way'
 EIGHT_ROUTES=(EIGHT_BASE,EIGHT_BASE+'/read')
@@ -151,7 +152,43 @@ class WorkflowPortraitProduction(WorkflowNamedPortrait):
         with self.planner.snapshot():pass
         with self.writer_factory() as tx:return tx.capabilities().get('workflowPortraitProductionV1') is True
 
+    def expansion_graph(self,db,r,oid,taskid):
+        raw=r['payload'].encode();p=strict_json(raw)
+        need(r['project_id']=='binari' and r['state']=='planned' and r['reason'] is None and keys(p,('schemaVersion','projectId','npcId','portraits')) and
+             p['schemaVersion']==EXPANSION_SCHEMA and p['projectId']=='binari' and canonical(p)==raw and hashlib.sha256(raw).hexdigest()==r['payload_sha256'] and
+             match(p['npcId'],r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}') and
+             type(p['portraits'])is list and 1<=len(p['portraits'])<=32 and
+             all(keys(s,('id','sha256')) and match(s['id'],EIGHT_IDS) and match(s['sha256'],r'[a-f0-9]{64}') for s in p['portraits']))
+        need(len({s['id'] for s in p['portraits']})==len(p['portraits']))
+        t=db.execute('SELECT * FROM workflow_tasks WHERE task_id=? AND official_request_id=?',(taskid,oid)).fetchone()
+        need(t is not None)
+        pos=re.fullmatch(r'portrait8p_([0-9]{1,2})_(original|quarter|pixel_source|pixel)_(center|n|ne|e|se|s|sw|w|nw)',t['task_key'])
+        need(pos is not None)
+        i,stage,d=int(pos[1]),pos[2].replace('_','-'),pos[3];j=PROD_STAGES.index(stage)
+        def key(s):return f'portrait8p_{i}_{s.replace("-", "_")}_{d}'
+        need(i<len(p['portraits']) and (stage,d)!=('original','center') and t['task_key']==key(stage) and
+             t['task_id']=='workflow.task.'+digest([oid,key(stage)]) and t['task_type']==PROD_TYPE and
+             t['worker_type']==('postprocess' if stage in ('quarter','pixel') else 'image'))
+        pin=p['portraits'][i]
+        inp={'npcId':p['npcId'],'sourceId':pin['id'],'sourceSha256':pin['sha256'],'stage':stage,'direction':d}
+        need(strict_json(t['task_input'].encode())==inp)
+        if j==0 or (j==1 and d=='center'):
+            need(t['depends_on_task_id'] is None)
+        else:
+            predecessor=PROD_STAGES[j-1];parent='workflow.task.'+digest([oid,key(predecessor)])
+            need(t['depends_on_task_id']==parent)
+            row=db.execute('SELECT task_key,status,result_ref FROM workflow_tasks WHERE task_id=? AND official_request_id=?',(parent,oid)).fetchone()
+            ref=f"binari/npcs/{p['npcId']}/assets/portraits/expansions/{pin['id']}/{d}/{predecessor}.png"
+            need(row is not None and row['task_key']==key(predecessor) and row['status']=='completed' and row['result_ref']==ref)
+        # Don't invalidate an expansion already pinned by unfinished animation work.
+        from .workflow_file_delete import active_portrait_expansion_animation
+        need(not active_portrait_expansion_animation(db,p['npcId'],pin['id'],other_than=oid))
+        return r,t,{**inp,'registeredAt':r['registered_at']}
+
     def graph(self,db,oid,taskid):
+        r=db.execute('SELECT * FROM workflow_runs WHERE official_request_id=?',(oid,)).fetchone()
+        if r is not None and r['request_type']==EIGHT_TYPE and r['schema_version']==EXPANSION_SCHEMA:
+            return self.expansion_graph(db,r,oid,taskid)
         r,center,p=super().graph(db,oid)
         need(r['schema_version']==PROD_SCHEMA and center['status']=='completed' and
              center['result_ref']==f"binari/npcs/{p['npcId']}/assets/portraits/{p['key']}/image.png")
@@ -173,12 +210,14 @@ class WorkflowPortraitProduction(WorkflowNamedPortrait):
     def operate(self,op,p):
         need(op in ('read','publish') and keys(p,('claim','artifact') if op=='publish' else ('claim',))
              and type(p['claim']) is dict and type(p['claim'].get('taskId')) is str)
-        with exact_claim(self.planner,p['claim'],lambda db,oid:self.graph(db,oid,p['claim']['taskId'])) as (oid,i):
-            binding={**i,'officialRequestId':oid}
+        with exact_claim(self.planner,p['claim'],lambda db,oid:self.graph(db,oid,p['claim']['taskId'])) as (oid,scoped):
+            i={k:v for k,v in scoped.items() if k!='registeredAt'}
+            binding={**scoped,'officialRequestId':oid}
             if op=='read':
                 return {**i,**portrait_filex_call(self.writer_factory,PROD_RPC+'/read',{'binding':binding})}
             need(keys(p['artifact'],('basis','base64','sha256')))
-            result={'ok':True,'resultRef':f"binari/npcs/{i['npcId']}/assets/portraits/production/{i['key']}/{i['direction']}/{i['stage']}.png"}
+            group="expansions/"+i["sourceId"] if "sourceId" in i else "production/"+i["key"]
+            result={'ok':True,'resultRef':f"binari/npcs/{i['npcId']}/assets/portraits/{group}/{i['direction']}/{i['stage']}.png"}
             with save_handoff(self.planner,p['claim'],require_reservation=True) as reservation:
                 need(portrait_filex_call(self.writer_factory,PROD_RPC,{'binding':binding,'artifact':p['artifact']})==result)
                 reservation.complete(result['resultRef'])

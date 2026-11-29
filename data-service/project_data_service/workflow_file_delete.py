@@ -103,6 +103,19 @@ def active_motion_dependency(db,preset):
       ) LIMIT 1""",(preset,preset,preset,preset)).fetchone() is not None
 
 
+def active_portrait_expansion_animation(db,owner,source,other_than=None):
+    return db.execute(
+        '''
+        SELECT 1 FROM workflow_runs q JOIN workflow_tasks t USING(official_request_id)
+        WHERE q.state IN ('planned','awaiting_rs') AND q.project_id='binari' AND q.reason IS NULL
+          AND (t.status IN ('pending','running','saving') OR t.status='failed' AND t.retry_count<t.retry_limit)
+          AND q.request_type='npc.animation.regenerate'
+          AND json_extract(q.payload,'$.npcId')=? AND json_extract(q.payload,'$.portrait.sourceId')=?
+          AND (? IS NULL OR json_extract(q.payload,'$.portrait.officialRequestId')<>?)
+        LIMIT 1
+        ''',(owner,source,other_than,other_than)).fetchone() is not None
+
+
 def active_portrait_group_dependency(db,owner,source):
     family,key=source.split('-',1)
     return db.execute(
@@ -112,7 +125,9 @@ def active_portrait_group_dependency(db,owner,source):
           AND (t.status IN ('pending','running','saving') OR t.status='failed' AND t.retry_count<t.retry_limit)
           AND (
              json_extract(q.payload,'$.npcId')=? AND (
-               q.request_type='npc.portrait.eight-way' AND json_extract(t.task_input,'$.source.id')=?
+               q.request_type='npc.animation.regenerate' AND q.schema_version='ngs.npc-animation.regenerate.v3'
+                 AND json_extract(q.payload,'$.portrait.sourceId')=?
+               OR q.request_type='npc.portrait.eight-way' AND coalesce(json_extract(t.task_input,'$.source.id'),json_extract(t.task_input,'$.sourceId'))=?
                OR ?='named' AND q.request_type='npc.portrait.add' AND json_extract(q.payload,'$.key')=?
                OR ?='standard' AND (
                  q.request_type LIKE 'npc.%' AND json_extract(q.payload,'$.posePreset')=?
@@ -123,7 +138,7 @@ def active_portrait_group_dependency(db,owner,source):
              OR ?='standard' AND q.request_type LIKE 'npc.%'
                AND json_extract(q.payload,'$.character.npcId')=?
           ) LIMIT 1
-        ''',(owner,source,family,key,family,key,key,family,owner)).fetchone() is not None
+        ''',(owner,source,source,family,key,family,key,key,family,owner)).fetchone() is not None
 
 def authorize_for(planner,root):
     def graph(db,oid):

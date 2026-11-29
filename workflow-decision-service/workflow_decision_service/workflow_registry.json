@@ -1,6 +1,85 @@
 {
   "actions": [
     {
+      "id": "npc.animation.expansion-render",
+      "workerId": "animation",
+      "description": "Render eight directions per selected motion preset from the operator-confirmed published pixel portraits.",
+      "generationKind": "candidate",
+      "inputs": [
+        "verified complete portrait expansion pin",
+        "selected motion preset directional hash pins"
+      ],
+      "outputs": [
+        "staged native directional frames"
+      ],
+      "preconditions": [
+        "operator selected this exact expansion before requesting animation"
+      ],
+      "provides": [
+        "npc.animation.native-expansion"
+      ],
+      "requires": [],
+      "dependsOn": [],
+      "variations": [],
+      "candidateCount": 1,
+      "modelCalls": 8,
+      "outputPolicy": {
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail",
+        "count": 1,
+        "kind": "single-result",
+        "selection": "none"
+      },
+      "requiredUserFields": ["npcId"],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.npc-animation.regenerate.v3"
+        }
+      }
+    },
+    {
+      "id": "npc.animation.expansion-postprocess",
+      "workerId": "postprocess",
+      "description": "Postprocess and publish the independent native animation results.",
+      "generationKind": "candidate",
+      "inputs": [
+        "verified staged native frames"
+      ],
+      "outputs": [
+        "complete animated frames independent of the source portraits"
+      ],
+      "preconditions": [
+        "exact same-request raw render receipts"
+      ],
+      "provides": [
+        "npc.animation.published-expansion"
+      ],
+      "requires": [
+        "npc.animation.native-expansion"
+      ],
+      "dependsOn": [
+        "npc.animation.expansion-render"
+      ],
+      "variations": [],
+      "candidateCount": 1,
+      "modelCalls": 0,
+      "outputPolicy": {
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail",
+        "count": 1,
+        "kind": "single-result",
+        "selection": "none"
+      },
+      "requiredUserFields": ["npcId"],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.npc-animation.regenerate.v3"
+        }
+      }
+    },
+    {
       "id": "npc.basic.preset",
       "workerId": "document",
       "description": "Create the fresh NPC profile and the three core planning categories only.",
@@ -423,9 +502,144 @@
       }
     },
     {
+      "id": "npc.portrait.eight-way.quarter",
+      "workerId": "postprocess",
+      "description": "Produce nine deterministic quarter-size derivatives, including the existing pinned center. No model calls.",
+      "generationKind": "candidate",
+      "inputs": [
+        "exact published predecessor PNG"
+      ],
+      "outputs": [
+        "one verified PNG per direction"
+      ],
+      "preconditions": [
+        "same request, NPC, source and direction"
+      ],
+      "provides": [
+        "npc.portrait.eight-way.quarter.published"
+      ],
+      "requires": [],
+      "dependsOn": [
+        "npc.portrait.eight-way"
+      ],
+      "variations": [],
+      "candidateCount": 1,
+      "modelCalls": 0,
+      "outputPolicy": {
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail",
+        "count": 1,
+        "kind": "single-result",
+        "selection": "none"
+      },
+      "requiredUserFields": [
+        "npcId"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.npc-portrait-eight-way.v2"
+        },
+        "projectId": {
+          "type": "string",
+          "const": "binari"
+        }
+      }
+    },
+    {
+      "id": "npc.portrait.eight-way.pixel-source",
+      "workerId": "image",
+      "description": "Render one pixel-style PNG from each same-request pinned quarter-size image.",
+      "generationKind": "candidate",
+      "inputs": [
+        "exact published predecessor PNG"
+      ],
+      "outputs": [
+        "one verified PNG per direction"
+      ],
+      "preconditions": [
+        "same request, NPC, source and direction"
+      ],
+      "provides": [
+        "npc.portrait.eight-way.pixel-source.published"
+      ],
+      "requires": [],
+      "dependsOn": [
+        "npc.portrait.eight-way.quarter"
+      ],
+      "variations": [],
+      "candidateCount": 1,
+      "modelCalls": 9,
+      "outputPolicy": {
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail",
+        "count": 1,
+        "kind": "single-result",
+        "selection": "none"
+      },
+      "requiredUserFields": [
+        "npcId"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.npc-portrait-eight-way.v2"
+        },
+        "projectId": {
+          "type": "string",
+          "const": "binari"
+        }
+      }
+    },
+    {
+      "id": "npc.portrait.eight-way.pixel",
+      "workerId": "postprocess",
+      "description": "Finalize nine pixel PNGs from the same-request pixel-source files and publish via PDS/Filex.",
+      "generationKind": "candidate",
+      "inputs": [
+        "exact published predecessor PNG"
+      ],
+      "outputs": [
+        "one verified PNG per direction"
+      ],
+      "preconditions": [
+        "same request, NPC, source and direction"
+      ],
+      "provides": [
+        "npc.portrait.eight-way.pixel.published"
+      ],
+      "requires": [],
+      "dependsOn": [
+        "npc.portrait.eight-way.pixel-source"
+      ],
+      "variations": [],
+      "candidateCount": 1,
+      "modelCalls": 0,
+      "outputPolicy": {
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail",
+        "count": 1,
+        "kind": "single-result",
+        "selection": "none"
+      },
+      "requiredUserFields": [
+        "npcId"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.npc-portrait-eight-way.v2"
+        },
+        "projectId": {
+          "type": "string",
+          "const": "binari"
+        }
+      }
+    },
+    {
       "id": "npc.portrait.eight-way",
       "workerId": "image",
-      "description": "Generate exactly eight full-resolution original directional PNG images for each explicitly selected, hash-pinned NPC portrait. Use the existing reference rotation and eight compass directions, with no user prompt or document generation. No pixel art, resize, or animation work. Each direction is an independent bounded image task and publishes through PDS/Filex to a stable NPC reference/direction slot. New requests replace previous directional originals for that slot, preserving the center and legacy pixel assets. The newest registered request wins if two identical slots finish out of order.",
+      "description": "Use the selected exact published center portrait and eight compass directions. v1 preserves the historical original-only contract. v2 publishes eight originals, then nine quarter-size images, nine pixel-source images and nine finalized pixel PNGs, as a pinned 35-task image/postprocess graph per selected portrait. The existing center original and legacy assets are not changed. Never use unrelated stages or mix stages from multiple requests. No animation, user prompt or document generation.",
       "generationKind": "candidate",
       "inputs": [
         "NPC identity",
@@ -433,7 +647,7 @@
         "eight fixed compass directions"
       ],
       "outputs": [
-        "8 original full-resolution PNGs per selected portrait",
+        "v1 eight directional originals; v2 35 pinned directional and center-derivative PNGs",
         "verified PDS/Filex publication per direction"
       ],
       "preconditions": [
@@ -461,7 +675,7 @@
       "requestRequirements": {
         "schemaVersion": {
           "type": "string",
-          "const": "ngs.npc-portrait-eight-way.v1"
+          "enum": ["ngs.npc-portrait-eight-way.v1", "ngs.npc-portrait-eight-way.v2"]
         },
         "projectId": {
           "type": "string",
@@ -3037,8 +3251,9 @@
 }
   ],
   "requestTypes": {
+    "npc.animation.regenerate": {"stageIds": ["npc.animation.expansion-render", "npc.animation.expansion-postprocess"]},
     "npc.workflow": {"stageIds": ["npc.basic.preset", "npc.basic.overview", "npc.basic.art", "npc.basic.plan-representative", "npc.basic.portrait-representative"]},
-    "npc.portrait.eight-way": {"requestContract": {"kind":"eight-way-portrait"}, "eligibleStageIds": ["npc.portrait.eight-way"], "stageIds": ["npc.portrait.eight-way"]},
+    "npc.portrait.eight-way": {"requestContract": {"kind":"eight-way-portrait"}, "eligibleStageIds": ["npc.portrait.eight-way"], "stageIds": ["npc.portrait.eight-way"], "plannerStages": {"ngs.npc-portrait-eight-way.v2": ["npc.portrait.eight-way", "npc.portrait.eight-way.quarter", "npc.portrait.eight-way.pixel-source", "npc.portrait.eight-way.pixel"]}},
     "npc.portrait.add": {"eligibleStageIds": ["npc.portrait.plan", "npc.portrait.add"], "stageIds": ["npc.portrait.plan", "npc.portrait.add"], "stageSchemas": {"ngs.npc-portrait-add.v1": ["npc.portrait.plan", "npc.portrait.add"], "ngs.npc-portrait-add.v2": ["npc.portrait.plan", "npc.portrait.add", "npc.portrait.production.original", "npc.portrait.production.quarter", "npc.portrait.production.pixel-source", "npc.portrait.production.pixel"]}},
     "audio.effect.generate":{"stageIds":["audio.effect.generate","audio.effect.trim"],"eligibleStageIds":["audio.effect.generate","audio.effect.trim"]},
     "title.generate":{"stageIds":["title.generate"],"eligibleStageIds":["title.generate"]},

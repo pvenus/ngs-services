@@ -232,13 +232,28 @@ def _portrait_dimensions(raw):
     return (int.from_bytes(raw[16:20],'big'),int.from_bytes(raw[20:24],'big'))
 
 def _production_basis(store, docs, b):
-    owner=b['npcId'];prefix=owner+'/';key=b['key'];d=b['direction'];stage=b['stage'];oid=b['officialRequestId']
+    owner=b['npcId'];prefix=owner+'/';key=b.get('sourceId',b.get('key'));d=b['direction'];stage=b['stage'];oid=b['officialRequestId']
     state=store.state(owner);store.require_no_cleanup(state)
     meta=docs[prefix+'metadata.json']
-    entry=meta.get('namedPortraits',{}).get(key,{})
-    if state['state']!='active' or state['npcId']!=owner or meta['id']!=owner or entry.get('officialRequestId')!=oid:
-        raise Conflict('NPC_PRODUCTION_NOT_FRESH_CENTER')
-    center=store.safe(prefix+'assets/portraits/'+key+'/image.png')
+    expanding='sourceId' in b
+    if state['state']!='active' or state['npcId']!=owner or meta['id']!=owner:
+        raise Conflict('NPC_PRODUCTION_NOT_ACTIVE')
+    if expanding:
+        center,aid,*_=eight_basis(store,docs,b)
+        entry={'assetId':aid}
+        group=meta.get('portraitExpansions',{}).get(key,{})
+        if group and (group['registeredAt'],group['officialRequestId'])>(b['registeredAt'],oid):
+            raise Conflict('NPC_EXPANSION_SUPERSEDED')
+        if group.get('officialRequestId')==oid and group.get('sourceSha256')!=b['sourceSha256']:
+            raise Conflict('NPC_EXPANSION_SOURCE_CHANGED')
+        track=group.get('directions',{}).get(d,{}) if group.get('officialRequestId')==oid else {}
+        target='assets/portraits/expansions/'+key
+    else:
+        entry=meta.get('namedPortraits',{}).get(key,{})
+        if entry.get('officialRequestId')!=oid:raise Conflict('NPC_PRODUCTION_NOT_FRESH_CENTER')
+        center=store.safe(prefix+'assets/portraits/'+key+'/image.png')
+        track=meta.get('portraitProduction',{}).get(key,{}).get(d,{})
+        target='assets/portraits/production/'+key
     def asset(path,aid):
         if not matches(aid,HASH+r'\.png') or not path.is_file() or path.stat().st_size>MAX:
             raise Conflict('NPC_PRODUCTION_SOURCE_REQUIRED')
@@ -250,7 +265,6 @@ def _production_basis(store, docs, b):
     if min(mw,mh)<4 or max(mw,mh)>4096 or mw*mh>8388608:raise Conflict('NPC_PRODUCTION_MASTER_SIZE')
     canvas=(mw,mh) if stage=='original' else ((mw+2)//4,(mh+2)//4)
     idx=PROD_STAGES.index(stage)
-    track=meta.get('portraitProduction',{}).get(key,{}).get(d,{})
     if stage=='original' or (stage,d)==('quarter','center'):
         source_raw=center_raw;aid=entry['assetId']
     else:
@@ -258,23 +272,28 @@ def _production_basis(store, docs, b):
         pin=track.get(predecessor,{})
         if pin.get('officialRequestId')!=oid:raise Conflict('NPC_PRODUCTION_PREDECESSOR_CHANGED')
         aid=pin.get('assetId')
-        source_raw=asset(store.safe(prefix+'assets/portraits/production/'+key+'/'+d+'/'+predecessor+'.png'),aid)
+        source_raw=asset(store.safe(prefix+target+'/'+d+'/'+predecessor+'.png'),aid)
     if _portrait_dimensions(source_raw)!=((mw,mh) if idx<2 else canvas):
         raise Conflict('NPC_PRODUCTION_PREDECESSOR_SIZE')
     character={k:str(meta.get(k) or owner) for k in ('name','role','slug')}
     character.update(npcId=owner,actId=str(meta.get('actId') or docs['metadata.json'].get('actId') or 'unspecified'),
                      chapterId=str((meta.get('chapters') or ['unspecified'])[0]))
     identity=[state['generationId'],oid,stage,d,entry['assetId'],aid,list(canvas),character]
+    if expanding:identity.extend((b['sourceId'],b['registeredAt']))
     return source_raw,aid,character,canvas,digest(identity)
 
 def portrait_production(store,b,a=None):
-    if not(type(b)is dict and set(b)=={'npcId','key','direction','stage','officialRequestId'} and
-           matches(b['npcId'],NPC) and matches(b['key'],KEY) and not matches(b['key'],DEVICE) and
+    expanding=type(b)is dict and 'sourceId' in b
+    binding={'npcId','direction','stage','officialRequestId'}|({'sourceId','sourceSha256','registeredAt'} if expanding else {'key'})
+    if not(type(b)is dict and set(b)==binding and matches(b['npcId'],NPC) and
+           (matches(b['sourceId'],EIGHT) and matches(b['sourceSha256'],HASH) and type(b['registeredAt']) is int and
+            0<=b['registeredAt']<2**53 if expanding else matches(b['key'],KEY) and not matches(b['key'],DEVICE)) and
            b['direction'] in PROD_DIRECTIONS and b['stage'] in PROD_STAGES and
            (b['stage'],b['direction'])!=('original','center') and matches(b['officialRequestId'],OID)):
         raise ValueError('NPC_PRODUCTION_BINDING')
-    owner=b['npcId'];prefix=owner+'/';key=b['key'];d=b['direction'];stage=b['stage']
-    slot='assets/portraits/production/'+key+'/'+d+'/'+stage+'.png'
+    owner=b['npcId'];prefix=owner+'/';key=b.get('sourceId',b.get('key'));d=b['direction'];stage=b['stage']
+    target='assets/portraits/'+('expansions/' if expanding else 'production/')+key
+    slot=target+'/'+d+'/'+stage+'.png'
     if a is None:
         with store.lock():
             store.require_no_migration()
@@ -293,29 +312,43 @@ def portrait_production(store,b,a=None):
         docs=store.documents_unlocked();root=docs['metadata.json'];meta=docs[prefix+'metadata.json']
         _,source_aid,_,canvas,basis=_production_basis(store,docs,b)
         if basis!=a['basis'] or canvas!=(w,h):raise Conflict('NPC_PRODUCTION_WRONG_BASIS_OR_GEOMETRY')
-        groups=meta.get('portraitProduction',{});group=groups.get(key,{});track=group.get(d,{})
+        field='portraitExpansions' if expanding else 'portraitProduction'
+        groups=meta.get(field,{});prior=groups.get(key,{})
+        if expanding:
+            group=prior if prior.get('officialRequestId')==b['officialRequestId'] else {}
+            directions=group.get('directions',{});track=directions.get(d,{})
+            stale=[prefix+target+'/'+direction+'/'+step+'.png' for direction,steps in prior.get('directions',{}).items()
+                   for step in steps if not group and target+'/'+direction+'/'+step+'.png'!=slot]
+        else:
+            directions=prior;track=prior.get(d,{});stale=[]
         entry={'assetId':aid,'officialRequestId':b['officialRequestId'],'sourceSha256':source_aid[:-4],'width':w,'height':h}
         result={'ok':True,'resultRef':'binari/npcs/'+prefix+slot}
         current=track.get(stage)
         if current:
             if current==entry and hashlib.sha256(store.safe(prefix+slot).read_bytes()).hexdigest()==a['sha256']:return result
-            if any(current.get(k)!=entry[k] for k in ('officialRequestId','sourceSha256','width','height')):
+            if (expanding and current!=entry) or any(current.get(k)!=entry[k] for k in ('officialRequestId','sourceSha256','width','height')):
                 raise Conflict('NPC_PRODUCTION_STAGE_ALREADY_COMMITTED')
         owner_docs={p.removeprefix(prefix):v for p,v in docs.items() if p.startswith(prefix)}
         from ownership_plan import plan
         if store.manifests().get(owner)!=plan(owner,owner_docs):raise Conflict('NPC_PRODUCTION_OWNER_CHANGED')
-        updated={**meta,'portraitProduction':{**groups,key:{**group,d:{**track,stage:entry}}}}
+        directions={**directions,d:{**track,stage:entry}}
+        updated={**meta,field:{**groups,key:({k:b[k] for k in ('sourceSha256','registeredAt','officialRequestId')}|
+                  {'directions':directions}) if expanding else directions}}
         new_docs={**docs,prefix+'metadata.json':updated}
         manifest=plan(owner,{**owner_docs,'metadata.json':updated})
         from npc_document import decode
         document=decode(new_docs);document.pop('_pdsCurrent',None)
         next_root={**root,'_pdsCurrent':{'revision':root['_pdsCurrent']['revision']+1,
-            'savedAt':datetime.now(timezone.utc).isoformat(),'note':'Workflow portrait production '+stage,
+            'savedAt':datetime.now(timezone.utc).isoformat(),'note':('Workflow portrait expansion ' if expanding else 'Workflow portrait production ')+stage,
             'operationHash':digest([b,a['basis'],a['sha256']]),'documentHash':digest(document)}}
         store.check_document_hash({**new_docs,'metadata.json':next_root})
         from owned_store import OwnedNPCStore
-        OwnedNPCStore.commit_owned(store,None,None,{prefix+slot:raw,prefix+'.owned-assets.json':encoded(manifest),
-            prefix+'metadata.json':encoded(updated),'metadata.json':encoded(next_root)})
+        # Replacing a generation unlinks only old slots of that source. The
+        # standard owned journal requires a receipt to roll deletions forward.
+        receipt_id='portrait-expansion.'+digest([owner,key,b['officialRequestId']]) if stale else None
+        receipt={'requestId':receipt_id,'result':result,'operationHash':next_root['_pdsCurrent']['operationHash']} if receipt_id else None
+        OwnedNPCStore.commit_owned(store,receipt_id,receipt,{prefix+slot:raw,prefix+'.owned-assets.json':encoded(manifest),
+            prefix+'metadata.json':encoded(updated),'metadata.json':encoded(next_root)},removes=stale)
         return result
 
 
@@ -356,7 +389,7 @@ def remove_portrait_group(store,command):
             receipt=json.loads(prior.read_bytes())
             # Do not treat a replay as absent if a group is live again.
             if (receipt.get('portraitGroupDeleteBinding')!=binding or receipt.get('generationId')!=state['generationId'] or
-                key in centers or source_id in meta.get('portraitEightWay',{}) or
+                key in centers or source_id in meta.get('portraitEightWay',{}) or source_id in meta.get('portraitExpansions',{}) or
                 family=='named' and key in meta.get('portraitProduction',{})):
                 raise PinnedDeleteRejected('NPC_PORTRAIT_DELETE_REPLAY_CHANGED')
             proof=store.safe(backup+'/manifest.json').read_bytes()
@@ -376,6 +409,7 @@ def remove_portrait_group(store,command):
         def without(v,k):return {i:row for i,row in v.items() if i!=k}
         updated={**meta,field:without(centers,key)}
         if 'portraitEightWay' in meta:updated['portraitEightWay']=without(meta['portraitEightWay'],source_id)
+        if 'portraitExpansions' in meta:updated['portraitExpansions']=without(meta['portraitExpansions'],source_id)
         removed_docs={}
         if family=='named':
             if 'portraitProduction' in meta:updated['portraitProduction']=without(meta['portraitProduction'],key)

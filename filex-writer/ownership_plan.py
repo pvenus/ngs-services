@@ -43,6 +43,25 @@ def plan(character_id,documents):
    for stage,row in stages.items():
     if stage not in ('original','quarter','pixel-source','pixel') or (stage,d)==('original','center') or type(row)is not dict or set(row)!={'assetId','officialRequestId','sourceSha256','width','height'} or not re.fullmatch(r'[0-9a-f]{64}\.png',row.get('assetId','')):raise ValueError('portrait production stage')
     add('portraits/production/'+key+'/'+d+'/'+stage,row['assetId'])
+ expansions=meta.get('portraitExpansions',{})
+ if type(expansions) is not dict:raise ValueError('portrait expansions')
+ for source,group in expansions.items():
+  if (not re.fullmatch(r'(?:standard-(?:representative|idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})',source) or type(group)is not dict or
+      set(group)!={'sourceSha256','officialRequestId','registeredAt','directions'} or
+      not re.fullmatch(r'[0-9a-f]{64}',group['sourceSha256']) or not re.fullmatch(r'request\.official\.[0-9a-f]{64}',group['officialRequestId']) or
+      type(group['registeredAt'])is not int or not 0<=group['registeredAt']<2**53 or type(group['directions'])is not dict):
+   raise ValueError('portrait expansion source')
+  for d,stages in group['directions'].items():
+   if d not in ('center','n','ne','e','se','s','sw','w','nw') or type(stages)is not dict:raise ValueError('portrait expansion direction')
+   order=('quarter','pixel-source','pixel') if d=='center' else ('original','quarter','pixel-source','pixel')
+   if set(stages)!=set(order[:len(stages)]):raise ValueError('portrait expansion stage order')
+   expected=group['sourceSha256']
+   for stage in order[:len(stages)]:
+    row=stages[stage]
+    if (type(row)is not dict or set(row)!={'assetId','officialRequestId','sourceSha256','width','height'} or row['officialRequestId']!=group['officialRequestId'] or
+        row['sourceSha256']!=expected or not re.fullmatch(r'[0-9a-f]{64}\.png',row['assetId']) or
+        not all(type(row[a])is int and 0<row[a]<=4096 for a in ('width','height'))):raise ValueError('portrait expansion stage')
+    add('portraits/expansions/'+source+'/'+d+'/'+stage,row['assetId']);expected=row['assetId'][:-4]
  for path,obj in documents.items():
   stem=path.removesuffix('.json')
   if isinstance(obj,dict) and obj.get('schemaVersion') in (directional.SCHEMA,directional.WORKFLOW_SCHEMA) and not path.startswith(directional.NAMESPACE):

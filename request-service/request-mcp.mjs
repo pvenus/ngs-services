@@ -1,5 +1,5 @@
 import {productionSchema,productionType,productionGraph,productionRef} from './portrait-production-contract.mjs';
-import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight} from './portrait-eight-contract.mjs';
+import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,eightExpansionSchema} from './portrait-eight-contract.mjs';
 import {namedPortraitType,namedPortraitSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
 import {titleType,titleUpdateRoot,titleMetaPayloadSchema,titleGeneratePayloadSchema} from './title-contract.mjs';
 import {fileUpdateType,fileUpdateSchema,mapUpdateRoot,assemblyUpdateRoot} from './file-update-envelope.mjs';
@@ -15,7 +15,7 @@ import {npcPlanningAddType,npcPlanningAddSchema,npcPlanningAddIdPattern,npcPlann
 import {audioEffectType,audioEffectPayload} from './audio-effect-envelope.mjs';
 import {audioRequestType,audioSchema,audioKind,audioTitleLimit,audioBriefLimit,audioVocalTextLimit,audioConceptTextLimit,audioLyricsRequestLimit,audioDirectConcept,audioConceptIdPattern,audioDuration} from './audio-generate-envelope.mjs';
 import {motion2DRequestType,motion2DSchema,motionPresetIdPattern,variantPresetIdPattern,motion2DLabelLimit} from './motion-preset-convert-2d-envelope.mjs';
-import {npcAnimationRegenerateType,npcAnimationRegenerateSchemas,npcAnimationOwnerPattern} from './npc-animation-regenerate-envelope.mjs';
+import {npcAnimationRegenerateType,npcAnimationRegenerateSchemas,npcAnimationOwnerPattern,npcAnimationPortraitIdPattern} from './npc-animation-regenerate-envelope.mjs';
 import {audioDeleteType,audioDeleteSchema,audioOfficialIdPattern} from './audio-delete-envelope.mjs';
 import {audioSeparateType,audioSeparateSchema,audioSeparateSourceIdPattern,audioSeparateShaPattern} from './audio-separate-envelope.mjs';
 import {defaultLimit,listTool,maxCursor,maxLimit,statuses,workflowListTool} from './request-list.mjs';
@@ -68,7 +68,11 @@ const npcSelectionPayload={type:'object',properties:{schemaVersion:{enum:selecti
  },required:['presetId','posePreset','assetSetSha256'],additionalProperties:false}}},
  required:['schemaVersion','projectId','intent','character','sourceRefs','motionSelection'],additionalProperties:false};
 const npcAnimationRegeneratePayload={type:'object',properties:{schemaVersion:{enum:npcAnimationRegenerateSchemas},
- projectId:{const:'binari'},npcId:{type:'string',pattern:npcAnimationOwnerPattern},motionSelection:{...npcSelectionPayload.properties.motionSelection,minItems:1}},
+ projectId:{const:'binari'},npcId:{type:'string',pattern:npcAnimationOwnerPattern},motionSelection:{...npcSelectionPayload.properties.motionSelection,minItems:1},
+ portrait:{type:'object',description:'Required for v3: the operator-confirmed complete 8-direction portrait expansion.',
+  properties:{sourceId:{type:'string',pattern:npcAnimationPortraitIdPattern},
+   sourceSha256:{type:'string',pattern:'^[a-f0-9]{64}$'},officialRequestId:{type:'string',pattern:'^request\\.official\\.[a-f0-9]{64}$'}},
+  required:['sourceId','sourceSha256','officialRequestId'],additionalProperties:false}},
  required:['schemaVersion','projectId','npcId','motionSelection'],additionalProperties:false};
 const conceptId={type:'string',pattern:conceptCategoryIdPattern},groupId={type:'string',pattern:conceptCategoryGroupIdPattern};
 const conceptPayload={type:'object',properties:{schemaVersion:{const:conceptCategorySchema},projectId:{const:'binari'},
@@ -189,7 +193,7 @@ const tool={
   {properties:{requestType:{const:conceptCategoryRequestType},payload:conceptPayload}},
   {properties:{requestType:{const:npcPlanningUpdateType},payload:npcPlanningUpdatePayload}},
   {properties:{requestType:{const:eightType},payload:{type:'object',additionalProperties:false,
-    required:['schemaVersion','projectId','npcId','portraits'],properties:{schemaVersion:{const:eightSchema},projectId:{const:'binari'},
+    required:['schemaVersion','projectId','npcId','portraits'],properties:{schemaVersion:{enum:[eightSchema,eightExpansionSchema]},projectId:{const:'binari'},
       npcId:{type:'string',pattern:eightNpcPattern},portraits:{type:'array',minItems:1,maxItems:32,items:{type:'object',additionalProperties:false,
        required:['id','sha256'],properties:{id:{type:'string',pattern:eightIdPattern},sha256:{type:'string',pattern:'^[a-f0-9]{64}$'}}}}}}}},
   {properties:{requestType:{const:namedPortraitType},payload:{type:'object',additionalProperties:false,

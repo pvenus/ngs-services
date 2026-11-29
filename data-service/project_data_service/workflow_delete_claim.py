@@ -20,6 +20,7 @@ SELECTION_REPLACE='ngs.npc-one-stop.selection.replace.v1'
 REGENERATE_TYPE='npc.animation.regenerate'
 REGENERATE_SCHEMA='ngs.npc-animation.regenerate.v1'
 REGENERATE_V2='ngs.npc-animation.regenerate.v2'
+REGENERATE_V3='ngs.npc-animation.regenerate.v3'
 SELECTION_V2_NEW='ngs.npc-one-stop.selection.v2'
 SELECTION_V2_REPLACE='ngs.npc-one-stop.selection.replace.v2'
 SELECTION_V2=(SELECTION_V2_NEW,SELECTION_V2_REPLACE)
@@ -240,7 +241,7 @@ class PrivatePlannerClaim:
                 AND t.result_ref IS NULL AND (? OR t.depends_on_task_id IS NULL) AND r.state='planned'""",
                 (task,oid,task_type,worker,key,is_npc_task)).fetchone()
             regeneration=(row is not None and selected_media and row['request_type']==REGENERATE_TYPE
-                          and row['schema_version'] in (REGENERATE_SCHEMA,REGENERATE_V2))
+                          and row['schema_version'] in (REGENERATE_SCHEMA,REGENERATE_V2,REGENERATE_V3))
             require(row is not None and row['project_id']=='binari'
                     and (regeneration or row['request_type']=='npc.workflow'
                          and row['schema_version'] in (NPC_SCHEMAS if is_npc_task else REPLACE_SCHEMAS))
@@ -257,9 +258,17 @@ class PrivatePlannerClaim:
                 require(key in ('preset','planning_overview','planning_portrait_art','planning_representative','portrait_representative'))
             if basic:require(direction is None and not media and not pixel and key!='delete')
             if regeneration:
-                require(type(payload) is dict and set(payload)=={'schemaVersion','projectId','npcId','motionSelection'}
+                expanded=row['schema_version']==REGENERATE_V3
+                fields={'schemaVersion','projectId','npcId','motionSelection'}|({'portrait'} if expanded else set())
+                require(type(payload) is dict and set(payload)==fields
                         and payload['schemaVersion']==row['schema_version'] and payload['projectId']=='binari'
                         and payload['npcId']==owner)
+                if expanded:
+                    pin=payload['portrait']
+                    require(type(pin)is dict and set(pin)=={'sourceId','sourceSha256','officialRequestId'} and
+                        matches(pin['sourceId'],r'(?:standard-(?:representative|idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})') and
+                        matches(pin['sourceSha256'],r'[a-f0-9]{64}') and
+                        matches(pin['officialRequestId'],r'request\.official\.[a-f0-9]{64}'))
                 slots=selection_rows(payload)
                 c={'npcId':owner}
             else:
@@ -387,6 +396,8 @@ class PrivatePlannerClaim:
                     media_binding['regeneration']=True
                 if v2_media:
                     media_binding['portraitPose']=media_pose
+                if regeneration and row['schema_version']==REGENERATE_V3:
+                    media_binding['portraitExpansion']=payload['portrait']
             if pixel is not None:
                 pose,d=pixel
                 expected.update(posePreset=pose,direction=d)

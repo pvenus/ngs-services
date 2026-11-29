@@ -1,5 +1,5 @@
 import {productionSchema,productionType,productionGraph,productionRef} from './portrait-production-contract.mjs';
-import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight} from './portrait-eight-contract.mjs';
+import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,eightExpansionSchema,expansionGraph} from './portrait-eight-contract.mjs';
 import {namedPortraitCategory} from './named-portrait-plan.mjs';
 import {namedPortraitType,namedPortraitSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
 import {titleType,titleTask,titleRef,validateTitleGenerate} from './title-contract.mjs';
@@ -88,6 +88,10 @@ export function buildPlan(row,{pixelPortraits=true,multiDependencies=false,split
 }
 
 function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true){
+ if(row.requestType===eightType&&row.schemaVersion===eightExpansionSchema){
+  const id=key=>'workflow.task.'+sha(canonical([row.officialRequestId,key]));
+  return {payload,tasks:expansionGraph(row.payload).map(stage=>({id:id(stage.key),key:stage.key,type:productionType,workerType:stage.workerType,dependsOn:stage.depends===null?null:id(stage.depends),input:stage.input}))};
+ }
  if(row.requestType===eightType)return {payload,tasks:eightInputs(row.payload).map(({key,input})=>({
   id:'workflow.task.'+sha(canonical([row.officialRequestId,key])),key,type:eightType,workerType:'image',dependsOn:null,input
  }))};
@@ -411,21 +415,22 @@ function backgroundAnimationRows(run,plan,rows){
 }
 const backgroundStageProof=({row,stage,resultRef})=>stage==='publish'?row.result_ref===resultRef:
  /^background\.transient\.[a-f0-9]{64}$/u.test(row.result_ref??'');
+function hasExhaustedPortraitGraph(run,readTasks){
+ const plan=restoreStoredPlan(run);
+ if(!plan)return false;
+ const rows=readTasks.all(run.official_request_id,plan.tasks.length+1),map=new Map(rows.map(t=>[t.task_id,t]));
+ if(rows.length!==plan.tasks.length||!rows.some(exhausted))return false;
+ const blocked=new Set();
+ return plan.tasks.every(task=>{
+  const row=map.get(task.id);
+  if(!exactStoredTask(row,task))return false;
+  if(exhausted(row)||row.status==='pending'&&blocked.has(task.dependsOn)){blocked.add(task.id);return true;}
+  return row.status==='completed';
+ });
+}
 const failurePolicies=new Map([
- [eightType,hasExhaustedRegenerationGraph],
- [namedPortraitType,(run,readTasks)=>{
-  const plan=restoreStoredPlan(run);
-  if(!plan)return false;
-  const rows=readTasks.all(run.official_request_id,plan.tasks.length+1),map=new Map(rows.map(t=>[t.task_id,t]));
-  if(rows.length!==plan.tasks.length||!rows.some(exhausted))return false;
-  const blocked=new Set();
-  return plan.tasks.every(task=>{
-   const row=map.get(task.id);
-   if(!exactStoredTask(row,task))return false;
-   if(exhausted(row)||row.status==='pending'&&blocked.has(task.dependsOn)){blocked.add(task.id);return true;}
-   return row.status==='completed';
-  });
- }],
+ [eightType,hasExhaustedPortraitGraph],
+ [namedPortraitType,hasExhaustedPortraitGraph],
  [npcAnimationRegenerateType,hasExhaustedRegenerationGraph],
  [audioSeparateType,hasExhaustedSingleTask],
  [audioEffectType,(run,readTasks)=>hasExhaustedRegenerationGraph(run,readTasks)||hasExhaustedSingleTask(run,readTasks)],
@@ -572,7 +577,7 @@ export class PlannerStore{
      if(!plan)continue;
      const rows=evidence.all(row.official_request_id,plan.tasks.length+1);
      const keyed=new Map(rows.map(r=>[r.task_id,r]));
-     if(rows.length===plan.tasks.length&&plan.tasks.every(t=>exactStoredTask(keyed.get(t.id),t)&&keyed.get(t.id).result_ref===eightRef(t.input)))
+     if(rows.length===plan.tasks.length&&plan.tasks.every(t=>exactStoredTask(keyed.get(t.id),t)&&keyed.get(t.id).result_ref===(t.type===productionType?productionRef(t.input):eightRef(t.input))))
       result.push({official_request_id:row.official_request_id});
      continue;
     }

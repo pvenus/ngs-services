@@ -75,14 +75,34 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        action.get('selectable') is not False or policy.get('kind')!='single-result' or policy.get('count')!=1 or
        policy.get('selection')!='none' or policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_AUDIO_EFFECT_TRIM_ADAPTER_CONTRACT')
+  elif action['id'].startswith('npc.portrait.eight-way.'):
+   root='npc.portrait.eight-way';v2='ngs.npc-portrait-eight-way.v2'
+   stages=[root,root+'.quarter',root+'.pixel-source',root+'.pixel']
+   if action['id'] not in stages[1:]:raise ValueError('LAYA_EIGHT_WAY_STAGE_UNREGISTERED')
+   i=stages.index(action['id']);lane,count=[('postprocess',0),('image',9),('postprocess',0)][i-1]
+   if (worker!=lane or action.get('modelCalls')!=count or action['dependsOn']!=[stages[i-1]] or
+       registry['requestTypes'].get(root,{}).get('plannerStages',{}).get(v2)!=stages or
+       action.get('requestRequirements',{}).get('schemaVersion',{}).get('const')!=v2 or
+       policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
+       policy.get('apply')!='authorized-mutation'):
+    raise ValueError('LAYA_EIGHT_WAY_STAGE_ADAPTER_CONTRACT')
   elif action['id']=='npc.portrait.eight-way':
    mode=action['id']
    if (worker!='image' or action.get('modelCalls')!=8 or action['dependsOn']!=[] or
        registry['requestTypes'].get(mode,{}).get('stageIds')!=[mode] or
-       action.get('requestRequirements',{}).get('schemaVersion',{}).get('const')!='ngs.npc-portrait-eight-way.v1' or
+       action.get('requestRequirements',{}).get('schemaVersion',{}).get('enum')!=['ngs.npc-portrait-eight-way.v1','ngs.npc-portrait-eight-way.v2'] or
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_EIGHT_WAY_PORTRAIT_ADAPTER_CONTRACT')
+  elif action['id'] in ('npc.animation.expansion-render','npc.animation.expansion-postprocess'):
+   stages=['npc.animation.expansion-render','npc.animation.expansion-postprocess'];first=action['id']==stages[0]
+   if (worker!=('animation' if first else 'postprocess') or action.get('modelCalls')!=(8 if first else 0) or
+       action['dependsOn']!=([] if first else stages[:1]) or
+       registry['requestTypes'].get('npc.animation.regenerate',{}).get('stageIds')!=stages or
+       action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','const':'ngs.npc-animation.regenerate.v3'} or
+       policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
+       policy.get('apply')!='authorized-mutation'):
+    raise ValueError('LAYA_NPC_EXPANSION_ANIMATION_ADAPTER_CONTRACT')
   elif action['id'].startswith('npc.basic.'):
    stages=['npc.basic.preset',
                 'npc.basic.overview',

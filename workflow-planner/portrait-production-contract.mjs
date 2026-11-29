@@ -15,4 +15,4 @@ export function productionGraph(payload){
   return [{key:productionKey(stage,direction),input,depends,workerType:(stage==='quarter'||stage==='pixel')?'postprocess':'image'}];
  }));
 }
-export const productionRef=({npcId,key,direction,stage})=>'binari/npcs/'+npcId+'/assets/portraits/production/'+key+'/'+direction+'/'+stage+'.png';
+export const productionRef=({npcId,key,sourceId,direction,stage})=>'binari/npcs/'+npcId+'/assets/portraits/'+(sourceId?'expansions/'+sourceId:'production/'+key)+'/'+direction+'/'+stage+'.png';

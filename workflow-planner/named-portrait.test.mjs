@@ -68,3 +68,52 @@ test('production portrait holds exact predecessor for each of nine images, with 
   assert.match(productionRef(clean.input),/\/pixel\.png$/u);
  }
 });
+
+test('8-way v2 builds all 35 pinned staged outputs per center with exact parents',async()=>{
+ const {eightType,eightExpansionSchema}=await import('./portrait-eight-contract.mjs');
+ const {productionRef}=await import('./portrait-production-contract.mjs');
+ const payload={schemaVersion:eightExpansionSchema,projectId:'binari',npcId:'npc.fixture',portraits:[
+  {id:'standard-representative',sha256:'a'.repeat(64)},{id:'named-happy',sha256:'b'.repeat(64)}]};
+ const officialRequestId='request.official.'+'c'.repeat(64),payloadSha256=sha(canonical(payload));
+ assert.equal(validateOfficialSubmit({sourceId:'local',requestType:eightType,idempotencyKey:'test',payload}).payload,canonical(payload));
+ const {tasks}=buildPlan({officialRequestId,projectId:'binari',requestType:eightType,schemaVersion:eightExpansionSchema,payload,payloadSha256,status:'registered',registeredAt:1});
+ assert.equal(tasks.length,70);
+ assert.equal(new Set(tasks.map(t=>t.id)).size,70);
+ for(const [i,pin] of payload.portraits.entries()){
+  const scoped=tasks.filter(t=>t.input.sourceId===pin.id);
+  assert.equal(scoped.length,35);assert.equal(scoped.filter(t=>t.workerType==='image').length,17);
+  assert.equal(scoped.filter(t=>t.dependsOn===null).length,9);
+  assert.ok(scoped.every(t=>t.input.sourceSha256===pin.sha256));
+  const byKey=new Map(scoped.map(t=>[t.key,t]));
+  for(const t of scoped){
+   const deps={'original':null,quarter:t.input.direction==='center'?null:'original','pixel-source':'quarter',pixel:'pixel_source'};
+   assert.equal(t.dependsOn,deps[t.input.stage]===null?null:byKey.get('portrait8p_'+i+'_'+deps[t.input.stage]+'_'+t.input.direction).id);
+   assert.match(productionRef(t.input),/assets\/portraits\/expansions\//u);
+  }
+ }
+});
+
+test('8-way v2 accepts exact terminal proof and fails a chain with multiple blocked descendants',async t=>{
+ const {eightType,eightExpansionSchema}=await import('./portrait-eight-contract.mjs');
+ const {productionRef}=await import('./portrait-production-contract.mjs');
+ const payload={schemaVersion:eightExpansionSchema,projectId:'binari',npcId:'npc.fixture',portraits:[{id:'standard-idle',sha256:'a'.repeat(64)}]};
+ const folder=mkdtempSync(join(tmpdir(),'portrait-expansion-terminal-')),db=join(folder,'plan.db');
+ const store=new PlannerStore(db);t.after(()=>{store.db.close();rmSync(folder,{recursive:true,force:true});});
+ const row=(ch)=>({officialRequestId:'request.official.'+ch.repeat(64),projectId:'binari',requestType:eightType,schemaVersion:eightExpansionSchema,payload,
+  payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:1});
+ const setup=(ch,block)=>{
+  const r=row(ch),{tasks}=buildPlan(r);
+  store.stage(r);store.acknowledge(r.officialRequestId);
+  for(const task of tasks){
+   if(block&&task.input.direction==='e'){
+    if(task.input.stage==='original')store.db.prepare("UPDATE workflow_tasks SET status='failed',retry_count=retry_limit WHERE task_id=?").run(task.id);
+    continue;
+   }
+   store.db.prepare("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE task_id=?").run(productionRef(task.input),task.id);
+  }
+  return {r,tasks};
+ };
+ const completed=setup('d',false);const failed=setup('e',true);
+ assert.deepEqual(store.terminalReady().map(x=>x.official_request_id),[completed.r.officialRequestId]);
+ assert.deepEqual(store.terminalFailures().map(x=>x.official_request_id),[failed.r.officialRequestId]);
+});

@@ -90,7 +90,9 @@ def scope(kind,b):
 
 
 def source_binding(oid, direction, motion, pose, assets, appearance=None):
-    base=[oid,PORTRAIT_RECIPES[appearance or 'idle'][0]+direction,motion]
+    stage=(PORTRAIT_RECIPES[appearance or 'idle'][0]+direction if type(appearance) is not dict else
+           'portrait_expansion_'+appearance['sourceId']+'_'+direction+'_'+appearance['officialRequestId']+'_'+appearance['sourceSha256'])
+    base=[oid,stage,motion]
     return digest(base if assets is None else [*base,pose,assets])
 
 
@@ -253,7 +255,42 @@ class WorkflowNativeMedia:
     @staticmethod
     def _regen_scope(kind,b):
         require(type(b) is dict and b.get('regeneration') is True and 'assetSetSha256' in b,'regeneration scope')
-        return scope(kind,{k:v for k,v in b.items() if k!='regeneration'})
+        parsed=scope(kind,{k:v for k,v in b.items() if k not in ('regeneration','portraitExpansion')})
+        if 'portraitExpansion' not in b:return parsed
+        pin=b['portraitExpansion']
+        from portrait_assets import EIGHT
+        require(parsed[-1] is None and type(pin)is dict and set(pin)=={'sourceId','sourceSha256','officialRequestId'} and
+                txt(re.compile(EIGHT),pin['sourceId']) and txt(SHA,pin['sourceSha256']) and
+                txt(re.compile(r'request\.official\.[a-f0-9]{64}'),pin['officialRequestId']),'expansion pin')
+        return (*parsed[:-1],pin)
+
+    def _regen_expanded_portrait(self, owner, docs, meta, pin, direction):
+        from portrait_assets import eight_basis
+        sid,stamp,source=(pin[k] for k in ('sourceId','officialRequestId','sourceSha256'))
+        group=meta.get('portraitExpansions',{}).get(sid,{})
+        slot_root='expansions/'+sid
+        if not group and sid.startswith('named-'):
+            key=sid.removeprefix('named-')
+            named=meta.get('namedPortraits',{}).get(key,{})
+            if named.get('officialRequestId')==stamp and named.get('assetId')==source+'.png':
+                group={'sourceSha256':source,'officialRequestId':stamp,
+                       'directions':meta.get('portraitProduction',{}).get(key,{})}
+                slot_root='production/'+key
+        rows=group.get('directions',{})
+        require(group.get('sourceSha256')==source and group.get('officialRequestId')==stamp and
+                type(rows)is dict and set(rows)=={'center',*DIRECTIONS},'complete current portrait expansion required')
+        def verified(row):
+            return type(row)is dict and row.get('officialRequestId')==stamp and txt(PNG,row.get('assetId')) and txt(SHA,row.get('sourceSha256'))
+        for d,track in rows.items():
+            expected={'quarter','pixel-source','pixel'}|({'original'} if d!='center' else set())
+            require(type(track)is dict and set(track)==expected and all(verified(y) for y in track.values()),'complete portrait direction required')
+            require(('original' not in track or track['original']['sourceSha256']==source) and
+                 track['quarter']['sourceSha256']==(source if d=='center' else track['original']['assetId'][:-4]) and
+                 track['pixel-source']['sourceSha256']==track['quarter']['assetId'][:-4] and
+                 track['pixel']['sourceSha256']==track['pixel-source']['assetId'][:-4],'portrait expansion provenance')
+        center,_aid,_,_,_=eight_basis(self,docs,{'npcId':owner,**pin,'direction':direction})
+        require(hashlib.sha256(center.read_bytes()).hexdigest()==source,'portrait expansion center bytes')
+        return 'assets/portraits/'+slot_root+'/'+direction+'/pixel.png',rows[direction]['pixel']['assetId']
 
     def _regen_target(self,parsed,*,owner_only=False):
         oid,owner,motion,direction,pose,assets,stem,appearance=parsed
@@ -266,14 +303,17 @@ class WorkflowNativeMedia:
         meta=docs.get(prefix+'metadata.json',{})
         require(type(root['characterOrder']) is list and root['characterOrder'].count(owner)==1
                 and meta.get('id')==owner,'regeneration current NPC')
-        input_pose=appearance or 'idle'
-        key=f'{input_pose}/portrait/{direction}'
-        view=docs.get(prefix+'pose-views/'+key+'.json',{})
-        aid=view.get('assetId')
-        require(key in meta.get('poseViewKeys',[]) and view.get('schemaVersion')=='ngs.npc-pose-view.v1'
-                and (view.get('posePreset'),view.get('referenceType'),view.get('direction'))==(input_pose,'portrait',direction)
-                and txt(PNG,aid),'regeneration current appearance')
-        portrait_slot='assets/pose-views/'+key+'/image.png'
+        if type(appearance)is dict:
+            portrait_slot,aid=self._regen_expanded_portrait(owner,docs,meta,appearance,direction)
+        else:
+            input_pose=appearance or 'idle'
+            key=f'{input_pose}/portrait/{direction}'
+            view=docs.get(prefix+'pose-views/'+key+'.json',{})
+            aid=view.get('assetId')
+            require(key in meta.get('poseViewKeys',[]) and view.get('schemaVersion')=='ngs.npc-pose-view.v1'
+                    and (view.get('posePreset'),view.get('referenceType'),view.get('direction'))==(input_pose,'portrait',direction)
+                    and txt(PNG,aid),'regeneration current appearance')
+            portrait_slot='assets/pose-views/'+key+'/image.png'
         manifest=self.manifests().get(owner)
         require(manifest is not None and manifest['slots'].get(portrait_slot)=={'assetId':aid,'sha256':aid[:-4]},
                 'regeneration portrait slot')
@@ -555,7 +595,7 @@ class WorkflowNativeMedia:
         manifest={'schemaVersion':RAW,'requestId':b['taskId'],'npcId':b['npcId'],
                   'generationId':state['generationId'],'posePreset':b.get('posePreset','idle'),'presetId':b['motion'],
                   'direction':b['direction'],'sourceBindingHash':source_binding(b['officialRequestId'],
-                      b['direction'],b['motion'],b.get('posePreset','idle'),b.get('assetSetSha256'),b.get('portraitPose')),
+                      b['direction'],b['motion'],b.get('posePreset','idle'),b.get('assetSetSha256'),b.get('portraitExpansion',b.get('portraitPose'))),
                   'frameCount':len(rows),'fps':fps,'width':w,'height':h,'frames':rows}
         return {'animation-sequences/'+suffix+'.json':manifest},by_id
 

@@ -3,6 +3,21 @@ import re
 
 def validate_aggregate(request,request_type):
  schema=request.get('schemaVersion')
+ if request_type=='npc.animation.regenerate':
+  pin=request.get('portrait');motions=request.get('motionSelection')
+  if (schema!='ngs.npc-animation.regenerate.v3' or set(request)!={'schemaVersion','projectId','npcId','motionSelection','portrait'} or
+      request.get('projectId')!='binari' or not isinstance(request.get('npcId'),str) or
+      not re.fullmatch(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}',request['npcId']) or
+      type(pin)is not dict or set(pin)!={'sourceId','sourceSha256','officialRequestId'} or
+      not all(isinstance(x,str) for x in pin.values()) or
+      not re.fullmatch(r'(?:standard-(?:representative|idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})',pin['sourceId']) or
+      not re.fullmatch(r'[a-f0-9]{64}',pin['sourceSha256']) or not re.fullmatch(r'request\.official\.[a-f0-9]{64}',pin['officialRequestId']) or
+      type(motions)is not list or not motions or any(type(x)is not dict or set(x)!={'presetId','posePreset','assetSetSha256'}
+       or not isinstance(x['presetId'],str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}',x['presetId'])
+       or x['posePreset'] not in ('idle','combat') or not isinstance(x['assetSetSha256'],str) or not re.fullmatch(r'[a-f0-9]{64}',x['assetSetSha256']) for x in motions)
+      or len({x['presetId'].lower() for x in motions})!=len(motions)):
+   raise ValueError('NPC_EXPANSION_ANIMATION_REQUEST_INVALID')
+  return
  if request_type=='npc.workflow':
   char=request.get('character'); refs=request.get('sourceRefs')
   if (schema!='ngs.npc-one-stop.basic.v2' or set(request)!={'schemaVersion','projectId','intent','character','sourceRefs'} or
@@ -106,7 +121,7 @@ def validate_route_request(request, contract):
  if request.get('projectId')!='binari':fail()
  if kind=='eight-way-portrait':
   rows=request.get('portraits')
-  if (set(request)!={'schemaVersion','projectId','npcId','portraits'} or request.get('schemaVersion')!='ngs.npc-portrait-eight-way.v1' or
+  if (set(request)!={'schemaVersion','projectId','npcId','portraits'} or request.get('schemaVersion') not in ('ngs.npc-portrait-eight-way.v1','ngs.npc-portrait-eight-way.v2') or
       not isinstance(request.get('npcId'),str) or not re.fullmatch(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}',request['npcId']) or
       not isinstance(rows,list) or not 1<=len(rows)<=32 or
       any(type(x)is not dict or set(x)!={'id','sha256'} or not isinstance(x['id'],str) or
