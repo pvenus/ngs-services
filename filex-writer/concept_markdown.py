@@ -37,7 +37,7 @@ def parse(text):
 class ConceptMarkdown:
     def md_path(self,cid):
         if type(cid)is not str or not CID.fullmatch(cid):raise ValueError('concept markdown category')
-        return self.lifecycle_internal('sections/'+cid+'/content.md')
+        return self.lifecycle_internal(self.category_id(cid)+'/content.md')
 
     def _physical_root_metadata(self):
         p=self.path(self.namespace+'metadata.json')
@@ -50,14 +50,14 @@ class ConceptMarkdown:
         root=self._physical_root_metadata()
         return bool(root.get(INDEX)) or root.get(RANKS) is True
 
-    def md_snapshot_projection(self,documents):
+    def md_snapshot_projection(self,documents,read=None):
         metadata=documents.get('metadata.json',{})
         idx=metadata.pop(INDEX,{})
         ranked=metadata.pop(RANKS,False)
         if ranked is not False and ranked is not True:raise Conflict('concept rank projection')
         proofs={}
         for cid,v in idx.items():
-            raw=self.md_path(cid).read_bytes()
+            raw=read(cid) if read is not None else self.md_path(cid).read_bytes()
             if sha(raw)!=v['sha256']:raise Conflict('concept markdown source changed')
             text=raw.decode('utf-8');base='sections/'+cid+'/'
             if any(k.startswith(base) for k in documents):raise Conflict('duplicate active concept authority')
@@ -170,7 +170,15 @@ class ConceptMarkdown:
             before=sha(data) if data is not None else None
             if before==item['afterHash']:continue
             if before!=item['beforeHash']:raise Conflict('concept markdown recovery source changed')
-            if item['after'] is None:
+            if 'staged' in item:
+                staged=self.lifecycle_internal(item['staged'])
+                if sha(staged.read_bytes())!=item['afterHash']:raise Conflict('concept staged file changed')
+                os.replace(staged,to)
+                for folder in (to.parent,staged.parent):
+                    fd=os.open(folder,os.O_RDONLY)
+                    try:os.fsync(fd)
+                    finally:os.close(fd)
+            elif item['after'] is None:
                 to.unlink()
                 fd=os.open(to.parent,os.O_RDONLY)
                 try:os.fsync(fd)
@@ -195,8 +203,7 @@ class ConceptMarkdown:
             stamp=receipt.get('version')
             migrated=None if stamp is not None else self.historical_version(rid,receipt)
             if 'storageDelete' in receipt:
-                self.delete_archive(stamp or (migrated[0] if migrated else None)).verify_recovery_locked(self.scope_delete_command(rid,receipt['categoryId']),
-                                                                 receipt['storageDelete']['recoveryId'])
+                self.verify_archived_delete(rid,receipt,stamp or (migrated[0] if migrated else None))
             if stamp is not None:
                 record=self.read_version(stamp,receipt['backupHash'])
                 return {k:record[k] for k in ('categoryId','payloadSha256','operation','title','placement','source')}
@@ -211,14 +218,78 @@ class ConceptMarkdown:
         with self.lock():
             info=self.md_index().get(cid)
             if not info:raise FileNotFoundError('concept markdown target')
-            raw=self.md_path(cid).read_bytes()
-            if sha(raw)!=info['sha256']:raise Conflict('concept markdown source mismatch')
-            return {'categoryId':cid,'title':info['title'],'source':raw.decode('utf-8'),
-                    'sourceSha256':info['sha256'],'mode':info['mode']}
+            handle=self.md_path(cid).open('rb')
+        with handle:raw=handle.read()
+        if sha(raw)!=info['sha256']:raise Conflict('concept markdown source mismatch')
+        return {'categoryId':cid,'title':info['title'],'source':raw.decode('utf-8'),
+                'sourceSha256':info['sha256'],'mode':info['mode']}
 
-    def scope_delete_command(self,rid,cid):
+    def scope_delete_command(self,rid,cid,*,historical=False):
         self.md_path(cid)
-        return {'operationId':rid,'target':{'root':self.namespace.rstrip('/'),'path':'sections/'+cid,'kind':'directory'}}
+        return {'operationId':rid,'target':{'root':self.namespace.rstrip('/'),'path':('sections/' if historical else '')+cid,'kind':'directory'}}
+
+    def verify_archived_delete(self,rid,receipt,stamp):
+        recovery=receipt['storageDelete']['recoveryId']
+        directory=self.version_slot(stamp) if stamp else self.lifecycle_internal('.storage-quarantine/'+recovery)
+        row=json.loads((directory/'operation.json').read_bytes())
+        current=self.scope_delete_command(rid,receipt['categoryId'])
+        historical=self.scope_delete_command(rid,receipt['categoryId'],historical=True)
+        if row.get('target') not in (current['target'],historical['target']):
+            raise Conflict('concept archive target mismatch')
+        self.delete_archive(stamp).verify_recovery_locked(
+            historical if row['target']==historical['target'] else current,recovery)
+
+    def markdown_update(self,p,target):
+        cid,rid,h=(p[k] for k in ('categoryId','requestId','inputHash'))
+        with self.category_lock(cid):
+            with self.lock():
+                rp=self.receipt_path(rid)
+                if rp.exists():
+                    old=json.loads(rp.read_bytes())
+                    if (old.get('inputHash'),old.get('categoryId'),old.get('operation'))!=(h,cid,'update'):
+                        raise Conflict('concept markdown request reused')
+                    return old
+                current=self.md_index().get(cid)
+            expected=p['expectedSourceSha256']
+            raw=target.read_bytes()
+            if current is None or current['sha256']!=expected or sha(raw)!=expected:
+                raise Conflict('concept markdown overwrite source changed')
+            text=p['content']
+            if p['backup'] is not None:raise ValueError('concept markdown overwrite backup')
+            if current['mode']=='structured':
+                sm,before=parse(raw.decode())
+                supplied=parse(text)
+                if supplied is None:raise Conflict('concept overwrite missing structured fields')
+                new,after=supplied
+                immutable=lambda f:{k:v for k,v in f.items() if k not in ('value','summary')}
+                if ((sm['id'],sm['title'])!=(new['id'],new['title']) or
+                    [immutable(f) for f in before]!=[immutable(f) for f in after]):
+                    raise Conflict('concept overwrite changed field identity')
+            staged='.locks/stage.'+sha(rid.encode())
+            payload=text.encode()
+            new_hash=sha(payload)
+            self.write(self.lifecycle_internal(staged),payload)
+            journal=self.lifecycle_internal('.concept-markdown.json')
+            with self.lock():
+                root=self._physical_root_metadata()
+                idx=root[INDEX]
+                if idx.get(cid)!=current:raise Conflict('concept overwrite index changed')
+                idx[cid]={**current,'sha256':new_hash}
+                # No catalog fields supplied by an overwrite may alter hierarchy or order.
+                root.update(revision=root['revision']+1,savedAt=p['metadata']['savedAt'],
+                            note='Master category workflow update')
+                marker=self.lifecycle_internal('meta/content.json')
+                metadata=encoded(root)
+                changes=[dict(path=cid+'/content.md',beforeHash=expected,staged=staged,afterHash=new_hash),
+                         dict(path='meta/content.json',beforeHash=sha(marker.read_bytes()),
+                              after=metadata.decode(),afterHash=sha(metadata))]
+                receipt=dict(requestId=rid,inputHash=h,operation='update',categoryId=cid,
+                             status='committed',markdownSha256=new_hash,backupHash=None)
+                self.write(journal,encoded(dict(changes=changes,receipt=receipt,backup=None,
+                                               backupHash=None,storageTarget=None)))
+                self.recover_markdown()
+                self.lifecycle_internal(staged).unlink(missing_ok=True)
+                return json.loads(rp.read_bytes())
 
     def markdown_commit(self,p):
         keys={'requestId','inputHash','operation','categoryId','sourceVersion','metadata','content','backup'}
@@ -243,7 +314,8 @@ class ConceptMarkdown:
         text=p['content'];meta=p['metadata']
         if (op=='remove')!=(text is None) or text is not None and (type(text)is not str or not text.strip() or len(text.encode())>LIMIT):
             raise ValueError('concept markdown document')
-        with self.lock():
+        if op=='update':return self.markdown_update(p,target)
+        with self.category_lock(cid),self.lock():
             rp=self.receipt_path(rid)
             if rp.exists():
                 old=json.loads(rp.read_bytes())
@@ -252,7 +324,7 @@ class ConceptMarkdown:
                 if generic:
                     stamp=old.get('version')
                     migrated=None if stamp is not None else self.historical_version(rid,old)
-                    self.delete_archive(stamp or (migrated[0] if migrated else None)).verify_recovery_locked(storage_target,old['storageDelete']['recoveryId'])
+                    self.verify_archived_delete(rid,old,stamp or (migrated[0] if migrated else None))
                     if target.parent.exists():raise Conflict('concept markdown target recreated')
                 if old.get('version') is not None:self.read_version(old['version'],old['backupHash'])
                 return old
@@ -279,9 +351,6 @@ class ConceptMarkdown:
                 raise Conflict('concept migration changed metadata')
             index=self.md_index();current=index.get(cid)
             if (current is not None)!=target.is_file():raise Conflict('concept markdown unexpected physical target')
-            if op=='update' and (current is None or current['sha256']!=p['expectedSourceSha256'] or
-                sha(target.read_bytes())!=p['expectedSourceSha256']):
-                raise Conflict('concept markdown overwrite source changed')
             base='sections/'+cid+'/'
             scoped={k:v for k,v in docs.items() if k.startswith(base)}
             backup_hash=None;backup_id=None;stamp=None
@@ -321,10 +390,10 @@ class ConceptMarkdown:
                 if k in index:index[k]['priority']=i
                 elif k!=cid:
                     rel='sections/'+k+'/metadata.json';v=docs[rel]
-                    if v['priority']!=i:changes[rel]=encoded({**v,'priority':i}).decode()
-            changes['metadata.json']=encoded({**meta,INDEX:index,**({RANKS:True} if ranked else {})}).decode()
+                    if v['priority']!=i:changes[rel.removeprefix('sections/')]=encoded({**v,'priority':i}).decode()
+            changes['meta/content.json']=encoded({**meta,INDEX:index,**({RANKS:True} if ranked else {})}).decode()
             record=[]
-            for rel,body in sorted(changes.items(),key=lambda pair:pair[0]!='sections/'+cid+'/content.md' or pair[1] is None):
+            for rel,body in sorted(changes.items(),key=lambda pair:pair[0]!=cid+'/content.md' or pair[1] is None):
                 disk=self.lifecycle_internal(rel)
                 data=disk.read_bytes() if disk.exists() else None
                 record.append(dict(path=rel,beforeHash=sha(data) if data is not None else None,
@@ -356,7 +425,7 @@ class ConceptMarkdown:
         for p in paths:
             if not p.is_file() or p.name=='.DS_Store':continue
             rel=p.relative_to(self.root).as_posix()
-            if p!=self.md_path(cid):self.path(self.namespace+rel)
+            if p!=self.md_path(cid):self.path(self.namespace+'sections/'+rel)
             out[rel]=p.read_bytes().decode('utf-8')
         return out
 
@@ -402,7 +471,7 @@ def collect(store):
         if recovery:
             if recovery not in archives:raise Conflict('unpaired legacy concept quarantine')
             archives.remove(recovery)
-            store.delete_archive().verify_recovery_locked(store.scope_delete_command(receipt['requestId'],cid),recovery)
+            store.delete_archive().verify_recovery_locked(store.scope_delete_command(receipt['requestId'],cid,historical=True),recovery)
             q=store.lifecycle_internal(LEGACY[1]+'/'+recovery)
             if set(p.name for p in q.iterdir())!={'target','operation.json'}:raise Conflict('unknown quarantine member')
             entries=store.version_tree(q/'target')
@@ -460,7 +529,7 @@ def consolidate(store,*,apply=False,retire=False):
             stamp,verified=store.historical_version(rid,receipt)
             if verified!=record:raise Conflict('legacy version copy mismatch')
             if 'storageDelete' in receipt:
-                store.delete_archive(stamp).verify_recovery_locked(store.scope_delete_command(rid,record['categoryId']),
+                store.delete_archive(stamp).verify_recovery_locked(store.scope_delete_command(rid,record['categoryId'],historical=True),
                                                                  receipt['storageDelete']['recoveryId'])
         if retire and selected:
             rollback=store.lifecycle_internal('.versions/.legacy-source')

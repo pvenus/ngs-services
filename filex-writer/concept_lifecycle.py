@@ -82,9 +82,9 @@ class ConceptLifecycle:
    else:
     targets=self.scope_paths(before,scope)
     if scope['itemId']is None:
-     folder=self.root/'sections'/scope['categoryId'];entries=list(folder.rglob('*'))
+     folder=self.root/self.category_id(scope['categoryId']);entries=list(folder.rglob('*'))
      require(not any(p.is_symlink()for p in entries),'concept removal subtree symlink')
-     require({p.relative_to(self.root).as_posix()for p in entries if p.is_file()}==set(targets),'concept removal undeclared files')
+     require({'sections/'+p.relative_to(self.root).as_posix()for p in entries if p.is_file()}==set(targets),'concept removal undeclared files')
     backup_id=hashlib.sha256(request_id.encode()).hexdigest();removed={p:hashlib.sha256(self.path(self.namespace+p).read_bytes()).hexdigest()for p in targets};restored={}
     binding={'requestId':request_id,'inputHash':input_hash,'sourceVersion':expected_source,'scope':scope,'restoreInfo':restore_info}
     manifest={'schemaVersion':'concept-removed-scope.v1','binding':binding,'bindingHash':digest(binding),'hashes':removed}

@@ -7,13 +7,14 @@ import json
 import os
 import re
 import shutil
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from server import Store, Conflict
 from concept_lifecycle import ConceptLifecycle
 from concept_markdown import ConceptMarkdown
 
 CONCEPT_PREFIX='canonical-files/binari/concept/'
+CATALOG='meta/content.json'
 def encoded(obj): return json.dumps(obj,sort_keys=True,separators=(',',':'),ensure_ascii=False,allow_nan=False).encode()
 def digest(obj): return hashlib.sha256(encoded(obj)).hexdigest()
 
@@ -24,6 +25,10 @@ class ConceptStore(ConceptMarkdown, ConceptLifecycle, Store):
         if not isinstance(key,str) or not key.startswith(self.namespace): raise ValueError('namespace')
         relative=key[len(self.namespace):]
         if relative!='metadata.json' and not re.fullmatch(r'sections/[A-Za-z0-9][A-Za-z0-9._-]{0,127}/(?:metadata\.json|fields/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json)',relative): raise ValueError('path')
+        if relative=='metadata.json':relative=CATALOG
+        else:
+            relative=relative.removeprefix('sections/')
+            self.category_id(relative.split('/')[0])
         path=self.root
         for part in relative.split('/'):
             path=path/part
@@ -33,9 +38,22 @@ class ConceptStore(ConceptMarkdown, ConceptLifecycle, Store):
         path=self.root/name
         if path.is_symlink(): raise ValueError('symlink')
         return path
+    def category_id(self,cid):
+        if type(cid) is not str or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}',cid) or cid.lower() in ('meta','sections'):
+            raise ValueError('concept category id')
+        return cid
+
+    def lockfile(self,name):
+        folder=self.internal('.locks')
+        folder.mkdir(mode=0o700,exist_ok=True)
+        return self.lifecycle_internal('.locks/'+name+'.lock')
+
+    def category_lock(self,cid):
+        return self.lock_at(self.lockfile(self.category_id(cid).lower()))
+
     @contextmanager
     def lock(self):
-        with super().lock():
+        with self.lock_at(self.lockfile('meta')):
             self.recover_batch()
             self.recover_lifecycle()
             self.recover_markdown()
@@ -89,27 +107,58 @@ class ConceptStore(ConceptMarkdown, ConceptLifecycle, Store):
             self.write(self.internal('.batch.json'),encoded(record))
             self.recover_batch()
             return json.loads(receipt_path.read_bytes())
-    def snapshot_unlocked(self):
-        documents={}
-        for path in sorted(self.root.rglob('*.json')):
-            relative=path.relative_to(self.root).as_posix()
-            if any(p.startswith('.') for p in relative.split('/')): continue
-            self.path(self.namespace+relative)
-            documents[relative]=json.loads(path.read_bytes())
-        md=self.md_snapshot_projection(documents)
+    def snapshot_inputs(self,stack):
+        catalog=self.path(self.namespace+'metadata.json')
+        root=json.loads(catalog.read_bytes()) if catalog.exists() else {}
+        documents={'metadata.json':root} if catalog.exists() else {}
+        bodies={}
+        items=set(root.get('sectionIds',[]))
+        if not root:
+            items.update(x.name for x in self.root.iterdir() if x.is_dir() and not x.name.startswith('.') and x.name not in ('meta','sections'))
+        for cid in sorted(items):
+            self.category_id(cid)
+            if cid in root.get('_markdownSections',{}):
+                fd=os.open(self.md_path(cid),os.O_RDONLY|os.O_NOFOLLOW)
+                stack.callback(os.close,fd)
+                bodies[cid]=fd
+                continue
+            # Structured JSON is an internal document projection/input contract;
+            # no old physical locations are read.
+            folder=self.lifecycle_internal(cid)
+            for path in sorted(folder.rglob('*.json')):
+                key='sections/'+path.relative_to(self.root).as_posix()
+                if any(k.startswith('.') for k in path.relative_to(self.root).parts):continue
+                documents[key]=json.loads(self.path(self.namespace+key).read_bytes())
+        return documents,bodies
+
+    def finish_snapshot(self,documents,bodies):
+        def read(cid):
+            with os.fdopen(os.dup(bodies[cid]),'rb') as source:
+                return source.read()
+        md=self.md_snapshot_projection(documents,read)
         hashes={p:digest(v) for p,v in documents.items()}
         return {'sourceVersion':digest(hashes),'manifestHash':digest(hashes),'documents':documents,'hashes':hashes,'hashMode':'canonical-json','markdownSections':md}
+
+    def snapshot_unlocked(self):
+        with ExitStack() as stack:
+            return self.finish_snapshot(*self.snapshot_inputs(stack))
+
+    def snapshot(self):
+        with ExitStack() as stack:
+            with self.lock():
+                inputs=self.snapshot_inputs(stack)
+            return self.finish_snapshot(*inputs)
+
     def get(self,key):
-        with self.lock():
-            if re.fullmatch(r'sections/[A-Za-z0-9][A-Za-z0-9._-]{0,127}/content\.md',key.removeprefix(self.namespace)) and key.startswith(self.namespace):
-                cid=key.removeprefix(self.namespace).split('/')[1]
-                if cid not in self.md_index():raise FileNotFoundError(key)
-                raw=self.md_path(cid).read_bytes()
-                from concept_markdown import sha
-                if sha(raw)!=self.md_index()[cid]['sha256']:raise Conflict('concept markdown source changed')
-                return raw
-            self.path(key)
-            v=self.snapshot_unlocked()['documents'].get(key.removeprefix(self.namespace))
-            if v is None:raise FileNotFoundError(key)
-            return encoded(v)
+        if isinstance(key,str) and key.startswith(self.namespace):
+            relative=key.removeprefix(self.namespace)
+            match=re.fullmatch(r'([A-Za-z0-9][A-Za-z0-9._-]{0,127})/content\.md',relative)
+            if match:return self.markdown_current(match[1])['source'].encode()
+            if relative==CATALOG:
+                with self.lock():
+                    return self.lifecycle_internal(CATALOG).read_bytes()
+        self.path(key)
+        v=self.snapshot()['documents'].get(key.removeprefix(self.namespace))
+        if v is None:raise FileNotFoundError(key)
+        return encoded(v)
     def cas(self,*args,**kwargs): raise ValueError('concept requires batch/readSet')

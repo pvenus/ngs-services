@@ -48,7 +48,7 @@ class Tests(unittest.TestCase):
             'archivedCategoryIds':[self.custom],'archivedItems':[{'categoryId':self.custom,'itemId':'fixture'}]}
         self.original=d
         for k,v in split(dict(revision=1,savedAt='fixture',note='fixture',document=d)).items():
-            p=data/k;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(encoded(v))
+            p=self.writer.path(self.writer.namespace+k);p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(encoded(v))
         fx=self.service(handler(self.writer,'f'*32))
         cf=dict(schemaVersion='pds-filex-cas.v1',projectId='binari',enabled=True,endpoint=f'http://127.0.0.1:{fx.server_port}',tokenFile=str(cookie))
         self.source=FilexConcept(transport_factory=lambda:FilexCASTransport(cf))
@@ -86,7 +86,7 @@ class Tests(unittest.TestCase):
             code,val=self.request({'claim':c},'/read');self.assertEqual(code,200)
             self.assertNotIn(self.other,val['source']);self.assertEqual(val['title'],title)
             self.assertEqual(self.publish(c,title,val['source']+'bad')[0],403)
-            self.assertTrue((self.data/'sections'/cid/'metadata.json').exists())
+            self.assertTrue((self.data/cid/'metadata.json').exists())
             # Interrupt before physical transition, then recover from durable staged content.
             if i==0:
                 real=self.writer.recover_markdown
@@ -95,25 +95,25 @@ class Tests(unittest.TestCase):
                     real()
                 with patch.object(self.writer,'recover_markdown',fail_if_prepared):
                     self.assertEqual(self.publish(c,title,val['source'])[0],409)
-                    self.assertTrue((self.data/'sections'/cid/'metadata.json').exists())
+                    self.assertTrue((self.data/cid/'metadata.json').exists())
             self.assertEqual(self.publish(c,title,val['source']),(200,{'ok':True}))
-            dir=self.data/'sections'/cid
+            dir=self.data/cid
             self.assertEqual([p.name for p in dir.rglob('*') if p.is_file()],['content.md'])
             self.assertEqual((dir/'content.md').read_text(),val['source'])
             self.assertEqual(self.source.current()['document'],self.original)
             self.assertEqual(self.source.snapshot()['markdownSections'][cid]['mode'],'structured')
         # No fallback to stale JSON after exact Markdown authority is registered.
-        (self.data/'sections'/'expression'/'content.md').write_text('tampered')
+        (self.data/'expression'/'content.md').write_text('tampered')
         with self.assertRaises(ValueError):self.source.current()
     def test_replace_one_category_scoped_backup_then_add_and_denial(self):
         built=self.original['sections'][0]
         protected=self.claim('remove',built['id'],built['title'],'category_delete',oid='request.official.'+'9'*64)
         self.assertEqual(self.request({'claim':protected}),(403,{'error':'CONCEPT_REQUIRED_CATEGORY_REMOVAL_DENIED'}))
         c=self.claim('replace',self.custom,'Test 9','category_delete')
-        old_other=(self.data/'sections'/self.other/'fields'/'fixture.json').read_bytes()
+        old_other=(self.data/self.other/'fields'/'fixture.json').read_bytes()
         self.assertEqual(self.request({'claim':c}),(200,{'ok':True}))
         self.assertEqual(self.request({'claim':c}),(200,{'ok':True}))
-        self.assertFalse(any(p.is_file() for p in (self.data/'sections'/self.custom).rglob('*')))
+        self.assertFalse(any(p.is_file() for p in (self.data/self.custom).rglob('*')))
         gen=self.claim('replace',self.custom,'Test 9','category_generate',parent=c['taskId'])
         self.assertEqual(self.request({'claim':gen},'/read')[0],403)
         self.complete(c)
@@ -121,7 +121,7 @@ class Tests(unittest.TestCase):
         self.assertIn('fixture ref',val['source']);self.assertIn('한글',val['source']);self.assertNotIn(self.other,val['source'])
         self.assertEqual(self.publish(gen,'Test 9','# Test 9\n\n새 내용.'),(200,{'ok':True}))
         current=self.source.current()['document'];self.assertEqual(current['hierarchy']['archivedCategoryIds'],[self.custom])
-        self.assertEqual((self.data/'sections'/self.other/'fields'/'fixture.json').read_bytes(),old_other)
+        self.assertEqual((self.data/self.other/'fields'/'fixture.json').read_bytes(),old_other)
         self.assertEqual(current['sections'][8]['fields'][0]['value'],'# Test 9\n\n새 내용.')
         cid='category.add.'+'a'*32
         add=self.claim('add',cid,'New section','category_generate',group='sample',oid='request.official.'+'7'*64)
@@ -132,13 +132,13 @@ class Tests(unittest.TestCase):
         target=next(s for s in self.original['sections'] if s['id']==self.custom)
         c=self.claim('remove',self.custom,target['title'],'category_delete')
         self.assertEqual(self.request({'claim':c}),(200,{'ok':True}))
-        prior_bytes=(self.data/'sections'/self.other/'fields'/'fixture.json').read_bytes()
+        prior_bytes=(self.data/self.other/'fields'/'fixture.json').read_bytes()
         restored=self.writer.markdown_previous(c['taskId'])
         self.assertEqual(restored['operation'],'remove')
         self.assertIn(target['fields'][0]['value'],restored['source'])
         self.assertNotIn(self.custom,self.source.snapshot()['documents']['metadata.json']['sectionIds'])
         self.assertEqual(self.source.current()['document']['hierarchy']['archivedCategoryIds'],[])
-        self.assertEqual((self.data/'sections'/self.other/'fields'/'fixture.json').read_bytes(),prior_bytes)
+        self.assertEqual((self.data/self.other/'fields'/'fixture.json').read_bytes(),prior_bytes)
 
     def attach_single_target(self):
         from project_data_service.single_target_delete import SingleTargetDelete
@@ -147,7 +147,7 @@ class Tests(unittest.TestCase):
     def generic_request(self,claim):
         from project_data_service.single_target_delete import PATH
         from project_data_service.workflow_concept_category import CONCEPT_ROOT
-        p={'claim':claim,'target':{'root':CONCEPT_ROOT,'path':'sections/'+claim['categoryId'],'kind':'directory'}}
+        p={'claim':claim,'target':{'root':CONCEPT_ROOT,'path':claim['categoryId'],'kind':'directory'}}
         req=Request(f'http://127.0.0.1:{self.pds.server_port}'+PATH,data=encoded(p),
                     headers={'Content-Type':'application/json'})
         try:
@@ -158,8 +158,8 @@ class Tests(unittest.TestCase):
         import os
         from subprocess import check_output
         self.attach_single_target()
-        chosen=self.data/'sections'/self.custom
-        untouched=self.data/'sections'/self.other/'metadata.json';preserved=untouched.read_bytes()
+        chosen=self.data/self.custom
+        untouched=self.data/self.other/'metadata.json';preserved=untouched.read_bytes()
         aid=self.claim('replace',self.custom,'Test 9','category_delete')
         former=(chosen/'fields'/'fixture.json').read_bytes()
         original_rename=os.rename;directory_moves=[]
@@ -210,8 +210,8 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.source.current()['document']['hierarchy']['archivedCategoryIds'],[self.custom])
     def test_generic_master_catalog_fault_is_fail_closed_then_reconciles_move_once(self):
         self.attach_single_target()
-        selected=self.data/'sections'/self.custom
-        marker=self.data/'metadata.json';old=marker.read_bytes()
+        selected=self.data/self.custom
+        marker=self.data/'meta'/'content.json';old=marker.read_bytes()
         c=self.claim('remove',self.custom,'Test 9','category_delete')
         actual=self.writer.write
         def fail_catalog(path,content):
@@ -228,7 +228,7 @@ class Tests(unittest.TestCase):
 
     def test_character_migration_leaves_macos_sidebar_metadata_untouched(self):
         target=next(s for s in self.original['sections']if s['id']=='character')
-        dir=self.data/'sections'/'character'
+        dir=self.data/'character'
         sidecar=dir/'.DS_Store';sidecar.write_bytes(b'fixture macOS metadata')
         before=self.source.current()['document']
         c=self.claim('migrate','character',target['title'],'category_generate')
@@ -253,9 +253,9 @@ class Tests(unittest.TestCase):
         c=self.claim('migrate',self.custom,'Test 9','category_generate')
         st,source=self.request({'claim':c},'/read');self.assertEqual(st,200)
         self.assertEqual(self.publish(c,'Test 9',source['source']),(200,{'ok':True}))
-        path=self.data/'sections'/self.custom/'content.md'
+        path=self.data/self.custom/'content.md'
         old=path.read_bytes()
-        peer=self.data/'sections'/self.other/'metadata.json';peer_bytes=peer.read_bytes()
+        peer=self.data/self.other/'metadata.json';peer_bytes=peer.read_bytes()
         previous=self.source.current()['document']
         upd=self.claim('update',self.custom,'Test 9','category_generate',oid='request.official.'+'c'*64)
         stale=self.claim('update',self.custom,'Test 9','category_generate',oid='request.official.'+'d'*64)
@@ -270,7 +270,7 @@ class Tests(unittest.TestCase):
         versions=set((self.data/'.versions').iterdir())
         writes=[];original=self.writer.write
         def track(path_arg,content):
-            if path_arg==path:
+            if path_arg.name.startswith('stage.') and path_arg.parent==self.data/'.locks':
                 self.assertTrue(path.exists())
                 self.assertEqual(path.read_bytes(),old)
                 writes.append(content)
@@ -297,4 +297,4 @@ class Tests(unittest.TestCase):
         # Worker owns deterministic template. Storage is agnostic to Markdown headers.
         body='## 범위\n\n본문만'
         self.assertEqual(self.publish(c,'New section',body),(200,{'ok':True}))
-        self.assertEqual((self.data/'sections'/new/'content.md').read_text(),body)
+        self.assertEqual((self.data/new/'content.md').read_text(),body)

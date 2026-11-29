@@ -47,7 +47,12 @@ class Store:
         return path
     @contextmanager
     def lock(self):
-        fd = os.open(self.root / '.writer.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        with self.lock_at(self.root / '.writer.lock'):
+            yield
+
+    @contextmanager
+    def lock_at(self, path):
+        fd = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         try:
             # Wait only to acquire ownership. The body has not run, and is not
             # timed out or replayed once it begins. This same on-disk lock still

@@ -98,6 +98,28 @@ class Tests(unittest.TestCase):
         self.assertEqual(root['deleted'],[root_gone])
         self.assertEqual({r['path'] for group in root['groups'] for r in group['files']},{'guide.bin','project.json'})
 
+    def test_concept_dedicated_scopes_and_chunk_use_new_catalog(self):
+        project=self.file.parent
+        domain=project/'concept'
+        for child,name,raw in [('character','content.md',b'Character'),('expression','content.md',b'Expression'),('meta','content.json',b'{}'),('.locks','meta.lock',b'')]:
+            (domain/child).mkdir(parents=True)
+            (domain/child/name).write_bytes(raw)
+        self.assertFalse((domain/'metadata.json').exists())
+        self.assertEqual(self.value('npc_project_sync_folders',scope='binari')['folders'],
+                         ['concept','concept/character','concept/expression','concept/meta'])
+        src=configured(project.parent,'127.0.0.1')
+        src.read_checkpoints=((('binari','concept'),'.concept-markdown.json'),)
+        self.assertEqual(recursive_folders.compare(src,{'scope':'binari','folder':'concept','files':[]})['groups'],[])
+        arg={'scope':'binari','folder':'concept/character','files':[]}
+        actual=recursive_folders.compare(src,arg)['groups'][0]['files']
+        self.assertEqual([row['path'] for row in actual],['concept/character/content.md'])
+        self.assertEqual(recursive_folders.fetch(src,'binari',actual[0]['path'],actual[0]['sha256']),b'Character')
+        arg.update(folder='concept/missing',files=[dict(path='concept/missing/content.md',sha256='a'*64)],includeDeleted=True)
+        self.assertEqual(recursive_folders.compare(src,arg)['deleted'],arg['files'])
+        (domain/'.concept-markdown.json').write_bytes(b'{}')
+        with self.assertRaises(recursive_folders.FolderError):
+            recursive_folders.compare(src,arg)
+
     def test_info_header_validation_is_identical_on_scoped_compare_and_pinned_read(self):
         info=self.file.parent/'info';info.mkdir()
         bad=b'[]';candidate=info/'project.json';candidate.write_bytes(bad)

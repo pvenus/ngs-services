@@ -167,7 +167,7 @@ class CategoryWorkflow:
                     if key!='category_delete' or p['categoryId'] in required_categories():
                         raise StorageDenied()
                     binding={'operationId':claim['taskId'],'target':{'root':CONCEPT_ROOT,
-                        'path':'sections/'+p['categoryId'],'kind':'directory'}}
+                        'path':p['categoryId'],'kind':'directory'}}
                 token=active.set(claim)
                 try:yield binding
                 finally:active.reset(token)
