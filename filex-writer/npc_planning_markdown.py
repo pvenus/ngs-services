@@ -25,8 +25,8 @@ def check_content(v):
         raise ValueError('npc planning markdown content')
     return v.encode('utf-8')
 
-def planning_write_bytes(path,row):
-    raw=check_content(row['content'])
+def planning_write_bytes(path,row,*,raw=None):
+    if raw is None:raw=check_content(row['content'])
     pointer={**{k:v for k,v in row.items()if k!='content'},
              'contentFormat':FORMAT,'contentSha256':sha(raw)}
     return {markdown_path(path):raw,path:encoded(pointer)}
@@ -81,7 +81,9 @@ class NPCPlanningMarkdown:
             or type(a['expectedSourceSha256'])is not str or not SHA.fullmatch(a['expectedSourceSha256'])):
             raise ValueError('npc planning update artifact')
         raw=check_content(a['content'])
-        with self.lock():
+        owner=b.get('npcId') if type(b) is dict else None
+        if type(owner) is not str or not NPC.fullmatch(owner):raise ValueError('npc planning owner')
+        with self.stage_owner_payload(owner,{sha(raw)+'.md':raw}),self.lock():
             docs,path,row,current=self._current_planning_role(b)
             if any(a[k]!=current[k] for k in ('categoryId','role','generationId')):
                 raise Conflict('npc planning update scope changed')
@@ -113,7 +115,7 @@ class NPCPlanningMarkdown:
             self.check_document_hash({**after,'metadata.json':meta})
             receipt={'requestId':rid,'inputHash':request_hash,'status':'committed',
                      'categoryId':current['categoryId'],'generationId':current['generationId'],'sha256':sha(raw)}
-            self.commit_owned(rid,receipt,{**planning_write_bytes(path,updated),
+            self.commit_owned(rid,receipt,{**planning_write_bytes(path,updated,raw=raw),
                 'metadata.json':encoded(meta),prefix+'.owned-assets.json':encoded(new)})
             return {'ok':True}
     def _current_planning_add(self,b):
@@ -155,7 +157,9 @@ class NPCPlanningMarkdown:
             or a['schemaVersion']!='workflow.npc-planning-add-markdown.v1'):
             raise ValueError('npc planning add artifact')
         raw=check_content(a['content'])
-        with self.lock():
+        owner=b.get('npcId') if type(b) is dict else None
+        if type(owner) is not str or not NPC.fullmatch(owner):raise ValueError('npc planning owner')
+        with self.stage_owner_payload(owner,{sha(raw)+'.md':raw}),self.lock():
             docs,meta,current=self._current_planning_add(b)
             if any(a[k]!=current[k] for k in ('categoryId','title','generationId')):
                 raise Conflict('npc planning add scope changed')
@@ -182,6 +186,6 @@ class NPCPlanningMarkdown:
             root_after={**root,'_pdsCurrent':{'revision':rev+1,'savedAt':datetime.now(timezone.utc).isoformat(),
                 'note':'Workflow NPC standalone planning Markdown','operationHash':request_hash,'documentHash':digest(document)}}
             self.check_document_hash({**after,'metadata.json':root_after})
-            self.commit_owned(rid,receipt,{**planning_write_bytes(path,row),
+            self.commit_owned(rid,receipt,{**planning_write_bytes(path,row,raw=raw),
                 own_path:encoded(owner_after),'metadata.json':encoded(root_after),prefix+'.owned-assets.json':encoded(new)})
             return {'ok':True}

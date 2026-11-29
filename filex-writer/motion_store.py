@@ -1,5 +1,5 @@
 """Scoped current motion preset documents and immutable MP4 assets, no delete API."""
-import base64,hashlib,re
+import base64,hashlib,json,re
 from concept_store import ConceptStore
 from server import Conflict
 class MotionStore(ConceptStore):
@@ -17,6 +17,15 @@ class MotionStore(ConceptStore):
             path=path/part
             if path.is_symlink():raise ValueError('symlink')
         return path
+    def snapshot_inputs(self,stack):
+        # Motion presets share the transaction implementation, not Concept's
+        # physical meta/content.json or Markdown catalog layout.
+        root=self.internal('presets')
+        files={}
+        for p in sorted(root.glob('*.json')):
+            key='presets/'+p.name
+            files[key]=json.loads(self.path(self.namespace+key).read_bytes())
+        return files,{}
     def asset_path(self,aid):
         if not isinstance(aid,str)or not re.fullmatch(r'[a-f0-9]{64}\.mp4',aid):raise ValueError('asset id')
         path=self.internal('assets')/aid

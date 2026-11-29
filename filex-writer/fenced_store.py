@@ -2,8 +2,8 @@
 Only authenticated PDS adapters may call these methods. Legacy mutation clients
 fail closed; read and hash-download contracts remain compatible.
 """
-import hashlib, json, os, re, secrets, threading
-from contextlib import contextmanager
+import hashlib, json, os, re, secrets, shutil, threading
+from contextlib import contextmanager, nullcontext
 from owned_store import OwnedNPCStore
 from npc_store import NPC_PREFIX, encoded, digest
 from server import Conflict,PresetPrewriteConflict
@@ -298,7 +298,8 @@ class FencedOwnedNPCStore(NPCPlanningMarkdown,WorkflowNativeMedia,PortraitAssets
         if target is not None and target!={'root':NPC_PREFIX.rstrip('/'),'path':owner,'kind':'directory'}:
             raise ValueError('workflow delete target binding')
         move=None if target is None else {'operationId':rid,'target':target}
-        with self.lock():
+        owner_lock=getattr(self,'owner_lock',None)
+        with (owner_lock(owner) if owner_lock else nullcontext()),self.lock():
             self.require_no_migration()
             prior=self.receipt(rid) if self.receipt_path(rid).exists() else None
             if prior is not None:
@@ -576,7 +577,8 @@ class FencedOwnedNPCStore(NPCPlanningMarkdown,WorkflowNativeMedia,PortraitAssets
         from npc_document import decode
         from ownership_plan import plan
         prefix=owner+'/';cat=prefix+'planning/'+cid+'.json'
-        with self.lock():
+        raw=content.encode()
+        with self.stage_owner_payload(owner,{hashlib.sha256(raw).hexdigest()+'.md':raw}),self.lock():
             self.require_no_migration()
             state=self.state(owner);self.require_no_cleanup(state)
             if state['state']!='active':
@@ -608,7 +610,7 @@ class FencedOwnedNPCStore(NPCPlanningMarkdown,WorkflowNativeMedia,PortraitAssets
             if stored_markdown and row.get('planningRole')==role and row.get('content')==content:
                 return {'ok':True}
             updated={**row,'content':content,'planningRole':role}
-            category_writes=planning_write_bytes(cat,updated) if markdown or stored_markdown else {cat:encoded(updated)}
+            category_writes=planning_write_bytes(cat,updated,raw=raw) if markdown or stored_markdown else {cat:encoded(updated)}
             after={**docs,cat:updated}
             prev_plan=self.manifests().get(owner)
             if prev_plan!=plan(owner,{k.removeprefix(prefix):v for k,v in docs.items() if k.startswith(prefix)}):
@@ -667,7 +669,7 @@ class FencedOwnedNPCStore(NPCPlanningMarkdown,WorkflowNativeMedia,PortraitAssets
         view_key=pose+'/portrait/'+direction if direction else None
         view_path=prefix+'pose-views/'+view_key+'.json' if direction else None
         slot='assets/pose-views/'+view_key+'/image.png' if direction else 'assets/portraits/'+pose+'/portrait.png'
-        with self.lock():
+        with self.stage_owner_payload(owner,{b['sha256']+'.png':raw}),self.lock():
             self.require_no_migration()
             state=self.state(owner);self.require_no_cleanup(state)
             if state['npcId']!=owner or state['state']!='active':
@@ -784,7 +786,8 @@ class FencedOwnedNPCStore(NPCPlanningMarkdown,WorkflowNativeMedia,PortraitAssets
             raise ValueError('workflow preset owner')
         if before_id is not None and (type(before_id) is not str or not re.fullmatch(r'[A-Za-z0-9._:-]{1,200}',before_id) or before_id==rid):
             raise ValueError('workflow preset predecessor')
-        with self.lock():
+        owner_lock=getattr(self,'owner_lock',None)
+        with (owner_lock(owner) if owner_lock else nullcontext()),self.lock():
             self.require_no_migration()
             gp=self.safe(self.state_path(owner))
             old=json.loads(gp.read_bytes()) if gp.exists() else None
@@ -904,14 +907,60 @@ class FencedOwnedNPCStore(NPCPlanningMarkdown,WorkflowNativeMedia,PortraitAssets
 class ScopedNPCStore(FencedOwnedNPCStore):
     """Physical catalog/lock layout for the unified NPC writer.
 
-    The journal still spans the owner, generation state and global catalog.
-    Keep that publication serialized until owner-local journals are ready.
+    Private file preparation can run for different owners in parallel.
+    The public journal still serializes publishing files and the catalog.
     """
     catalog_path='meta/content.json'
 
-    def catalog_lock(self):
+    def _lock_directory(self):
         root=self.safe('.locks')
         root.mkdir(mode=0o700,exist_ok=True)
+        return root
+
+    def owner_lock(self,owner):
+        self.state_path(owner)
+        self._lock_directory()
+        return self.lock_at(self.safe('.locks/owner-'+owner.lower()+'.lock'))
+
+    @contextmanager
+    def owner_preparation(self,owner):
+        with self.owner_lock(owner):
+            # Owner-specific staging cannot be observed by the synchronizer.
+            root=self.safe('.locks/stage-'+owner.lower())
+            if root.exists():shutil.rmtree(root)
+            root.mkdir(mode=0o700)
+            self._local.prepared_files=(owner,root,{})
+            try:yield
+            finally:
+                self._local.prepared_files=None
+                shutil.rmtree(root,ignore_errors=True)
+
+    @contextmanager
+    def stage_owner_payload(self,owner,assets):
+        with self.owner_preparation(owner):
+            self.stage_workflow_assets(assets)
+            yield
+
+    def stage_workflow_assets(self,assets):
+        _,root,prepared=self._local.prepared_files
+        for aid,raw in assets.items():
+            if not re.fullmatch(r'[a-f0-9]{64}\.(png|md)',aid):
+                raise ValueError('private staging name')
+            path=root/aid
+            self.write(path,raw)
+            # Object identity pins the prepared immutable bytes to the actual
+            # bytes accepted by the final, fresh dependency check.
+            prepared[id(raw)]=(raw,path,aid[:-4])
+
+    def prepared_owned_entry(self,rel,data):
+        pending=getattr(self._local,'prepared_files',None)
+        if pending is not None and (rel.startswith(pending[0]+'/') or
+                                    rel.startswith('.workflow-motion-regeneration/')):
+            match=pending[2].get(id(data))
+            if match is not None and match[0] is data:return match[1:]
+
+    def catalog_lock(self):
+        self._lock_directory()
         return self._locked_catalog_layout(self.safe('.locks/meta.lock'))
 
     @contextmanager

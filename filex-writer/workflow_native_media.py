@@ -99,12 +99,13 @@ def task(oid,key):
 
 
 class WorkflowNativeMedia:
-    def _workflow_media_current(self,kind,scope_keys):
+    def _workflow_media_current(self,kind,scope_keys,*,owner_only=False):
         oid,owner,motion,direction,pose,assets,stem,appearance=scope_keys
         self.require_no_migration()
         state=self.state(owner);self.require_no_cleanup(state)
         if state['state']!='active':raise Conflict('workflow media owner inactive')
-        docs=self.documents_unlocked();root=docs['metadata.json'];meta=docs.get(owner+'/metadata.json',{})
+        docs=self.documents_unlocked(owner) if owner_only else self.documents_unlocked()
+        root=docs['metadata.json'];meta=docs.get(owner+'/metadata.json',{})
         require(owner in root['characterOrder'] and meta.get('id')==owner
                 and meta.get('creationBasis',{}).get('requestId')==task(oid,'preset'),
                 'current owner')
@@ -192,7 +193,9 @@ class WorkflowNativeMedia:
         w,h=struct.unpack('>II',raw[16:24])
         require((w,h)==(128,128),'static pixel dimensions')
         aid=hashlib.sha256(raw).hexdigest()+'.png'
-        with self.lock():
+        owner=b.get('npcId') if isinstance(b,dict) else None
+        require(txt(re.compile(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}'),owner),'static pixel owner')
+        with self.stage_owner_payload(owner,{aid:raw}),self.lock():
             docs,meta,source,src_id=self._workflow_static_pixel_current(b)
             require(a['sourceAssetId']==src_id and aid!=src_id,'static pixel source changed')
             sw,sh=struct.unpack('>II',source[16:24])
@@ -252,13 +255,14 @@ class WorkflowNativeMedia:
         require(type(b) is dict and b.get('regeneration') is True and 'assetSetSha256' in b,'regeneration scope')
         return scope(kind,{k:v for k,v in b.items() if k!='regeneration'})
 
-    def _regen_target(self,parsed):
+    def _regen_target(self,parsed,*,owner_only=False):
         oid,owner,motion,direction,pose,assets,stem,appearance=parsed
         self.require_no_migration()
         state=self.state(owner);self.require_no_cleanup(state)
         require(state.get('state')=='active' and state.get('npcId')==owner
                 and txt(GENERATION,state.get('generationId')),'regeneration owner')
-        docs=self.documents_unlocked();root=docs['metadata.json'];prefix=owner+'/'
+        docs=self.documents_unlocked(owner) if owner_only else self.documents_unlocked()
+        root=docs['metadata.json'];prefix=owner+'/'
         meta=docs.get(prefix+'metadata.json',{})
         require(type(root['characterOrder']) is list and root['characterOrder'].count(owner)==1
                 and meta.get('id')==owner,'regeneration current NPC')
@@ -356,15 +360,40 @@ class WorkflowNativeMedia:
         parsed=self._regen_scope(kind,b)
         required={'fps','width','height','frames','source'} if kind=='animation' else {'alpha','pixel','assets'}
         require(type(artifact) is dict and set(artifact)==required,'regeneration artifact')
+        prepare=getattr(self,'owner_preparation',None)
+        if prepare is None:return self._regen_publish_locked(kind,b,artifact,parsed)
+        with prepare(parsed[1]):
+            with self.lock():
+                target=self._regen_target(parsed,owner_only=True)
+                replay=kind=='frames' and self.receipt_path(b['taskId']).exists()
+                if kind=='frames' and not replay:
+                    folder,staged=self._regen_read_stage(b,parsed,target)
+            if replay:
+                return self._regen_publish_locked(kind,b,artifact,parsed)
+            _,state,suffix,_,basis,_=target
+            if kind=='animation':
+                changes,assets=self._workflow_raw(b,state,artifact,suffix)
+                sequence=None
+            else:
+                sequence=staged['sequence']
+                changes,assets=self._workflow_corrected(b,sequence,artifact,suffix)
+                assets={**{row['assetId']:self._regen_bytes(folder,row) for row in sequence['frames']},**assets}
+            self.stage_workflow_assets(assets)
+            return self._regen_publish_locked(kind,b,artifact,parsed,
+                prepared=(basis,sequence,changes,assets))
+
+    def _regen_publish_locked(self,kind,b,artifact,parsed,*,prepared=None):
         with self.lock():
             target=self._regen_target(parsed)
+            if prepared is not None and target[4]!=prepared[0]:
+                raise Conflict('regeneration preparation basis changed')
             docs,state,suffix,paths,basis,previous=target
             oid,owner,_,_,_,_,stem,_=parsed
             if kind=='animation':
                 source=artifact['source']
                 require(type(source) is dict and set(source)==REGEN_SOURCE and source==basis,'regeneration source changed')
                 folder=self._regen_stage_path(oid,stem)
-                raw,by_id=self._workflow_raw(b,state,artifact,suffix)
+                raw,by_id=(prepared[2:] if prepared else self._workflow_raw(b,state,artifact,suffix))
                 sequence=raw[paths[0]]
                 staged={'scope':self._regen_lineage(b),'basis':basis,'sequence':sequence}
                 if self.safe(folder+'raw.json').exists():
@@ -388,8 +417,15 @@ class WorkflowNativeMedia:
                 return {'ok':True}
             folder,staged=self._regen_read_stage(b,parsed,target)
             sequence=staged['sequence']
-            changes,assets=self._workflow_corrected(b,sequence,artifact,suffix)
-            by_id={**{row['assetId']:self._regen_bytes(folder,row) for row in sequence['frames']},**assets}
+            if prepared:
+                if sequence!=prepared[1]:raise Conflict('regeneration staged sequence changed')
+                changes,by_id=prepared[2:]
+                # Verify that the exact canonical staged bytes consumed during
+                # preparation still match the immutable raw manifest.
+                for row in sequence['frames']:self._regen_bytes(folder,row)
+            else:
+                changes,assets=self._workflow_corrected(b,sequence,artifact,suffix)
+                by_id={**{row['assetId']:self._regen_bytes(folder,row) for row in sequence['frames']},**assets}
             changes={paths[0]:sequence,**changes}
             return self._regen_swap(b,docs,previous,changes,by_id,folder,staged,input_hash,suffix)
 
@@ -454,10 +490,30 @@ class WorkflowNativeMedia:
         # are checked under the existing Filex lock at commit, never at model start.
         require(type(artifact) is dict and set(artifact)==(
                 {'fps','width','height','frames'} if kind=='animation' else {'alpha','pixel','assets'}),'artifact')
+        prepare=getattr(self,'owner_preparation',None)
+        if prepare is None:
+            return self._publish_native_media(kind,b,artifact,parsed)
+        with prepare(owner):
+            with self.lock():
+                _,state,source,suffix=self._workflow_media_current(kind,parsed,owner_only=True)
+            if kind=='animation':
+                changes,by_id=self._workflow_raw(b,state,artifact,suffix)
+            else:
+                changes,by_id=self._workflow_corrected(b,source,artifact,suffix)
+            self.stage_workflow_assets(by_id)
+            return self._publish_native_media(kind,b,artifact,parsed,
+                prepared=(state['generationId'],source,suffix,changes,by_id))
+
+    def _publish_native_media(self,kind,b,artifact,parsed,*,prepared=None):
+        owner=parsed[1]
         with self.lock():
             docs,state,source,suffix=self._workflow_media_current(kind,parsed)
             prefix=owner+'/'
-            if kind=='animation':
+            if prepared is not None:
+                if (state['generationId'],source,suffix)!=prepared[:3]:
+                    raise Conflict('native media preparation basis changed')
+                changes,by_id=prepared[3:]
+            elif kind=='animation':
                 changes,by_id=self._workflow_raw(b,state,artifact,suffix)
             else:
                 changes,by_id=self._workflow_corrected(b,source,artifact,suffix)

@@ -259,3 +259,14 @@ def load_tests(loader, suite, pattern):
     # twice after both fixtures moved to the same canonical suite.
     import unittest
     return unittest.TestSuite(RegenerationTests(name) for name in vars(RegenerationTests) if name.startswith('test_'))
+
+
+class ScopedRegenerationTests(RegenerationTests):
+
+    def start_new_writer(self):
+        from fenced_store import ScopedNPCStore
+        root=self.writer.root
+        (root/'meta').mkdir()
+        (root/'metadata.json').replace(root/'meta'/'content.json')
+        self.writer=ScopedNPCStore(root)
+        super().start_new_writer()

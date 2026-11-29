@@ -62,9 +62,11 @@ class OwnedNPCStore(NPCStore):
             if p.exists() and p.read_bytes()!=data:raise Conflict('asset collision')
             if not p.exists():self.write(p,data)
             return {'assetId':asset_id,'sha256':asset_id.split('.')[0],'bytes':len(data),'staged':True}
-    def documents_unlocked(self):
+    def documents_unlocked(self,owner=None):
         documents={}
-        for p in sorted(self.root.rglob('*.json')):
+        paths=self.root.rglob('*.json') if owner is None else (
+            self.safe('metadata.json'),*self.safe(owner).rglob('*.json'))
+        for p in sorted(paths):
             rel=self.logical_relative(p.relative_to(self.root).as_posix())
             if rel is None:continue
             if any(x.startswith('.') for x in rel.split('/')):continue
@@ -99,7 +101,10 @@ class OwnedNPCStore(NPCStore):
         tx=json.loads(journal.read_bytes());stage=self.safe('.owned-stage')
         # Verify the complete staged set BEFORE the first write or deletion.
         for i,item in enumerate(tx['writes']):
-            if hashlib.sha256((stage/str(i)).read_bytes()).hexdigest()!=item['sha256']:raise Conflict('staged bytes corrupt')
+            staged=stage/str(i)
+            if not staged.exists() and item.get('publishByRename'):
+                staged=self.safe(item['path']) # A previous attempt already renamed it.
+            if hashlib.sha256(staged.read_bytes()).hexdigest()!=item['sha256']:raise Conflict('staged bytes corrupt')
         receipt=tx['receipt']
         if receipt is None:
             if tx['requestId'] is not None or tx['removes']:raise Conflict('invalid current-write journal')
@@ -111,7 +116,10 @@ class OwnedNPCStore(NPCStore):
             p=self.safe(item['path']);actual=hashlib.sha256(p.read_bytes()).hexdigest()if p.exists()else None
             if actual==item['sha256']:continue
             if actual!=item['before']:raise Conflict('concurrent file change')
-            self.write(p,(stage/str(i)).read_bytes())
+            if item.get('publishByRename'):
+                self.publish_prepared_file(stage/str(i),p)
+            else:
+                self.write(p,(stage/str(i)).read_bytes())
         for item in tx['removes']:
             p=self.safe(item['path'])
             if p.exists():
@@ -120,13 +128,34 @@ class OwnedNPCStore(NPCStore):
         # Receipts become visible only after all bytes and documents committed.
         if receipt is not None:self.write(self.receipt_path(tx['requestId']),encoded(receipt))
         journal.unlink()
-        if tx.get('move') is not None:
+        if tx.get('move') is not None or any(item.get('publishByRename') for item in tx['writes']):
             # The committed receipt was durable before journal removal; never
             # discard stage bytes ahead of the removal becoming durable.
             fd=os.open(self.root,os.O_RDONLY|os.O_DIRECTORY)
             try:os.fsync(fd)
             finally:os.close(fd)
         shutil.rmtree(stage)
+    def publish_prepared_file(self,source,target):
+        target.parent.mkdir(parents=True,exist_ok=True)
+        os.replace(source,target)
+        # Persist both sides of the rename and any newly created ancestors.
+        folders={source.parent}
+        current=target.parent
+        while current!=self.root:
+            folders.add(current)
+            current=current.parent
+        for folder in sorted(folders,key=lambda p:len(p.parts),reverse=True)+[self.root]:
+            fd=os.open(folder,os.O_RDONLY|os.O_DIRECTORY)
+            try:os.fsync(fd)
+            finally:os.close(fd)
+
+    @contextmanager
+    def stage_owner_payload(self,owner,assets):
+        yield
+
+    def prepared_owned_entry(self,rel,data):
+        return None
+
     def commit_owned(self,request_id,receipt,writes,removes=(),*,move=None):
         # Called only under writer lock. This private method is not an RPC.
         # Receiptless current writes retain the same integrity journal but cannot remove files.
@@ -136,14 +165,27 @@ class OwnedNPCStore(NPCStore):
         if stage.exists():shutil.rmtree(stage) # no journal means never committed
         stage.mkdir();entries=[]
         for rel,b in sorted(writes.items()):
-            p=self.safe(rel);before=p.read_bytes()if p.exists()else None
+            p=self.safe(rel);prepared=self.prepared_owned_entry(rel,b)
+            before=p.read_bytes()if p.exists()else None
             if before==b:continue # unchanged current assets are not rewritten or versioned
+            before_hash=hashlib.sha256(before).hexdigest() if before is not None else None
+            if prepared is not None and prepared[0].is_file():
+                source,sha=prepared
+                # The complete source was already fsynced under the owner lock.
+                # Move it into the journal before publishing that journal.
+                os.replace(source,stage/str(len(entries)))
+                entries.append({'path':rel,'before':before_hash,'sha256':sha,'publishByRename':True})
+                continue
             i=len(entries);self.write(stage/str(i),b)
-            entries.append({'path':rel,'before':hashlib.sha256(before).hexdigest()if before is not None else None,'sha256':hashlib.sha256(b).hexdigest()})
+            entries.append({'path':rel,'before':before_hash,'sha256':hashlib.sha256(b).hexdigest()})
         removal=[]
         for rel in sorted(set(removes)-set(writes)):
             p=self.safe(rel)
             if p.exists():removal.append({'path':rel,'sha256':hashlib.sha256(p.read_bytes()).hexdigest()})
+        if any(item.get('publishByRename') for item in entries):
+            fd=os.open(stage,os.O_RDONLY|os.O_DIRECTORY)
+            try:os.fsync(fd)
+            finally:os.close(fd)
         self.write(self.safe('.owned-tx.json'),encoded({'requestId':request_id,'receipt':receipt,'writes':entries,'removes':removal,**({'move':move} if move is not None else {})}))
         self.recover_owned();return receipt
     def batch(self,request_id,input_hash,files,read_set):

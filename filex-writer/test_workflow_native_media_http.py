@@ -481,3 +481,20 @@ s.serve_forever()
 DIRS=('n','ne','e','se','s','sw','w','nw')
 
 def sha(data):return hashlib.sha256(data).hexdigest()
+
+
+class ScopedStoreNativeTests(NativeFixture):
+    def start_new_writer(self):
+        from fenced_store import ScopedNPCStore
+        root=self.writer.root
+        (root/'meta').mkdir()
+        (root/'metadata.json').replace(root/'meta'/'content.json')
+        self.writer=ScopedNPCStore(root)
+        super().start_new_writer()
+
+    def test_scoped_store_publishes_through_real_http(self):
+        Tests.test_actual_raw_and_corrected_33_frame_route_keeps_original_and_other_files(self)
+        for owner in ('npc.fresh',):
+            self.assertTrue(self.writer.safe('.locks/owner-'+owner+'.lock').is_file())
+            self.assertFalse(self.writer.safe('.locks/stage-'+owner).exists())
+        self.assertFalse(self.writer.safe('.owned-tx.json').exists())

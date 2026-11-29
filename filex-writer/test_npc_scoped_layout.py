@@ -25,3 +25,47 @@ class ScopedNpcLayout(unittest.TestCase):
             (root/'metadata.json').write_text('{}')
             with self.assertRaisesRegex(Conflict,'catalog layout cutover pending'):
                 ScopedNPCStore(root).documents_snapshot()
+
+    def test_two_owner_preparations_do_not_hold_catalog_lock(self):
+        import hashlib, threading
+        from concurrent.futures import ThreadPoolExecutor
+        with tempfile.TemporaryDirectory() as folder:
+            store=ScopedNPCStore(Path(folder))
+            barrier=threading.Barrier(2)
+            def work(owner):
+                payload=owner.encode()
+                sha=hashlib.sha256(payload).hexdigest()
+                with store.owner_preparation(owner):
+                    store.stage_workflow_assets({sha+'.png':payload})
+                    # Both independent preparations must finish before either publishes.
+                    barrier.wait(timeout=3)
+                    with store.lock():
+                        store.commit_owned(None,None,{owner+'/assets/frame.png':payload})
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                jobs=[pool.submit(work,owner) for owner in ('character.a','character.b')]
+                for job in jobs:job.result(timeout=8)
+            for owner in ('character.a','character.b'):
+                self.assertEqual(store.safe(owner+'/assets/frame.png').read_bytes(),owner.encode())
+            self.assertFalse(store.safe('.owned-tx.json').exists())
+
+    def test_interruption_after_atomic_rename_recovers_without_stage_file(self):
+        import hashlib
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder);store=ScopedNPCStore(root)
+            owner='character.a';raw=b'scoped bytes';sha=hashlib.sha256(raw).hexdigest()
+            dest=owner+'/assets/frame.png'
+            apply=store.publish_prepared_file
+            def interrupted(source,target):
+                apply(source,target)
+                raise OSError('interrupted')
+            with store.owner_preparation(owner):
+                store.stage_workflow_assets({sha+'.png':raw})
+                with store.lock(), patch.object(store,'publish_prepared_file',interrupted):
+                    with self.assertRaisesRegex(OSError,'interrupted'):
+                        store.commit_owned(None,None,{dest:raw,'metadata.json':b'{"version":1}'})
+            self.assertTrue(store.safe('.owned-tx.json').exists())
+            self.assertEqual(store.safe(dest).read_bytes(),raw)
+            with ScopedNPCStore(root).lock():pass
+            self.assertFalse(store.safe('.owned-tx.json').exists())
+            self.assertEqual(store.safe('metadata.json').read_bytes(),b'{"version":1}')
