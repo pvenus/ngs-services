@@ -255,8 +255,11 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                     if ui and type(target) is dict and target.get('root') in ('canonical-files/binari/ui/assets','canonical-files/binari/ui/titles'):
                         try:return self.reply(200,store.remove_ui_folder(command))
                         except PinnedDeleteRejected:return self.reply(409,{'error':'PINNED_DELETE_REJECTED_BEFORE_MOVE'})
-                    if audio and type(target) is dict and target.get('root')=='canonical-files/binari/audio':
-                        return self.reply(200,workflow_audio.remove_result(command))
+                    if audio and type(target) is dict and target.get('root') in ('canonical-files/binari/audio','canonical-files/binari/effect'):
+                        try:
+                            if target['root'].endswith('/effect'):return self.reply(200,workflow_audio.remove_effect(command))
+                            return self.reply(200,workflow_audio.remove_result(command))
+                        except PinnedDeleteRejected:return self.reply(409,{'error':'PINNED_DELETE_REJECTED_BEFORE_MOVE'})
                     if cinematic and (inventory or (type(target) is dict and target.get('root')=='canonical-files/binari/cinematics')):
                         from media_store import CinematicTargetDelete
                         try:
@@ -648,6 +651,8 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
         do_POST = dispatch
     if hasattr(store,'folder_delete_ready'):
         Handler.ui_folder_delete_ready=staticmethod(store.folder_delete_ready)
+    if workflow_audio is not None:
+        Handler.effect_folder_delete_ready=staticmethod(workflow_audio.effect_delete_ready)
     return Handler
 
 if __name__ == '__main__':

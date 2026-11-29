@@ -1,12 +1,15 @@
 """Exact scoped audio result; stored with one same-volume atomic folder publication."""
 import base64,hashlib,io,json,os,re,shutil,stat,struct,tempfile,time,wave
 from pathlib import Path
+from datetime import datetime,timezone
+from server import Store
 from concept_store import ConceptStore, encoded, digest
 from concept_markdown import parse
 from server import Conflict
 
 WRITER_PATH='/v1/workflow/audio'
-PREFIX='canonical-files/binari/audio/'
+PROJECT='canonical-files/binari/'
+PREFIX=PROJECT+'audio/'
 MAX_WAV=24*1024*1024
 MAX_SOURCE=256*1024
 DIRECT='direct'
@@ -92,7 +95,7 @@ def wav_info(raw,duration,*,tolerance=0.101):
                 'sampleRate':hz,'channels':channels,'bitsPerSample':16,'frames':frames,'durationSeconds':seconds}
 
 class AudioResult:
-    def __init__(self, store, root):
+    def __init__(self, store, root, *, split=None):
         if not isinstance(store,ConceptStore):raise ValueError('audio concept authority')
         path=Path(root)
         if not path.is_absolute() or path.name!='audio' or path.resolve(strict=True)!=path or not path.is_dir() or path==store.root:
@@ -102,13 +105,240 @@ class AudioResult:
         self.store,self.root=store,path
         self.identity=path.stat().st_dev,path.stat().st_ino
 
+        self.split=split or {}
+        if self.split:
+            require(set(self.split)=={'bgm','effect','tts'} and
+                    all(v==path.parent/k and not v.is_symlink() and v.is_dir() for k,v in self.split.items()))
+        self.split_identities={k:(v.stat().st_dev,v.stat().st_ino) for k,v in self.split.items()}
+
+    def _catalog_path(self,kind):
+        return self.split[kind]/'meta'/'content.json'
+
+    def split_ready(self,kind):
+        if kind not in self.split:return False
+        try:self._catalog(kind)
+        except (OSError,Conflict,ValueError,TypeError,KeyError):return False
+        return True
+
+    def effect_delete_ready(self):
+        return self.split_ready('effect')
+
+    def _split_root(self,kind):
+        root=self.split[kind]
+        st=root.lstat()
+        if not stat.S_ISDIR(st.st_mode) or (st.st_dev,st.st_ino)!=self.split_identities[kind]:
+            raise Conflict('audio catalog root changed')
+        return root
+
+    def _catalog(self,kind):
+        root=self._split_root(kind)
+        if (root/'meta').is_symlink():raise Conflict('audio catalog meta linked')
+        raw=bytes_of(self._catalog_path(kind),2*1024*1024)
+        c=json.loads(raw)
+        require(type(c)is dict and set(c)=={'schemaVersion','kind','itemIds','entries'} and raw==encoded(c)
+             and c['schemaVersion']=='ngs.audio-folder-catalog.v1' and c['kind']==kind and
+             type(c['entries']) is dict and len(c['entries'])<=4096 and c['itemIds']==sorted(c['entries']) and
+             all(self._item_id(kind,oid) and type(p)is dict and set(p)=={'sha256'} and match(p['sha256'],SHA)
+                 for oid,p in c['entries'].items()))
+        return c
+
+    @staticmethod
+    def _item_id(kind,oid):
+        return match(oid,OFFICIAL) or kind=='bgm' and type(oid)is str and re.fullmatch(r'audio\.import\.[a-f0-9]{64}',oid)
+
+    def _save_index(self,kind,entries):
+        require(len(entries)<=4096)
+        self.store.write(self._catalog_path(kind),encoded({'schemaVersion':'ngs.audio-folder-catalog.v1',
+            'kind':kind,'itemIds':sorted(entries),'entries':entries}))
+
+    def _safe_hidden(self,kind,name):
+        root=self._split_root(kind)
+        directory=root/name
+        if directory.is_symlink():raise Conflict('audio internal path linked')
+        directory.mkdir(mode=0o700,exist_ok=True)
+        if not directory.is_dir() or directory.stat().st_dev!=root.stat().st_dev:raise Conflict('audio internal dir')
+        return directory
+
+    def _package_head(self,path,kind,oid,*,verify=False):
+        if path.is_symlink() or not path.is_dir() or {p.name for p in path.iterdir()}!={'metadata.json','audio.wav'}:
+            raise Conflict('audio item shape')
+        raw=bytes_of(path/'metadata.json',32768);m=json.loads(raw)
+        require(raw==encoded(m) and m.get('kind')==kind and m.get('projectId')=='binari' and
+                m.get('officialRequestId',m.get('id'))==oid and m.get('audio',{}).get('path')=='audio.wav' and
+                match(m['audio'].get('sha256'),SHA))
+        if verify:
+            data=bytes_of(path/'audio.wav',MAX_WAV)
+            require((m['audio'].get('sha256'),m['audio'].get('bytes'))==(sha(data),len(data)))
+        return sha(raw)
+
+    def _split_catalog_enabled(self,kind):
+        if kind not in self.split:return False
+        root=self._split_root(kind)
+        path=self._catalog_path(kind)
+        if (root/'meta').is_symlink() or path.is_symlink():raise Conflict('audio catalog linked')
+        if not path.is_file():return False
+        self._catalog(kind)
+        return True
+
+    def migrate_layout(self):
+        """Operator bootstrap after moving verified groups to the three new mounts.
+        No legacy folder/receipt is removed by this method.
+        """
+        require(bool(self.split))
+        summary={}
+        with self.store.lock():
+            self.check_root()
+            for kind in ('bgm','effect','tts'):
+                root=self._split_root(kind)
+                self._safe_hidden(kind,'.locks')
+                self._safe_hidden(kind,'.versions')
+                if self._split_catalog_enabled(kind):self._recover_split(kind)
+                entries={}
+                for p in sorted(root.iterdir()):
+                    if p.name.startswith('.') or p.name=='meta':continue
+                    require(self._item_id(kind,p.name))
+                    entries[p.name]={'sha256':self._package_head(p,kind,p.name,verify=True)}
+                if self._split_catalog_enabled(kind):
+                    if self._catalog(kind)['entries']!=entries:raise Conflict('audio catalog bootstrap drift')
+                else:self._save_index(kind,entries)
+                summary[kind]=len(entries)
+        return summary
+
+    def _stamp(self,kind):
+        folder=self._safe_hidden(kind,'.versions')
+        start=time.time_ns()//1_000_000
+        for ms in range(start,start+1000):
+            stamp=datetime.fromtimestamp(ms//1000,timezone.utc).strftime('%Y%m%dT%H%M%S')+f'.{ms%1000:03}Z'
+            if not (folder/stamp).exists():return stamp
+        raise Conflict('audio version slot limit')
+
+    def _delete_receipt(self,kind,operation):
+        return self._safe_hidden(kind,'.requests')/(digest(['audio-delete',operation])+'.json')
+
+    def _retired(self,kind,oid):
+        return self._safe_hidden(kind,'.requests')/('.retired-'+oid+'.json')
+
+    def _archive(self,kind,oid,tx):
+        from single_target_delete import SingleTargetDelete,STAMP
+        require(match(tx['operationId'],TASK) and type(tx['stamp']) is str and STAMP.fullmatch(tx['stamp']) and
+                tx['root']==(PREFIX.rstrip('/') if kind=='bgm' else PROJECT+kind))
+        root=self._split_root(kind)
+        mover=SingleTargetDelete(Store(root),tx['root'],archive='.versions',slot=tx['stamp'])
+        cmd={'operationId':tx['operationId'],'target':{'root':tx['root'],'path':oid,'kind':'directory'}}
+        result=mover.remove_locked(cmd)
+        saved=root/'.versions'/tx['stamp']/'target'
+        if self._package_head(saved,kind,oid)!=tx['sha256']:raise Conflict('audio archive pin changed')
+        record={**tx,'result':result}
+        self.store.write(self._retired(kind,oid),encoded(record))
+        self.store.write(self._delete_receipt(kind,tx['operationId']),encoded(record))
+        return result
+
+    def _recover_split(self,kind):
+        root=self._split_root(kind);journal=root/'.catalog-txn.json'
+        try:raw=bytes_of(journal,32768)
+        except FileNotFoundError:return
+        t=json.loads(raw)
+        require(type(t)is dict and raw==encoded(t) and t.get('op') in ('publish','delete') and
+                self._item_id(kind,t.get('id')) and match(t.get('sha256'),SHA))
+        oid=t['id'];head=t['sha256'];path=root/oid;c=self._catalog(kind);rows=c['entries']
+        prior=rows.get(oid,{}).get('sha256')
+        require(prior in (None,head))
+        result=None
+        if t['op']=='publish':
+            require(set(t)=={'op','id','sha256'})
+            if not path.exists():
+                require(prior is None and not path.is_symlink())
+                stage=self._safe_hidden(kind,'.locks')/('.stage-'+oid)
+                require(self._package_head(stage,kind,oid)==head)
+                os.rename(stage,path);fsync_dir(stage.parent);fsync_dir(root)
+            require(self._package_head(path,kind,oid)==head)
+            rows[oid]={'sha256':head}
+            if prior is None:self._save_index(kind,rows)
+        else:
+            require(set(t)=={'op','id','sha256','operationId','stamp','root'})
+            if path.exists() or path.is_symlink():require(self._package_head(path,kind,oid)==head)
+            result=self._archive(kind,oid,t)
+            rows.pop(oid,None)
+            if prior is not None:self._save_index(kind,rows)
+        journal.unlink();fsync_dir(root)
+        return result
+
+    def _remove_split(self,kind,oid,operation,root,expected=None):
+        from single_target_delete import PinnedDeleteRejected
+        base=self._split_root(kind);path=base/oid
+        self._recover_split(kind)
+        try:raw=bytes_of(self._delete_receipt(kind,operation),32768)
+        except FileNotFoundError:raw=None
+        if raw is not None:
+            old=json.loads(raw)
+            require(old.get('id')==oid and old.get('root')==root and
+                    (expected is None or old.get('sha256')==expected) and not path.exists())
+            return self._archive(kind,oid,{k:v for k,v in old.items() if k!='result'})
+        if not path.exists() or path.is_symlink():raise PinnedDeleteRejected('audio target absent')
+        pin=self._package_head(path,kind,oid,verify=True)
+        if self._catalog(kind)['entries'].get(oid,{}).get('sha256')!=pin or expected is not None and pin!=expected:
+            raise PinnedDeleteRejected('audio current metadata changed')
+        tx={'op':'delete','id':oid,'sha256':pin,'operationId':operation,'stamp':self._stamp(kind),'root':root}
+        self.store.write(base/'.catalog-txn.json',encoded(tx))
+        return self._recover_split(kind)
+
+    def _title_authority(self):
+        from media_store import UiAssetStore
+        ui=self.root.parent/'ui'
+        if ui.is_symlink():raise Conflict('title authority scope linked')
+        return UiAssetStore(ui) if ui.is_dir() else None
+
+    def _assert_sound_unused(self,title,kind,oid):
+        from media_store import title_dir,title_published,title_OFFICIAL,title_match
+        from single_target_delete import PinnedDeleteRejected
+        folder=title.internal('titles')
+        if not folder.exists():return
+        if title.folder_delete_ready('titles'):
+            with title.lock_at(title._group_lock_path('titles','meta.lock')):
+                title._catalog_recover('titles')
+                ids=title._catalog_read('titles')['itemIds']
+        else:ids=[p.name for p in folder.iterdir() if title_match(p.name,title_OFFICIAL)]
+        def uses(state):
+            c=state['content']
+            pins=([c['bgm']['asset']] if c['bgm'] else []) if kind=='bgm' else [
+                b['sound']['asset'] for b in c['buttons'] if b.get('sound')]
+            return any(p['id']==oid for p in pins)
+        for ident in ids:
+            base=title_dir(title,ident)
+            head=title_published(title,base)
+            if uses(head):raise PinnedDeleteRejected('audio used by published title')
+            for path in title.internal('titles',ident,'.revisions').iterdir():
+                if re.fullmatch(r'[1-9][0-9]{0,15}\.json',path.name):
+                    n=int(path.stem)
+                    if n<head['revision'] and uses(title_published(title,base,n)):
+                        raise PinnedDeleteRejected('audio used by retained title revision')
+
+    def remove_effect(self,command):
+        from single_target_delete import validate_target,PinnedDeleteRejected
+        require(type(command)is dict and set(command)=={'operationId','target','expected'} and match(command['operationId'],TASK))
+        target=validate_target(command['target']);oid=target['path'];root=PROJECT+'effect'
+        expected=command['expected']
+        require(target=={'root':root,'path':oid,'kind':'directory'} and match(oid,OFFICIAL) and
+                type(expected)is dict and set(expected)=={'sha256'} and match(expected['sha256'],SHA))
+        from contextlib import nullcontext
+        title=self._title_authority()
+        with title._relationship_lock() if title is not None else nullcontext():
+            with self.store.lock():
+                self.check_root()
+                if not self.effect_delete_ready():raise PinnedDeleteRejected('effect catalog unavailable')
+                if title is not None:self._assert_sound_unused(title,'effect',oid)
+                return self._remove_split('effect',oid,command['operationId'],root,expected['sha256'])
+
     def check_root(self):
         st=self.root.lstat()
         if (not stat.S_ISDIR(st.st_mode) or (st.st_dev,st.st_ino)!=self.identity or
             os.statvfs(self.root).f_flag & os.ST_RDONLY or not os.access(self.root,os.W_OK|os.X_OK)):
             raise Conflict('audio result root changed')
 
-    def bgm_group(self, *, create=False):
+    def bgm_group(self, *, create=False, legacy=False):
+        if not legacy and self._split_catalog_enabled('bgm'):
+            self._recover_split('bgm')
+            return self._split_root('bgm')
         group=self.root/'bgm'
         if create:
             group.mkdir(mode=0o700,exist_ok=True)
@@ -119,11 +349,13 @@ class AudioResult:
         return group
 
     def bgm_path(self,oid, *, write=False):
-        path=self.bgm_group(create=write)/oid
+        group=self.bgm_group(create=write)
+        return group/oid if group==self.split.get('bgm') else self.legacy_bgm_path(oid,group=group)
+
+    def legacy_bgm_path(self,oid,*,group=None):
+        path=(group or self.bgm_group(legacy=True))/oid
         legacy=self.root/oid
-        if not path.exists() and not path.is_symlink() and (legacy.exists() or legacy.is_symlink()):
-            return legacy
-        return path
+        return legacy if not path.exists() and not path.is_symlink() and (legacy.exists() or legacy.is_symlink()) else path
 
     def concept_locked(self,cid):
         require(match(cid,CID) and cid!=DIRECT)
@@ -286,11 +518,16 @@ class AudioResult:
         require(target=={'root':PREFIX.rstrip('/'),'path':oid,'kind':'directory'} and match(oid,OFFICIAL))
         with self.store.lock():
             self.check_root()
-            canonical=self.bgm_group()/oid
+            if self._split_catalog_enabled('bgm'):
+                self._recover_split('bgm')
+                old_archive=self.root/'.deleted'/digest([PREFIX.rstrip('/'),command['operationId']])/'operation.json'
+                if not old_archive.is_file():
+                    return self._remove_split('bgm',oid,command['operationId'],target['root'])
+            canonical=self.bgm_group(legacy=True)/oid
             legacy=self.root/oid
             if (canonical.exists() or canonical.is_symlink()) and (legacy.exists() or legacy.is_symlink()):
                 raise Conflict('BGM dual publication cannot be removed during migration')
-            path=self.bgm_path(oid)
+            path=self.legacy_bgm_path(oid)
             rid=digest([PREFIX.rstrip('/'),command['operationId']])
             archive=self.root/'.deleted'/rid
             if not path.exists() and not path.is_symlink() and (archive/'operation.json').is_file():
@@ -358,6 +595,7 @@ class AudioResult:
             or bytes_of(path/'audio.wav',MAX_WAV)!=raw):
             raise Conflict('audio result identity reused')
         fsync_dir(path);fsync_dir(path.parent)
+        # A resultRef is the stable workflow receipt identifier, not a live URL.
         prefix=PREFIX+(path.parent.name+'/' if path.parent.name in ('bgm','effect') else '')
         return {'ok':True,'resultRef':prefix+(meta['id'] if time_key=='publishedAt' else meta['officialRequestId'])+'/metadata.json'}
 
@@ -381,9 +619,12 @@ class AudioResult:
         meta={'schemaVersion':'workflow.audio-result.v1',**{k:b[k] for k in fields},'audio':{'path':'audio.wav',**info}}
         with self.store.lock():
             self.check_root()
-            group=self.root/'effect'
+            if self._split_catalog_enabled('effect'):
+                self._recover_split('effect')
+                group=self._split_root('effect')
+            else:group=self.root/'effect'
             group.mkdir(exist_ok=True)
-            if group.is_symlink() or group.resolve(strict=True)!=group or group.stat().st_dev!=self.identity[0]:
+            if group.is_symlink() or group.resolve(strict=True)!=group or group.stat().st_dev!=(self.split_identities['effect'][0] if group==self.split.get('effect') else self.identity[0]):
                 raise Conflict('effect group not canonical')
             fsync_dir(self.root)
             path=group/b['officialRequestId']
@@ -420,7 +661,19 @@ class AudioResult:
 
     def publish_locked(self,path,meta,raw):
         meta['publishedAt' if meta.get('schemaVersion')==IMPORT_RESULT else 'generatedAt']=time.time_ns()//1_000_000
-        stage=Path(tempfile.mkdtemp(prefix='.audio-stage-',dir=path.parent))
+        kind=meta['kind'];oid=path.name
+        modern=path.parent==self.split.get(kind)
+        journal=path.parent/'.catalog-txn.json'
+        if modern:
+            root=self._split_root(kind)
+            self._recover_split(kind)
+            require(len(self._catalog(kind)['entries'])<4096)
+            if self._retired(kind,oid).exists():raise Conflict('audio catalog item already deleted')
+            stage=self._safe_hidden(kind,'.locks')/('.stage-'+oid)
+            if stage.is_symlink():raise Conflict('audio staging path linked')
+            if stage.exists():shutil.rmtree(stage)
+            stage.mkdir(mode=0o700)
+        else:stage=Path(tempfile.mkdtemp(prefix='.audio-stage-',dir=path.parent))
         try:
             for name,data in (('audio.wav',raw),('metadata.json',encoded(meta))):
                 with (stage/name).open('xb') as f:
@@ -428,7 +681,11 @@ class AudioResult:
             fsync_dir(stage)
             # Same lock is the only writer authority for this mounted root.
             if path.exists() or path.is_symlink():raise Conflict('audio result concurrently occupied')
-            os.rename(stage,path);fsync_dir(path.parent)
+            if modern:
+                fsync_dir(stage.parent)
+                self.store.write(journal,encoded({'op':'publish','id':oid,'sha256':sha(encoded(meta))}))
+                self._recover_split(kind)
+            else:os.rename(stage,path);fsync_dir(path.parent)
         finally:
-            if stage.exists():shutil.rmtree(stage)
+            if stage.exists() and not (modern and journal.exists()):shutil.rmtree(stage)
         return self.existing(path,meta,raw)

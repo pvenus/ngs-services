@@ -12,7 +12,7 @@ import {npcPlanningUpdateType,npcPlanningUpdateTaskKey,validateNPCPlanningUpdate
 
 import {npcPlanningAddType,npcPlanningAddTaskKey,validateNPCPlanningAdd} from './npc-planning-add-envelope.mjs';
 
-import {audioEffectType,audioEffectTask,audioEffectTrimType,audioEffectTrimTask,audioEffectInvalid,audioEffectRef,audioEffectStageRef,validateAudioEffect} from './audio-effect-envelope.mjs';
+import {audioEffectType,audioEffectTask,audioEffectTrimType,audioEffectTrimTask,audioEffectInvalid,audioEffectRefs,audioEffectStageRef,validateAudioEffect} from './audio-effect-envelope.mjs';
 import {audioRequestType,audioTaskKey,validateAudioGenerate} from './audio-generate-envelope.mjs';
 import {audioDeleteType,audioDeleteTaskKey,validateAudioDelete} from './audio-delete-envelope.mjs';
 import {audioSeparateType,audioSeparateTaskKey,validateAudioSeparate} from './audio-separate-envelope.mjs';
@@ -524,9 +524,9 @@ export class PlannerStore{
      const generation=rows.find(t=>t.task_key===audioEffectTask),trim=rows.find(t=>t.task_key===audioEffectTrimTask);
      const rawHash=generation?.result_ref?.split('/').at(-1)?.slice(0,-4);
      if(plan&&rows.length===plan.tasks.length&&exactStoredTask(generation,plan.tasks[0])&&
-      (rows.length===1?generation.result_ref===audioEffectRef(id):
+      (rows.length===1?audioEffectRefs(id).includes(generation.result_ref):
        /^[0-9a-f]{64}$/.test(rawHash??'')&&generation.result_ref===audioEffectStageRef(id,rawHash)&&
-       exactStoredTask(trim,plan.tasks[1])&&trim.result_ref===audioEffectRef(id)))result.push({official_request_id:id});
+       exactStoredTask(trim,plan.tasks[1])&&audioEffectRefs(id).includes(trim.result_ref)))result.push({official_request_id:id});
      continue;
     }
     if(row.request_type===titleType){

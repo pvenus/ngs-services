@@ -43,7 +43,7 @@ class Tests(unittest.TestCase):
         self.neighbor=self.canonical/'binari'/'npcs'/'metadata.json'
         self.neighbor.parent.mkdir();self.neighbor.write_bytes(b'fixture neighbor')
         self.section=sterile.other
-        self.root_metadata=self.data/'metadata.json'
+        self.root_metadata=self.writer.path(self.writer.namespace+'metadata.json')
         previous=json.loads(self.root_metadata.read_bytes())
         h=previous['document']['hierarchy']
         h['groups'][0]['categoryIds'].remove(self.section)
@@ -209,7 +209,7 @@ class Tests(unittest.TestCase):
             denied=self.plan(key='invalid-wav'+str(i))
             self.assertEqual(self.call({**self.body(denied,wav()),'artifact':bad})[0],409)
             self.assertEqual(self.stored_state(denied),('failed',None,None))
-        field=self.data/'sections'/self.section/'fields/fixture.json';value=json.loads(field.read_bytes());value['value']='edited active source'
+        field=self.writer.path(self.writer.namespace+'sections/'+self.section+'/fields/fixture.json');value=json.loads(field.read_bytes());value['value']='edited active source'
         with self.writer.lock():self.writer.write(field,encoded(value))
         self.assertEqual(self.call(w)[0],409);self.assertEqual(list(self.root.iterdir()),[])
         self.assertEqual(self.stored_state(c),('failed',None,None))

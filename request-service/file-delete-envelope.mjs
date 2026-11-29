@@ -5,6 +5,7 @@ export const npcDeleteRoot='canonical-files/binari/npcs';
 export const motionPresetDeleteRoot='canonical-files/binari/motion-presets';
 export const uiDeleteRoot='canonical-files/binari/ui/assets';
 export const titleDeleteRoot='canonical-files/binari/ui/titles';
+export const effectDeleteRoot='canonical-files/binari/effect';
 export const assemblyDeleteRoot='canonical-files/binari/cinematics/assemblies';
 export const mapDeleteRoot='canonical-files/binari/cinematics/maps';
 export const backgroundDeleteRoot='canonical-files/binari/cinematics/backgrounds';
@@ -48,7 +49,7 @@ export function validateFileDelete(value,projectId){
  if(common&&t.kind==='directory'&&t.root===motionPresetDeleteRoot&&motionPreset.test(t.path)&&!motionReserved.has(t.path.toLowerCase())&&
     exact(p,['presetSha256'])&&typeof p.presetSha256==='string'&&p.presetSha256.length===64&&sha.test(p.presetSha256))
   expected={presetSha256:p.presetSha256};
- if(common&&t.kind==='directory'&&[uiDeleteRoot,titleDeleteRoot].includes(t.root)&&
+ if(common&&t.kind==='directory'&&[uiDeleteRoot,titleDeleteRoot,effectDeleteRoot].includes(t.root)&&
     t.path.length===81&&source.test(t.path)&&exact(p,['sha256'])&&
     typeof p.sha256==='string'&&p.sha256.length===64&&sha.test(p.sha256))
   expected={sha256:p.sha256};

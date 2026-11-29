@@ -243,9 +243,10 @@ class WorkflowMap(WorkflowCinematic):
                 replay=self.call_map('/revision',{'mapId':mid,'revision':rev},missing=True)
                 if replay is not None:
                     graph_matches(b,p['graph'],prior)
-                    need(stage in ('map_metadata','map_collisions') and replay.get('mapId')==mid and
-                         replay.get('revision')==rev and replay.get('officialRequestId')==oid and
-                         replay.get('graph')==p['graph'])
+                    need(stage in ('map_metadata','map_collisions'))
+                    if (replay.get('mapId')!=mid or replay.get('revision')!=rev or replay.get('officialRequestId')!=oid or
+                            replay.get('graph')!=p['graph']):
+                        raise CinematicConflict('MAP_REVISION_CONFLICT')
                     return {'ok':True,'resultRef':ref(mid,rev)}
             ids=list(dict.fromkeys(r['backgroundId'] for r in b['graph']['regions'] if r['backgroundId'] is not None))
             refs=self.call_map('/context',{'backgroundIds':ids}) if ids else {'backgrounds':[]}

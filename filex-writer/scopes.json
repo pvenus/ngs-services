@@ -6,6 +6,9 @@
     {"id": "motion", "folder": "motion-presets", "credential": "motion", "profile": "motion"},
     {"id": "media", "folder": "media-artifacts", "credential": "media", "profile": "media"},
     {"id": "audio", "folder": "audio", "credential": "concept", "profile": "audio"},
+    {"id": "bgm", "folder": "bgm", "credential": "concept", "profile": "audio-data"},
+    {"id": "effect", "folder": "effect", "credential": "concept", "profile": "audio-data"},
+    {"id": "tts", "folder": "tts", "credential": "concept", "profile": "audio-data"},
     {"id": "props", "folder": "props", "credential": "concept", "profile": "props"},
     {"id": "cinematics", "folder": "cinematics", "credential": "media", "profile": "cinematics"},
     {"id": "ui", "folder": "ui", "credential": "media", "profile": "ui"}

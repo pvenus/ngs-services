@@ -30,6 +30,10 @@ KIND='audio.effect.generate'
 PAYLOAD='ngs.audio-effect-generate.v1'
 KEY='audio_effect_generate'
 PREFIX='canonical-files/binari/audio/effect/'
+CANONICAL_PREFIX='canonical-files/binari/effect/'
+
+def effect_result_refs(oid):
+    return tuple(prefix+oid+'/metadata.json' for prefix in (CANONICAL_PREFIX,PREFIX))
 MAX_WAV=4*1024*1024
 MAX_BODY=((MAX_WAV+2)//3)*4+8192
 REJECT='WORKFLOW_AUDIO_REJECTED_BEFORE_WRITE'
@@ -167,13 +171,13 @@ class AudioEffect:
              original[44+start*align:44+(start+frames)*align]==raw[44:])
         for removed in (original[44:44+start*align],original[44+(start+frames)*align:]):
             need(all(abs(sample)<58 for (sample,) in struct.iter_unpack('<h',removed)))
-        result_ref=PREFIX+binding['officialRequestId']+'/metadata.json'
+        result_refs=effect_result_refs(binding['officialRequestId'])
         with save_handoff(self.verifier,claim,require_reservation=True) as save:
             started.append(True)
             with self.writer_factory() as writer:
                 result=writer.call('POST',WRITER_PATH,{'binding':{**binding,'trimmedDurationSeconds':frames/hz},'artifact':artifact})
-            if result!={'ok':True,'resultRef':result_ref}:raise ValueError(UNKNOWN)
-            save.complete(result_ref)
+            if not any(result=={'ok':True,'resultRef':ref} for ref in result_refs):raise ValueError(UNKNOWN)
+            save.complete(result['resultRef'])
         return result
 
     def publish(self,body,started):
@@ -183,13 +187,13 @@ class AudioEffect:
         need(type(a) is dict and set(a)=={'mimeType','sha256','bytes','base64'} and a['mimeType']=='audio/wav'
              and match(a['sha256'],SHA) and type(a['bytes']) is int and 44<=a['bytes']<=MAX_WAV
              and type(a['base64']) is str and len(a['base64'])==((a['bytes']+2)//3)*4)
-        result_ref=PREFIX+binding['officialRequestId']+'/metadata.json'
+        result_refs=effect_result_refs(binding['officialRequestId'])
         with save_handoff(self.verifier,claim,require_reservation=True) as save:
             started.append(True)
             with self.writer_factory() as writer:
                 result=writer.call('POST',WRITER_PATH,{'binding':binding,'artifact':a})
-            if result!={'ok':True,'resultRef':result_ref}:raise ValueError(UNKNOWN)
-            save.complete(result_ref)
+            if not any(result=={'ok':True,'resultRef':ref} for ref in result_refs):raise ValueError(UNKNOWN)
+            save.complete(result['resultRef'])
         return result
 
 def decode_pcm(a):

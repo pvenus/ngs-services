@@ -4,6 +4,7 @@ export const audioEffectSchema='ngs.audio-effect-generate.v1';
 export const audioEffectTask='audio_effect_generate';
 export const audioEffectInvalid='NGS_AUDIO_EFFECT_PAYLOAD_INVALID';
 export const audioEffectRef=id=>'canonical-files/binari/audio/effect/'+id+'/metadata.json';
+export const audioEffectRefs=id=>['canonical-files/binari/effect/'+id+'/metadata.json',audioEffectRef(id)];
 const fields=['durationSeconds','projectId','prompt','schemaVersion','title'];
 const text=(v,max,control)=>typeof v==='string'&&v.isWellFormed()&&v===v.trim()&&[...v].length>0&&[...v].length<=max&&!control.test(v);
 export function validateAudioEffect(v,projectId){

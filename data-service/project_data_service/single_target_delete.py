@@ -16,6 +16,7 @@ MAP_CAPABILITY=PATH+'/map'
 ASSEMBLY_CAPABILITY=PATH+'/assembly'
 MOTION_CAPABILITY=PATH+'/motion-preset'
 UI_CAPABILITY=PATH+'/ui'
+EFFECT_CAPABILITY=PATH+'/effect'
 TITLE_CAPABILITY=PATH+'/title'
 CINEMATIC_CAPABILITY=PATH+'/cinematic'
 CINEMATIC_INVENTORY=PATH+'/cinematic-inventory'
@@ -92,10 +93,11 @@ def serve(handler):
     assembly_only=handler.path==ASSEMBLY_CAPABILITY and handler.command=='GET'
     cinematic_only=handler.path==CINEMATIC_CAPABILITY and handler.command=='GET'
     motion_only=handler.path==MOTION_CAPABILITY and handler.command=='GET'
+    effect_only=handler.path==EFFECT_CAPABILITY and handler.command=='GET'
     ui_only=handler.path==UI_CAPABILITY and handler.command=='GET'
     title_only=handler.path==TITLE_CAPABILITY and handler.command=='GET'
     inventory=urlsplit(handler.path).path==CINEMATIC_INVENTORY and handler.command=='GET'
-    if (not (npc_only or background_only or map_only or assembly_only or cinematic_only or motion_only or ui_only or title_only or inventory) and (handler.path!=PATH or handler.command not in ('GET','POST')) or
+    if (not (npc_only or background_only or map_only or assembly_only or cinematic_only or motion_only or effect_only or ui_only or title_only or inventory) and (handler.path!=PATH or handler.command not in ('GET','POST')) or
         handler.server.server_address[0]!='127.0.0.1' or handler.client_address[0]!='127.0.0.1' or
         handler.headers.get_all('Host')!=['127.0.0.1:'+str(handler.server.server_port)] or
         handler.headers.get('Origin') is not None or handler.headers.get('Transfer-Encoding') is not None or
@@ -103,9 +105,9 @@ def serve(handler):
         return handler.respond(403,{'error':'STORAGE_DELETE_INTERNAL_ONLY'})
     started=[]
     try:
-        if ui_only or title_only:
-            from .workflow_file_delete import UI_ROOT,TITLE_ROOT
-            root=UI_ROOT if ui_only else TITLE_ROOT
+        if effect_only or ui_only or title_only:
+            from .workflow_file_delete import UI_ROOT,TITLE_ROOT,EFFECT_ROOT
+            root=EFFECT_ROOT if effect_only else UI_ROOT if ui_only else TITLE_ROOT
             enabled=root in svc.roots and svc.roots[root].ready() is True
             return handler.respond(200,{'enabled':enabled,'schemaVersion':SCHEMA,'roots':[root] if enabled else []})
         if background_only or map_only or assembly_only or motion_only:

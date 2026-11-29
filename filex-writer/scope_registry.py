@@ -15,8 +15,8 @@ SCHEMA='ngs.filex-writer-scopes.v1'
 REGISTRY=Path(__file__).with_name('scopes.json')
 IDENT=r'[a-z][a-z0-9-]{0,39}'
 CREDENTIALS=frozenset(('npc','concept','motion','media'))
-PROFILES=frozenset(('npc','concept','motion','media','audio','props','cinematics','ui'))
-PROFILE_CREDENTIAL=MappingProxyType({'npc':'npc','concept':'concept','motion':'motion','media':'media','audio':'concept','props':'concept','cinematics':'media','ui':'media'})
+PROFILES=frozenset(('npc','concept','motion','media','audio','audio-data','props','cinematics','ui'))
+PROFILE_CREDENTIAL=MappingProxyType({'npc':'npc','concept':'concept','motion':'motion','media':'media','audio':'concept','audio-data':'concept','props':'concept','cinematics':'media','ui':'media'})
 RECEIPT_TOKEN=r'(?:[A-Za-z0-9_.:-]|%[a-fA-F0-9]{2}){1,384}'
 HEX=r'[a-f0-9]{64}'
 CAPS='/v1/capabilities'
@@ -50,6 +50,7 @@ _ALLOW=MappingProxyType({
  'motion':(frozenset({'/v1/snapshot','/v1/object','/v1/asset'}),frozenset({'/v1/asset','/v1/batch','/v1/cas','/v1/storage/delete-target'})),
  'media':(_EXACT,frozenset({'/v1/media-artifacts/publish'})),
  'audio':(_EXACT,frozenset(_AUDIO_POST)),
+ 'audio-data':(_EXACT,_EXACT),
  'ui':(_EXACT,frozenset({'/v1/workflow/ui/assets','/v1/workflow/ui/assets/result','/v1/workflow/ui/titles','/v1/workflow/ui/titles/revision','/v1/storage/delete-target'})),
  'props':(_EXACT,frozenset(_PROPS_POST)),
  'cinematics':(_EXACT,frozenset('/v1/workflow/cinematics'+p for p in
@@ -100,6 +101,7 @@ def allowed(profile,method,path):
 def _special_caps(profile,folder):
     entries={
        'media':{'mediaArtifactsV1':True},
+       'audio-data':{},
        'ui':{'workflowUiAssetV1':True,'workflowTitleV1':True},
        'audio':{'workflowAudioEffectV1':True,'workflowAudioResultV1':True,'workflowAudioSeparateV1':True,'workflowAudioDeleteV1':True},
        'props':{'workflowPropPackageV1':True,'workflowPropAssemblyBindingsV1':True,'workflowPinnedPropFolderDeleteV1':True,'workflowPropAnimationRemoveV1':True},
@@ -148,7 +150,7 @@ def bind_scopes(registry, root, credentials, *, verify_mounts=None):
     real_tokens={k:_read_bearer(credentials,k)
                  for k in sorted({r.credential for r in registry})}
     _require(len(set(real_tokens.values()))==len(real_tokens),'FILEX_SCOPE_TOKEN_ALIAS')
-    from server import handler
+    from server import Store,handler
     from concept_store import ConceptStore
     from fenced_store import ScopedNPCStore
     from motion_store import ScopedMotionStore
@@ -156,7 +158,7 @@ def bind_scopes(registry, root, credentials, *, verify_mounts=None):
     from workflow_audio_store import AudioResult
     from prop_package_store import PropPackageStore
     constructors={'concept':ConceptStore,'npc':ScopedNPCStore,'motion':ScopedMotionStore,
-                  'media':MediaStore,'props':PropPackageStore,'cinematics':CinematicProjectStore,'ui':UiAssetStore}
+                  'media':MediaStore,'props':PropPackageStore,'audio-data':Store,'cinematics':CinematicProjectStore,'ui':UiAssetStore}
     stores={r.id:constructors[r.profile](roots[r.id]) for r in registry if r.profile!='audio'}
     for r in registry:
         if r.profile in ('concept','motion'):
@@ -173,7 +175,9 @@ def bind_scopes(registry, root, credentials, *, verify_mounts=None):
             # Audio's active sound metadata must still use the exact same
             # concept writer object/lock (not a new process or shadow copy).
             _require('concept' in stores and isinstance(stores['concept'],ConceptStore))
-            store=stores['concept'];extra={'workflow_audio':AudioResult(store,roots[r.id]),'workflow_audio_delete':True}
+            split={entry.id:roots[entry.id] for entry in registry if entry.profile=='audio-data'}
+            _require(not split or set(split)=={'bgm','effect','tts'} and all(v.name==k for k,v in split.items()))
+            store=stores['concept'];extra={'workflow_audio':AudioResult(store,roots[r.id],split=split),'workflow_audio_delete':True}
         elif r.profile=='props':extra={'workflow_props':store}
         token=real_tokens[r.credential]
         out[r.id]=(r,token,handler(store,token,**extra))
@@ -207,6 +211,8 @@ def unified_handler(bindings):
                     ready=getattr(domain,'ui_folder_delete_ready',lambda group:False)
                     caps['workflowPinnedTitleFolderDeleteV1']=ready('titles')
                     caps['workflowPinnedUiAssetFolderDeleteV1']=ready('assets') and ready('titles')
+                if spec.profile=='audio':
+                    caps['workflowPinnedEffectFolderDeleteV1']=getattr(domain,'effect_folder_delete_ready',lambda:False)()
                 return self.reply(200,caps)
             original=self.path
             try:

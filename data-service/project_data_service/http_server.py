@@ -62,8 +62,8 @@ class Handler(DomainHandler):
         if media_path in (npc_planning_add_path,npc_planning_add_path+'/read'):
             return npc_planning_add(self)
 
-        from .single_target_delete import PATH as single_delete_path,NPC_STANDALONE_CAPABILITY,BACKGROUND_CAPABILITY,MAP_CAPABILITY,ASSEMBLY_CAPABILITY,MOTION_CAPABILITY,UI_CAPABILITY,TITLE_CAPABILITY,CINEMATIC_CAPABILITY,CINEMATIC_INVENTORY,serve as single_delete
-        if media_path in (single_delete_path,NPC_STANDALONE_CAPABILITY,BACKGROUND_CAPABILITY,MAP_CAPABILITY,ASSEMBLY_CAPABILITY,MOTION_CAPABILITY,UI_CAPABILITY,TITLE_CAPABILITY,CINEMATIC_CAPABILITY,CINEMATIC_INVENTORY):return single_delete(self)
+        from .single_target_delete import PATH as single_delete_path,NPC_STANDALONE_CAPABILITY,BACKGROUND_CAPABILITY,MAP_CAPABILITY,ASSEMBLY_CAPABILITY,MOTION_CAPABILITY,EFFECT_CAPABILITY,UI_CAPABILITY,TITLE_CAPABILITY,CINEMATIC_CAPABILITY,CINEMATIC_INVENTORY,serve as single_delete
+        if media_path in (single_delete_path,NPC_STANDALONE_CAPABILITY,BACKGROUND_CAPABILITY,MAP_CAPABILITY,ASSEMBLY_CAPABILITY,MOTION_CAPABILITY,EFFECT_CAPABILITY,UI_CAPABILITY,TITLE_CAPABILITY,CINEMATIC_CAPABILITY,CINEMATIC_INVENTORY):return single_delete(self)
 
         from .workflow_motion_2d import ROUTES as motion_2d_routes,serve as motion_2d
         if media_path in motion_2d_routes:return motion_2d(self)
@@ -747,7 +747,7 @@ def serve(storage_root: Path, host: str, port: int):
             def prop_delete_ready():
                 with writer('props') as conn:return conn.capabilities().get('workflowPinnedPropFolderDeleteV1') is True
             roots[PROP_ROOT]=storage_provider(planner,lambda:writer('props'),prop_delete_ready)
-        from .workflow_file_delete import BACKGROUND_ROOT,MAP_ROOT,ASSEMBLY_ROOT,MOTION_ROOT,UI_ROOT,TITLE_ROOT
+        from .workflow_file_delete import BACKGROUND_ROOT,MAP_ROOT,ASSEMBLY_ROOT,MOTION_ROOT,UI_ROOT,TITLE_ROOT,EFFECT_ROOT
         if background_delete=='1':
             from .workflow_file_delete import storage_provider
             from .filex_writer_binding import writer
@@ -793,7 +793,15 @@ def serve(storage_root: Path, host: str, port: int):
                 lambda:ready_ui_domain('workflowPinnedUiAssetFolderDeleteV1'),root=UI_ROOT)
             roots[TITLE_ROOT]=storage_provider(planner,lambda:writer('ui'),
                 lambda:ready_ui_domain('workflowPinnedTitleFolderDeleteV1'),root=TITLE_ROOT)
-        server.single_target_delete=SingleTargetDelete(roots,planner=planner,dedicated=[k for k in roots if k in (BACKGROUND_ROOT,MAP_ROOT,ASSEMBLY_ROOT,MOTION_ROOT,UI_ROOT,TITLE_ROOT,'canonical-files/binari/cinematics')])
+        if ui_title_delete:
+            from .workflow_file_delete import storage_provider
+            from .filex_writer_binding import writer
+            def effect_delete_ready():
+                with writer('audio') as conn:
+                    caps=conn.capabilities()
+                    return caps.get('namespace')=='canonical-files/binari/audio/' and caps.get('workflowPinnedEffectFolderDeleteV1') is True
+            roots[EFFECT_ROOT]=storage_provider(planner,lambda:writer('audio'),effect_delete_ready,root=EFFECT_ROOT)
+        server.single_target_delete=SingleTargetDelete(roots,planner=planner,dedicated=[k for k in roots if k in (BACKGROUND_ROOT,MAP_ROOT,ASSEMBLY_ROOT,MOTION_ROOT,UI_ROOT,TITLE_ROOT,EFFECT_ROOT,'canonical-files/binari/cinematics')])
     representative_enabled=os.environ.get('PDS_WORKFLOW_PLAN_REPRESENTATIVE','0')
     if representative_enabled not in ('0','1'):raise ValueError('WORKFLOW_REPRESENTATIVE_OPT_IN')
     if representative_enabled=='1':
@@ -849,6 +857,7 @@ def serve(storage_root: Path, host: str, port: int):
                      (('binari','cinematics','backgrounds'),None),
                      *[(('binari','cinematics',group),'.catalog-txn.json') for group in ('maps','assemblies')],
                      (('binari','props'),'.catalog-txn.json'),
+                     *[(('binari',group),'.catalog-txn.json') for group in ('bgm','effect','tts')],
                      *[(('binari','ui',group),'.catalog-txn.json') for group in ('assets','titles')]]
         if npc_folder_delete=='1' or planning_update=='1' or planning_add=='1' or shared_plan=='1':
             checkpoints.append((('binari','npcs'),'.owned-tx.json'))

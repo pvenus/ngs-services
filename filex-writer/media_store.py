@@ -1807,8 +1807,11 @@ def title_verify_pins(store,content):
         if entry is not None:title_need(manifest.get('sourceSha256')==entry['sourceSha256'])
         if content['bgm']:
             p=content['bgm']['asset'];oid=p['id'];base=title_safe(project,'audio','bgm',oid)
+            bgm_catalog=title_safe(project,'bgm','meta','content.json')
+            if bgm_catalog.is_file():base=title_safe(project,'bgm',oid)
             try:m=title_read(store,title_safe(base,'metadata.json'),32768)
             except FileNotFoundError:
+                if bgm_catalog.is_file():raise
                 base=title_safe(project,'audio',oid)
                 m=title_read(store,title_safe(base,'metadata.json'),32768)
             title_need(type(m)is dict and m.get('projectId')=='binari' and
@@ -1818,6 +1821,7 @@ def title_verify_pins(store,content):
         for button in content['buttons']:
             if not button.get('sound'):continue
             p=button['sound']['asset'];oid=p['id'];base=title_safe(project,'audio','effect',oid)
+            if title_safe(project,'effect','meta','content.json').is_file():base=title_safe(project,'effect',oid)
             m=title_read(store,title_safe(base,'metadata.json'),32768)
             title_need(type(m)is dict and m.get('schemaVersion')=='workflow.audio-result.v1' and
                  m.get('projectId')=='binari' and m.get('kind')=='effect' and m.get('officialRequestId')==oid and
@@ -1871,6 +1875,18 @@ def title_call(store,op,packet):
                 except FileNotFoundError:raise Conflict('TITLE_PIN_UNAVAILABLE') from None
                 if (m.get('officialRequestId'),m.get('kind'),m.get('sha256'))!=(identity,kind,pin['sha256']):
                     raise Conflict('TITLE_PIN_UNAVAILABLE')
+        # Share the relationship lock with effect deletion. Full WAV checking
+        # was done above; under this lock prove the manifest still binds the pin.
+        project=store.root.parent
+        for button in content['buttons']:
+            if not button.get('sound'):continue
+            pin=button['sound']['asset'];identity=pin['id']
+            path=title_safe(project,'effect',identity,'metadata.json') if title_safe(
+                project,'effect','meta','content.json').is_file() else title_safe(project,'audio','effect',identity,'metadata.json')
+            try:m=title_read(store,path)
+            except FileNotFoundError:raise Conflict('TITLE_PIN_UNAVAILABLE') from None
+            if (m.get('officialRequestId'),m.get('kind'),m.get('audio',{}).get('sha256'))!=(identity,'effect',pin['sha256']):
+                raise Conflict('TITLE_PIN_UNAVAILABLE')
         with store._catalog_item('titles',result['id']) as indexed:
             if checked_head() is not None:return result
             raw=title_wire(result)+b'\n';title_need(len(raw)<=title_LIMIT)
