@@ -114,8 +114,7 @@ class CinematicStore(Store):
   with super().lock():
    self.recover_scene_transaction()
    self.recover_background_transaction()
-   from cinematic_item_catalog import GROUPS,recover
-   for group in GROUPS:recover(self,group)
+   for group in _CINE_ITEM_GROUPS:cinematic_item_recover(self,group)
    yield
  def layout_path(self,relative):
   root=self.root
@@ -1899,3 +1898,212 @@ def title_call(store,op,packet):
             if indexed:store._catalog_commit('titles',result['id'],previous,sha(raw))
             else:store.write(title_safe(base,'metadata.json'),raw)
             return result
+
+
+# Per-item discovery and latest-only lifecycle for maps and assemblies.
+from hashlib import sha256 as _cinematic_item_sha256
+
+_CINE_ITEM_GROUPS={'maps':'map','assemblies':'assembly'}
+_CINE_ITEM_OID=re.compile(r'request\.official\.[a-f0-9]{64}\Z')
+_CINE_ITEM_SHA=re.compile(r'[a-f0-9]{64}\Z')
+_CINE_ITEM_LIMIT=1024*1024
+_CINE_ITEM_MAX_REV=2**53-1
+_CINE_ITEM_MAP_REVISION_FILE=re.compile(r'([1-9][0-9]{0,15})(?:\.(?:start|portals|collisions|decorations))?\.json')
+_CINE_ITEM_ASSEMBLY_REVISION_FILE=re.compile(r'([1-9][0-9]{0,15})\.json')
+_CINE_ITEM_LATEST_POLICY=b'active-original-only.v1\n'
+
+
+def cinematic_item_encode(value):
+    return (json.dumps(value,sort_keys=True,separators=(',',':'),ensure_ascii=False)+'\n').encode()
+
+
+def cinematic_item_need(condition):
+    if not condition:raise ValueError('cinematic item folder catalog invalid')
+
+
+def cinematic_item_matches(pattern,value):
+    return isinstance(value,str) and pattern.fullmatch(value) is not None
+
+
+def cinematic_item_index_path(store,group):
+    cinematic_item_need(group in _CINE_ITEM_GROUPS)
+    return store.layout_path(group+'/meta/content.json')
+
+
+def cinematic_item_journal_path(store,group):
+    cinematic_item_need(group in _CINE_ITEM_GROUPS)
+    return store.layout_path(group+'/.catalog-txn.json')
+
+
+def cinematic_item_make(group,entries):
+    return {'schemaVersion':f'ngs.{_CINE_ITEM_GROUPS[group]}-folder-catalog.v1','itemIds':sorted(entries),'entries':entries}
+
+
+def cinematic_item_get_catalog(store,group):
+    try:raw=store._read(cinematic_item_index_path(store,group),_CINE_ITEM_LIMIT)
+    except FileNotFoundError:return None
+    value=json.loads(raw)
+    cinematic_item_need(type(value)is dict and type(value.get('entries'))is dict and value==cinematic_item_make(group,value['entries']) and raw==cinematic_item_encode(value))
+    for oid,row in value['entries'].items():
+        cinematic_item_need(cinematic_item_matches(_CINE_ITEM_OID,oid) and type(row)is dict and set(row)=={'revision','sha256'} and
+             type(row['revision'])is int and 1<=row['revision']<=_CINE_ITEM_MAX_REV and cinematic_item_matches(_CINE_ITEM_SHA,row['sha256']))
+    return value
+
+
+def cinematic_item_current_entry(store,group,oid):
+    cinematic_item_need(cinematic_item_matches(_CINE_ITEM_OID,oid))
+    if group=='maps':
+        from map_store import map_base,deletion_marker,read_revision,REVISION,MAP_SCHEMA
+        item=map_base(store,oid)
+        if deletion_marker(store,oid).exists() or not item.exists():return None
+        revisions=[int(p.stem) for p in item.iterdir() if REVISION.fullmatch(p.name)]
+        if not revisions:return None
+        revision=max(revisions)
+        state=read_revision(store,item,revision)
+        cinematic_item_need(state.get('projectId')=='binari' and state.get('schemaVersion')==MAP_SCHEMA and cinematic_item_matches(_CINE_ITEM_OID,state.get('officialRequestId')))
+    else:
+        from assembly_store import base,retirement,head,revision as read_revision
+        item=base(store,oid)
+        if retirement(store,oid).exists():return None
+        pin=head(store,item)
+        if pin is None:return None
+        revision=pin['revision']
+        cinematic_item_need(read_revision(store,item,revision)['officialRequestId']==pin['officialRequestId'])
+    raw=store._read(store.layout_path(f'{group}/{oid}/{revision}.json'),65536)
+    return {'revision':revision,'sha256':_cinematic_item_sha256(raw).hexdigest()}
+
+
+def cinematic_item_latest_only(store,group):
+    path=store.layout_path(group+'/.active-original-only')
+    try:raw=store._read(path,128)
+    except FileNotFoundError:return False
+    cinematic_item_need(raw==_CINE_ITEM_LATEST_POLICY)
+    return True
+
+
+def cinematic_item_older_files(store,group,oid,revision):
+    folder=store.layout_path(group+'/'+oid)
+    matcher=_CINE_ITEM_MAP_REVISION_FILE if group=='maps' else _CINE_ITEM_ASSEMBLY_REVISION_FILE
+    out=[]
+    for leaf in sorted(folder.iterdir()):
+        match=matcher.fullmatch(leaf.name)
+        if match is None or int(match[1])==revision:continue
+        cinematic_item_need(leaf.is_file() and not leaf.is_symlink() and leaf.stat().st_nlink==1)
+        out.append(leaf)
+    return out
+
+
+def cinematic_item_trim_item(store,group,oid,revision):
+    paths=cinematic_item_older_files(store,group,oid,revision)
+    for leaf in paths:leaf.unlink()
+    if paths:seq_sync_dir(paths[0].parent)
+    return len(paths)
+
+
+def cinematic_item_preflight_latest(store,group):
+    catalog=cinematic_item_get_catalog(store,group);cinematic_item_need(catalog is not None)
+    for oid,record in catalog['entries'].items():
+        cinematic_item_need(cinematic_item_current_entry(store,group,oid)==record)
+    from assembly_store import base,revision
+    from assembly_contract import playable,affected_conditions_exist
+    from map_store import map_base,read_revision
+    assemblies=cinematic_item_get_catalog(store,'assemblies');maps=cinematic_item_get_catalog(store,'maps')
+    cinematic_item_need(assemblies is not None and maps is not None)
+    unresolved=[];incompatible=[]
+    for aid,record in assemblies['entries'].items():
+        cinematic_item_need(cinematic_item_current_entry(store,'assemblies',aid)==record)
+        assembly=revision(store,base(store,aid),record['revision'])
+        mid=assembly['map']['mapId'];active_map=maps['entries'].get(mid)
+        if active_map is None:
+            unresolved.append(aid)  # explicit current-only missing state; never search older records
+            continue
+        cinematic_item_need(cinematic_item_current_entry(store,'maps',mid)==active_map)
+        m=read_revision(store,map_base(store,mid),active_map['revision'])
+        if not (playable(m['graph'],assembly['puzzles']) and affected_conditions_exist([],assembly['puzzles'],m['graph'])):
+            incompatible.append(aid)
+    return {'items':len(catalog['itemIds']),
+            'oldFiles':sum(len(cinematic_item_older_files(store,group,oid,r['revision'])) for oid,r in catalog['entries'].items()),
+            'missingCurrentMap':unresolved,'incompatibleCurrentMap':incompatible}
+
+
+def cinematic_item_activate_latest_only(store,group,*,dry_run=True):
+    """Run offline with writes and still-pending formal receipts drained first."""
+    with store.lock():
+        check=cinematic_item_preflight_latest(store,group)
+        if dry_run:return check
+        cinematic_item_need(not check['incompatibleCurrentMap'])
+        path=cinematic_item_journal_path(store,group)
+        cinematic_item_need(not path.exists())
+        store.write(path,cinematic_item_encode({'activateLatestOnly':True}))
+        cinematic_item_recover(store,group)
+        return check
+
+
+def cinematic_item_recover(store,group):
+    path=cinematic_item_journal_path(store,group)
+    try:raw=store._read(path,1024)
+    except FileNotFoundError:return
+    tx=json.loads(raw)
+    cinematic_item_need(type(tx)is dict and raw==cinematic_item_encode(tx))
+    catalog=cinematic_item_get_catalog(store,group);cinematic_item_need(catalog is not None)
+    entries=catalog['entries']
+    if tx=={'activateLatestOnly':True}:
+        store.write(store.layout_path(group+'/.active-original-only'),_CINE_ITEM_LATEST_POLICY)
+        for oid,record in entries.items():
+            cinematic_item_need(cinematic_item_current_entry(store,group,oid)==record)
+            cinematic_item_trim_item(store,group,oid,record['revision'])
+        path.unlink();seq_sync_dir(path.parent)
+        return
+    cinematic_item_need(set(tx)=={'id'} and cinematic_item_matches(_CINE_ITEM_OID,tx['id']))
+    oid=tx['id']
+    active=cinematic_item_current_entry(store,group,oid)
+    if active is None:
+        # If deletion was interrupted after its permanent fence but before the
+        # physical move, keep the checkpoint pending until the delete is replayed.
+        # Otherwise a scope could re-export that retired folder.
+        item=store.layout_path(group+'/'+oid)
+        if item.exists() and oid in entries:return
+        entries.pop(oid,None)
+    else:entries[oid]=active
+    next_catalog=cinematic_item_make(group,entries)
+    store.write(cinematic_item_index_path(store,group),cinematic_item_encode(next_catalog))
+    if active is not None and cinematic_item_latest_only(store,group):cinematic_item_trim_item(store,group,oid,active['revision'])
+    path.unlink()
+    seq_sync_dir(path.parent)
+
+
+@contextmanager
+def cinematic_item_updating(store,group,oid):
+    """Caller holds the existing cinematic lock; no-op before explicit cutover."""
+    if cinematic_item_get_catalog(store,group) is None:
+        yield
+        return
+    path=cinematic_item_journal_path(store,group)
+    if path.exists():
+        check=store._read(path,1024)
+        cinematic_item_need(check==cinematic_item_encode({'id':oid}))
+    else:store.write(path,cinematic_item_encode({'id':oid}))
+    try:yield
+    finally:cinematic_item_recover(store,group)
+
+
+def cinematic_item_migrate(store,group,*,dry_run=False):
+    """Operator-only marker bootstrap; does not move/rewrite existing item bytes."""
+    cinematic_item_need(group in _CINE_ITEM_GROUPS)
+    with store.lock():
+        catalog=cinematic_item_get_catalog(store,group)
+        if catalog is not None:return {'alreadyActive':True,'items':len(catalog['itemIds'])}
+        root=store.layout_path(group)
+        entries={}
+        if root.exists():
+            for item in sorted(root.iterdir()):
+                if not cinematic_item_matches(_CINE_ITEM_OID,item.name):continue
+                cinematic_item_need(item.is_dir() and not item.is_symlink())
+                entry=cinematic_item_current_entry(store,group,item.name)
+                if entry is not None:entries[item.name]=entry
+                else:
+                    # A physical official ID without a public committed head
+                    # must not silently become part of the replica catalog.
+                    cinematic_item_need(not any(item.iterdir()))
+        if not dry_run:store.write(cinematic_item_index_path(store,group),cinematic_item_encode(cinematic_item_make(group,entries)))
+        return {'items':len(entries)}

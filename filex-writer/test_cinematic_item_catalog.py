@@ -4,7 +4,7 @@ from pathlib import Path
 
 from assembly_contract import STATE
 from assembly_store import ASSEMBLY_DELETE_ROOT,call,remove_assembly_folder
-from cinematic_item_catalog import activate_latest_only,get_catalog,migrate,journal_path
+from media_store import cinematic_item_activate_latest_only as activate_latest_only,cinematic_item_get_catalog as get_catalog,cinematic_item_migrate as migrate,cinematic_item_journal_path as journal_path
 from map_store import MAP_SCHEMA,map_revision,remove_map_folder,MAP_DELETE_ROOT
 from media_store import CinematicProjectStore
 

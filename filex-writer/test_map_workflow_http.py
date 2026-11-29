@@ -16,7 +16,7 @@ from project_data_service.workflow_file_update import WorkflowFileUpdate,PATH as
 from project_data_service.single_target_delete import PATH as DELETE,MAP_CAPABILITY,SCHEMA,SingleTargetDelete
 from project_data_service.workflow_file_delete import MAP_ROOT,storage_provider
 from map_store import encode,map_revision
-from cinematic_item_catalog import get_catalog,migrate
+from media_store import cinematic_item_get_catalog as get_catalog,cinematic_item_migrate as migrate
 from server import Conflict
 from test_cinematic_sequence_http import REPO,png,sha
 from test_scope_registry import UnifiedFixture

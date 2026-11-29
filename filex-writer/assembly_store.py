@@ -3,7 +3,7 @@ import json
 from assembly_contract import LIMIT,OID,V3,V4,SPIRIT_TYPE,payload,definitions_preserved,int_range,keys,match,playable,state,wire,MAX_REV,puzzles,affected_conditions_exist,condition_index
 from map_store import map_base,read_revision,REVISION,deletion_marker
 from server import Conflict
-from cinematic_item_catalog import get_catalog,latest_only,updating
+from media_store import cinematic_item_get_catalog as get_catalog,cinematic_item_latest_only as latest_only,cinematic_item_updating as updating
 
 ASSEMBLY='/v1/workflow/assemblies'
 ASSEMBLY_DELETE_ROOT='canonical-files/binari/cinematics/assemblies'

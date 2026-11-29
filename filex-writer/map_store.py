@@ -3,7 +3,7 @@ import json
 import re
 from hashlib import sha256
 from assembly_contract import pin as prop_pin,image_scale
-from cinematic_item_catalog import get_catalog,latest_only,updating
+from media_store import cinematic_item_get_catalog as get_catalog,cinematic_item_latest_only as latest_only,cinematic_item_updating as updating
 
 MAP_ROUTE='/v1/workflow/maps'
 MAP_DELETE_ROOT='canonical-files/binari/cinematics/maps'

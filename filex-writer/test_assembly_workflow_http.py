@@ -14,7 +14,7 @@ from project_data_service.workflow_file_update import WorkflowFileUpdate,PATH as
 from project_data_service.single_target_delete import ASSEMBLY_CAPABILITY,PATH as DELETE,SCHEMA,SingleTargetDelete
 from project_data_service.workflow_assembly import WorkflowAssembly,PATH,CAP
 from test_cinematic_sequence_http import REPO,sha
-from cinematic_item_catalog import get_catalog,migrate
+from media_store import cinematic_item_get_catalog as get_catalog,cinematic_item_migrate as migrate
 from test_prop_package_http import make,artifact_store
 from project_data_service.filex_read import digest
 from test_scope_registry import UnifiedFixture
