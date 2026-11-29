@@ -2,7 +2,7 @@ import {titleType,titleUpdateRoot,titleMetaPayloadSchema,titleGeneratePayloadSch
 import {fileUpdateType,fileUpdateSchema,mapUpdateRoot,assemblyUpdateRoot} from './file-update-envelope.mjs';
 import {assemblyTypes,assemblyPayloadSchemas,assemblyContentSchema} from './assembly-contract.mjs';
 import {mapTypes,mapPayloadSchemas} from './map-contract.mjs';
-import {fileDeleteType,fileDeleteSchema,propDeleteRoot,npcDeleteRoot,backgroundDeleteRoot,cinematicDeleteRoot,mapDeleteRoot,assemblyDeleteRoot,validateFileDelete} from './file-delete-envelope.mjs';
+import {fileDeleteType,fileDeleteSchema,propDeleteRoot,npcDeleteRoot,backgroundDeleteRoot,cinematicDeleteRoot,mapDeleteRoot,assemblyDeleteRoot,motionPresetDeleteRoot,validateFileDelete} from './file-delete-envelope.mjs';
 /** Same-host, stateless Streamable HTTP MCP. Register, list and track durable requests without executing them. */
 import {cancelTool,basicSchemaVersion,legacyOneStopSchemas,selectionSchemas,motionPresetIdPattern as selectedMotionIdPattern,motionSelectionPoses,submitTool,updateStatusTool,workflowStatuses} from './one-stop-envelope.mjs';
 import {conceptCategoryRequestType,conceptCategorySchema,conceptCategoryAddIdPattern,conceptCategoryIdPattern,conceptCategoryGroupIdPattern} from './concept-category-envelope.mjs';
@@ -114,6 +114,11 @@ const npcFileDeletePayload={...fileDeletePayload,properties:{...fileDeletePayloa
  expected:{type:'object',properties:{creationTaskId:{type:'string',pattern:'^workflow\\.task\\.[a-f0-9]{64}$',minLength:78,maxLength:78}},
   required:['creationTaskId'],additionalProperties:false},
 }};
+const motionPresetFileDeletePayload={...fileDeletePayload,properties:{...fileDeletePayload.properties,
+ target:{...fileDeletePayload.properties.target,properties:{...fileDeletePayload.properties.target.properties,
+  root:{const:motionPresetDeleteRoot},path:{type:'string',pattern:'^(?!(?:[Mm][Ee][Tt][Aa]|[Aa][Ss][Ss][Ee][Tt][Ss]|[Pp][Rr][Ee][Ss][Ee][Tt][Ss])$)[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'}}},
+ expected:{type:'object',additionalProperties:false,required:['presetSha256'],
+  properties:{presetSha256:{type:'string',pattern:'^[a-f0-9]{64}$'}}}}};
 const backgroundFileDeletePayload={...fileDeletePayload,properties:{...fileDeletePayload.properties,
  target:{...fileDeletePayload.properties.target,properties:{
   root:{const:backgroundDeleteRoot},path:{type:'string',pattern:'^[a-f0-9]{64}\\.(?:png|json)$'},kind:{const:'file'}}},
@@ -316,6 +321,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
   const deleteShapes=[];
   if(await deleteReady(propDeleteRoot))deleteShapes.push(fileDeletePayload);
   if(await deleteReady(npcDeleteRoot))deleteShapes.push(npcFileDeletePayload);
+  if(await deleteReady(motionPresetDeleteRoot))deleteShapes.push(motionPresetFileDeletePayload);
   if(await deleteReady(backgroundDeleteRoot))deleteShapes.push(backgroundFileDeletePayload);
   if(await deleteReady(cinematicDeleteRoot))deleteShapes.push(cinematicFileDeletePayload);
   if(await deleteReady(mapDeleteRoot))deleteShapes.push(mapFileDeletePayload);

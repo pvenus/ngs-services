@@ -15,6 +15,8 @@ KEY='file_delete'
 PROP_ROOT='canonical-files/binari/props'
 CINEMATIC_ROOT='canonical-files/binari/cinematics'
 NPC_ROOT='canonical-files/binari/npcs'
+MOTION_ROOT='canonical-files/binari/motion-presets'
+MOTION_ID=r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}'
 BACKGROUND_ROOT='canonical-files/binari/cinematics/backgrounds'
 MAP_ROOT='canonical-files/binari/cinematics/maps'
 ASSEMBLY_ROOT='canonical-files/binari/cinematics/assemblies'
@@ -83,6 +85,19 @@ def cinematic_inventory(planner,writer_factory,source):
         if active_cinematic(db,source,sequence_ids):raise ValueError('active cinematic render/playback')
     return out
 
+def active_motion_dependency(db,preset):
+    return db.execute("""SELECT 1 FROM workflow_runs r JOIN workflow_tasks t USING(official_request_id)
+      WHERE r.project_id='binari' AND r.state IN ('awaiting_rs','planned') AND r.reason IS NULL
+      AND (t.status IN ('pending','running','saving') OR t.status='failed' AND t.retry_count<t.retry_limit)
+      AND (
+       r.request_type='motion-preset.convert-2d' AND (
+        json_extract(r.payload,'$.sourcePresetId')=? OR json_extract(r.payload,'$.variantPresetId')=?)
+       OR json_extract(t.task_input,'$.motion')=?
+       OR EXISTS(SELECT 1 FROM json_each(r.payload,'$.motionSelection')
+        WHERE json_extract(value,'$.presetId')=?)
+      ) LIMIT 1""",(preset,preset,preset,preset)).fetchone() is not None
+
+
 def authorize_for(planner,root):
     def graph(db,oid):
         run=db.execute('SELECT * FROM workflow_runs WHERE official_request_id=?',(oid,)).fetchone()
@@ -106,6 +121,12 @@ def authorize_for(planner,root):
                  keys(expected,('revision','officialRequestId')) and type(expected['revision']) is int and
                  1<=expected['revision']<2**53 and type(expected['officialRequestId']) is str and
                  re.fullmatch(MAP_ID,expected['officialRequestId']))
+        elif root==MOTION_ROOT:
+            preset=target['path']
+            need(target['kind']=='directory' and re.fullmatch(MOTION_ID,preset)
+                 and preset.lower() not in ('meta','presets','assets') and keys(expected,('presetSha256',))
+                 and type(expected['presetSha256']) is str and re.fullmatch('[a-f0-9]{64}',expected['presetSha256'])
+                 and not active_motion_dependency(db,preset))
         elif root==CINEMATIC_ROOT:
             need(cinematic_binding(target,expected))
             if 'sequenceId' in expected:

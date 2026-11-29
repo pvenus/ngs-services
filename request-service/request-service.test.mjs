@@ -1117,3 +1117,40 @@ test('formal portable title generation and exact title-metadata replacement are 
  assert.deepEqual(planned.find(r=>r.requestType==='title.generate').payload,p);
  assert.deepEqual(planned.find(r=>r.requestType==='file.update').payload,u);
 });
+
+test('motion preset deletion is independently advertised and pinned to one published preset',async t=>{
+ const {directory,path}=folder(t);
+ const {fileDeleteReady}=await import('./file-delete-readiness.mjs');
+ const root='canonical-files/binari/motion-presets',calls=[];
+ let active=false;
+ const readiness=(candidate)=>fileDeleteReady(candidate,async(url,opts)=>{
+  if(candidate!==root)return Response.json({enabled:false});
+  assert.equal(url,'http://127.0.0.1:8030/v1/storage/delete-target/motion-preset');
+  assert.equal(opts.redirect,'error');calls.push(url);
+  return Response.json({schemaVersion:'workflow.single-target-delete.v1',enabled:active,roots:[root]});
+ });
+ const service=createRequestService({directory,fileDeleteReadiness:readiness});
+ await new Promise(resolve=>service.listen(0,host,resolve));
+ t.after(()=>new Promise(resolve=>service.close(resolve)));
+ const rpc=async(method,params={})=>await(await fetch('http://'+host+':'+service.address().port+'/mcp',{
+  method:'POST',headers:{Accept:'application/json, text/event-stream','Content-Type':'application/json'},
+  body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})})).json();
+ const available=async()=>JSON.stringify((await rpc('tools/list')).result);
+ const submit=payload=>rpc('tools/call',{name:'request_submit',arguments:{sourceId:'local',requestType:'file.delete',idempotencyKey:'one-motion',payload}});
+ const target={root,path:'run-2d',kind:'directory'};
+ const payload={schemaVersion:'ngs.file-delete.v1',projectId:'binari',target,expected:{presetSha256:'a'.repeat(64)}};
+ assert.doesNotMatch(await available(),/presetSha256/);
+ assert.match(JSON.stringify(await submit(payload)),/NGS_FILE_DELETE_UNAVAILABLE/);
+ active=true;
+ const schema=await available();
+ assert.match(schema,/presetSha256/);
+ assert.doesNotMatch(schema,/creationTaskId/);
+ for(const invalid of [
+  {...payload,target:{...target,path:'PRESETS'}},{...payload,target:{...target,path:'run-2d/metadata.json'}},
+  {...payload,expected:{...payload.expected,sha256:'a'.repeat(64)}},{...payload,target:{...target,kind:'file'}},
+ ]){
+  assert.match(JSON.stringify(await submit(invalid)),/NGS_FILE_DELETE_PAYLOAD_INVALID/);
+ }
+ assert.equal((await submit(payload)).result.structuredContent.status,'registered');
+ assert.equal(read(path).length,1);assert.ok(calls.length>=4);
+});

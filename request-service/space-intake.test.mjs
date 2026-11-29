@@ -274,7 +274,8 @@ test('owner-refetched Space map and assembly tickets use exact Local contracts a
  backgroundDelete.target.kind='file';
  const records=[['map.generate',mapGeneration],['map.update',mapUpdate],['assembly.generate',assemblyGeneration],
   ['assembly.update',assemblyUpdate],['assembly.generate',assemblyV1],['file.delete',mapDelete],['file.delete',assemblyDelete],['file.delete',npcDelete],['file.delete',propDelete],['file.delete',backgroundDelete],
-  ['file.delete',deletion('canonical-files/binari/cinematics','sequences/'+assemblyId,{sourceSha256:'a'.repeat(64)})]];
+  ['file.delete',deletion('canonical-files/binari/cinematics','sequences/'+assemblyId,{sourceSha256:'a'.repeat(64)})],
+  ['file.delete',deletion('canonical-files/binari/motion-presets','sword-attack-flat-2d',{presetSha256:'a'.repeat(64)})]];
  const snapshots=new Map(records.map(([type,payload],i)=>['space-parity-'+i,spaceQueue('space-parity-'+i,type,payload)]));
  let ready=false,reads=0,probed=[];
  const {call}=await fixture(t,async id=>{reads++;return snapshots.get(id);},{fileDeleteReadiness:async root=>{

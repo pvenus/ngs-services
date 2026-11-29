@@ -47,7 +47,7 @@ _EXACT=frozenset()
 _ALLOW=MappingProxyType({
  'concept':(frozenset(_CONCEPT_GET),frozenset(_CONCEPT_POST)),
  'npc':(frozenset(_NPC_GET),frozenset(_NPC_POST)),
- 'motion':(frozenset({'/v1/snapshot','/v1/object','/v1/asset'}),frozenset({'/v1/asset','/v1/batch','/v1/cas'})),
+ 'motion':(frozenset({'/v1/snapshot','/v1/object','/v1/asset'}),frozenset({'/v1/asset','/v1/batch','/v1/cas','/v1/storage/delete-target'})),
  'media':(_EXACT,frozenset({'/v1/media-artifacts/publish'})),
  'audio':(_EXACT,frozenset(_AUDIO_POST)),
  'ui':(_EXACT,frozenset({'/v1/workflow/ui/assets','/v1/workflow/ui/assets/result','/v1/workflow/ui/titles','/v1/workflow/ui/titles/revision'})),

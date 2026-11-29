@@ -2,6 +2,7 @@
 export const fileDeleteType='file.delete',fileDeleteSchema='ngs.file-delete.v1',fileDeleteTaskKey='file_delete';
 export const propDeleteRoot='canonical-files/binari/props';
 export const npcDeleteRoot='canonical-files/binari/npcs';
+export const motionPresetDeleteRoot='canonical-files/binari/motion-presets';
 export const assemblyDeleteRoot='canonical-files/binari/cinematics/assemblies';
 export const mapDeleteRoot='canonical-files/binari/cinematics/maps';
 export const backgroundDeleteRoot='canonical-files/binari/cinematics/backgrounds';
@@ -23,6 +24,8 @@ export function cinematicDeleteTarget(path,kind,sourceSha256){
  return source?source[1]===sourceSha256:resultPath.test(path);
 }
 const npc=/^(?:character|npc|entity|enemy)\.[a-z0-9._-]{2,80}$/u;
+const motionPreset=/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
+const motionReserved=new Set(['meta','assets','presets']);
 const task=/^workflow\.task\.[a-f0-9]{64}$/u;
 const prop=/^[a-z0-9]+(?:[-._][a-z0-9]+)*$/u;
 const sha=/^[a-f0-9]{64}$/u;
@@ -40,6 +43,9 @@ export function validateFileDelete(value,projectId){
  if(common&&t.kind==='directory'&&t.root===npcDeleteRoot&&npc.test(t.path)&&exact(p,['creationTaskId'])&&
     typeof p.creationTaskId==='string'&&p.creationTaskId.length===78&&task.test(p.creationTaskId))
   expected={creationTaskId:p.creationTaskId};
+ if(common&&t.kind==='directory'&&t.root===motionPresetDeleteRoot&&motionPreset.test(t.path)&&!motionReserved.has(t.path.toLowerCase())&&
+    exact(p,['presetSha256'])&&typeof p.presetSha256==='string'&&p.presetSha256.length===64&&sha.test(p.presetSha256))
+  expected={presetSha256:p.presetSha256};
  if(common&&t.kind==='file'&&t.root===backgroundDeleteRoot&&background.test(t.path)&&exact(p,['sourceRequestId'])&&
     typeof p.sourceRequestId==='string'&&p.sourceRequestId.length===81&&source.test(p.sourceRequestId))expected={sourceRequestId:p.sourceRequestId};
  if(common&&t.root===cinematicDeleteRoot&&exact(p,['sourceSha256'])&&typeof p.sourceSha256==='string'&&

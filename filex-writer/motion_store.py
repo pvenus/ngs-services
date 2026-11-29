@@ -1,5 +1,6 @@
 """Scoped current motion preset documents and immutable MP4 assets, no delete API."""
-import base64,hashlib,json,os,re,shutil,threading
+import base64,hashlib,json,os,re,shutil,threading,time
+from datetime import datetime,timezone
 from contextlib import contextmanager
 from concept_store import ConceptStore,digest,encoded
 from server import Conflict,OwnershipBusy
@@ -143,6 +144,9 @@ class ScopedMotionStore(MotionStore):
 
     def folder_fingerprint(self,folder,pid):
         body=self.metadata_at(folder,pid)
+        if ({p.name for p in self.data_path(folder).iterdir()}!={'directions','metadata.json'} or
+            {p.name for p in self.data_path(folder+'/directions').iterdir()}!={d+'.mp4' for d in self.DIRECTIONS}):
+            raise Conflict('motion folder has unexpected files')
         for row in self.writes_for(pid,body):
             data=self.data_path(folder+'/directions/'+row['direction']+'.mp4').read_bytes()
             if len(data)!=row['bytes'] or hashlib.sha256(data).hexdigest()!=row['sha256'] or data[4:8]!=b'ftyp':
@@ -155,6 +159,9 @@ class ScopedMotionStore(MotionStore):
         tx=json.loads(journal.read_bytes())
         if tx.get('kind')=='layout-v1':
             self.recover_layout(tx['catalog'])
+            return
+        if tx.get('kind')=='delete-v1':
+            self.recover_delete_motion(tx)
             return
         pid=self.owner(tx['presetId']);key=digest([pid,tx['receipt']['requestId']])
         stage='.locks/stage.motion.'+key;prev='.locks/previous.motion.'+key
@@ -179,6 +186,86 @@ class ScopedMotionStore(MotionStore):
         journal.unlink()
         self.sync_dir(self.root)
         if previous.exists():shutil.rmtree(previous)
+
+    def archive_slot(self):
+        root=self.data_path('.versions')
+        root.mkdir(mode=0o700,exist_ok=True)
+        ms=time.time_ns()//1_000_000
+        for tick in range(ms,ms+1000):
+            stamp=datetime.fromtimestamp(tick//1000,timezone.utc).strftime('%Y%m%dT%H%M%S')+f'.{tick%1000:03d}Z'
+            if not self.data_path('.versions/'+stamp).exists():return stamp
+        raise Conflict('motion archive stamp collision')
+
+    def remove_motion(self,command):
+        from single_target_delete import PinnedDeleteRejected,validate_target
+        if type(command) is not dict or set(command)!={'operationId','target','expected'}:
+            raise ValueError('motion delete command')
+        target=validate_target(command['target']);pid=self.owner(target['path'])
+        from single_target_delete import OPERATION
+        rid=command['operationId'];expected=command['expected']
+        if (target['root']!=self.namespace.rstrip('/') or target['kind']!='directory'
+            or type(rid) is not str or not OPERATION.fullmatch(rid) or type(expected) is not dict
+            or set(expected)!={'presetSha256'} or type(expected['presetSha256']) is not str
+            or not re.fullmatch('[a-f0-9]{64}',expected['presetSha256'])):
+            raise ValueError('motion delete binding')
+        with self.lock_at(self.lockfile('owner-motion-'+pid.lower())),self.lock():
+            if not self.modern():raise PinnedDeleteRejected('motion catalog unavailable')
+            index=self.indexes();current=index['entries'].get(pid);rp=self.receipt_path(rid)
+            if rp.exists():
+                old=json.loads(rp.read_bytes())
+                if old.get('kind')!='delete-v1' or old.get('command')!=command or current is not None or self.data_path(pid).exists():
+                    raise PinnedDeleteRejected('motion delete replay changed')
+                self.verify_archive(old,pid)
+                return old['result']
+            if current is None or current['sha256']!=expected['presetSha256']:
+                raise PinnedDeleteRejected('motion delete stale selection')
+            for other in index['presetIds']:
+                if other==pid:continue
+                if self.read_motion(index,other).get('variant',{}).get('sourcePresetId')==pid:
+                    raise PinnedDeleteRejected('motion preset has a derived variant')
+            if self.folder_fingerprint(pid,pid)!=current:
+                raise PinnedDeleteRejected('motion delete folder changed')
+            tx={'kind':'delete-v1','command':command,'archiveVersion':self.archive_slot(),'entry':current}
+            self.write(self.data_path(self.JOURNAL),encoded(tx))
+            return self.recover_delete_motion(tx)
+
+    def verify_archive(self,tx,pid):
+        # Recovery during a move pins the inode. A completed archive can be
+        # re-verified by the recorded operation and full bytes after a remount.
+        from contextlib import ExitStack
+        from single_target_delete import DIRFD,open_dir,read_record
+        command=tx['command'];target=command['target'];rid=command['operationId']
+        slot=tx['archiveVersion']
+        identity=hashlib.sha256(json.dumps([target['root'],rid],separators=(',',':')).encode()).hexdigest()
+        with ExitStack() as stack:
+            base=os.open(self.root,DIRFD);stack.callback(os.close,base);dev=os.fstat(base).st_dev
+            versions=open_dir(stack,base,'.versions',dev,private=True)
+            entry=open_dir(stack,versions,slot,dev,private=True);record=read_record(entry)
+        if (tx['result']['recoveryId']!=identity or not record
+            or (record.get('operationId'),record.get('target'),record.get('state'))!=(rid,target,'moved')
+            or self.folder_fingerprint('.versions/'+slot+'/target',pid)!=tx['entry']):
+            raise Conflict('motion archive changed')
+
+    def recover_delete_motion(self,tx):
+        from single_target_delete import SingleTargetDelete
+        command=tx['command'];target=command['target'];rid=command['operationId']
+        pid=self.owner(target['path']);index=self.indexes()
+        current=index['entries'].get(pid)
+        if current not in (None,tx['entry']):raise Conflict('motion delete catalog changed')
+        folder=self.data_path(pid)
+        if folder.exists() and self.folder_fingerprint(pid,pid)!=tx['entry']:
+            raise Conflict('motion delete folder changed')
+        slot=tx['archiveVersion']
+        archive=SingleTargetDelete(self,self.namespace.rstrip('/'),archive='.versions',slot=slot)
+        result=archive.remove_locked({'operationId':rid,'target':target})
+        if self.folder_fingerprint('.versions/'+slot+'/target',pid)!=tx['entry']:
+            raise Conflict('motion delete archive changed')
+        index['entries'].pop(pid,None);index['presetIds']=sorted(index['entries'])
+        self.write(self.data_path(self.CATALOG),encoded(index))
+        self.write(self.receipt_path(rid),encoded({**tx,'result':result}))
+        self.data_path(self.JOURNAL).unlink()
+        self.sync_dir(self.root)
+        return result
 
     def recover_layout(self,index):
         stage='.locks/stage.motion-layout-v1'

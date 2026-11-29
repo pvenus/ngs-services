@@ -42,3 +42,20 @@ test('background flat pair is planned as two independent one-file requests',()=>
  assert.throws(()=>plan({root,path:hash,kind:'directory'},'d'));
  assert.throws(()=>plan({root,path:hash+'.mp4',kind:'file'},'d'));
 });
+
+test('motion preset delete plans one directory and preserves the exact published metadata digest',()=>{
+ const target={root:'canonical-files/binari/motion-presets',path:'Sword-2d',kind:'directory'};
+ const expected={presetSha256:'a'.repeat(64)};
+ const payload={schemaVersion:'ngs.file-delete.v1',projectId:'binari',target,expected};
+ const plan=p=>buildPlan({officialRequestId:'request.official.'+'b'.repeat(64),requestType:'file.delete',
+  schemaVersion:payload.schemaVersion,projectId:'binari',payload:p,payloadSha256:sha(canonical(p)),status:'registered',registeredAt:1});
+ const {tasks}=plan(payload);
+ assert.deepEqual(tasks.map(({key,type,workerType,input})=>({key,type,workerType,input})),
+  [{key:'file_delete',type:'file.delete',workerType:'file',input:{target,expected}}]);
+ for(const path of ['Meta','assets','PRESETS','../Sword-2d','Sword-2d/sub','a'.repeat(129)]){
+  assert.throws(()=>plan({...payload,target:{...target,path}}));
+ }
+ assert.throws(()=>plan({...payload,target:{...target,kind:'file'}}));
+ assert.throws(()=>plan({...payload,expected:{...expected,revision:1}}));
+ assert.throws(()=>plan({...payload,expected:{presetSha256:expected.presetSha256.toUpperCase()}}));
+});

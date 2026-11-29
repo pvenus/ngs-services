@@ -98,3 +98,44 @@ class MotionScopedTests(unittest.TestCase):
                 runs=[pool.submit(self.submit,'request-'+body['presetId'],body) for body in (run,walk)]
                 for job in runs:job.result(timeout=8)
         self.assertEqual(self.store.indexes()['presetIds'],['run','walk'])
+
+    def deletion(self,body,task='formal-delete',sha=None):
+        return {'operationId':task,'target':{'root':self.store.namespace.rstrip('/'),'path':body['presetId'],'kind':'directory'},
+                'expected':{'presetSha256':sha or digest(body)}}
+
+    def test_delete_requires_current_pin_and_preserves_derived_source(self):
+        from single_target_delete import PinnedDeleteRejected
+        body,raw=self.fixture('walk')
+        self.submit('request-src',body)
+        variant,_=self.fixture('walk-2d',b'2d')
+        variant['variant']={'kind':'2d','sourcePresetId':'walk','sourcePresetHash':digest(body)}
+        self.submit('request-derived',variant)
+        with self.assertRaises(PinnedDeleteRejected):self.store.remove_motion(self.deletion(body))
+        with self.assertRaises(PinnedDeleteRejected):self.store.remove_motion(self.deletion(variant,sha='0'*64))
+        self.assertEqual(self.store.indexes()['presetIds'],['walk','walk-2d'])
+        self.store.remove_motion(self.deletion(variant,'rm-variant'))
+        command=self.deletion(body,'rm-original')
+        result=self.store.remove_motion(command)
+        self.assertEqual(self.store.remove_motion(command),result)
+        self.assertTrue(result['targetAbsent'])
+        self.assertEqual(self.store.indexes()['presetIds'],[])
+        self.assertFalse((self.root/'walk').exists())
+        archives=list((self.root/'.versions').glob('*/target/metadata.json'))
+        self.assertEqual(len(archives),2)
+        self.assertTrue(any(p.read_bytes()==encoded(body) for p in archives))
+        self.assertTrue(all(len(list((p.parent/'directions').glob('*.mp4')))==8 for p in archives))
+
+    def test_delete_journal_finishes_index_after_interrupted_move(self):
+        orig,_=self.fixture('run')
+        self.submit('request-create',orig)
+        command=self.deletion(orig)
+        previous=self.store.write
+        def crash(path,data):
+            if path==self.root/'meta'/'content.json':raise OSError('catalog unavailable')
+            return previous(path,data)
+        with patch.object(self.store,'write',side_effect=crash):
+            with self.assertRaisesRegex(OSError,'catalog unavailable'):self.store.remove_motion(command)
+        self.assertFalse((self.root/'run').exists())
+        restarted=ScopedMotionStore(self.root)
+        self.assertEqual(restarted.snapshot()['documents'],{})
+        self.assertEqual(restarted.remove_motion(command)['operationId'],'formal-delete')
