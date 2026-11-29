@@ -1,3 +1,4 @@
+import {npcScaleTypes} from './npc-animation-scale-envelope.mjs';
 import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight} from './portrait-eight-contract.mjs';
 import {namedPortraitType,namedPortraitSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
 import {titleType} from './title-contract.mjs';
@@ -53,6 +54,8 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${audioRequestType}' THEN json_extract(payload_json,'$.conceptId')
    WHEN '${audioEffectType}' THEN official_request_id
    WHEN '${audioDeleteType}' THEN json_extract(payload_json,'$.officialRequestId')
+   WHEN '${npcScaleTypes[0]}' THEN json_extract(payload_json,'$.npcId')
+   WHEN '${npcScaleTypes[1]}' THEN json_extract(payload_json,'$.npcId')
    WHEN '${fileDeleteType}' THEN json_extract(payload_json,'$.target.path')
    WHEN '${audioSeparateType}' THEN json_extract(payload_json,'$.sourceOfficialRequestId')
    WHEN '${propRegenerateType}' THEN json_extract(payload_json,'$.propId')
@@ -93,6 +96,8 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${audioDeleteType}' THEN coalesce((SELECT json_extract(g.payload_json,'$.title') FROM official_requests g
       WHERE g.official_request_id=json_extract(official_requests.payload_json,'$.officialRequestId')
        AND g.request_type='${audioRequestType}' AND g.project_id=official_requests.project_id),'BGM 삭제')
+   WHEN '${npcScaleTypes[0]}' THEN 'NPC 애니메이션 2배 업스케일'
+   WHEN '${npcScaleTypes[1]}' THEN 'NPC 애니메이션 1/4 다운스케일'
    WHEN '${fileDeleteType}' THEN CASE json_extract(payload_json,'$.target.kind') WHEN 'directory' THEN '폴더 삭제' ELSE '파일 삭제' END
    WHEN '${audioSeparateType}' THEN '음원 분리'
    WHEN '${motion2DRequestType}' THEN json_extract(payload_json,'$.label')

@@ -1,3 +1,4 @@
+import {npcScaleTypes,npcScalePayloadSchema,canonicalNpcScale} from './npc-animation-scale-envelope.mjs';
 import {productionSchema,productionType,productionGraph,productionRef} from './portrait-production-contract.mjs';
 import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,eightExpansionSchema} from './portrait-eight-contract.mjs';
 import {namedPortraitType,namedPortraitSchema,namedPortraitDirectSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
@@ -324,7 +325,7 @@ function addPropFamily(tool,kind,payload){
   requestType:{enum:[...tool.inputSchema.properties.requestType.enum,kind]}},
   oneOf:[...tool.inputSchema.oneOf,{properties:{requestType:{const:kind},payload}}]}};
 }
-export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnabled=false,propImageReadiness,propGenerateEnabled=false,propGenerateMotionEnabled=false,propAnimationEnabled=propGenerateMotionEnabled,propAnimationReadiness,propMutationsEnabled=false,propPackageReadiness,cinematicEnabled=false,cinematicReadiness,cinematicSourceReadiness,cinematicLegacyAdmission=true,cinematicSequenceReadiness,cinematicSequenceSourceReadiness,cinematicPlaybackReadiness,cinematicPlaybackTargetReadiness,cinematicOperationReadiness,backgroundAnimationReferencesReadiness,fileDeleteReadiness}={}){
+export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnabled=false,propImageReadiness,propGenerateEnabled=false,propGenerateMotionEnabled=false,propAnimationEnabled=propGenerateMotionEnabled,propAnimationReadiness,propMutationsEnabled=false,propPackageReadiness,cinematicEnabled=false,cinematicReadiness,cinematicSourceReadiness,cinematicLegacyAdmission=true,cinematicSequenceReadiness,cinematicSequenceSourceReadiness,cinematicPlaybackReadiness,cinematicPlaybackTargetReadiness,cinematicOperationReadiness,backgroundAnimationReferencesReadiness,fileDeleteReadiness,npcScaleReadiness}={}){
  if(!allowed(req,req.socket.localPort))return send(res,403,{error:'REQUEST_MCP_LOOPBACK_REQUIRED'});
  if(req.url!=='/mcp')return send(res,404,{error:'NOT_FOUND'});
  if(req.method!=='POST')return send(res,405,{error:'REQUEST_MCP_POST_ONLY'},{Allow:'POST'});
@@ -354,10 +355,12 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
  const playbackReady=async()=>cinematicEnabled===true&&typeof cinematicPlaybackReadiness==='function'&&await cinematicPlaybackReadiness()===true;
  const packageReady=async()=>propGenerateEnabled===true&&(!propPackageReadiness||await propPackageReadiness()===true);
  const animationReady=async()=>propAnimationEnabled===true&&(!propAnimationReadiness||await propAnimationReadiness()===true);
+ const npcScaleReady=async()=>typeof npcScaleReadiness==='function'&&await npcScaleReadiness()===true;
  const deleteReady=async(root)=>typeof fileDeleteReadiness==='function'&&await fileDeleteReadiness(root)===true;
  const ready=async()=>propImageEnabled===true&&(!propImageReadiness||await propImageReadiness()===true);
  if(method==='tools/list'&&!Object.keys(params).length){
   let submit=await ready()?addPropImage(tool):tool;
+  if(await npcScaleReady())for(const type of npcScaleTypes)submit=addPropFamily(submit,type,npcScalePayloadSchema(type));
   const deleteShapes=[];
   if(await deleteReady(propDeleteRoot))deleteShapes.push(fileDeletePayload);
   if(await deleteReady(npcDeleteRoot))deleteShapes.push(npcFileDeletePayload);
@@ -397,6 +400,10 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
  try{
   const args=site?await verifiedSpaceRequest(params.arguments,readSpaceRequest):params.arguments;
   if((site||params.name===submitTool)&&args?.requestType===propRegenerateType)throw Error(propRegenerateRetired);
+  if(npcScaleTypes.includes(args?.requestType)){
+   if(site||!await npcScaleReady())throw Error('NGS_NPC_ANIMATION_SCALE_UNAVAILABLE');
+   canonicalNpcScale(args.payload,'binari',args.requestType);
+  }
   if((site||params.name===submitTool)&&args?.requestType===fileDeleteType){
    const payload=site?JSON.parse(args.payload):args.payload;
    validateFileDelete(payload,'binari');

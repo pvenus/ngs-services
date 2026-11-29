@@ -134,7 +134,18 @@ def validate_route_request(request, contract):
  def ident(v):return isinstance(v,str) and re.fullmatch(r'[A-Za-z0-9._:-]{1,128}',v) is not None
  def text(v,n=1):return isinstance(v,str) and n<=len(v.strip())<=4000
  if request.get('projectId')!='binari':fail()
- if kind=='eight-way-portrait':
+ if kind in ('npc-animation-scale-up','npc-animation-scale-down'):
+  pins=request.get('expected')
+  def scale_match(pattern,value):return type(value) is str and re.fullmatch(pattern,value) is not None
+  if (set(request)!={'schemaVersion','projectId','npcId','animationId','expected','pixelPostprocess'} or
+      request.get('schemaVersion')!='ngs.npc-animation-scale.v1' or
+      not scale_match(r'(?:npc|character|entity|enemy)\.[a-z0-9._-]{2,80}',request.get('npcId')) or
+      not scale_match(r'animation\.[a-f0-9]{64}',request.get('animationId')) or type(pins)is not dict or
+      set(pins)!={'officialRequestId','sha256'} or
+      not scale_match(r'request\.official\.[a-f0-9]{64}',pins['officialRequestId']) or
+      not scale_match(r'[a-f0-9]{64}',pins['sha256']) or type(request.get('pixelPostprocess')) is not bool or
+      kind=='npc-animation-scale-up' and request['pixelPostprocess']):fail()
+ elif kind=='eight-way-portrait':
   rows=request.get('portraits')
   if (set(request)!={'schemaVersion','projectId','npcId','portraits'} or request.get('schemaVersion') not in ('ngs.npc-portrait-eight-way.v1','ngs.npc-portrait-eight-way.v2') or
       not isinstance(request.get('npcId'),str) or not re.fullmatch(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}',request['npcId']) or

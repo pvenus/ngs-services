@@ -33,6 +33,7 @@ _NPC_POST={'/v1/storage/delete-target','/v1/asset','/v1/batch','/v1/cas','/v1/cr
  '/v1/generation/reserve-equivalent','/v1/generation/release-equivalent','/v1/generation/abandon-creation',
  '/v1/migration/prepare','/v1/migration/asset','/v1/migration/activate','/v1/migration/commit',
  '/v1/portrait-assets/register','/v1/workflow/delete-character','/v1/workflow/preset',
+ '/v1/workflow/animation-scale/read','/v1/workflow/animation-scale/frame','/v1/workflow/animation-scale/stage','/v1/workflow/animation-scale/publish',
  '/v1/workflow/animation','/v1/workflow/animation/read','/v1/workflow/frames','/v1/workflow/frames/read','/v1/workflow/frames/asset',
  '/v1/workflow/portrait-pixel','/v1/workflow/portrait-pixel/read',
  '/v1/workflow/npc-planning-add','/v1/workflow/npc-planning-add/read',

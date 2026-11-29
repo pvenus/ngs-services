@@ -839,3 +839,182 @@ def remove_named_animation(store,command):
                 'metadata.json':encoded(signed_root),animation_delete_fence_path(generation,owner,item,oid):encoded({'requestId':task})}
         store.commit_owned(task,receipt,writes,move=move)
         return result
+
+
+# Scale products use the existing named raw sequence and ownership manifests.
+# Only the direction being processed is loaded, staged, and atomically published.
+ANIMATION_SCALE_PATH='/v1/workflow/animation-scale'
+ANIMATION_SCALE_CAP='workflowNpcAnimationScaleV1'
+ANIMATION_SCALE_MAX=256*1024*1024
+
+def animation_scale_context(store,b):
+    require(type(b) is dict and set(b)=={'input','mode','registeredAt','officialRequestId','taskId','claimStamp'}
+         and b['mode'] in ('up','down') and txt(ANIMATION_DELETE_OFFICIAL,b['officialRequestId'])
+         and txt(ANIMATION_DELETE_TASK,b['taskId']) and type(b['claimStamp']) is int and 0<b['claimStamp']<2**53
+         and type(b['registeredAt']) is int and 0<=b['registeredAt']<=b['claimStamp'],'animation scale binding')
+    inp=b['input'];mode=b['mode']
+    require(type(inp) is dict and set(inp)=={'npcId','animationId','expected','pixelPostprocess','direction'}
+         and type(inp['npcId']) is str and type(inp['animationId']) is str
+         and ANIMATION_DELETE_PATH.fullmatch(inp['npcId']+'/'+inp['animationId']) and inp['direction'] in DIRECTIONS
+         and type(inp['pixelPostprocess']) is bool and (mode=='down' or not inp['pixelPostprocess']),'animation scale input')
+    owner,item,d,expected=(inp[k] for k in ('npcId','animationId','direction','expected'))
+    require(type(expected) is dict and set(expected)=={'officialRequestId','sha256'} and
+        txt(ANIMATION_DELETE_OFFICIAL,expected['officialRequestId']) and txt(SHA,expected['sha256']),'animation scale input pins')
+    require(b['taskId']=='workflow.task.'+digest([b['officialRequestId'],'npc_animation_scale_'+d]),'animation scale task ID')
+    state=store.state(owner)
+    store.require_no_migration();store.require_no_cleanup(state)
+    require(state['state']=='active' and state['npcId']==owner,'animation scale current owner')
+    parent=json.loads(store.safe(owner+'/metadata.json').read_bytes())
+    folder=owner+'/'+named.root({'id':item})
+    meta=store.safe(folder+'metadata.json').read_bytes()
+    source=json.loads(meta)
+    require(digest(source)==expected['sha256'] and meta==encoded(source) and parent['animationItems'].get(item)==source
+        and source['officialRequestId']==expected['officialRequestId'] and source['generationId']==state['generationId']
+        and source['npcId']==owner and set(source['directions'])==set(DIRECTIONS),'animation scale source changed or incomplete')
+    offset=named.manifests(source,d)[0]
+    track=json.loads(store.safe(owner+'/'+offset).read_bytes())
+    require(track.get('schemaVersion')==RAW and track.get('direction')==d and track.get('generationId')==state['generationId']
+         and source['directions'][d]==named.proofs(track) and type(track['frameCount']) is int and 2<=track['frameCount']<=1000
+         and track['frameCount']==len(track['frames']) and dimensions(track['width'],track['height']),'animation scale direction')
+    w,h=track['width'],track['height']
+    geometry=(w*2,h*2) if mode=='up' else (max(1,w//4),max(1,h//4))
+    require(dimensions(*geometry),'animation scale output dimensions')
+    return owner,d,state,source,track,geometry
+
+def animation_scale_read_frame(store,owner,d,source,track,index):
+    require(type(index) is int and 0<=index<track['frameCount'],'animation scale frame index')
+    row=track['frames'][index]
+    expected=row['sha256']
+    require(row['index']==index and txt(SHA,expected) and row['assetId']==expected+'.png' and
+        type(row['bytes']) is int and 0<row['bytes']<=MAX_ASSET,'animation scale source frame')
+    p=store.safe(owner+'/'+named.asset_root(source,'raw',d)+'raw-'+str(index)+'.png')
+    require(p.is_file() and p.stat().st_size==row['bytes'],'animation scale source file')
+    data=p.read_bytes()
+    require(hashlib.sha256(data).hexdigest()==expected and data[:8]==b'\x89PNG\r\n\x1a\n' and
+        struct.unpack('>II',data[16:24])==(track['width'],track['height']),'animation scale source frame hash')
+    return expected,data
+
+def animation_scale_name(source,b):
+    tag=' · 2×' if b['mode']=='up' else (' · 1/4 픽셀' if b['input']['pixelPostprocess'] else ' · 1/4')
+    stamp=datetime.fromtimestamp(b['registeredAt']/1000,timezone.utc).strftime('%Y%m%d-%H%M%S')
+    suffix=tag+' · '+stamp+'-'+b['officialRequestId'][-10:]
+    name=source['name']
+    while len((name+suffix).encode('utf-16-le'))>200:name=name[:-1]
+    name=name.rstrip()+suffix
+    return {'id':'animation.'+hashlib.sha256(name.lower().encode()).hexdigest(),'name':name}
+
+def animation_scale_run(store,phase,packet):
+    fields={'read':{'binding'},'frame':{'binding','index'},'stage':{'binding','index','sha256','base64'},'publish':{'binding','manifest'}}
+    require(type(packet) is dict and set(packet)==fields[phase],'animation scale packet')
+    b=packet['binding'];require(type(b) is dict and type(b.get('input')) is dict,'animation scale packet binding')
+    owner=b['input'].get('npcId')
+    require(type(owner) is str and ANIMATION_DELETE_PATH.fullmatch(owner+'/animation.'+'0'*64),'animation scale owner')
+    lock=getattr(store,'owner_lock',None)
+    # Pure reads don't need the owner lock: all canonical updates already hold the writer lock.
+    hold=lock(owner) if lock and phase in ('stage','publish') else nullcontext()
+    with hold,store.lock():
+        owner,d,state,source,track,(w,h)=animation_scale_context(store,b)
+        if phase=='read':return {'manifest':track}
+        if phase=='frame':
+            index=packet['index']
+            sha,data=animation_scale_read_frame(store,owner,d,source,track,index)
+            return {'index':index,'sha256':sha,'base64':base64.b64encode(data).decode('ascii')}
+        tid=b['taskId'];prefix=owner+'/'
+        scratch_parent='.locks/animation-scale-'+digest(tid)
+        scratch=scratch_parent+'/'+str(b['claimStamp'])
+        # An older attempt can never contribute bytes to a newer claim.
+        # Prune only this exact task's superseded stage slots as it retries.
+        if phase=='stage':
+            index=packet['index']
+            _,original=animation_scale_read_frame(store,owner,d,source,track,index)
+            value=packet['base64']
+            require(type(value) is str and 0<len(value)<=4*((MAX_ASSET+2)//3),'animation scale staged size')
+            sha,data=frame_bytes(value,w,h)
+            require(sha==packet['sha256'] and (original[25]!=6 or data[25]==6),'animation scale staged proof/alpha')
+            parent=store.safe(scratch_parent)
+            if parent.exists():
+                for stage in parent.iterdir():
+                    if not stage.name.isascii() or not stage.name.isdecimal() or stage.is_symlink() or not stage.is_dir():
+                        raise Conflict('animation scale scratch identity')
+                    stamp=int(stage.name)
+                    require(stamp<=b['claimStamp'],'animation scale stale stage')
+                    if stamp==b['claimStamp']:continue
+                    for old in stage.iterdir():
+                        if not re.fullmatch(r'(?:[0-9]{1,3}\.png|\.pending-[a-z0-9_]{8})',old.name) or old.is_symlink() or not old.is_file():
+                            raise Conflict('animation scale scratch entry')
+                        old.unlink()
+                    stage.rmdir()
+            path=store.safe(scratch+'/'+str(index)+'.png')
+            if path.exists():require(path.read_bytes()==data,'animation scale staged frame changed')
+            else:
+                total=sum(f.stat(follow_symlinks=False).st_size for f in path.parent.glob('*.png'))+len(data)
+                require(total<=ANIMATION_SCALE_MAX,'animation scale directional bytes')
+                store.write(path,data)
+            return {'ok':True,'index':index,'sha256':sha}
+        receipt_path=store.receipt_path(tid)
+        bound=digest([b['input'],b['mode'],b['registeredAt'],b['officialRequestId'],tid])
+        item=animation_scale_name(source,b);scope=named.root(item)
+        raw_path=named.manifests(item,d)[0];resultRef='npc.animation-scale.'+digest([b['officialRequestId'],item['id'],d])
+        if receipt_path.exists():
+            proof=json.loads(receipt_path.read_bytes())
+            observed=store.safe(prefix+raw_path).read_bytes()
+            require(proof.get('animationScaleBinding')==bound and hashlib.sha256(observed).hexdigest()==proof.get('rawSha256')
+                and proof.get('resultRef')==resultRef,'animation scale receipt changed')
+            return {'ok':True,'resultRef':resultRef}
+        m=packet['manifest']
+        require(type(m) is dict and set(m)=={'width','height','fps','frameCount','frames'} and
+            type(m['width']) is int and type(m['height']) is int and (m['width'],m['height'])==(w,h) and
+            type(m['fps']) in (int,float) and m['fps']==track['fps'] and type(m['frameCount']) is int and
+            m['frameCount']==track['frameCount'] and type(m['frames']) is list and len(m['frames'])==m['frameCount'],
+            'animation scale final manifest')
+        rows=[];writes={};total=0
+        for index,f in enumerate(m['frames']):
+            require(type(f) is dict and set(f)=={'index','sha256','bytes'} and type(f['index']) is int and f['index']==index and
+                type(f['bytes']) is int and 0<f['bytes']<=MAX_ASSET and txt(SHA,f['sha256']),'animation scale final frame')
+            path=store.safe(scratch+'/'+str(index)+'.png')
+            require(path.is_file() and path.stat().st_size==f['bytes'],'animation scale staged frame missing')
+            total+=f['bytes'];require(total<=ANIMATION_SCALE_MAX,'animation scale directional bytes')
+            data=path.read_bytes()
+            require(hashlib.sha256(data).hexdigest()==f['sha256'],'animation scale final frame hash')
+            aid=f['sha256']+'.png';rows.append(frame_row(index,aid,data))
+            writes[prefix+named.asset_root(item,'raw',d)+'raw-'+str(index)+'.png']=data
+        docs=store.documents_unlocked();root=docs['metadata.json'];meta=docs[prefix+'metadata.json']
+        before={k.removeprefix(prefix):v for k,v in docs.items() if k.startswith(prefix)}
+        prior=plan(owner,before)
+        require(prior==store.manifests().get(owner),'animation scale owner manifest')
+        gid=state['generationId']
+        canonical=named.group_key({'animation':item,'npcId':owner,'officialRequestId':b['officialRequestId'],
+            **{k:source[k] for k in ('motion','posePreset','assetSetSha256','portraitExpansion')}},gid)
+        index=meta.get('animationItems',{});existing=index.get(item['id'])
+        require(existing==before.get(scope+'metadata.json') and (existing is None or
+            {k:v for k,v in existing.items() if k!='directions'}==canonical and d not in existing['directions']),
+            'animation scale destination already exists')
+        require(not store.safe(prefix+raw_path).exists() and all(not store.safe(path).exists() for path in writes),
+            'animation scale destination already exists')
+        raw={**{k:track[k] for k in ('schemaVersion','npcId','generationId','posePreset','presetId','direction','fps','frameCount')},
+            'requestId':tid,'sourceBindingHash':digest([source['id'],b['input']['expected'],digest(track),b['mode'],b['input']['pixelPostprocess']]),
+            'width':w,'height':h,'frames':rows}
+        group={**canonical,'directions':{**(existing or {}).get('directions',{}),d:named.proofs(raw)}}
+        changes={raw_path:raw,scope+'metadata.json':group,'metadata.json':{**meta,'animationItems':{**index,item['id']:group}}}
+        following=plan(owner,{**before,**changes})
+        require(all(following['slots'].get(k)==v for k,v in prior['slots'].items()) and
+            {prefix+k for k in set(following['slots'])-set(prior['slots'])}==set(writes)
+            and following['nonSlotReferences']==prior['nonSlotReferences'],'animation scale exact destination scope')
+        after={**docs,**{prefix+k:v for k,v in changes.items()}}
+        document=decode(after);document.pop('_pdsCurrent',None)
+        after_root={**root,'_pdsCurrent':{'revision':root['_pdsCurrent']['revision']+1,
+          'savedAt':datetime.now(timezone.utc).isoformat(),'note':'Workflow named animation scale PNG',
+          'operationHash':bound,'documentHash':digest(document)}}
+        store.check_document_hash({**after,'metadata.json':after_root})
+        writes.update({prefix+k:encoded(v) for k,v in changes.items()})
+        writes.update({'metadata.json':encoded(after_root),prefix+'.owned-assets.json':encoded(following)})
+        store.commit_owned(tid,{'schemaVersion':'filex.npc-animation-scale.v1','requestId':tid,'animationScaleBinding':bound,
+            'rawSha256':digest(raw),'resultRef':resultRef},writes)
+        for index in range(m['frameCount']):
+            try:store.safe(scratch+'/'+str(index)+'.png').unlink()
+            except OSError:pass
+        try:
+            store.safe(scratch).rmdir()
+            store.safe(scratch_parent).rmdir()
+        except OSError:pass
+        return {'ok':True,'resultRef':resultRef}

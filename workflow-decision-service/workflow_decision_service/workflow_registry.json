@@ -1,6 +1,88 @@
 {
   "actions": [
     {
+      "id": "npc.animation.scale-up",
+      "workerId": "animation",
+      "description": "Upscale all eight published directions to twice their width and height using SeedVR2. Every direction preserves the source frame order and FPS. Publish one independently named result; do not overwrite the source, change the motion, or emit video.",
+      "generationKind": "candidate",
+      "inputs": [
+        "exact published NPC animation metadata hash and official request ID",
+        "all eight directions"
+      ],
+      "outputs": [
+        "separately named directional PNG animation with original pacing"
+      ],
+      "preconditions": [
+        "pinned source is fully published and present"
+      ],
+      "provides": [
+        "npc.animation.scale-up.published"
+      ],
+      "requires": [],
+      "dependsOn": [],
+      "variations": [],
+      "candidateCount": 1,
+      "modelCalls": 8,
+      "outputPolicy": {
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail",
+        "count": 1,
+        "kind": "single-result",
+        "selection": "none"
+      },
+      "requiredUserFields": [
+        "npcId",
+        "animationId"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.npc-animation-scale.v1"
+        }
+      }
+    },
+    {
+      "id": "npc.animation.scale-down",
+      "workerId": "postprocess",
+      "description": "Resize all eight published directions to one quarter of their width and height. Pixel finishing runs only when explicitly requested. Every direction preserves the source frame order and FPS. Publish one independently named result; do not overwrite the source, change the motion, or emit video.",
+      "generationKind": "candidate",
+      "inputs": [
+        "exact published NPC animation metadata hash and official request ID",
+        "all eight directions"
+      ],
+      "outputs": [
+        "separately named directional PNG animation with original pacing"
+      ],
+      "preconditions": [
+        "pinned source is fully published and present"
+      ],
+      "provides": [
+        "npc.animation.scale-down.published"
+      ],
+      "requires": [],
+      "dependsOn": [],
+      "variations": [],
+      "candidateCount": 1,
+      "modelCalls": 0,
+      "outputPolicy": {
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail",
+        "count": 1,
+        "kind": "single-result",
+        "selection": "none"
+      },
+      "requiredUserFields": [
+        "npcId",
+        "animationId"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.npc-animation-scale.v1"
+        }
+      }
+    },
+    {
       "id": "npc.animation.named-dual-original",
       "workerId": "animation",
       "description": "Generate quarter-portrait and pixel-portrait inputs independently in all eight directions for one named motion.",
@@ -3373,6 +3455,8 @@
 }
   ],
   "requestTypes": {
+    "npc.animation.upscale": {"stageIds": ["npc.animation.scale-up"], "eligibleStageIds": ["npc.animation.scale-up"], "requestContract": {"kind": "npc-animation-scale-up"}},
+    "npc.animation.downscale": {"stageIds": ["npc.animation.scale-down"], "eligibleStageIds": ["npc.animation.scale-down"], "requestContract": {"kind": "npc-animation-scale-down"}},
     "npc.animation.generate-named": {"stageIds": ["npc.animation.named-original"], "eligibleStageIds": ["npc.animation.named-original"], "stageSchemas": {"ngs.npc-animation.generate.v1": ["npc.animation.named-original"], "ngs.npc-animation.generate.v2": ["npc.animation.named-dual-original"]}},
     "npc.animation.regenerate": {"stageIds": ["npc.animation.expansion-render", "npc.animation.expansion-postprocess"]},
     "npc.workflow": {"stageIds": ["npc.basic.preset", "npc.basic.overview", "npc.basic.art", "npc.basic.plan-representative", "npc.basic.portrait-representative"]},

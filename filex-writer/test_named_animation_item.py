@@ -139,4 +139,72 @@ class NamedItem(old.RegenerationTests):
         c,raw,_=self.packet_named(first,pin,'3','n')
         self.assertEqual(self.writer_call(old.ANIMATION,c,raw),{'ok':True})
 
+    def test_scale_uses_current_8way_bindings_and_pds_finalizes_exact_task(self):
+        import base64
+        import sqlite3
+        from contextlib import contextmanager
+        from tempfile import TemporaryDirectory
+        from pathlib import Path
+        from project_data_service.workflow_npc_animation_scale import NPCAnimationScale
+        self.seed_original();pin=self.prepare_source()
+        item=identity('축소할 걷기')
+        for direction in ('n','ne','e','se','s','sw','w','nw'):
+            b,raw,_=self.packet_named(item,pin,'1',direction)
+            self.assertEqual(self.writer_call(old.ANIMATION,b,raw),{'ok':True})
+        store=self.writer;owner=self.owner;prefix=owner+'/'+canonical.root(item)
+        source=store.snapshot()['documents'][prefix+'metadata.json']
+        old_bytes=store.safe(prefix+'assets/raw/e/raw-0.png').read_bytes()
+        for mode,request,lane,geometry,pixel in (
+                ('down','npc.animation.downscale','postprocess',(16,10),True),
+                ('up','npc.animation.upscale','animation',(128,80),False)):
+            with TemporaryDirectory() as tmp:
+                path=Path(tmp)/'planner.sqlite'
+                oid='request.official.'+('e' if mode=='down' else 'f')*64
+                key='npc_animation_scale_e';tid='workflow.task.'+digest([oid,key])
+                req={'schemaVersion':'ngs.npc-animation-scale.v1','projectId':'binari','npcId':owner,
+                     'animationId':item['id'],'expected':{'officialRequestId':source['officialRequestId'],'sha256':digest(source)},
+                     'pixelPostprocess':pixel}
+                inp={k:req[k] for k in ('npcId','animationId','expected','pixelPostprocess')}|{'direction':'e'}
+                with sqlite3.connect(path) as db:
+                    db.executescript("""
+                    CREATE TABLE workflow_runs(official_request_id,project_id,request_type,schema_version,state,reason,payload,payload_sha256,registered_at);
+                    CREATE TABLE workflow_tasks(official_request_id,task_id,task_key,task_type,worker_type,depends_on_task_id,task_input,status,result_ref,updated_at,save_started_at);
+                    """)
+                    db.execute("INSERT INTO workflow_runs VALUES (?,'binari',?,'ngs.npc-animation-scale.v1','planned',NULL,?,?,1)",
+                        (oid,request,encoded(req).decode(),digest(req)))
+                    db.execute("INSERT INTO workflow_tasks VALUES (?,?,?,?,?,NULL,?,'running',NULL,2,NULL)",
+                        (oid,tid,key,'npc.animation.scale-'+mode,lane,encoded(inp).decode()))
+                class Planner:
+                    def check_path(self):pass
+                    @contextmanager
+                    def snapshot(self):
+                        db=sqlite3.connect(path);db.row_factory=sqlite3.Row
+                        try:yield db
+                        finally:db.close()
+                planner=Planner();planner.path=path
+                svc=NPCAnimationScale(planner,self.pds.workflow_native_media.source.store.factory)
+                self.assertTrue(svc.capability()['enabled'])
+                claim={'officialRequestId':oid,'projectId':'binari','taskId':tid,'payloadSha256':digest(req),'claimStamp':2}
+                reply=svc.call('read',{'claim':claim})
+                self.assertEqual(reply['input'],inp)
+                frames=reply['manifest']['frames'];self.assertEqual(len(frames),2)
+                self.assertEqual(base64.b64decode(svc.call('frame',{'claim':claim,'index':0})['base64']),old_bytes)
+                result=[]
+                for i in range(len(frames)):
+                    data=image(*geometry,30+i);sha=hashlib.sha256(data).hexdigest()
+                    self.assertEqual(svc.call('stage',{'claim':claim,'index':i,'sha256':sha,'base64':base64.b64encode(data).decode()}),
+                        {'ok':True,'index':i,'sha256':sha})
+                    result.append({'index':i,'sha256':sha,'bytes':len(data)})
+                meta={'width':geometry[0],'height':geometry[1],'fps':reply['manifest']['fps'],'frameCount':len(result),'frames':result}
+                saved=svc.call('publish',{'claim':claim,'manifest':meta})
+                with sqlite3.connect(path) as db:
+                    self.assertEqual(db.execute('select status,result_ref,save_started_at from workflow_tasks').fetchone(),
+                        ('completed',saved['resultRef'],None))
+                docs=store.snapshot()['documents'];self.assertEqual(docs[prefix+'metadata.json'],source)
+                dest=next(x for x in docs[owner+'/metadata.json']['animationItems'].values() if x['officialRequestId']==oid)
+                manifests=docs[owner+'/'+canonical.manifests(dest,'e')[0]]
+                self.assertEqual((manifests['width'],manifests['height'],manifests['frameCount'],manifests['fps']),
+                    (*geometry,len(frames),meta['fps']))
+                self.assertEqual(store.safe(prefix+'assets/raw/e/raw-0.png').read_bytes(),old_bytes)
+
 if __name__=='__main__':unittest.main()

@@ -69,6 +69,15 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_CINEMATIC_CROP_ADAPTER_CONTRACT')
+  elif action['id'] in ('npc.animation.scale-up','npc.animation.scale-down'):
+   up=action['id']=='npc.animation.scale-up'
+   req='npc.animation.upscale' if up else 'npc.animation.downscale'
+   if (worker!=('animation' if up else 'postprocess') or action.get('modelCalls')!=(8 if up else 0) or
+       action.get('dependsOn')!=[] or registry['requestTypes'].get(req,{}).get('stageIds')!=[action['id']] or
+       action.get('requestRequirements',{}).get('schemaVersion',{}).get('const')!='ngs.npc-animation-scale.v1' or
+       policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
+       policy.get('apply')!='authorized-mutation'):
+    raise ValueError('LAYA_NPC_ANIMATION_SCALE_ADAPTER_CONTRACT')
   elif worker=='postprocess' and action['id']=='audio.effect.trim':
    if (action.get('modelCalls')!=0 or action['dependsOn']!=['audio.effect.generate'] or
        action['requires']!=['audio.effect.raw'] or action['provides']!=['audio.effect'] or

@@ -180,11 +180,15 @@ def authorize_for(planner,root):
                  re.fullmatch('[a-f0-9]{64}',expected['sha256']))
             owner=target['path'].split('/')[0]
             # Only still-active work for this exact result request, never other NPC animations.
+            _,item=target['path'].split('/')
             active=db.execute("""SELECT 1 FROM workflow_runs r JOIN workflow_tasks t USING(official_request_id)
-              WHERE r.project_id='binari' AND r.official_request_id=? AND r.request_type='npc.animation.generate-named'
-               AND json_extract(r.payload,'$.npcId')=? AND r.reason IS NULL AND r.state IN ('planned','awaiting_rs')
-               AND (t.status IN ('pending','running','saving') OR t.status='failed' AND t.retry_count<t.retry_limit)
-               LIMIT 1""",(expected['officialRequestId'],owner)).fetchone()
+              WHERE r.project_id='binari' AND json_extract(r.payload,'$.npcId')=? AND r.reason IS NULL
+               AND r.state IN ('planned','awaiting_rs') AND
+               (t.status IN ('pending','running','saving') OR t.status='failed' AND t.retry_count<t.retry_limit)
+               AND ((r.official_request_id=? AND r.request_type IN ('npc.animation.generate-named','npc.animation.upscale','npc.animation.downscale'))
+               OR (r.request_type IN ('npc.animation.upscale','npc.animation.downscale') AND
+                   json_extract(r.payload,'$.animationId')=? AND json_extract(r.payload,'$.expected.officialRequestId')=?))
+               LIMIT 1""",(owner,expected['officialRequestId'],item,expected['officialRequestId'])).fetchone()
             need(active is None)
         elif root==NPC_PORTRAIT_GROUP_ROOT:
             need(target['kind']=='directory' and re.fullmatch(PORTRAIT_GROUP_PATH,target['path']) and

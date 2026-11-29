@@ -26,8 +26,8 @@ function read(path,sql='SELECT * FROM official_requests'){
  try{return db.prepare(sql).all().map(r=>({...r}));}
  finally{db.close();}
 }
-async function listener(t,directory){
- const server=createRequestService(configuration({REQUEST_OFFICIAL_INBOX_DIR:directory}));
+async function listener(t,directory,options){
+ const server=createRequestService({...configuration({REQUEST_OFFICIAL_INBOX_DIR:directory}),...options});
  await new Promise(ok=>server.listen(0,host,ok));
  t.after(()=>new Promise(ok=>server.close(ok)));
  const origin='http://'+host+':'+server.address().port;
@@ -493,7 +493,7 @@ const conceptExisting=(operation,categoryId='concept.test-fixture')=>({...legacy
 test('exact concept envelopes reject mismatched families, unsafe placement, legacy extras and malformed text',async t=>{
  const {directory,path}=folder(t),{submit,rpc}=await listener(t,directory);
  const schema=(await rpc('tools/list',{})).result.tools[0].inputSchema;
- assert.deepEqual(schema.properties.requestType.enum,['npc.workflow','concept.category.workflow','npc.planning.update','npc.planning.add','npc.portrait.add','npc.portrait.eight-way','audio.generate','audio.effect.generate','audio.delete','audio.separate','motion-preset.convert-2d','npc.animation.regenerate','map.generate','map.update','assembly.generate','assembly.update','file.update','title.generate']);
+ assert.deepEqual(schema.properties.requestType.enum,['npc.workflow','concept.category.workflow','npc.planning.update','npc.planning.add','npc.portrait.add','npc.portrait.eight-way','audio.generate','audio.effect.generate','audio.delete','audio.separate','motion-preset.convert-2d','npc.animation.regenerate','npc.animation.generate-named','map.generate','map.update','assembly.generate','assembly.update','file.update','title.generate']);
  assert.deepEqual(schema.oneOf[1].properties.payload.required,['schemaVersion','projectId','operation','categoryId','groupId','title','outline','requirements']);
  const expected={error:'NGS_CONCEPT_CATEGORY_PAYLOAD_INVALID',status:400};
  for(const bad of [
@@ -1216,4 +1216,23 @@ test('successfully retired UI PNG import stays in historical operator view',t=>{
   assert.equal(completed.targetName,'기존 로고');
   assert.equal(completed.status,'completed');
  }finally{inbox.close();}
+});
+
+test('NPC scaling admission is local capability scoped, pins the source and permits pixels only on quarter',async t=>{
+ const {directory,path}=folder(t);
+ let ready=false;
+ const {submit,rpc}=await listener(t,directory,{npcScaleReadiness:async()=>ready});
+ const types=['npc.animation.upscale','npc.animation.downscale'];
+ const choices=async()=>((await rpc('tools/list',{})).result.tools[0].inputSchema.properties.requestType.enum);
+ const unavailable=await choices();assert.ok(types.every(type=>!unavailable.includes(type)));
+ const common={schemaVersion:'ngs.npc-animation-scale.v1',projectId:'binari',npcId:'npc.test',
+  animationId:'animation.'+'a'.repeat(64),expected:{officialRequestId:'request.official.'+'b'.repeat(64),sha256:'c'.repeat(64)}};
+ const send=(type,key,pixelPostprocess)=>submit({sourceId:'local',requestType:type,idempotencyKey:key,payload:{...common,pixelPostprocess}});
+ assert.equal((await send(types[0],'before',false)).result.isError,true);
+ ready=true;
+ const available=await choices();assert.ok(types.every(type=>available.includes(type)));
+ assert.equal((await send(types[0],'bad',true)).result.isError,true);
+ assert.equal((await send(types[0],'up',false)).result.structuredContent.status,'registered');
+ assert.equal((await send(types[1],'down',true)).result.structuredContent.status,'registered');
+ assert.deepEqual(read(path).map(r=>[r.request_type,JSON.parse(r.payload_json).pixelPostprocess]),[[types[0],false],[types[1],true]]);
 });

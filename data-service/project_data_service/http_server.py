@@ -117,6 +117,8 @@ class Handler(DomainHandler):
         if media_path in (category_workflow_path,category_workflow_path+'/read'):
             return category_workflow(self)
 
+        from .workflow_npc_animation_scale import ROUTES as scale_routes,serve as npc_scale
+        if media_path in scale_routes:return npc_scale(self)
         for kind in native_media_kinds:
             base=native_media_prefix+kind
             if media_path in (base,base+'/read',base+'/asset'):
@@ -831,6 +833,8 @@ def serve(storage_root: Path, host: str, port: int):
         from .workflow_native_media import NativeMedia
         if not hasattr(server,'workflow_delete'):raise ValueError('WORKFLOW_MEDIA_PLANNER_PIN_REQUIRED')
         server.workflow_native_media=NativeMedia(app.domains.npcs,planner)
+        from .workflow_npc_animation_scale import NPCAnimationScale
+        server.workflow_npc_animation_scale=NPCAnimationScale(planner,app.domains.npcs.store.factory)
     idle_plan_enabled=os.environ.get('PDS_WORKFLOW_PLAN_IDLE','0')
     if idle_plan_enabled not in ('0','1'):raise ValueError('WORKFLOW_IDLE_PLAN_OPT_IN')
     if idle_plan_enabled=='1':

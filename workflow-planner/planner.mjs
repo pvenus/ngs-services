@@ -1,3 +1,4 @@
+import {npcScaleTypes,npcScaleDirections,canonicalNpcScale} from './npc-animation-scale-envelope.mjs';
 import {productionSchema,productionType,productionGraph,productionRef} from './portrait-production-contract.mjs';
 import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,eightExpansionSchema,expansionGraph} from './portrait-eight-contract.mjs';
 import {namedPortraitCategory} from './named-portrait-plan.mjs';
@@ -47,7 +48,7 @@ export function checkRow(row){
  const site=exact(row,[...rowKeys,'sourceId','sourceKey'])&&row.sourceId==='space'&&
   typeof row.sourceKey==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(row.sourceKey)&&
   row.officialRequestId==='request.official.'+sha(canonical(['request.official.v1','space',row.projectId,row.sourceKey]));
- ensure((exact(row,rowKeys)||site)&&typeof row.officialRequestId==='string'&&identity.test(row.officialRequestId)&&['npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,eightType,audioRequestType,audioEffectType,audioDeleteType,fileDeleteType,fileUpdateType,audioSeparateType,motion2DRequestType,npcAnimationRegenerateType,npcAnimationGenerateType,propImageType,...allCinematicTypes,...uiAssetTypes,...propTypes,...mapTypes,...assemblyTypes,titleType].includes(row.requestType)&&row.projectId==='binari'&&
+ ensure((exact(row,rowKeys)||site)&&typeof row.officialRequestId==='string'&&identity.test(row.officialRequestId)&&['npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,eightType,audioRequestType,audioEffectType,audioDeleteType,fileDeleteType,...npcScaleTypes,fileUpdateType,audioSeparateType,motion2DRequestType,npcAnimationRegenerateType,npcAnimationGenerateType,propImageType,...allCinematicTypes,...uiAssetTypes,...propTypes,...mapTypes,...assemblyTypes,titleType].includes(row.requestType)&&row.projectId==='binari'&&
    row.status==='registered'&&Number.isSafeInteger(row.registeredAt)&&row.registeredAt>=0&&
    typeof row.payloadSha256==='string'&&/^[a-f0-9]{64}$/.test(row.payloadSha256),'WORKFLOW_ROW_INVALID');
  if(assemblyTypes.includes(row.requestType)){
@@ -65,6 +66,7 @@ export function checkRow(row){
   row.requestType===cinematicSequenceType?validateCinematicSequence:
   row.requestType===cinematicPlaybackType?validateCinematicPlaybackUpdate:
   extraCinematicTypes.includes(row.requestType)?((p,project)=>validateExtraCinematic(p,project,row.requestType)):
+  npcScaleTypes.includes(row.requestType)?((p,project)=>canonicalNpcScale(p,project,row.requestType)):
   row.requestType===npcAnimationGenerateType?validateNpcAnimationGenerate:
   row.requestType===npcAnimationRegenerateType?validateNpcAnimationRegenerate:
   row.requestType===motion2DRequestType?validateMotion2D:
@@ -89,6 +91,17 @@ export function buildPlan(row,{pixelPortraits=true,multiDependencies=false,split
 }
 
 function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true){
+ if(npcScaleTypes.includes(row.requestType)){
+  const {npcId,animationId,expected,pixelPostprocess}=JSON.parse(payload);
+  const up=row.requestType===npcScaleTypes[0];
+  return {payload,tasks:npcScaleDirections.map(direction=>{
+   const key='npc_animation_scale_'+direction;
+   return {id:'workflow.task.'+sha(canonical([row.officialRequestId,key])),key,
+    type:up?'npc.animation.scale-up':'npc.animation.scale-down',workerType:up?'animation':'postprocess',
+    dependsOn:null,input:{npcId,animationId,expected,pixelPostprocess,direction}};
+  })};
+ }
+
  if(row.requestType===eightType&&row.schemaVersion===eightExpansionSchema){
   const id=key=>'workflow.task.'+sha(canonical([row.officialRequestId,key]));
   return {payload,tasks:expansionGraph(row.payload).map(stage=>({id:id(stage.key),key:stage.key,type:productionType,workerType:stage.workerType,dependsOn:stage.depends===null?null:id(stage.depends),input:stage.input}))};
@@ -435,6 +448,7 @@ const failurePolicies=new Map([
  [namedPortraitType,hasExhaustedPortraitGraph],
  [npcAnimationRegenerateType,hasExhaustedRegenerationGraph],
  [npcAnimationGenerateType,hasExhaustedRegenerationGraph],
+ ...npcScaleTypes.map(type=>[type,hasExhaustedRegenerationGraph]),
  [audioSeparateType,hasExhaustedSingleTask],
  [audioEffectType,(run,readTasks)=>hasExhaustedRegenerationGraph(run,readTasks)||hasExhaustedSingleTask(run,readTasks)],
  [propImageType,hasExhaustedSingleTask],
