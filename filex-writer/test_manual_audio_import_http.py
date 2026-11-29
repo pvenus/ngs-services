@@ -37,13 +37,13 @@ class ManualAudioTests(AudioTests):
         status,ack=self.call(wire,base=endpoint,headers=headers)
         self.assertEqual(status,200,ack)
         self.assertEqual(self.call(wire,base=endpoint,headers=headers),(status,ack))
-        self.assertEqual(len(list(self.root.glob('audio.import.*'))),1)
-        result=self.root/ack['id']
+        self.assertEqual(len(list((self.root/'bgm').glob('audio.import.*'))),1)
+        result=self.root/'bgm'/ack['id']
         self.assertEqual((result/'audio.wav').read_bytes(),manual)
         meta=json.loads((result/'metadata.json').read_bytes())
         self.assertEqual(meta['schemaVersion'],'ngs.audio-import-result.v1')
         self.assertEqual(meta['audio']['durationSeconds'],27)
         self.assertEqual(meta['provenance'],{'mode':'owner-manual','source':wire['source']})
-        self.assertEqual((self.root/claim['officialRequestId']/'audio.wav').read_bytes(),base)
+        self.assertEqual((self.root/'bgm'/claim['officialRequestId']/'audio.wav').read_bytes(),base)
         with sqlite3.connect(self.db) as db:
             self.assertEqual(db.execute('SELECT * FROM workflow_tasks').fetchall(),before)

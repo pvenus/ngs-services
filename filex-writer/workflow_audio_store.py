@@ -108,6 +108,23 @@ class AudioResult:
             os.statvfs(self.root).f_flag & os.ST_RDONLY or not os.access(self.root,os.W_OK|os.X_OK)):
             raise Conflict('audio result root changed')
 
+    def bgm_group(self, *, create=False):
+        group=self.root/'bgm'
+        if create:
+            group.mkdir(mode=0o700,exist_ok=True)
+            fsync_dir(self.root)
+        if (group.exists() or group.is_symlink()) and (
+            group.is_symlink() or group.resolve(strict=True)!=group or not group.is_dir() or group.stat().st_dev!=self.identity[0]):
+            raise Conflict('BGM group not canonical')
+        return group
+
+    def bgm_path(self,oid, *, write=False):
+        path=self.bgm_group(create=write)/oid
+        legacy=self.root/oid
+        if not path.exists() and not path.is_symlink() and (legacy.exists() or legacy.is_symlink()):
+            return legacy
+        return path
+
     def concept_locked(self,cid):
         require(match(cid,CID) and cid!=DIRECT)
         root_path=self.store.path(self.store.namespace+'metadata.json')
@@ -215,7 +232,7 @@ class AudioResult:
 
     def separation_source_locked(self,proof,payload_sha):
         oid=proof['sourceOfficialRequestId']
-        path=self.root/oid
+        path=self.bgm_path(oid)
         require(not path.is_symlink() and path.is_dir())
         try:meta,raw=self.read_published_result(path,oid,original_only=True)
         except (FileNotFoundError,Conflict,ValueError,TypeError,KeyError) as exc:
@@ -237,9 +254,9 @@ class AudioResult:
         b=value['binding'];proof=self.separation_binding(b);a=value['artifact']
         require(type(a) is dict and set(a)=={'mimeType','sha256','bytes','base64'}
                 and a['sha256']!=proof['sourceSha256'])
-        dst=self.root/b['officialRequestId']
         with self.store.lock():
             self.check_root()
+            dst=self.bgm_path(b['officialRequestId'],write=False)
             if dst.exists() or dst.is_symlink():
                 try:
                     prior,prior_raw=self.read_published_result(dst,b['officialRequestId'])
@@ -259,6 +276,7 @@ class AudioResult:
                   'durationSeconds':seconds,'source':source['source'],'separation':proof,'bpm':None,
                   'bpmBasis':'unavailable','audio':{'path':'audio.wav',**info},
                   **{k:b[k] for k in ('officialRequestId','taskId','projectId','payloadSha256')}}
+            self.bgm_group(create=True)
             return self.publish_locked(dst,meta,raw)
 
     def remove_result(self,command):
@@ -268,8 +286,25 @@ class AudioResult:
         require(target=={'root':PREFIX.rstrip('/'),'path':oid,'kind':'directory'} and match(oid,OFFICIAL))
         with self.store.lock():
             self.check_root()
-            path=self.root/oid
+            canonical=self.bgm_group()/oid
+            legacy=self.root/oid
+            if (canonical.exists() or canonical.is_symlink()) and (legacy.exists() or legacy.is_symlink()):
+                raise Conflict('BGM dual publication cannot be removed during migration')
+            path=self.bgm_path(oid)
+            rid=digest([PREFIX.rstrip('/'),command['operationId']])
+            archive=self.root/'.deleted'/rid
+            if not path.exists() and not path.is_symlink() and (archive/'operation.json').is_file():
+                from contextlib import ExitStack
+                from single_target_delete import DIRFD,open_dir,read_record
+                with ExitStack() as stack:
+                    fd=os.open(self.root,DIRFD);stack.callback(os.close,fd)
+                    trash=open_dir(stack,fd,'.deleted',self.identity[0],private=True)
+                    slot=open_dir(stack,trash,rid,self.identity[0],private=True)
+                    prior=read_record(slot)
+                require(prior and prior.get('target',{}).get('path') in (oid,'bgm/'+oid))
+                path=self.root/prior['target']['path']
             if path.is_symlink() or path.exists():self.verify_removable_result(path,oid)
+            command={**command,'target':{**target,'path':path.relative_to(self.root).as_posix()}}
             # Use the same one-folder mover and lock as the shared workflow
             # primitives; archive ownership is local configuration, not wire.
             mover=SingleTargetDelete(self,PREFIX.rstrip('/'),archive='.deleted')
@@ -294,16 +329,17 @@ class AudioResult:
         rid='audio.import.'+digest([IMPORT_SCHEMA,'binari',title,source,info['sha256']])
         meta={'schemaVersion':IMPORT_RESULT,'id':rid,'projectId':'binari','kind':'bgm','title':title,
               'provenance':{'mode':'owner-manual','source':source},'audio':{'path':'audio.wav',**info}}
-        path=self.root/rid
         with self.store.lock():
             self.check_root()
+            path=self.bgm_path(rid,write=False)
             if path.exists() or path.is_symlink():return self.existing(path,meta,raw)
             if source is not None:
-                try:original,_=self.read_published_result(self.root/source['sourceOfficialRequestId'],
+                try:original,_=self.read_published_result(self.bgm_path(source['sourceOfficialRequestId']),
                                                          source['sourceOfficialRequestId'],original_only=True)
                 except (FileNotFoundError,Conflict,ValueError,TypeError,KeyError) as exc:
                     raise Rejected('manual audio source unavailable') from exc
                 require(original['audio']['sha256']==source['sourceSha256'])
+            self.bgm_group(create=True)
             return self.publish_locked(path,meta,raw)
 
     def existing(self,path,meta,raw):
@@ -322,7 +358,7 @@ class AudioResult:
             or bytes_of(path/'audio.wav',MAX_WAV)!=raw):
             raise Conflict('audio result identity reused')
         fsync_dir(path);fsync_dir(path.parent)
-        prefix=PREFIX+('effect/' if meta.get('kind')=='effect' else '')
+        prefix=PREFIX+(path.parent.name+'/' if path.parent.name in ('bgm','effect') else '')
         return {'ok':True,'resultRef':prefix+(meta['id'] if time_key=='publishedAt' else meta['officialRequestId'])+'/metadata.json'}
 
     def effect_publish(self,value):
@@ -368,13 +404,14 @@ class AudioResult:
         bpm=value['artifact'].get('bpm')
         meta={'schemaVersion':'workflow.audio-result.v1',**{k:b[k] for k in fields},'source':s,'bpm':bpm,'bpmBasis':'model' if bpm is not None else 'unavailable',
               'audio':{'path':'audio.wav',**info}}
-        path=self.root/b['officialRequestId']
         with self.store.lock():
             self.check_root()
+            path=self.bgm_path(b['officialRequestId'],write=False)
             if path.exists() or path.is_symlink():return self.existing(path,meta,raw)
             if not direct:
                 current=self.concept_locked(b['conceptId'])
                 require(current['sectionSha256']==s['sectionSha256'])
+            self.bgm_group(create=True)
             return self.publish_locked(path,meta,raw)
 
     def publish_locked(self,path,meta,raw):

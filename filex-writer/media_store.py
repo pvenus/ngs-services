@@ -1078,8 +1078,11 @@ def title_verify_pins(store,content):
              (content['background']['framePercent']==0 or manifest['frameCount']==1 or manifest['playback']['durationFrames']>=2))
         if entry is not None:title_need(manifest.get('sourceSha256')==entry['sourceSha256'])
         if content['bgm']:
-            p=content['bgm']['asset'];oid=p['id'];base=title_safe(project,'audio',oid)
-            m=title_read(store,title_safe(base,'metadata.json'),32768)
+            p=content['bgm']['asset'];oid=p['id'];base=title_safe(project,'audio','bgm',oid)
+            try:m=title_read(store,title_safe(base,'metadata.json'),32768)
+            except FileNotFoundError:
+                base=title_safe(project,'audio',oid)
+                m=title_read(store,title_safe(base,'metadata.json'),32768)
             title_need(type(m)is dict and m.get('projectId')=='binari' and
                  (m.get('schemaVersion')=='ngs.audio-import-result.v1' and m.get('id')==oid if oid.startswith('audio.import.')
                   else m.get('officialRequestId')==oid) and type(m.get('audio'))is dict and m['audio'].get('sha256')==p['sha256'])

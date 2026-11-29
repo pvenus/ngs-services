@@ -9,7 +9,7 @@ from .database import DataError
 from .filex_cas_transport import AudioPrewriteRejected
 from .filex_writer_binding import AUDIO_NAMESPACE
 from .filex_read import canonical, digest
-from .workflow_audio import MAX_BODY, MAX_WAV, OFFICIAL, PREFIX, REJECTION, SHA, TASK, Rejected, match, need
+from .workflow_audio import MAX_BODY, MAX_WAV, OFFICIAL, PREFIX, bgm_result_refs, REJECTION, SHA, TASK, Rejected, match, need
 from .workflow_delete_claim import ClaimDenied, PrivatePlannerClaim
 
 PATH='/v1/audio/ownership/workflow-separate'
@@ -29,8 +29,8 @@ def published_song(db,oid, *, derived=False):
         WHERE t.official_request_id=? AND t.task_id=? AND r.project_id='binari'
         AND r.request_type=? AND r.schema_version=? AND r.state='planned'
         AND t.task_key=? AND t.task_type=? AND t.worker_type='audio'
-        AND t.status='completed' AND t.result_ref=?""",
-        (oid,'workflow.task.'+digest([oid,key]),kind,schema,key,kind,PREFIX+oid+'/metadata.json')).fetchone()
+        AND t.status='completed' AND t.result_ref IN (?,?)""",
+        (oid,'workflow.task.'+digest([oid,key]),kind,schema,key,kind,*bgm_result_refs(oid))).fetchone()
     return row['payload_sha256'] if row is not None and match(row['payload_sha256'],SHA) else None
 
 
@@ -104,7 +104,7 @@ class WorkflowAudioSeparate:
                     raise ValueError('WORKFLOW_AUDIO_SEPARATE_SOURCE_RESPONSE')
                 return value
             result=tx.call('POST',WRITER_PATH,{'binding':b,'artifact':a})
-            if result!={'ok':True,'resultRef':PREFIX+b['officialRequestId']+'/metadata.json'}:
+            if not any(result=={'ok':True,'resultRef':ref} for ref in bgm_result_refs(b['officialRequestId'])):
                 raise ValueError('WORKFLOW_AUDIO_SEPARATE_RESULT_UNCONFIRMED')
             stack.close()
             save.complete(result['resultRef'])

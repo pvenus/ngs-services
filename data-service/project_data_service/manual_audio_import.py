@@ -93,7 +93,8 @@ def serve(handler):
     try:
         with service[1]() as writer:
             result=writer.call('POST',WRITER,body)
-        if result!={'ok':True,'resultRef':'canonical-files/binari/audio/'+rid+'/metadata.json'}:
+        from .workflow_audio import bgm_result_refs
+        if not any(result=={'ok':True,'resultRef':ref} for ref in bgm_result_refs(rid)):
             raise ValueError('MANUAL_AUDIO_IMPORT_RECEIPT')
         return handler.respond(200,{**result,'id':rid,'sha256':body['artifact']['sha256']})
     except AudioPrewriteRejected:

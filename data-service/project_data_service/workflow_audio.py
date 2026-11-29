@@ -11,6 +11,8 @@ WRITER_PATH='/v1/workflow/audio'
 SCHEMA='workflow.audio-generate-write.v2'
 PAYLOAD='ngs.audio-generate.v1'
 PREFIX='canonical-files/binari/audio/'
+def bgm_result_refs(oid):
+    return (PREFIX+'bgm/'+oid+'/metadata.json',PREFIX+oid+'/metadata.json')
 MAX_WAV=24*1024*1024
 MAX_BODY=((MAX_WAV+2)//3)*4+16384
 MAX_SOURCE=256*1024
@@ -121,7 +123,7 @@ class WorkflowAudio:
                 binding['directConceptSha256']=direct_sha
             t=stack.enter_context(self.writer_factory())
             result=t.call('POST',WRITER_PATH,{'binding':binding,'source':s,'artifact':a})
-            if result!={'ok':True,'resultRef':PREFIX+binding['officialRequestId']+'/metadata.json'}:
+            if not any(result=={'ok':True,'resultRef':ref} for ref in bgm_result_refs(binding['officialRequestId'])):
                 raise ValueError('WORKFLOW_AUDIO_RESULT_UNCONFIRMED')
             stack.close()
             save.complete(result['resultRef'])

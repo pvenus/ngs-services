@@ -27,7 +27,7 @@ class Tests(unittest.TestCase):
         self.complete(self.original,reason='RS_COMPLETED')
 
     def complete(self,claim,reason=None):
-        oid=claim['officialRequestId']; ref=PREFIX+oid+'/metadata.json'
+        oid=claim['officialRequestId']; ref=PREFIX+'bgm/'+oid+'/metadata.json'
         with sqlite3.connect(self.db) as q:
             q.execute("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE task_id=?",(ref,claim['taskId']))
             q.execute("UPDATE workflow_runs SET reason=? WHERE official_request_id=?",(reason,oid))
@@ -42,14 +42,14 @@ class Tests(unittest.TestCase):
                       (oid,'binari','audio.separate',PAYLOAD,encoded(p).decode(),digest(p)))
             q.execute("INSERT INTO workflow_tasks(task_id,official_request_id,task_key,task_type,worker_type,task_input,result_ref,updated_at,depends_on_task_id,status) VALUES(?,?,'audio_separate','audio.separate','audio',?,NULL,2,NULL,'running')",
                       (tid,oid,encoded(binding).decode()))
-        self.output=self.root/oid
+        self.output=self.root/'bgm'/oid
         return {'officialRequestId':oid,'taskId':tid,'projectId':'binari','payloadSha256':digest(p),'claimStamp':2}
 
     def call(self,body=None,suffix='',headers=None):
         return self.audio.call(body,suffix,base=self.base,headers=headers)
 
     def source_files(self):
-        return {f.name:f.read_bytes() for f in (self.root/self.source_id).iterdir()}
+        return {f.name:f.read_bytes() for f in (self.root/'bgm'/self.source_id).iterdir()}
 
     def test_scope_binary_publish_and_exact_replay_without_touching_source(self):
         self.assertEqual(self.call(),(200,{'enabled':True,'schemaVersion':SCHEMA}))
@@ -71,7 +71,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(caught.exception.code,401);caught.exception.close()
         wave=fixture.wav(seconds=9.8,amplitude=21)
         body={'claim':claim,'artifact':fixture.audio(wave)}
-        result={'ok':True,'resultRef':PREFIX+claim['officialRequestId']+'/metadata.json'}
+        result={'ok':True,'resultRef':PREFIX+'bgm/'+claim['officialRequestId']+'/metadata.json'}
         self.assertEqual(self.call(body),(200,result))
         self.assertEqual(self.audio.stored_state(claim),('completed',result['resultRef'],None))
         self.assertEqual(self.call(body)[0],422)
@@ -97,7 +97,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.call({'claim':claim,'sourceOfficialRequestId':self.source_id},'/asset'),(422,{'error':REJECTION}))
         self.assertEqual(self.call({'claim':claim},'/read',headers={'Origin':'http://127.0.0.1'})[0],403)
         body={'claim':claim,'artifact':fixture.audio(fixture.wav(amplitude=11))}
-        changed=self.root/self.source_id/'audio.wav'
+        changed=self.root/'bgm'/self.source_id/'audio.wav'
         changed.write_bytes(fixture.wav(amplitude=1))
         self.assertEqual(self.call(body)[0],409)
         self.assertEqual(self.audio.stored_state(claim),('failed',None,None))

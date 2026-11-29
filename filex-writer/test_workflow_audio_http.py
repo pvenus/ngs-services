@@ -102,11 +102,11 @@ class Tests(unittest.TestCase):
         root['sectionIds'].reverse();root['document']['hierarchy']['groups'].reverse()
         self.writer.write(self.root_metadata,encoded(root))
         self.assertEqual(self.call({'claim':claim},'/read'),(200,source))
-        ack={'ok':True,'resultRef':PREFIX+claim['officialRequestId']+'/metadata.json'}
+        ack={'ok':True,'resultRef':PREFIX+'bgm/'+claim['officialRequestId']+'/metadata.json'}
         self.assertEqual(self.call(wire),(200,ack))
         self.assertEqual(self.stored_state(claim),('completed',ack['resultRef'],None))
         self.assertEqual(self.call(wire),(422,{'error':REJECTION}))
-        d=self.root/claim['officialRequestId'];self.assertEqual(sorted(p.name for p in d.iterdir()),['audio.wav','metadata.json'])
+        d=self.root/'bgm'/claim['officialRequestId'];self.assertEqual(sorted(p.name for p in d.iterdir()),['audio.wav','metadata.json'])
         self.assertEqual((d/'audio.wav').read_bytes(),raw)
         recorded=json.loads((d/'metadata.json').read_bytes())
         self.assertEqual(recorded['source'],wire['source'])
@@ -131,7 +131,7 @@ class Tests(unittest.TestCase):
             return original(tx,method,path,body)
         with patch.object(FilexCASTransport,'call',observe):
             self.assertEqual(self.call(wire)[0],200)
-        self.assertEqual(self.stored_state(c),('completed',PREFIX+c['officialRequestId']+'/metadata.json',None))
+        self.assertEqual(self.stored_state(c),('completed',PREFIX+'bgm/'+c['officialRequestId']+'/metadata.json',None))
         self.assertEqual(self.stored_state(peer),('running',None,None))
 
     def test_direct_concept_is_derived_from_exact_claim_and_never_reads_filex_master(self):
@@ -152,7 +152,7 @@ class Tests(unittest.TestCase):
             wire=self.body(c,wav())
             self.assertEqual(self.call(wire)[0],200)
             self.assertEqual(self.call(wire)[0],422)
-        recorded=json.loads((self.root/c['officialRequestId']/'metadata.json').read_bytes())
+        recorded=json.loads((self.root/'bgm'/c['officialRequestId']/'metadata.json').read_bytes())
         self.assertEqual(recorded['source'],wire['source'])
         self.assertEqual(recorded['payloadSha256'],c['payloadSha256'])
         for key in ('conceptText','directConceptSha256','lyricsRequest','text','brief'):
@@ -184,7 +184,7 @@ class Tests(unittest.TestCase):
             self.assertEqual(self.call(self.body(denied,bad))[0],409)
             self.assertEqual(self.stored_state(denied),('failed',None,None))
         self.assertEqual(self.call(wire)[0],200)
-        recorded=json.loads((self.root/claim['officialRequestId']/'metadata.json').read_bytes())
+        recorded=json.loads((self.root/'bgm'/claim['officialRequestId']/'metadata.json').read_bytes())
         self.assertIsNone(recorded['durationSeconds'])
         self.assertEqual(recorded['audio']['durationSeconds'],90)
         self.assertNotIn('text',recorded)
@@ -216,11 +216,11 @@ class Tests(unittest.TestCase):
         c=self.plan(key='current-source')
         current=self.body(c,wav(hz=48000,channels=2))
         self.assertEqual(self.call(current)[0],200)
-        recorded=json.loads((self.root/c['officialRequestId']/'metadata.json').read_bytes())
+        recorded=json.loads((self.root/'bgm'/c['officialRequestId']/'metadata.json').read_bytes())
         self.assertEqual((recorded['bpm'],recorded['bpmBasis']),(None,'unavailable'))
 
     def test_writer_response_loss_marks_failed_without_replaying(self):
-        c=self.plan();w=self.body(c,wav(hz=24000));dest=self.root/c['officialRequestId']
+        c=self.plan();w=self.body(c,wav(hz=24000));dest=self.root/'bgm'/c['officialRequestId']
         real=os.rename
         def lost(a,b,*args,**kwargs):
             if Path(b)==dest:
@@ -260,8 +260,8 @@ class Tests(unittest.TestCase):
         scope='binari/audio'
         found=mcp('npc_folders_compare',{'scope':scope,'files':[]})
         self.assertFalse(found['isError'])
-        [folder]=found['structuredContent']['groups'];self.assertEqual(folder['folder'],oid)
-        self.assertEqual({e['path'] for e in folder['files']},{oid+'/audio.wav',oid+'/metadata.json'})
+        [folder]=found['structuredContent']['groups'];self.assertEqual(folder['folder'],'bgm')
+        self.assertEqual({e['path'] for e in folder['files']},{'bgm/'+oid+'/audio.wav','bgm/'+oid+'/metadata.json'})
         for e in folder['files']:
             item=mcp('npc_folder_file_chunk',{'scope':scope,'path':e['path'],'sha256':e['sha256'],'offset':0})
             self.assertFalse(item['isError'])
@@ -291,7 +291,7 @@ class Tests(unittest.TestCase):
         first=self.plan(key='first');second=self.plan(key='second')
         first_publish=self.body(first,wav());second_publish=self.body(second,wav(amplitude=1))
         self.assertEqual(self.call(first_publish)[0],200);self.assertEqual(self.call(second_publish)[0],200)
-        source=self.root/first['officialRequestId'];other=self.root/second['officialRequestId']
+        source=self.root/'bgm'/first['officialRequestId'];other=self.root/'bgm'/second['officialRequestId']
         inode=source.stat().st_ino;two={p.name:p.read_bytes() for p in source.iterdir()}
         sibling={p.name:p.read_bytes() for p in other.iterdir()}
         wire=self.delete_plan(first['officialRequestId'])
@@ -335,7 +335,7 @@ class Tests(unittest.TestCase):
         c=self.plan();w=self.body(c,wav())
         before=time.time_ns()//1_000_000
         self.assertEqual(self.call(w)[0],200)
-        path=self.root/c['officialRequestId']/'metadata.json'
+        path=self.root/'bgm'/c['officialRequestId']/'metadata.json'
         persisted=path.read_bytes();meta=json.loads(persisted)
         self.assertGreaterEqual(meta['generatedAt'],before)
         self.assertLessEqual(meta['generatedAt'],time.time_ns()//1_000_000)
