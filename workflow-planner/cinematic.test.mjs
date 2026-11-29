@@ -213,3 +213,26 @@ test('current background graph derives spiritual and pixel draft independently f
  assert.deepEqual(graph(backgroundAnimationType,anim).tasks.map(t=>t.key),['background_animation_spiritual_wan','background_animation_spiritual_upscale','background_animation_spiritual_publish']);
  assert.throws(()=>graph(backgroundAnimationType,{...anim,references:{original:reference}}));
 });
+
+test('background upscale uses one animation job and rejects publication with wrong lineage or aspect',async()=>{
+ const {backgroundUpscaleType,backgroundUpscaleSchema,cinematicSequenceResultRef}=await import('./cinematic-envelope.mjs');
+ const {verifyExtraCinematicReadback}=await import('./cinematic-readback.mjs');
+ const playback={durationFrames:84,speedCurve:[{frame:0,rate:1/6}],cameraCurve:[{frame:0,zoom:1,x:.5,y:.5}]};
+ const sequenceId='request.official.'+'c'.repeat(64);
+ const input={sequenceId,sourceSha256,expectedRevision:0,playback};
+ const payload={schemaVersion:backgroundUpscaleSchema,projectId:'binari',...input};
+ const row={...request(payload),requestType:backgroundUpscaleType,schemaVersion:backgroundUpscaleSchema};
+ const plan=buildPlan(row,{cinematicEnabled:true});
+ assert.deepEqual(plan.tasks,[{id:'workflow.task.'+sha(canonical([oid,'background_animation_upscale'])),
+  key:'background_animation_upscale',type:backgroundUpscaleType,workerType:'animation',dependsOn:null,input}]);
+ const resultRef=cinematicSequenceResultRef(oid),candidate={family:backgroundUpscaleType,officialRequestId:oid,resultRef,...input};
+ const manifest={schemaVersion:'ngs.cinematic-sequence-result.v1',projectId:'binari',officialRequestId:oid,sourceSha256,
+  width:5120,height:2880,masterFps:24,frameCount:8,group:{requestId:oid,variant:'pixel',backgroundSha256:'d'.repeat(64)},
+  upscale:{model:'seedvr2-7b-fp16',sourceWidth:2560,sourceHeight:1440,sourceSequenceId:sequenceId,scale:2},
+  frames:Array.from({length:8},(_,index)=>({index,bytes:100,sha256:'e'.repeat(64)})),playback};
+ const proof=m=>verifyExtraCinematicReadback(candidate,{ok:true,resultRef,manifest:m});
+ assert.equal(proof(manifest),true);
+ assert.equal(proof({...manifest,height:2879}),false);
+ assert.equal(proof({...manifest,upscale:{...manifest.upscale,sourceSequenceId:oid}}),false);
+ assert.equal(proof({...manifest,group:{...manifest.group,requestId:sequenceId}}),false);
+});
