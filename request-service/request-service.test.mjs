@@ -334,6 +334,25 @@ test('request_list returns only the nine summary fields, reads both states, and 
  assert.deepEqual(read(files.path,"SELECT type,name,sql FROM sqlite_schema ORDER BY name"),schema);
 });
 
+test('official effect results appear with their own ID and do not break the OPS list',async t=>{
+ const {directory}=folder(t);
+ const {submit,list}=await listener(t,directory);
+ await submit(input('ops-existing-npc'));
+ const {structuredContent:receipt,isError}= (await submit({sourceId:'local',requestType:'audio.effect.generate',
+  idempotencyKey:'ops-effect-list',payload:{schemaVersion:'ngs.audio-effect-generate.v1',
+   projectId:'binari',title:'문턱의 방울',prompt:'One short brass bell strike, no background sound.',durationSeconds:2}})).result;
+ assert.equal(isError,false);
+ for(const filters of [{limit:10},{status:'registered',limit:10}]){
+  const result=(await list(filters)).result;
+  assert.equal(result.isError,false);
+  const {requests}=result.structuredContent;
+  assert.equal(requests.length,2);
+  const effect=requests.find(row=>row.requestType==='audio.effect.generate');
+  assert.equal(effect.targetNpcId,receipt.officialRequestId);
+  assert.equal(effect.targetName,'문턱의 방울');
+ }
+});
+
 test('upscale and crop rows do not break an unfiltered operator request page',async t=>{
  const {directory}=folder(t);
  const inbox=openOfficialInbox(directory,{cinematicEnabled:true});
