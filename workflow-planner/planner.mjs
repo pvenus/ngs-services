@@ -12,6 +12,7 @@ import {npcPlanningUpdateType,npcPlanningUpdateTaskKey,validateNPCPlanningUpdate
 
 import {npcPlanningAddType,npcPlanningAddTaskKey,validateNPCPlanningAdd} from './npc-planning-add-envelope.mjs';
 
+import {audioEffectType,audioEffectTask,audioEffectInvalid,audioEffectRef,validateAudioEffect} from './audio-effect-envelope.mjs';
 import {audioRequestType,audioTaskKey,validateAudioGenerate} from './audio-generate-envelope.mjs';
 import {audioDeleteType,audioDeleteTaskKey,validateAudioDelete} from './audio-delete-envelope.mjs';
 import {audioSeparateType,audioSeparateTaskKey,validateAudioSeparate} from './audio-separate-envelope.mjs';
@@ -42,7 +43,7 @@ export function checkRow(row){
  const site=exact(row,[...rowKeys,'sourceId','sourceKey'])&&row.sourceId==='space'&&
   typeof row.sourceKey==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(row.sourceKey)&&
   row.officialRequestId==='request.official.'+sha(canonical(['request.official.v1','space',row.projectId,row.sourceKey]));
- ensure((exact(row,rowKeys)||site)&&typeof row.officialRequestId==='string'&&identity.test(row.officialRequestId)&&['npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,audioRequestType,audioDeleteType,fileDeleteType,fileUpdateType,audioSeparateType,motion2DRequestType,npcAnimationRegenerateType,propImageType,...allCinematicTypes,...uiAssetTypes,...propTypes,...mapTypes,...assemblyTypes,titleType].includes(row.requestType)&&row.projectId==='binari'&&
+ ensure((exact(row,rowKeys)||site)&&typeof row.officialRequestId==='string'&&identity.test(row.officialRequestId)&&['npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,audioRequestType,audioEffectType,audioDeleteType,fileDeleteType,fileUpdateType,audioSeparateType,motion2DRequestType,npcAnimationRegenerateType,propImageType,...allCinematicTypes,...uiAssetTypes,...propTypes,...mapTypes,...assemblyTypes,titleType].includes(row.requestType)&&row.projectId==='binari'&&
    row.status==='registered'&&Number.isSafeInteger(row.registeredAt)&&row.registeredAt>=0&&
    typeof row.payloadSha256==='string'&&/^[a-f0-9]{64}$/.test(row.payloadSha256),'WORKFLOW_ROW_INVALID');
  if(assemblyTypes.includes(row.requestType)){
@@ -67,6 +68,7 @@ export function checkRow(row){
   row.requestType===titleType?validateTitleGenerate:
   row.requestType===audioDeleteType?validateAudioDelete:
   row.requestType===audioSeparateType?validateAudioSeparate:
+  row.requestType===audioEffectType?validateAudioEffect:
   row.requestType===audioRequestType?validateAudioGenerate:
   row.requestType===npcPlanningAddType?validateNPCPlanningAdd:
   row.requestType===npcPlanningUpdateType?validateNPCPlanningUpdate:
@@ -179,6 +181,11 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
   ensure(sourceOfficialRequestId!==row.officialRequestId,'NGS_AUDIO_SEPARATE_PAYLOAD_INVALID');
   const task={id:'workflow.task.'+sha(canonical([row.officialRequestId,audioSeparateTaskKey])),key:audioSeparateTaskKey,
    type:audioSeparateType,workerType:'audio',dependsOn:null,input:{sourceOfficialRequestId,sourceSha256}};
+  return {payload,tasks:[task]};
+ }
+ if(row.requestType===audioEffectType){
+  const task={id:'workflow.task.'+sha(canonical([row.officialRequestId,audioEffectTask])),key:audioEffectTask,
+    type:audioEffectType,workerType:'audio',dependsOn:null,input:{durationSeconds:row.payload.durationSeconds}};
   return {payload,tasks:[task]};
  }
  if(row.requestType===audioRequestType){
@@ -384,6 +391,7 @@ const backgroundStageProof=({row,stage,resultRef})=>stage==='publish'?row.result
 const failurePolicies=new Map([
  [npcAnimationRegenerateType,hasExhaustedRegenerationGraph],
  [audioSeparateType,hasExhaustedSingleTask],
+ [audioEffectType,hasExhaustedSingleTask],
  [propImageType,hasExhaustedSingleTask],
  [cinematicType,hasExhaustedSingleTask],
  [cinematicSequenceType,hasExhaustedSingleTask],
@@ -506,6 +514,12 @@ export class PlannerStore{
      const resultRef=assemblyRef(assemblyId,expectedRevision+1);
      if(rows[0].result_ref===resultRef)result.push({official_request_id:row.official_request_id,
       publication:{family:row.request_type,officialRequestId:row.official_request_id,resultRef}});
+     continue;
+    }
+    if(row.request_type===audioEffectType){
+     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,2);
+     if(plan&&rows.length===1&&exactStoredTask(rows[0],plan.tasks[0])&&rows[0].result_ref===audioEffectRef(row.official_request_id))
+      result.push({official_request_id:row.official_request_id});
      continue;
     }
     if(row.request_type===titleType){
@@ -693,7 +707,7 @@ export async function pollOnce(store,rs){
       continue;
      }
      if([cinematicUnavailable,'WORKFLOW_COMBAT_NOT_SUPPORTED',propImageUnavailable,propGenerateUnavailable,propGenerateMotionUnavailable,propMutationUnavailable].includes(e.message)){unsupported++;continue;}
-     if(![cinematicInvalid,propImageInvalid,propGenerateInvalid,'WORKFLOW_ROW_INVALID','WORKFLOW_PAYLOAD_BINDING_CHANGED','WORKFLOW_REPLAY_CHANGED','NGS_TITLE_PAYLOAD_INVALID','NGS_ONE_STOP_PAYLOAD_INVALID','NGS_CONCEPT_CATEGORY_PAYLOAD_INVALID','NGS_NPC_PLANNING_UPDATE_PAYLOAD_INVALID','NGS_NPC_PLANNING_ADD_PAYLOAD_INVALID','NGS_AUDIO_GENERATE_PAYLOAD_INVALID','NGS_AUDIO_DELETE_PAYLOAD_INVALID','NGS_AUDIO_SEPARATE_PAYLOAD_INVALID','NGS_MOTION_PRESET_CONVERT_2D_PAYLOAD_INVALID','NGS_NPC_ANIMATION_REGENERATE_PAYLOAD_INVALID'].includes(e.message))throw e;
+     if(![audioEffectInvalid,cinematicInvalid,propImageInvalid,propGenerateInvalid,'WORKFLOW_ROW_INVALID','WORKFLOW_PAYLOAD_BINDING_CHANGED','WORKFLOW_REPLAY_CHANGED','NGS_TITLE_PAYLOAD_INVALID','NGS_ONE_STOP_PAYLOAD_INVALID','NGS_CONCEPT_CATEGORY_PAYLOAD_INVALID','NGS_NPC_PLANNING_UPDATE_PAYLOAD_INVALID','NGS_NPC_PLANNING_ADD_PAYLOAD_INVALID','NGS_AUDIO_GENERATE_PAYLOAD_INVALID','NGS_AUDIO_DELETE_PAYLOAD_INVALID','NGS_AUDIO_SEPARATE_PAYLOAD_INVALID','NGS_MOTION_PRESET_CONVERT_2D_PAYLOAD_INVALID','NGS_NPC_ANIMATION_REGENERATE_PAYLOAD_INVALID'].includes(e.message))throw e;
      invalid++;
     }
    }

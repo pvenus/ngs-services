@@ -53,8 +53,10 @@ def bgm(v):
             num(v['volume'],0,1) and v['loopMode'] in ('loop','once'))
 def buttons(v):
     return (type(v) is list and 1<=len(v)<=2 and all(
-        keys(b,('action','text','asset','typography')) and b['action']==action and text(b['text'],50) and
-        opt(b['asset'],pin) and typography(b['typography']) for b,action in zip(v,('enter','quit'))))
+        (keys(b,('action','text','asset','typography')) or keys(b,('action','text','asset','typography','sound'))) and
+        b['action']==action and text(b['text'],50) and opt(b['asset'],pin) and typography(b['typography']) and
+        opt(b.get('sound'),lambda s:keys(s,('asset','volume')) and pin(s['asset']) and num(s['volume'],0,1))
+        for b,action in zip(v,('enter','quit'))))
 def title_meta(v):
     return (keys(v,('schemaVersion','displayName','logo','background','bgm','buttons','titleTypography','opening','closing','layout')) and
             v['schemaVersion']==CONTENT and text(v['displayName'],80) and opt(v['logo'],pin) and background(v['background']) and

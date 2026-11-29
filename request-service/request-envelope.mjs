@@ -11,6 +11,7 @@ import {npcPlanningUpdateType,npcPlanningUpdateSchema,validateNPCPlanningUpdate}
 
 import {npcPlanningAddType,npcPlanningAddSchema,validateNPCPlanningAdd} from './npc-planning-add-envelope.mjs';
 
+import {audioEffectType,audioEffectSchema,validateAudioEffect} from './audio-effect-envelope.mjs';
 import {audioRequestType,audioSchema,validateAudioGenerate} from './audio-generate-envelope.mjs';
 import {motion2DRequestType,motion2DSchema,validateMotion2D} from './motion-preset-convert-2d-envelope.mjs';
 import {audioDeleteType,audioDeleteSchema,validateAudioDelete} from './audio-delete-envelope.mjs';
@@ -45,6 +46,7 @@ const workflowFamilies=new Map([
  [conceptCategoryRequestType,{schemas:[conceptCategorySchema],validate:validateConceptCategory}],
  [npcPlanningUpdateType,{schemas:[npcPlanningUpdateSchema],validate:validateNPCPlanningUpdate}],
  [npcPlanningAddType,{schemas:[npcPlanningAddSchema],validate:validateNPCPlanningAdd}],
+ [audioEffectType,{schemas:[audioEffectSchema],validate:validateAudioEffect}],
  [audioRequestType,{schemas:[audioSchema],validate:validateAudioGenerate}],
  [audioDeleteType,{schemas:[audioDeleteSchema],validate:validateAudioDelete}],
  [audioSeparateType,{schemas:[audioSeparateSchema],validate:validateAudioSeparate}],

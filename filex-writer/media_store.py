@@ -1009,8 +1009,10 @@ def title_bgm(v):
             title_num(v['volume'],0,1) and v['loopMode'] in ('loop','once'))
 def title_buttons(v):
     return (type(v) is list and 1<=len(v)<=2 and all(
-        title_keys(b,('action','text','asset','typography')) and b['action']==action and title_text(b['text'],50) and
-        title_opt(b['asset'],title_pin) and title_typography(b['typography']) for b,action in zip(v,('enter','quit'))))
+        (title_keys(b,('action','text','asset','typography')) or title_keys(b,('action','text','asset','typography','sound'))) and
+        b['action']==action and title_text(b['text'],50) and title_opt(b['asset'],title_pin) and title_typography(b['typography']) and
+        title_opt(b.get('sound'),lambda s:title_keys(s,('asset','volume')) and title_pin(s['asset']) and title_num(s['volume'],0,1))
+        for b,action in zip(v,('enter','quit'))))
 def title_meta(v):
     return (title_keys(v,('schemaVersion','displayName','logo','background','bgm','buttons','titleTypography','opening','closing','layout')) and
             v['schemaVersion']==title_CONTENT and title_text(v['displayName'],80) and title_opt(v['logo'],title_pin) and title_background(v['background']) and
@@ -1082,6 +1084,14 @@ def title_verify_pins(store,content):
                  (m.get('schemaVersion')=='ngs.audio-import-result.v1' and m.get('id')==oid if oid.startswith('audio.import.')
                   else m.get('officialRequestId')==oid) and type(m.get('audio'))is dict and m['audio'].get('sha256')==p['sha256'])
             title_pinned_bytes(store,title_safe(base,'audio.wav'),p,24*1024*1024)
+        for button in content['buttons']:
+            if not button.get('sound'):continue
+            p=button['sound']['asset'];oid=p['id'];base=title_safe(project,'audio','effect',oid)
+            m=title_read(store,title_safe(base,'metadata.json'),32768)
+            title_need(type(m)is dict and m.get('schemaVersion')=='workflow.audio-result.v1' and
+                 m.get('projectId')=='binari' and m.get('kind')=='effect' and m.get('officialRequestId')==oid and
+                 type(m.get('audio'))is dict and m['audio'].get('path')=='audio.wav' and m['audio'].get('sha256')==p['sha256'])
+            title_pinned_bytes(store,title_safe(base,'audio.wav'),p,4*1024*1024)
         for kind,p in [('logo',content['logo']),*(('button',b['asset']) for b in content['buttons'])]:
             if p is None:continue
             m=store.ui_asset_result({'officialRequestId':p['id']})

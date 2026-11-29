@@ -10,6 +10,8 @@ from project_data_service.http_server import Handler
 from project_data_service.workflow_delete_claim import PrivatePlannerClaim
 from project_data_service.workflow_file_update import WorkflowFileUpdate,PATH as UPDATE
 from project_data_service.workflow_title import WorkflowTitle,PATH,CAP
+from project_data_service.workflow_audio_effect import AudioEffect,PATH as EFFECT,SCHEMA as EFFECT_CAP
+from test_workflow_audio_http import wav as effect_wav,audio as effect_artifact
 from test_scope_registry import UnifiedFixture
 REPO=Path(__file__).resolve().parents[1]
 OID=lambda n:'request.official.'+n*64
@@ -64,7 +66,11 @@ console.log(JSON.stringify({officialRequestId,projectId:'binari',taskId:s.db.pre
         def bind():
             return FilexCASTransport({'schemaVersion':'pds-filex-cas.v1','projectId':'binari','enabled':True,'endpoint':self.origin,
               'tokenFile':str(self.secret/'media'/'writer_token'),'writerScope':'ui'})
+        def bind_audio():
+            return FilexCASTransport({'schemaVersion':'pds-filex-cas.v1','projectId':'binari','enabled':True,'endpoint':self.origin,
+              'tokenFile':str(self.secret/'concept'/'writer_token'),'writerScope':'audio'})
         app=ThreadingHTTPServer(('127.0.0.1',0),Handler)
+        app.workflow_audio_effect=AudioEffect(planner,bind_audio)
         app.workflow_title=WorkflowTitle(planner,writer_factory=bind)
         app.workflow_file_update=WorkflowFileUpdate(planner,title_factory=bind)
         thread=Thread(target=app.serve_forever,daemon=True);thread.start()
@@ -103,11 +109,30 @@ console.log(JSON.stringify({officialRequestId,projectId:'binari',taskId:s.db.pre
         update={'schemaVersion':'ngs.file-update.v1','projectId':'binari',
                 'target':{'root':'canonical-files/binari/ui/titles','path':aid,'kind':'metadata'},
                 'expected':{'revision':1,'officialRequestId':aid},'content':{**c,'background':{**c['background'],'framePercent':30}}}
+        self.assertEqual(call(EFFECT),{'enabled':True,'schemaVersion':EFFECT_CAP})
+        request={'schemaVersion':'ngs.audio-effect-generate.v1','projectId':'binari','title':'작은 방울',
+                 'prompt':'A single bronze bell click','durationSeconds':.75}
+        cue=stage('e',request,'audio.effect.generate')
+        cue_wav=effect_wav(seconds=.75,hz=44100,amplitude=200)
+        cue_body={'claim':cue,'artifact':effect_artifact(cue_wav)}
+        rejected=call(EFFECT,{'claim':{**cue,'claimStamp':1},'artifact':cue_body['artifact']},422)
+        self.assertEqual(rejected,{'error':'WORKFLOW_AUDIO_REJECTED_BEFORE_WRITE'})
+        cue_id=cue['officialRequestId'];expected='canonical-files/binari/audio/effect/'+cue_id+'/metadata.json'
+        self.assertEqual(call(EFFECT,cue_body),{'ok':True,'resultRef':expected})
+        cue_path=self.data/'audio'/'effect'/cue_id
+        self.assertEqual((cue_path/'audio.wav').read_bytes(),cue_wav)
+        stored=json.loads((cue_path/'metadata.json').read_bytes())
+        self.assertEqual((stored['kind'],stored['durationSeconds'],stored['audio']['sha256']),('effect',.75,sha(cue_wav)))
+        self.assertFalse((self.data/'audio'/cue_id).exists())
+        call(EFFECT,cue_body,422)  # cannot overwrite a completed claim
+        update['content']['buttons']=[{**c['buttons'][0],'sound':{'asset':{'id':cue_id,'sha256':sha(cue_wav)},'volume':.7}},*c['buttons'][1:]]
         changed=stage('a',update,'file.update',claim=not worker_root)
         second=run_agent(changed,update=True)
         self.assertEqual(call(UPDATE+'/result',{'officialRequestId':changed['officialRequestId']}),second)
         self.assertEqual(call(PATH+'/result',{'officialRequestId':aid}),first)
-        self.assertEqual(json.loads((root/'metadata.json').read_text())['content']['background']['framePercent'],30)
+        current=json.loads((root/'metadata.json').read_text())['content']
+        self.assertEqual(current['background']['framePercent'],30)
+        self.assertEqual(current['buttons'][0]['sound'],update['content']['buttons'][0]['sound'])
         self.assertEqual(json.loads((root/'.revisions'/'1.json').read_text())['content']['background']['framePercent'],0)
         stale=stage('9',update,'file.update')
         self.assertEqual(call(UPDATE,{'claim':stale},409),{'error':'TITLE_REVISION_OR_PIN_CONFLICT'})
@@ -117,4 +142,4 @@ console.log(JSON.stringify({officialRequestId,projectId:'binari',taskId:s.db.pre
         self.assertFalse((self.data/'ui'/'titles'/bad['officialRequestId']).exists())
         with sqlite3.connect(db) as sql:
             rows=sql.execute('SELECT status,save_started_at FROM workflow_tasks ORDER BY official_request_id').fetchall()
-        self.assertEqual(rows,[('failed',None),('failed',None),('completed',None),('completed',None)])
+        self.assertEqual(rows,[('failed',None),('failed',None),('completed',None),('completed',None),('completed',None)])

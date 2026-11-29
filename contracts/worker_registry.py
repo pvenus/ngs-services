@@ -72,6 +72,14 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_BACKGROUND_QUEUE_ADAPTER_CONTRACT')
+  elif worker=='audio':
+   mode=action['id']
+   if (mode!='audio.effect.generate' or action.get('modelCalls')!=1 or action['dependsOn']!=[] or
+       registry['requestTypes'].get(mode,{}).get('stageIds')!=[mode] or
+       action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','const':'ngs.audio-effect-generate.v1'} or
+       policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
+       policy.get('apply')!='authorized-mutation'):
+    raise ValueError('LAYA_AUDIO_EFFECT_ADAPTER_CONTRACT')
   elif worker=='document':
    mode=action['id']
    if (mode not in ('map.generate','map.update','assembly.generate','assembly.update','title.generate') or action.get('modelCalls')!=(4 if mode=='map.generate' else 1 if mode=='assembly.generate' else 0) or

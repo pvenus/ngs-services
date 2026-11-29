@@ -8,6 +8,7 @@ import {canonicalWorkflowPayload,knownWorkflowSchema} from './request-envelope.m
 import {conceptCategoryRequestType} from './concept-category-envelope.mjs';
 import {npcPlanningUpdateType} from './npc-planning-update-envelope.mjs';
 import {npcPlanningAddType} from './npc-planning-add-envelope.mjs';
+import {audioEffectType} from './audio-effect-envelope.mjs';
 import {audioRequestType} from './audio-generate-envelope.mjs';
 import {motion2DRequestType} from './motion-preset-convert-2d-envelope.mjs';
 import {npcAnimationRegenerateType} from './npc-animation-regenerate-envelope.mjs';
@@ -79,6 +80,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
   ELSE CASE request_type WHEN '${conceptCategoryRequestType}' THEN json_extract(payload_json,'$.title')
    WHEN '${npcPlanningUpdateType}' THEN json_extract(payload_json,'$.role')
    WHEN '${npcPlanningAddType}' THEN json_extract(payload_json,'$.title')
+   WHEN '${audioEffectType}' THEN json_extract(payload_json,'$.title')
    WHEN '${audioRequestType}' THEN json_extract(payload_json,'$.title')
    WHEN '${audioDeleteType}' THEN coalesce((SELECT json_extract(g.payload_json,'$.title') FROM official_requests g
       WHERE g.official_request_id=json_extract(official_requests.payload_json,'$.officialRequestId')

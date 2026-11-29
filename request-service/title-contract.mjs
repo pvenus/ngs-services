@@ -42,7 +42,9 @@ export function validTitleMeta(v){
   opt(m,m=>object(m,['asset','volume','loopMode'])&&pin(m.asset,audioId)&&number(m.volume,0,1)&&checkEnum(m.loopMode,'loop','once'))&&
   Array.isArray(buttons)&&buttons.length>=1&&buttons.length<=2&&buttons[0]?.action==='enter'&&
   (buttons.length===1||buttons[1]?.action==='quit')&&
-  buttons.every(button=>object(button,['action','text','asset','typography'])&&text(button.text,50)&&opt(button.asset,pin)&&typography(button.typography));
+  buttons.every(button=>object(button,['action','text','asset','typography',...(button&&Object.hasOwn(button,'sound')?['sound']:[])])&&
+   text(button.text,50)&&opt(button.asset,pin)&&typography(button.typography)&&
+   (!Object.hasOwn(button,'sound')||opt(button.sound,s=>object(s,['asset','volume'])&&pin(s.asset)&&number(s.volume,0,1))));
 }
 export function validTitleGenerate(v){
  return object(v,['schemaVersion','projectId','title','intent','content'])&&v.schemaVersion===titleGenerateSchema&&v.projectId==='binari'&&
@@ -78,7 +80,7 @@ export const titleMetaPayloadSchema=obj({
  schemaVersion:{const:titleSchema},displayName:txt(80),logo:nullable(pinSpec()),
  background:obj({sequence:pinSpec(),fit:fitSpec,entryFit:fitSpec,entryFitSeconds:num(0,20),entryFitCurve:easeSpec,loopMode:en('loop','pingpong'),framePercent:num(0,100,'integer'),loopSpeed:num(.05,8),fadeSeconds:num(0,20)}),
  bgm:nullable(obj({asset:pinSpec('^(request[.]official|audio[.]import)[.][a-f0-9]{64}$'),volume:num(0,1),loopMode:en('loop','once')})),
- buttons:{type:'array',minItems:1,maxItems:2,items:obj({action:en('enter','quit'),text:txt(50),asset:nullable(pinSpec()),typography:typo})},
+ buttons:{type:'array',minItems:1,maxItems:2,items:{...obj({action:en('enter','quit'),text:txt(50),asset:nullable(pinSpec()),typography:typo,sound:nullable(obj({asset:pinSpec(),volume:num(0,1)}))}),required:['action','text','asset','typography']}},
  titleTypography:typo,
  opening:obj({fadeSeconds:num(0,20),hudRevealSeconds:num(0,10),fadeCurve:easeSpec,hudRevealCurve:easeSpec}),
  closing:obj({hudHideSeconds:num(0,10),hudHideCurve:easeSpec,fadeCurve:easeSpec,replayText:txt(50,0)}),

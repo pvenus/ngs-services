@@ -12,6 +12,8 @@ MAX_SOURCE=256*1024
 DIRECT='direct'
 SEPARATE_PATH='/v1/workflow/audio-separate'
 IMPORT_PATH='/v1/workflow/audio-import'
+EFFECT_PATH='/v1/workflow/audio-effect'
+EFFECT_LIMIT=4*1024*1024
 IMPORT_SCHEMA='ngs.audio-import.v1'
 IMPORT_RESULT='ngs.audio-import-result.v1'
 SEPARATION_KEYS={'sourceOfficialRequestId','sourceSha256'}
@@ -319,8 +321,34 @@ class AudioResult:
             or {k:v for k,v in previous.items() if k!=time_key}!={k:v for k,v in meta.items() if k!=time_key}
             or bytes_of(path/'audio.wav',MAX_WAV)!=raw):
             raise Conflict('audio result identity reused')
-        fsync_dir(path);fsync_dir(self.root)
-        return {'ok':True,'resultRef':PREFIX+(meta['id'] if time_key=='publishedAt' else meta['officialRequestId'])+'/metadata.json'}
+        fsync_dir(path);fsync_dir(path.parent)
+        prefix=PREFIX+('effect/' if meta.get('kind')=='effect' else '')
+        return {'ok':True,'resultRef':prefix+(meta['id'] if time_key=='publishedAt' else meta['officialRequestId'])+'/metadata.json'}
+
+    def effect_publish(self,value):
+        require(type(value) is dict and set(value)=={'binding','artifact'})
+        b,a=value['binding'],value['artifact']
+        require(type(b) is dict and set(b)=={'officialRequestId','taskId','projectId','payloadSha256','kind','title','durationSeconds'}
+                and b['projectId']=='binari' and match(b['officialRequestId'],OFFICIAL)
+                and match(b['payloadSha256'],SHA) and b['kind']=='effect'
+                and b['taskId']=='workflow.task.'+digest([b['officialRequestId'],'audio_effect_generate'])
+                and type(b['title']) is str and 1<=len(b['title'])<=120 and b['title']==b['title'].strip()
+                and not re.search(r'[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]',b['title'])
+                and type(b['durationSeconds']) in (float,int) and .25<=b['durationSeconds']<=8
+                and type(a) is dict and set(a)=={'mimeType','sha256','bytes','base64'}
+                and type(a['bytes']) is int and a['bytes']<=EFFECT_LIMIT)
+        raw,info=wav_artifact(a,b['durationSeconds'],tolerance=.025)
+        meta={'schemaVersion':'workflow.audio-result.v1',**b,'audio':{'path':'audio.wav',**info}}
+        with self.store.lock():
+            self.check_root()
+            group=self.root/'effect'
+            group.mkdir(exist_ok=True)
+            if group.is_symlink() or group.resolve(strict=True)!=group or group.stat().st_dev!=self.identity[0]:
+                raise Conflict('effect group not canonical')
+            fsync_dir(self.root)
+            path=group/b['officialRequestId']
+            if path.exists() or path.is_symlink():return self.existing(path,meta,raw)
+            return self.publish_locked(path,meta,raw)
 
     def publish(self,value):
         require(type(value) is dict and set(value)=={'binding','source','artifact'})
@@ -351,7 +379,7 @@ class AudioResult:
 
     def publish_locked(self,path,meta,raw):
         meta['publishedAt' if meta.get('schemaVersion')==IMPORT_RESULT else 'generatedAt']=time.time_ns()//1_000_000
-        stage=Path(tempfile.mkdtemp(prefix='.audio-stage-',dir=self.root))
+        stage=Path(tempfile.mkdtemp(prefix='.audio-stage-',dir=path.parent))
         try:
             for name,data in (('audio.wav',raw),('metadata.json',encoded(meta))):
                 with (stage/name).open('xb') as f:
@@ -359,7 +387,7 @@ class AudioResult:
             fsync_dir(stage)
             # Same lock is the only writer authority for this mounted root.
             if path.exists() or path.is_symlink():raise Conflict('audio result concurrently occupied')
-            os.rename(stage,path);fsync_dir(self.root)
+            os.rename(stage,path);fsync_dir(path.parent)
         finally:
             if stage.exists():shutil.rmtree(stage)
         return self.existing(path,meta,raw)

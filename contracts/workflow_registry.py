@@ -1,5 +1,5 @@
 """Operator-maintained workflow configuration. No model or request can supply a registry."""
-import hashlib,json,os,re
+import hashlib,json,math,os,re
 from pathlib import Path
 FIELDS=('planningPose','posePreset','id','workerId','presetId','presetVersion','categoryRole','candidateCount','modelCalls','dependsOn','outputPolicy')
 def canonical(v):return json.dumps(v,ensure_ascii=False,sort_keys=True,separators=(',',':'))
@@ -102,11 +102,12 @@ def validate_request_fields(request,registry,action_ids):
    if not valid:raise ValueError('WORKFLOW_REQUIRED_USER_FIELD_INVALID:'+field)
   for field,rule in action.get('requestRequirements',{}).items():
    value=request.get(field);kind=rule.get('type')
-   valid=(isinstance(value,str) and bool(value.strip())) if kind=='string' else (type(value)is int) if kind=='integer' else (isinstance(value,list) and all(isinstance(x,str) and x.strip() for x in value)) if kind=='string-array' else False
+   valid=(isinstance(value,str) and bool(value.strip())) if kind=='string' else (type(value)is int) if kind=='integer' else (type(value) in (int,float) and (type(value)is int or math.isfinite(value))) if kind=='number' else (isinstance(value,list) and all(isinstance(x,str) and x.strip() for x in value)) if kind=='string-array' else False
    if valid and 'enum'in rule:valid=value in rule['enum']
    if valid and 'const'in rule:valid=value==rule['const']
    if valid and 'pattern'in rule:valid=re.fullmatch(rule['pattern'],value)is not None
    if valid and 'minimum'in rule:valid=value>=rule['minimum']
+   if valid and 'maximum'in rule:valid=value<=rule['maximum']
    if valid and 'minItems'in rule:valid=len(value)>=rule['minItems']
    if valid and 'minLength'in rule:valid=len(value)>=rule['minLength']
    if valid and rule.get('unique'):valid=len(value)==len(set(value))

@@ -104,6 +104,8 @@ class Handler(DomainHandler):
         from .workflow_audio_separate import PATH as separate_path,serve as audio_separate
         if media_path in (separate_path,separate_path+'/read',separate_path+'/asset'):return audio_separate(self)
 
+        from .workflow_audio_effect import PATH as effect_path,serve as audio_effect
+        if media_path==effect_path:return audio_effect(self)
         from .workflow_audio import PATH as audio_workflow_path,serve as audio_workflow
         if media_path in (audio_workflow_path,audio_workflow_path+'/read'):return audio_workflow(self)
 
@@ -680,6 +682,8 @@ def serve(storage_root: Path, host: str, port: int):
         server.workflow_audio=WorkflowAudio(app.concept,planner,writer_factory=lambda:writer('audio'))
         from .workflow_audio_separate import WorkflowAudioSeparate
         server.workflow_audio_separate=WorkflowAudioSeparate(app.concept,planner,writer_factory=lambda:writer('audio'))
+        from .workflow_audio_effect import AudioEffect
+        server.workflow_audio_effect=AudioEffect(planner,lambda:writer('audio'))
     planning_add=os.environ.get('PDS_WORKFLOW_NPC_PLANNING_ADD','0')
     if planning_add not in ('0','1'):raise ValueError('NPC_PLANNING_ADD_OPT_IN')
     if planning_add=='1':
