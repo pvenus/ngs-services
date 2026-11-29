@@ -912,4 +912,12 @@ class ScopedNPCStore(FencedOwnedNPCStore):
     def catalog_lock(self):
         root=self.safe('.locks')
         root.mkdir(mode=0o700,exist_ok=True)
-        return self.lock_at(self.safe('.locks/meta.lock'))
+        return self._locked_catalog_layout(self.safe('.locks/meta.lock'))
+
+    @contextmanager
+    def _locked_catalog_layout(self,lock):
+        with self.lock_at(lock):
+            pending=self.root/'metadata.json'
+            if pending.exists() or pending.is_symlink():
+                raise Conflict('NPC canonical catalog layout cutover pending')
+            yield
