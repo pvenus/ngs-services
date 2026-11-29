@@ -80,3 +80,19 @@ test('UI asset, title and effect delete each plan one official item directory, p
   assert.throws(()=>plan({...payload,expected:{sha256:expected.sha256.toUpperCase()}}));
  }
 });
+
+test('nonrepresentative NPC portrait groups plan one scoped exact delete and protect representative',()=>{
+ const target={root:'canonical-files/binari/npcs/portrait-groups',path:'npc.momo/named-happy',kind:'directory'};
+ const expected={sourceSha256:'a'.repeat(64)},schemaVersion='ngs.file-delete.v1',projectId='binari';
+ const plan=payload=>buildPlan({officialRequestId:'request.official.'+'e'.repeat(64),requestType:'file.delete',
+  schemaVersion,projectId,payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:1});
+ for(const source of ['named-happy','standard-idle','standard-combat']){
+  const t={...target,path:'npc.momo/'+source};
+  assert.deepEqual(plan({schemaVersion,projectId,target:t,expected}).tasks.map(({key,workerType,input})=>({key,workerType,input})),
+   [{key:'file_delete',workerType:'file',input:{target:t,expected}}]);
+ }
+ for(const path of ['npc.momo/standard-representative','npc.momo/named-representative','npc.momo/named-idle','npc.momo/../named-happy']){
+  assert.throws(()=>plan({schemaVersion,projectId,target:{...target,path},expected}));
+ }
+ assert.throws(()=>plan({schemaVersion,projectId,target,expected:{sourceSha256:'A'.repeat(64)}}));
+});
