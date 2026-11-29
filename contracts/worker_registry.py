@@ -70,6 +70,14 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        action.get('selectable') is not False or policy.get('kind')!='single-result' or policy.get('count')!=1 or
        policy.get('selection')!='none' or policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_AUDIO_EFFECT_TRIM_ADAPTER_CONTRACT')
+  elif action['id']=='npc.portrait.eight-way':
+   mode=action['id']
+   if (worker!='image' or action.get('modelCalls')!=8 or action['dependsOn']!=[] or
+       registry['requestTypes'].get(mode,{}).get('stageIds')!=[mode] or
+       action.get('requestRequirements',{}).get('schemaVersion',{}).get('const')!='ngs.npc-portrait-eight-way.v1' or
+       policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
+       policy.get('apply')!='authorized-mutation'):
+    raise ValueError('LAYA_EIGHT_WAY_PORTRAIT_ADAPTER_CONTRACT')
   elif action['id'] in ('npc.portrait.plan','npc.portrait.add'):
    stages=['npc.portrait.plan','npc.portrait.add'];is_doc=action['id']==stages[0]
    if (worker!=('document' if is_doc else 'image') or action.get('modelCalls')!=1 or action['dependsOn']!=([] if is_doc else stages[:1]) or

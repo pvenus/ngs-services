@@ -93,7 +93,16 @@ def validate_route_request(request, contract):
  def ident(v):return isinstance(v,str) and re.fullmatch(r'[A-Za-z0-9._:-]{1,128}',v) is not None
  def text(v,n=1):return isinstance(v,str) and n<=len(v.strip())<=4000
  if request.get('projectId')!='binari':fail()
- if kind=='category':
+ if kind=='eight-way-portrait':
+  rows=request.get('portraits')
+  if (set(request)!={'schemaVersion','projectId','npcId','portraits'} or request.get('schemaVersion')!='ngs.npc-portrait-eight-way.v1' or
+      not isinstance(request.get('npcId'),str) or not re.fullmatch(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}',request['npcId']) or
+      not isinstance(rows,list) or not 1<=len(rows)<=32 or
+      any(type(x)is not dict or set(x)!={'id','sha256'} or not isinstance(x['id'],str) or
+       not re.fullmatch(r'(?:standard-(?:representative|idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})',x['id']) or
+       not isinstance(x['sha256'],str) or not re.fullmatch(r'[a-f0-9]{64}',x['sha256']) for x in rows) or len({x['id'] for x in rows})!=len(rows)):
+   fail()
+ elif kind=='category':
   required={'schemaVersion','projectId','npcId','categoryId','baseRevision','intent'}
   optional={'operation','idempotencyKey','mode','incarnationId','candidateCount','resultMode','planningRole'}
   if not required<=set(request) or set(request)-required-optional or request['schemaVersion']!='npc-category-request.v1' or not ident(request['npcId']) or type(request['baseRevision'])is not int or request['baseRevision']<1 or not text(request['intent'],5):fail()

@@ -1,3 +1,4 @@
+import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight} from './portrait-eight-contract.mjs';
 import {namedPortraitType,namedPortraitSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
 import {titleType,titleUpdateRoot,titleMetaPayloadSchema,titleGeneratePayloadSchema} from './title-contract.mjs';
 import {fileUpdateType,fileUpdateSchema,mapUpdateRoot,assemblyUpdateRoot} from './file-update-envelope.mjs';
@@ -171,12 +172,16 @@ const typedFileUpdatePayload=(root,content)=>exactObject({
 const tool={
  name:submitTool,description:'Register an exact typed NPC, NPC document add/update, concept category, BGM generation, sound-effect generation, BGM removal, BGM separation, 2D motion-preset conversion, selected NPC animation, or local map/assembly workflow without executing it.',
  inputSchema:{type:'object',properties:{
-  sourceId:{const:'local'},requestType:{enum:['npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,audioRequestType,audioEffectType,audioDeleteType,audioSeparateType,motion2DRequestType,npcAnimationRegenerateType,...mapTypes,...assemblyTypes,fileUpdateType,titleType]},
+  sourceId:{const:'local'},requestType:{enum:['npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,eightType,audioRequestType,audioEffectType,audioDeleteType,audioSeparateType,motion2DRequestType,npcAnimationRegenerateType,...mapTypes,...assemblyTypes,fileUpdateType,titleType]},
   idempotencyKey:{type:'string',minLength:1,maxLength:200},payload:{type:'object'},
  },required:['sourceId','requestType','idempotencyKey','payload'],additionalProperties:false,
  oneOf:[{properties:{requestType:{const:'npc.workflow'},payload:{oneOf:[npcLegacyPayload,npcSelectionPayload,npcBasicPayload]}}},
   {properties:{requestType:{const:conceptCategoryRequestType},payload:conceptPayload}},
   {properties:{requestType:{const:npcPlanningUpdateType},payload:npcPlanningUpdatePayload}},
+  {properties:{requestType:{const:eightType},payload:{type:'object',additionalProperties:false,
+    required:['schemaVersion','projectId','npcId','portraits'],properties:{schemaVersion:{const:eightSchema},projectId:{const:'binari'},
+      npcId:{type:'string',pattern:eightNpcPattern},portraits:{type:'array',minItems:1,maxItems:32,items:{type:'object',additionalProperties:false,
+       required:['id','sha256'],properties:{id:{type:'string',pattern:eightIdPattern},sha256:{type:'string',pattern:'^[a-f0-9]{64}$'}}}}}}}},
   {properties:{requestType:{const:namedPortraitType},payload:{type:'object',additionalProperties:false,
     required:['schemaVersion','projectId',...namedPortraitFields],properties:{schemaVersion:{const:namedPortraitSchema},projectId:{const:'binari'},
       npcId:{type:'string',pattern:namedPortraitNpcPattern},key:{type:'string',pattern:namedPortraitKeyPattern},

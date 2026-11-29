@@ -27,6 +27,13 @@ def plan(character_id,documents):
  for key,row in named.items():
   if not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,47}',key) or not isinstance(row,dict) or set(row)!={'name','assetId','officialRequestId'} or not re.fullmatch(r'[0-9a-f]{64}\.png',row.get('assetId','')):raise ValueError('named portrait')
   add('portraits/'+key+'/image',row['assetId'])
+ eight=meta.get('portraitEightWay',{})
+ if type(eight)is not dict:raise ValueError('eight way portraits')
+ for source,directions in eight.items():
+  if not re.fullmatch(r'(?:standard-(?:representative|idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})',source) or type(directions)is not dict:raise ValueError('eight way source')
+  for d,row in directions.items():
+   if d not in ('n','ne','e','se','s','sw','w','nw') or type(row)is not dict or set(row)!={'sourceSha256','assetId','registeredAt','officialRequestId'} or not re.fullmatch(r'[0-9a-f]{64}\.png',row.get('assetId','')):raise ValueError('eight way direction')
+   add('portraits/eight-way/'+source+'/'+d,row['assetId'])
  for path,obj in documents.items():
   stem=path.removesuffix('.json')
   if isinstance(obj,dict) and obj.get('schemaVersion') in (directional.SCHEMA,directional.WORKFLOW_SCHEMA) and not path.startswith(directional.NAMESPACE):

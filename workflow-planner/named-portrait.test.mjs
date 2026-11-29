@@ -33,3 +33,21 @@ test('named portrait orders one document then one image and upgrades the unpubli
  assert.equal(migrated.length,2);assert.equal(migrated[0].depends_on_task_id,tasks[0].id);
  assert.equal(migrated[0].retry_count,3);assert.equal(migrated[0].status,'pending');
 });
+
+test('8-way intake plans only raw image operations for each distinct checked, hash-pinned portrait',async()=>{
+ const {eightType,eightSchema,eightDirections,eightRef,validateEight}=await import('./portrait-eight-contract.mjs');
+ const payload={schemaVersion:eightSchema,projectId:'binari',npcId:'npc.fixture',portraits:[
+  {id:'standard-idle',sha256:'a'.repeat(64)},{id:'named-combat',sha256:'b'.repeat(64)}]};
+ const meta={officialRequestId:'request.official.'+'d'.repeat(64),registeredAt:1,requestType:eightType,schemaVersion:eightSchema,
+  payload,projectId:'binari',status:'registered',payloadSha256:sha(validateEight(payload))};
+ const {tasks}=buildPlan(meta);
+ assert.equal(tasks.length,16);assert.equal(new Set(tasks.map(t=>t.id)).size,16);
+ assert.ok(tasks.every(t=>t.workerType==='image'&&t.dependsOn===null));
+ for(const source of payload.portraits){
+  assert.deepEqual(tasks.filter(t=>t.input.source.id===source.id).map(t=>t.input.direction),eightDirections);
+ }
+ assert.match(eightRef(tasks.at(-1).input),/named-combat\/nw\.png$/u);
+ assert.throws(()=>validateEight({...payload,portraits:[payload.portraits[0],payload.portraits[0]]}));
+ assert.throws(()=>validateEight({...payload,prompt:'unsupported'}));
+ assert.throws(()=>validateEight({...payload,portraits:[{id:'../portrait',sha256:'a'.repeat(64)}]}));
+});

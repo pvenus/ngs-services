@@ -1,3 +1,4 @@
+import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight} from './portrait-eight-contract.mjs';
 import {namedPortraitCategory} from './named-portrait-plan.mjs';
 import {namedPortraitType,namedPortraitSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
 import {titleType,titleTask,titleRef,validateTitleGenerate} from './title-contract.mjs';
@@ -45,7 +46,7 @@ export function checkRow(row){
  const site=exact(row,[...rowKeys,'sourceId','sourceKey'])&&row.sourceId==='space'&&
   typeof row.sourceKey==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(row.sourceKey)&&
   row.officialRequestId==='request.official.'+sha(canonical(['request.official.v1','space',row.projectId,row.sourceKey]));
- ensure((exact(row,rowKeys)||site)&&typeof row.officialRequestId==='string'&&identity.test(row.officialRequestId)&&['npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,audioRequestType,audioEffectType,audioDeleteType,fileDeleteType,fileUpdateType,audioSeparateType,motion2DRequestType,npcAnimationRegenerateType,propImageType,...allCinematicTypes,...uiAssetTypes,...propTypes,...mapTypes,...assemblyTypes,titleType].includes(row.requestType)&&row.projectId==='binari'&&
+ ensure((exact(row,rowKeys)||site)&&typeof row.officialRequestId==='string'&&identity.test(row.officialRequestId)&&['npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,eightType,audioRequestType,audioEffectType,audioDeleteType,fileDeleteType,fileUpdateType,audioSeparateType,motion2DRequestType,npcAnimationRegenerateType,propImageType,...allCinematicTypes,...uiAssetTypes,...propTypes,...mapTypes,...assemblyTypes,titleType].includes(row.requestType)&&row.projectId==='binari'&&
    row.status==='registered'&&Number.isSafeInteger(row.registeredAt)&&row.registeredAt>=0&&
    typeof row.payloadSha256==='string'&&/^[a-f0-9]{64}$/.test(row.payloadSha256),'WORKFLOW_ROW_INVALID');
  if(assemblyTypes.includes(row.requestType)){
@@ -72,6 +73,7 @@ export function checkRow(row){
   row.requestType===audioSeparateType?validateAudioSeparate:
   row.requestType===audioEffectType?validateAudioEffect:
   row.requestType===audioRequestType?validateAudioGenerate:
+  row.requestType===eightType?validateEight:
   row.requestType===namedPortraitType?validateNamedPortrait:
   row.requestType===npcPlanningAddType?validateNPCPlanningAdd:
   row.requestType===npcPlanningUpdateType?validateNPCPlanningUpdate:
@@ -85,6 +87,9 @@ export function buildPlan(row,{pixelPortraits=true,multiDependencies=false,split
 }
 
 function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true){
+ if(row.requestType===eightType)return {payload,tasks:eightInputs(row.payload).map(({key,input})=>({
+  id:'workflow.task.'+sha(canonical([row.officialRequestId,key])),key,type:eightType,workerType:'image',dependsOn:null,input
+ }))};
  if(row.requestType===namedPortraitType){
   const official=row.officialRequestId,id=key=>'workflow.task.'+sha(canonical([official,key]));
   const doc={id:id('planning_add'),key:'planning_add',type:'npc.planning.add',workerType:'document',dependsOn:null,
@@ -402,6 +407,7 @@ function backgroundAnimationRows(run,plan,rows){
 const backgroundStageProof=({row,stage,resultRef})=>stage==='publish'?row.result_ref===resultRef:
  /^background\.transient\.[a-f0-9]{64}$/u.test(row.result_ref??'');
 const failurePolicies=new Map([
+ [eightType,hasExhaustedRegenerationGraph],
  [namedPortraitType,hasExhaustedRegenerationGraph],
  [npcAnimationRegenerateType,hasExhaustedRegenerationGraph],
  [audioSeparateType,hasExhaustedSingleTask],
@@ -544,6 +550,15 @@ export class PlannerStore{
     ORDER BY r.registered_at,r.official_request_id`).all();
    const evidence=this.db.prepare('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT ?');
    for(const row of candidates){
+    if(row.request_type===eightType){
+     const plan=restoreStoredPlan(row);
+     if(!plan)continue;
+     const rows=evidence.all(row.official_request_id,plan.tasks.length+1);
+     const keyed=new Map(rows.map(r=>[r.task_id,r]));
+     if(rows.length===plan.tasks.length&&plan.tasks.every(t=>exactStoredTask(keyed.get(t.id),t)&&keyed.get(t.id).result_ref===eightRef(t.input)))
+      result.push({official_request_id:row.official_request_id});
+     continue;
+    }
     if(row.request_type===namedPortraitType){
      const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,3);
      if(plan&&rows.length===2&&plan.tasks.every(t=>rows.some(q=>exactStoredTask(q,t)))&&rows.find(q=>q.task_key===namedPortraitTask)?.result_ref===namedPortraitRef(plan.tasks[1].input))

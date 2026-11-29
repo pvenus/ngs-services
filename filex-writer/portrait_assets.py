@@ -142,3 +142,83 @@ def named_portrait(store,b,a=None):
         OwnedNPCStore.commit_owned(store,None,None,{prefix+slot:raw,prefix+'.owned-assets.json':encoded(manifest),
             prefix+'metadata.json':encoded(updated),'metadata.json':encoded(next_root)})
         return result
+
+
+EIGHT=r'(?:standard-(?:representative|idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})'
+DIRECTIONS=('n','ne','e','se','s','sw','w','nw')
+def eight_basis(store,docs,b):
+    owner=b['npcId'];prefix=owner+'/';meta=docs[prefix+'metadata.json']
+    state=store.state(owner);store.require_no_cleanup(state)
+    if state['state']!='active' or state['npcId']!=owner or meta['id']!=owner:
+        raise Conflict('NPC_EIGHT_NOT_ACTIVE')
+    kind,key=b['sourceId'].split('-',1)
+    if kind=='named':
+        aid=meta.get('namedPortraits',{}).get(key,{}).get('assetId');filename='image.png'
+    else:
+        aid=meta.get('portraitSets',{}).get(key,{}).get('portraitAssetId');filename='portrait.png'
+    ref=store.safe(prefix+'assets/portraits/'+key+'/'+filename)
+    if aid!=b['sourceSha256']+'.png' or not ref.is_file() or ref.stat().st_size>MAX:
+        raise Conflict('NPC_EIGHT_SOURCE_CHANGED')
+    art=[r['content'] for k,r in docs.items() if k.startswith(prefix+'planning/') and r.get('planningRole')=='portrait.art' and type(r.get('content')) is str]
+    guide=art[0] if len(art)==1 and art[0].strip() and len(art[0])<=16000 else 'Match the supplied original portrait exactly rather than redesigning it.'
+    character={k:str(meta.get(k) or owner) for k in ('name','role','slug')}
+    character.update(npcId=owner,actId=str(meta.get('actId') or docs['metadata.json'].get('actId') or 'unspecified'),
+                     chapterId=str((meta.get('chapters') or ['unspecified'])[0]))
+    return ref,aid,guide,character,digest([state['generationId'],aid,guide,character,b['sourceId'],b['direction']])
+
+def portrait_eight_way(store,b,a=None):
+    if not(type(b)is dict and set(b)=={'npcId','sourceId','sourceSha256','direction','registeredAt','officialRequestId'} and
+           matches(b['npcId'],NPC) and matches(b['sourceId'],EIGHT) and matches(b['sourceSha256'],HASH) and
+           b['direction'] in DIRECTIONS and matches(b['officialRequestId'],OID) and type(b['registeredAt'])is int and 0<=b['registeredAt']<2**53):
+        raise ValueError('NPC_EIGHT_BINDING')
+    owner=b['npcId'];prefix=owner+'/';key=b['sourceId'];d=b['direction'];slot='assets/portraits/eight-way/'+key+'/'+d+'.png'
+    if a is None:
+        with store.lock():
+            store.require_no_migration()
+            ref,aid,art,character,basis=eight_basis(store,store.documents_unlocked(owner),b)
+            raw=ref.read_bytes()
+        if not 0<len(raw)<=MAX or hashlib.sha256(raw).hexdigest()!=b['sourceSha256']:
+            raise Conflict('NPC_EIGHT_SOURCE_HASH')
+        return {'basis':basis,'character':character,'artDirection':art,
+                'reference':{'assetId':aid,'sha256':b['sourceSha256'],'base64':base64.b64encode(raw).decode()}}
+    if not(type(a)is dict and set(a)=={'basis','base64','sha256'} and matches(a['basis'],HASH) and
+           matches(a['sha256'],HASH) and type(a['base64'])is str and 0<len(a['base64'])<=4*((MAX+2)//3)):
+        raise ValueError('NPC_EIGHT_ARTIFACT')
+    raw=base64.b64decode(a['base64'],validate=True)
+    if not 0<len(raw)<=MAX or hashlib.sha256(raw).hexdigest()!=a['sha256']:
+        raise ValueError('NPC_EIGHT_HASH')
+    from media_validation import png
+    png(raw)
+    aid=a['sha256']+'.png'
+    with store.stage_owner_payload(owner,{aid:raw}),store.lock():
+        store.require_no_migration()
+        docs=store.documents_unlocked();root=docs['metadata.json'];meta=docs[prefix+'metadata.json']
+        if eight_basis(store,docs,b)[-1]!=a['basis']:raise Conflict('NPC_EIGHT_SOURCE_CHANGED')
+        by_source=meta.get('portraitEightWay',{}); prior=by_source.get(key,{})
+        result={'ok':True,'resultRef':'binari/npcs/'+prefix+slot}
+        current=prior.get(d)
+        if current and current['sourceSha256']==b['sourceSha256'] and (
+            current['registeredAt'],current['officialRequestId'])>(b['registeredAt'],b['officialRequestId']):
+            # A late older request cannot undo a later intentional overwrite.
+            if hashlib.sha256(store.safe(prefix+slot).read_bytes()).hexdigest()!=current['assetId'][:-4]:
+                raise Conflict('NPC_EIGHT_LATEST_SLOT_INTEGRITY')
+            return result
+        entry={k:b[k] for k in ('sourceSha256','registeredAt','officialRequestId')}|{'assetId':aid}
+        if current==entry and store.safe(prefix+slot).is_file() and hashlib.sha256(store.safe(prefix+slot).read_bytes()).hexdigest()==a['sha256']:
+            return result
+        owner_docs={p.removeprefix(prefix):v for p,v in docs.items() if p.startswith(prefix)}
+        from ownership_plan import plan
+        if store.manifests().get(owner)!=plan(owner,owner_docs):raise Conflict('NPC_EIGHT_OWNER_CHANGED')
+        updated={**meta,'portraitEightWay':{**by_source,key:{**prior,d:entry}}}
+        new_docs={**docs,prefix+'metadata.json':updated}
+        manifest=plan(owner,{**owner_docs,'metadata.json':updated})
+        from npc_document import decode
+        document=decode(new_docs);document.pop('_pdsCurrent',None)
+        next_root={**root,'_pdsCurrent':{'revision':root['_pdsCurrent']['revision']+1,
+            'savedAt':datetime.now(timezone.utc).isoformat(),'note':'Workflow original eight way portrait',
+            'operationHash':digest([b,a['basis'],a['sha256']]),'documentHash':digest(document)}}
+        store.check_document_hash({**new_docs,'metadata.json':next_root})
+        from owned_store import OwnedNPCStore
+        OwnedNPCStore.commit_owned(store,None,None,{prefix+slot:raw,prefix+'.owned-assets.json':encoded(manifest),
+            prefix+'metadata.json':encoded(updated),'metadata.json':encoded(next_root)})
+        return result

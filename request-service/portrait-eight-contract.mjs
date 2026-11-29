@@ -1,0 +1,20 @@
+export const eightType='npc.portrait.eight-way';
+export const eightSchema='ngs.npc-portrait-eight-way.v1';
+export const eightDirections=Object.freeze(['n','ne','e','se','s','sw','w','nw']);
+export const eightNpcPattern='^(?:npc|character)\\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}$';
+export const eightIdPattern='^(?:standard-(?:representative|idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})$';
+const owned=(v,fields)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===fields.length&&fields.every(k=>Object.hasOwn(v,k));
+export const eightSource=v=>owned(v,['id','sha256'])&&typeof v.id==='string'&&new RegExp(eightIdPattern).test(v.id)&&
+ typeof v.sha256==='string'&&/^[a-f0-9]{64}$/u.test(v.sha256);
+export const eightInput=v=>owned(v,['npcId','source','direction'])&&typeof v.npcId==='string'&&new RegExp(eightNpcPattern).test(v.npcId)&&eightSource(v.source)&&eightDirections.includes(v.direction);
+export const eightCanonical=v=>v===null||typeof v!=='object'?JSON.stringify(v):Array.isArray(v)?'['+v.map(eightCanonical).join(',')+']':'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+eightCanonical(v[k])).join(',')+'}';
+export function validateEight(v,project='binari'){
+ if(!owned(v,['schemaVersion','projectId','npcId','portraits'])||v.schemaVersion!==eightSchema||project!=='binari'||v.projectId!==project||
+   typeof v.npcId!=='string'||!new RegExp(eightNpcPattern).test(v.npcId)||
+   !Array.isArray(v.portraits)||v.portraits.length<1||v.portraits.length>32||!v.portraits.every(eightSource)||
+   new Set(v.portraits.map(x=>x.id)).size!==v.portraits.length)throw Error('NGS_NPC_EIGHT_WAY_INVALID');
+ return eightCanonical(v);
+}
+export const eightKey=(i,d)=>'portrait8_'+i+'_'+d;
+export const eightInputs=v=>v.portraits.flatMap((source,i)=>eightDirections.map(direction=>({key:eightKey(i,direction),input:{npcId:v.npcId,source,direction}})));
+export const eightRef=({npcId,source,direction})=>'binari/npcs/'+npcId+'/assets/portraits/eight-way/'+source.id+'/'+direction+'.png';

@@ -68,3 +68,57 @@ class WorkflowNamedPortrait(WorkflowCinematic):
 def serve(handler):
     return serve_internal(handler,attribute='workflow_named_portrait',path=BASE,
                           capability='workflow.npc-portrait-add.v1',body_limits={BASE:MAX_BODY})
+
+EIGHT_TYPE='npc.portrait.eight-way'
+EIGHT_SCHEMA='ngs.npc-portrait-eight-way.v1'
+EIGHT_BASE='/v1/npcs/ownership/workflow-portrait-eight-way'
+EIGHT_RPC='/v1/workflow/npc-portrait-eight-way'
+EIGHT_ROUTES=(EIGHT_BASE,EIGHT_BASE+'/read')
+EIGHT_IDS=r'(?:standard-(?:representative|idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})'
+EIGHT_DIRECTIONS=('n','ne','e','se','s','sw','w','nw')
+class WorkflowPortraitEightWay(WorkflowNamedPortrait):
+    def ready(self):
+        with self.planner.snapshot():pass
+        with self.writer_factory() as tx:return tx.capabilities().get('workflowPortraitEightWayV1')is True
+
+    def graph(self,db,oid,taskid):
+        r=db.execute('SELECT * FROM workflow_runs WHERE official_request_id=?',(oid,)).fetchone()
+        need(r is not None and r['request_type']==EIGHT_TYPE and r['schema_version']==EIGHT_SCHEMA and
+             r['project_id']=='binari' and r['state']=='planned' and r['reason'] is None)
+        raw=r['payload'].encode();p=strict_json(raw)
+        need(keys(p,('schemaVersion','projectId','npcId','portraits')) and p['schemaVersion']==EIGHT_SCHEMA and
+             p['projectId']=='binari' and hashlib.sha256(raw).hexdigest()==r['payload_sha256'] and canonical(p)==raw and
+             match(p['npcId'],r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}') and
+             type(p['portraits'])is list and 1<=len(p['portraits'])<=32 and
+             all(keys(s,('id','sha256')) and match(s['id'],EIGHT_IDS) and match(s['sha256'],r'[a-f0-9]{64}') for s in p['portraits']))
+        need(len({s['id'] for s in p['portraits']})==len(p['portraits']))
+        t=db.execute('SELECT * FROM workflow_tasks WHERE task_id=? AND official_request_id=?',(taskid,oid)).fetchone()
+        need(t is not None and t['task_type']==EIGHT_TYPE and t['worker_type']=='image' and t['depends_on_task_id'] is None)
+        pos=re.fullmatch(r'portrait8_([0-9]{1,2})_(n|ne|e|se|s|sw|w|nw)',t['task_key'])
+        need(pos is not None)
+        i=int(pos[1]);direction=pos[2]
+        need(i<len(p['portraits']) and t['task_key']==f'portrait8_{i}_{direction}' and
+             t['task_id']=='workflow.task.'+digest([oid,t['task_key']]))
+        inp={'npcId':p['npcId'],'source':p['portraits'][i],'direction':direction}
+        need(strict_json(t['task_input'].encode())==inp)
+        return r,t,{**inp,'registeredAt':r['registered_at']}
+
+    def operate(self,op,p):
+        need(op in ('read','publish') and keys(p,('claim','artifact') if op=='publish' else ('claim',))
+             and type(p['claim'])is dict and type(p['claim'].get('taskId'))is str)
+        with exact_claim(self.planner,p['claim'],lambda db,oid:self.graph(db,oid,p['claim']['taskId'])) as (oid,scoped):
+            registered=scoped['registeredAt'];inp={k:v for k,v in scoped.items() if k!='registeredAt'}
+            b={'npcId':inp['npcId'],'sourceId':inp['source']['id'],'sourceSha256':inp['source']['sha256'],
+               'direction':inp['direction'],'registeredAt':registered,'officialRequestId':oid}
+            if op=='read':
+                with self.writer_factory() as tx:return {**inp,**tx.call('POST',EIGHT_RPC+'/read',{'binding':b})}
+            need(keys(p['artifact'],('basis','base64','sha256')))
+            result={'ok':True,'resultRef':f"binari/npcs/{b['npcId']}/assets/portraits/eight-way/{b['sourceId']}/{b['direction']}.png"}
+            with save_handoff(self.planner,p['claim'],require_reservation=True) as reservation:
+                with self.writer_factory() as tx:need(tx.call('POST',EIGHT_RPC,{'binding':b,'artifact':p['artifact']})==result)
+                reservation.complete(result['resultRef'])
+            return result
+
+def serve_eight(handler):
+    return serve_internal(handler,attribute='workflow_portrait_eight_way',path=EIGHT_BASE,
+                          capability='workflow.npc-portrait-eight-way.v1',body_limits={EIGHT_BASE:MAX_BODY})

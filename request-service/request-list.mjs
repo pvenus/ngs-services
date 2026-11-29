@@ -1,3 +1,4 @@
+import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight} from './portrait-eight-contract.mjs';
 import {namedPortraitType,namedPortraitSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
 import {titleType} from './title-contract.mjs';
 import {fileUpdateType} from './file-update-envelope.mjs';
@@ -46,6 +47,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
   CASE WHEN ${terminalReason}='${unsupportedReason}' THEN official_request_id
   ELSE CASE request_type WHEN '${conceptCategoryRequestType}' THEN json_extract(payload_json,'$.categoryId')
    WHEN '${npcPlanningUpdateType}' THEN json_extract(payload_json,'$.npcId')
+   WHEN '${eightType}' THEN json_extract(payload_json,'$.npcId')
    WHEN '${namedPortraitType}' THEN json_extract(payload_json,'$.npcId')
    WHEN '${npcPlanningAddType}' THEN json_extract(payload_json,'$.npcId')
    WHEN '${audioRequestType}' THEN json_extract(payload_json,'$.conceptId')
@@ -82,6 +84,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
   CASE WHEN ${terminalReason}='${unsupportedReason}' THEN '지원 종료 요청'
   ELSE CASE request_type WHEN '${conceptCategoryRequestType}' THEN json_extract(payload_json,'$.title')
    WHEN '${npcPlanningUpdateType}' THEN json_extract(payload_json,'$.role')
+   WHEN '${eightType}' THEN '8방향 원본 포트레이트'
    WHEN '${namedPortraitType}' THEN json_extract(payload_json,'$.name')
    WHEN '${npcPlanningAddType}' THEN json_extract(payload_json,'$.title')
    WHEN '${audioEffectType}' THEN json_extract(payload_json,'$.title')

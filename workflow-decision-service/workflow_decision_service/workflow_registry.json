@@ -1,6 +1,53 @@
 {
   "actions": [
     {
+      "id": "npc.portrait.eight-way",
+      "workerId": "image",
+      "description": "Generate exactly eight full-resolution original directional PNG images for each explicitly selected, hash-pinned NPC portrait. Use the existing reference rotation and eight compass directions, with no user prompt or document generation. No pixel art, resize, or animation work. Each direction is an independent bounded image task and publishes through PDS/Filex to a stable NPC reference/direction slot. New requests replace previous directional originals for that slot, preserving the center and legacy pixel assets. The newest registered request wins if two identical slots finish out of order.",
+      "generationKind": "candidate",
+      "inputs": [
+        "NPC identity",
+        "list of selected portrait IDs and source PNG hashes",
+        "eight fixed compass directions"
+      ],
+      "outputs": [
+        "8 original full-resolution PNGs per selected portrait",
+        "verified PDS/Filex publication per direction"
+      ],
+      "preconditions": [
+        "active NPC",
+        "published exact reference portrait"
+      ],
+      "provides": [
+        "npc.portrait.eight-way.originals"
+      ],
+      "requires": [],
+      "dependsOn": [],
+      "variations": [],
+      "candidateCount": 1,
+      "modelCalls": 8,
+      "outputPolicy": {
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail",
+        "count": 1,
+        "kind": "single-result",
+        "selection": "none"
+      },
+      "requiredUserFields": [
+        "npcId"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.npc-portrait-eight-way.v1"
+        },
+        "projectId": {
+          "type": "string",
+          "const": "binari"
+        }
+      }
+    },
+    {
       "id": "npc.portrait.plan",
       "workerId": "document",
       "description": "Write and publish one additional NPC portrait planning document. The image stage waits for the exact planned document.",
@@ -2562,6 +2609,7 @@
 }
   ],
   "requestTypes": {
+    "npc.portrait.eight-way": {"requestContract": {"kind":"eight-way-portrait"}, "eligibleStageIds": ["npc.portrait.eight-way"], "stageIds": ["npc.portrait.eight-way"]},
     "npc.portrait.add": {"eligibleStageIds": ["npc.portrait.plan", "npc.portrait.add"], "stageIds": ["npc.portrait.plan", "npc.portrait.add"]},
     "audio.effect.generate":{"stageIds":["audio.effect.generate","audio.effect.trim"],"eligibleStageIds":["audio.effect.generate","audio.effect.trim"]},
     "title.generate":{"stageIds":["title.generate"],"eligibleStageIds":["title.generate"]},
