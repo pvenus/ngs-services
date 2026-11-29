@@ -34,3 +34,19 @@ test('formal intake and planner allocate eight fresh original renders and no pos
  assert.equal((await pollOnce(store,rs)).acknowledged,2);
  assert.equal(store.db.prepare("SELECT count(*) n FROM workflow_tasks").get().n,16);
 });
+
+test('v2 takes one named motion and independently renders both input presentations',()=>{
+ const payload={...make(),schemaVersion:'ngs.npc-animation.generate.v2'};
+ const row={officialRequestId:'request.official.'+'3'.repeat(64),projectId:'binari',requestType:npcAnimationGenerateType,
+  schemaVersion:payload.schemaVersion,payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:1};
+ const {tasks}=buildPlan(row);
+ assert.equal(tasks.length,16);
+ assert.equal(new Set(tasks.map(x=>x.id)).size,16);
+ for(const [source,name] of [['quarter','한옥 걷기 · 축소'],['pixel','한옥 걷기 · 픽셀']]){
+  const selected=tasks.filter(x=>x.input.animation.sourcePresentation===source);
+  assert.deepEqual(selected.map(x=>x.input.direction),[...directions]);
+  assert.ok(selected.every(x=>x.workerType==='animation'&&x.dependsOn===null&&x.input.output==='native-png'&&x.input.animation.name===name));
+ }
+ const bulk={...payload,motionSelection:legacy.motionSelection,animationNames:legacy.motionSelection.map((x,i)=>({presetId:x.presetId,name:'bulk'+i}))};
+ assert.throws(()=>buildPlan({...row,payload:bulk,payloadSha256:sha(canonical(bulk))}),/ANIMATION_GENERATE_PAYLOAD_INVALID/);
+});

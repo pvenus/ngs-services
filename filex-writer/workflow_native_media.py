@@ -67,7 +67,7 @@ def frame_row(idx,aid,raw):
     return {'index':idx,'assetId':aid,'sha256':aid[:-4],'bytes':len(raw),'mimeType':'image/png'}
 
 
-def scope(kind,b):
+def scope(kind,b,*,presentation=None):
     base={'officialRequestId','taskId','projectId','npcId','payloadSha256','motion','direction'}
     selected={'posePreset','assetSetSha256'}
     require(kind in ('animation','frames') and type(b) is dict and set(b) in (base,base|selected,base|selected|{'portraitPose'})
@@ -78,7 +78,7 @@ def scope(kind,b):
     if selected<=b.keys():
         pose,assets=b['posePreset'],b['assetSetSha256']
         require(pose in POSES and txt(MOTION_ID,motion) and txt(SHA,assets),'selected source')
-        slot=hashlib.sha256(motion.encode('utf-8')).hexdigest()[:16]
+        slot=hashlib.sha256((presentation+':'+motion if presentation else motion).encode('utf-8')).hexdigest()[:16]
         stem=f'motion_{slot}_{direction}'
     else:
         require(motion in MOTIONS,'legacy motion')
@@ -256,9 +256,10 @@ class WorkflowNativeMedia:
     @staticmethod
     def _regen_scope(kind,b):
         require(type(b) is dict and b.get('regeneration') is True and 'assetSetSha256' in b,'regeneration scope')
-        parsed=scope(kind,{k:v for k,v in b.items() if k not in ('regeneration','portraitExpansion','animation')})
         item=b.get('animation')
         if 'animation' in b:require(kind=='animation' and named.valid_identity(item) and 'portraitExpansion' in b,'named animation identity')
+        presentation=item.get('sourcePresentation') if item else None
+        parsed=scope(kind,{k:v for k,v in b.items() if k not in ('regeneration','portraitExpansion','animation')},presentation=presentation)
         if 'portraitExpansion' not in b:return (*parsed,None)
         pin=b['portraitExpansion']
         from portrait_assets import EIGHT
@@ -267,7 +268,7 @@ class WorkflowNativeMedia:
                 txt(re.compile(r'request\.official\.[a-f0-9]{64}'),pin['officialRequestId']),'expansion pin')
         return (*parsed[:-1],pin,item)
 
-    def _regen_expanded_portrait(self, owner, docs, meta, pin, direction):
+    def _regen_expanded_portrait(self, owner, docs, meta, pin, direction, presentation="pixel"):
         from portrait_assets import eight_basis
         sid,stamp,source=(pin[k] for k in ('sourceId','officialRequestId','sourceSha256'))
         group=meta.get('portraitExpansions',{}).get(sid,{})
@@ -293,7 +294,7 @@ class WorkflowNativeMedia:
                  track['pixel']['sourceSha256']==track['pixel-source']['assetId'][:-4],'portrait expansion provenance')
         center,_aid,_,_,_=eight_basis(self,docs,{'npcId':owner,**pin,'direction':direction})
         require(hashlib.sha256(center.read_bytes()).hexdigest()==source,'portrait expansion center bytes')
-        return 'assets/portraits/'+slot_root+'/'+direction+'/pixel.png',rows[direction]['pixel']['assetId']
+        return 'assets/portraits/'+slot_root+'/'+direction+'/'+presentation+'.png',rows[direction][presentation]['assetId']
 
     def _regen_target(self,parsed,*,owner_only=False):
         oid,owner,motion,direction,pose,assets,stem,appearance,item=parsed
@@ -307,7 +308,7 @@ class WorkflowNativeMedia:
         require(type(root['characterOrder']) is list and root['characterOrder'].count(owner)==1
                 and meta.get('id')==owner,'regeneration current NPC')
         if type(appearance)is dict:
-            portrait_slot,aid=self._regen_expanded_portrait(owner,docs,meta,appearance,direction)
+            portrait_slot,aid=self._regen_expanded_portrait(owner,docs,meta,appearance,direction,item.get('sourcePresentation','pixel') if item else 'pixel')
         else:
             input_pose=appearance or 'idle'
             key=f'{input_pose}/portrait/{direction}'

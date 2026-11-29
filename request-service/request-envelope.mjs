@@ -20,7 +20,7 @@ import {motion2DRequestType,motion2DSchema,validateMotion2D} from './motion-pres
 import {audioDeleteType,audioDeleteSchema,validateAudioDelete} from './audio-delete-envelope.mjs';
 import {audioSeparateType,audioSeparateSchema,validateAudioSeparate} from './audio-separate-envelope.mjs';
 
-import {npcAnimationRegenerateType,npcAnimationRegenerateSchemas,validateNpcAnimationRegenerate,npcAnimationGenerateType,npcAnimationGenerateSchema,validateNpcAnimationGenerate} from './npc-animation-regenerate-envelope.mjs';
+import {npcAnimationRegenerateType,npcAnimationRegenerateSchemas,validateNpcAnimationRegenerate,npcAnimationGenerateType,npcAnimationGenerateSchemas,validateNpcAnimationGenerate} from './npc-animation-regenerate-envelope.mjs';
 
 import {propGenerateType,propGenerateSchema,validatePropGenerate,propRegenerateType,propRegenerateRetired,propRegenerateSchema,validatePropRegenerate,propAnimationType,propAnimationSchema,validatePropAnimation,propScaleType,propScaleSchema,validatePropScale} from './prop-generate-envelope.mjs';
 import {propImageType,propImageSchema,validatePropImage} from './prop-image-envelope.mjs';
@@ -47,7 +47,7 @@ const workflowFamilies=new Map([
  [propGenerateType,{schemas:[propGenerateSchema],validate:validatePropGenerate}],
  [propImageType,{schemas:[propImageSchema],validate:validatePropImage}],
  [npcRequestType,{schemas:oneStopSchemas,validate:validateOneStop}],
- [npcAnimationGenerateType,{schemas:[npcAnimationGenerateSchema],validate:validateNpcAnimationGenerate}],
+ [npcAnimationGenerateType,{schemas:npcAnimationGenerateSchemas,validate:validateNpcAnimationGenerate}],
  [npcAnimationRegenerateType,{schemas:npcAnimationRegenerateSchemas,validate:validateNpcAnimationRegenerate}],
  [conceptCategoryRequestType,{schemas:[conceptCategorySchema],validate:validateConceptCategory}],
  [npcPlanningUpdateType,{schemas:[npcPlanningUpdateSchema],validate:validateNPCPlanningUpdate}],

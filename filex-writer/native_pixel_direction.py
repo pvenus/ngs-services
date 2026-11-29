@@ -153,7 +153,7 @@ def _named_animation_contract():
  JS_SPACE='\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'
 
  def valid_identity(v):
-  if type(v) is not dict or set(v)!={'id','name'} or type(v['name']) is not str:return False
+  if type(v) is not dict or set(v) not in ({'id','name'},{'id','name','sourcePresentation'}) or ('sourcePresentation' in v and v['sourcePresentation'] not in ('quarter','pixel')) or type(v['name']) is not str:return False
   n=v['name']
   if not n or n!=unicodedata.normalize('NFC',n.strip(JS_SPACE)) or re.search(r'[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]',n):return False
   return len(n.encode('utf-16-le'))<=200 and v['id']=='animation.'+hashlib.sha256(n.lower().encode('utf-8')).hexdigest()
@@ -180,8 +180,8 @@ def _named_animation_contract():
    if not ok:raise ValueError('animation item integrity')
   for ident,group in index.items():
    valid(type(group)is dict and set(group)=={'id','name','schemaVersion','generationId','npcId','officialRequestId','motion',
-     'posePreset','assetSetSha256','portraitExpansion','directions'} and group['id']==ident and
-     valid_identity({k:group[k] for k in ('id','name')}) and group['schemaVersion']==ITEM_SCHEMA and group['npcId']==owner and
+     'posePreset','assetSetSha256','portraitExpansion','directions'}|({'sourcePresentation'} if 'sourcePresentation' in group else set()) and group['id']==ident and
+     valid_identity({k:group[k] for k in ('id','name','sourcePresentation') if k in group}) and group['schemaVersion']==ITEM_SCHEMA and group['npcId']==owner and
      OID.fullmatch(group['officialRequestId']) and re.fullmatch(r'[0-9a-f]{48}',group['generationId']) and
      re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}',group['motion']) and group['posePreset'] in ('idle','combat') and
      HASH.fullmatch(group['assetSetSha256']))

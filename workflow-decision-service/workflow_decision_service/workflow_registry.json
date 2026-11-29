@@ -1,6 +1,46 @@
 {
   "actions": [
     {
+      "id": "npc.animation.named-dual-original",
+      "workerId": "animation",
+      "description": "Generate quarter-portrait and pixel-portrait inputs independently in all eight directions for one named motion.",
+      "generationKind": "candidate",
+      "inputs": [
+        "verified complete portrait pin",
+        "named motion selections"
+      ],
+      "outputs": [
+        "published original drawing frames in eight directions per named animation"
+      ],
+      "preconditions": [
+        "operator selected this exact expansion before requesting animation"
+      ],
+      "provides": [
+        "npc.animation.named-dual-original.published"
+      ],
+      "requires": [],
+      "dependsOn": [],
+      "variations": [],
+      "candidateCount": 1,
+      "modelCalls": 16,
+      "outputPolicy": {
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail",
+        "count": 1,
+        "kind": "single-result",
+        "selection": "none"
+      },
+      "requiredUserFields": [
+        "npcId"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.npc-animation.generate.v2"
+        }
+      }
+    },
+    {
       "id": "npc.animation.named-original",
       "workerId": "animation",
       "description": "Create one named 8-direction animation per selected preset from the pinned complete portrait. Publish original directional frames only; no animation postprocessing.",
@@ -3333,7 +3373,7 @@
 }
   ],
   "requestTypes": {
-    "npc.animation.generate-named": {"stageIds": ["npc.animation.named-original"]},
+    "npc.animation.generate-named": {"stageIds": ["npc.animation.named-original"], "eligibleStageIds": ["npc.animation.named-original"], "stageSchemas": {"ngs.npc-animation.generate.v1": ["npc.animation.named-original"], "ngs.npc-animation.generate.v2": ["npc.animation.named-dual-original"]}},
     "npc.animation.regenerate": {"stageIds": ["npc.animation.expansion-render", "npc.animation.expansion-postprocess"]},
     "npc.workflow": {"stageIds": ["npc.basic.preset", "npc.basic.overview", "npc.basic.art", "npc.basic.plan-representative", "npc.basic.portrait-representative"]},
     "npc.portrait.eight-way": {"requestContract": {"kind":"eight-way-portrait"}, "eligibleStageIds": ["npc.portrait.eight-way"], "stageIds": ["npc.portrait.eight-way"], "plannerStages": {"ngs.npc-portrait-eight-way.v2": ["npc.portrait.eight-way", "npc.portrait.eight-way.quarter", "npc.portrait.eight-way.pixel-source", "npc.portrait.eight-way.pixel"]}},

@@ -103,10 +103,12 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_NPC_EXPANSION_ANIMATION_ADAPTER_CONTRACT')
-  elif action['id']=='npc.animation.named-original':
-   if (worker!='animation' or action.get('modelCalls')!=8 or action['dependsOn']!=[] or
-       registry['requestTypes'].get('npc.animation.generate-named',{}).get('stageIds')!=[action['id']] or
-       action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','const':'ngs.npc-animation.generate.v1'} or
+  elif action['id'] in ('npc.animation.named-original','npc.animation.named-dual-original'):
+   dual=action['id']=='npc.animation.named-dual-original'
+   schema='ngs.npc-animation.generate.v2' if dual else 'ngs.npc-animation.generate.v1'
+   if (worker!='animation' or action.get('modelCalls')!=(16 if dual else 8) or action['dependsOn']!=[] or
+       registry['requestTypes'].get('npc.animation.generate-named',{}).get('stageSchemas',{}).get(schema)!=[action['id']] or
+       action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','const':schema} or
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_NPC_NAMED_ORIGINAL_ADAPTER_CONTRACT')

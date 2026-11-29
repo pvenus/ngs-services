@@ -7,7 +7,7 @@ def validate_aggregate(request,request_type):
  if request_type in ('npc.animation.regenerate','npc.animation.generate-named'):
   named=request_type=='npc.animation.generate-named'
   pin=request.get('portrait');motions=request.get('motionSelection')
-  if (schema!=('ngs.npc-animation.generate.v1' if named else 'ngs.npc-animation.regenerate.v3') or set(request)!=({'schemaVersion','projectId','npcId','motionSelection','portrait'}|({'animationNames'} if named else set())) or
+  if (schema not in (('ngs.npc-animation.generate.v1','ngs.npc-animation.generate.v2') if named else ('ngs.npc-animation.regenerate.v3',)) or set(request)!=({'schemaVersion','projectId','npcId','motionSelection','portrait'}|({'animationNames'} if named else set())) or
       request.get('projectId')!='binari' or not isinstance(request.get('npcId'),str) or
       not re.fullmatch(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}',request['npcId']) or
       type(pin)is not dict or set(pin)!={'sourceId','sourceSha256','officialRequestId'} or
@@ -21,13 +21,15 @@ def validate_aggregate(request,request_type):
    raise ValueError('NPC_EXPANSION_ANIMATION_REQUEST_INVALID')
   if named:
    names=request['animationNames'];seen=set()
+   dual=schema=='ngs.npc-animation.generate.v2'
+   if dual and len(motions)!=1:raise ValueError('NPC_NAMED_ANIMATION_REQUEST_INVALID')
    if type(names)is not list or len(names)!=len(motions):raise ValueError('NPC_NAMED_ANIMATION_REQUEST_INVALID')
    for motion,item in zip(motions,names):
     if type(item)is not dict or set(item)!={'name','presetId'} or item['presetId']!=motion['presetId']:
      raise ValueError('NPC_NAMED_ANIMATION_REQUEST_INVALID')
     name=item['name']
     if (type(name)is not str or not name or re.search(r'[\x00-\x1f\x7f-\x9f\u2028\u2029\\/\ud800-\udfff]',name)
-        or len(name.encode('utf-16-le'))>200 or name!=unicodedata.normalize('NFC',name.strip()) or name.lower() in seen):
+        or len(name.encode('utf-16-le'))>(180 if dual else 200) or name!=unicodedata.normalize('NFC',name.strip()) or name.lower() in seen):
      raise ValueError('NPC_NAMED_ANIMATION_REQUEST_INVALID')
     seen.add(name.lower())
   return

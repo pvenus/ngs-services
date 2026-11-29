@@ -15,7 +15,7 @@ import {npcPlanningAddType,npcPlanningAddSchema,npcPlanningAddIdPattern,npcPlann
 import {audioEffectType,audioEffectPayload} from './audio-effect-envelope.mjs';
 import {audioRequestType,audioSchema,audioKind,audioTitleLimit,audioBriefLimit,audioVocalTextLimit,audioConceptTextLimit,audioLyricsRequestLimit,audioDirectConcept,audioConceptIdPattern,audioDuration} from './audio-generate-envelope.mjs';
 import {motion2DRequestType,motion2DSchema,motionPresetIdPattern,variantPresetIdPattern,motion2DLabelLimit} from './motion-preset-convert-2d-envelope.mjs';
-import {npcAnimationRegenerateType,npcAnimationRegenerateSchemas,npcAnimationOwnerPattern,npcAnimationPortraitIdPattern,npcAnimationGenerateType,npcAnimationGenerateSchema} from './npc-animation-regenerate-envelope.mjs';
+import {npcAnimationRegenerateType,npcAnimationRegenerateSchemas,npcAnimationOwnerPattern,npcAnimationPortraitIdPattern,npcAnimationGenerateType,npcAnimationGenerateSchemas} from './npc-animation-regenerate-envelope.mjs';
 import {audioDeleteType,audioDeleteSchema,audioOfficialIdPattern} from './audio-delete-envelope.mjs';
 import {audioSeparateType,audioSeparateSchema,audioSeparateSourceIdPattern,audioSeparateShaPattern} from './audio-separate-envelope.mjs';
 import {defaultLimit,listTool,maxCursor,maxLimit,statuses,workflowListTool} from './request-list.mjs';
@@ -70,12 +70,12 @@ const npcSelectionPayload={type:'object',properties:{schemaVersion:{enum:selecti
 const npcAnimationRegeneratePayload={type:'object',properties:{schemaVersion:{enum:npcAnimationRegenerateSchemas},
  projectId:{const:'binari'},npcId:{type:'string',pattern:npcAnimationOwnerPattern},motionSelection:{...npcSelectionPayload.properties.motionSelection,minItems:1},
  portrait:{type:'object',description:'Required for v3: the operator-confirmed complete 8-direction portrait expansion.',
-  properties:{sourceId:{type:'string',pattern:npcAnimationPortraitIdPattern,npcAnimationGenerateType,npcAnimationGenerateSchema},
+  properties:{sourceId:{type:'string',pattern:npcAnimationPortraitIdPattern},
    sourceSha256:{type:'string',pattern:'^[a-f0-9]{64}$'},officialRequestId:{type:'string',pattern:'^request\\.official\\.[a-f0-9]{64}$'}},
   required:['sourceId','sourceSha256','officialRequestId'],additionalProperties:false}},
  required:['schemaVersion','projectId','npcId','motionSelection'],additionalProperties:false};
 const npcAnimationGeneratePayload={...npcAnimationRegeneratePayload,properties:{...npcAnimationRegeneratePayload.properties,
- schemaVersion:{const:npcAnimationGenerateSchema},animationNames:{type:'array',minItems:1,items:{type:'object',
+ schemaVersion:{enum:npcAnimationGenerateSchemas},animationNames:{type:'array',minItems:1,items:{type:'object',
  properties:{presetId:{type:'string',pattern:selectedMotionIdPattern},name:{type:'string',minLength:1,maxLength:100}},
  required:['presetId','name'],additionalProperties:false}}},
  required:[...npcAnimationRegeneratePayload.required,'portrait','animationNames']};

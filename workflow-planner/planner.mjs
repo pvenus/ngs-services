@@ -25,7 +25,7 @@ import {createWorkflowTasksSql,PORTRAIT_READ_OWNER_COLUMN,RETRY_COUNT_COLUMN,WOR
 import {motion2DRequestType,validateMotion2D} from './motion-preset-convert-2d-envelope.mjs';
 import {buildMotion2DTasks,hasCompleteMotion2DGraph,motion2DCompletionReadLimit} from './motion-preset-convert-2d-plan.mjs';
 
-import {npcAnimationRegenerateType,validateNpcAnimationRegenerate,npcAnimationGenerateType,validateNpcAnimationGenerate,animationForPreset} from './npc-animation-regenerate-envelope.mjs';
+import {npcAnimationRegenerateType,validateNpcAnimationRegenerate,npcAnimationGenerateType,validateNpcAnimationGenerate,animationForPreset,animationSources,animationSourceSlot} from './npc-animation-regenerate-envelope.mjs';
 
 import {propGenerateType,propGenerateInvalid,propGenerateUnavailable,propGenerateMotionUnavailable,propMutationUnavailable,propRegenerateType,propRegenerateRetired,propAnimationType,propTypes,propValidator} from './prop-generate-envelope.mjs';
 import {buildPropGeneratePlan,exactPropTask,isPropRef,isPropScaleKey,propKeys,propScaleReplacePublish,propCompletionLimit} from './prop-generate-plan.mjs';
@@ -181,10 +181,10 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
  if([npcAnimationRegenerateType,npcAnimationGenerateType].includes(row.requestType)){
   const {npcId,motionSelection}=row.payload,tasks=[];
   const id=key=>'workflow.task.'+sha(canonical([row.officialRequestId,key]));
-  for(const {presetId,posePreset,assetSetSha256} of motionSelection)for(const direction of directions){
-   const suffix='motion_'+motionSelectionSlot(presetId)+'_'+direction;
+  for(const {presetId,posePreset,assetSetSha256} of motionSelection)for(const source of animationSources(row.payload))for(const direction of directions){
+   const suffix='motion_'+motionSelectionSlot(animationSourceSlot(presetId,source))+'_'+direction;
    const animation='animation_'+suffix,frames='frames_'+suffix;
-   const item=animationForPreset(row.payload,presetId);
+   const item=animationForPreset(row.payload,presetId,source);
    const input={npcId,direction,motion:presetId,posePreset,assetSetSha256,...(item?{animation:item}:{})};
    tasks.push({id:id(animation),key:animation,type:'npc.animation-native-png',workerType:'animation',dependsOn:null,
     input:{...input,output:'native-png'}});
