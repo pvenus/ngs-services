@@ -1,3 +1,4 @@
+import {namedPortraitType,namedPortraitSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
 import {titleType,titleGenerateSchema,validateTitleGenerate} from './title-contract.mjs';
 import {fileUpdateType,fileUpdateSchema,validateFileUpdate} from './file-update-envelope.mjs';
 import {assemblyTypes,assemblySchemas,validateAssembly} from './assembly-contract.mjs';
@@ -26,6 +27,7 @@ import {cinematicType,cinematicSchema,validateCinematic,cinematicSequenceType,ci
 
 const fields=['sourceId','requestType','idempotencyKey','payload'];
 const workflowFamilies=new Map([
+ [namedPortraitType,{schemas:[namedPortraitSchema],validate:validateNamedPortrait}],
  [titleType,{schemas:[titleGenerateSchema],validate:validateTitleGenerate}],
  ...assemblyTypes.map((type,i)=>[type,{schemas:i===0?[assemblySchemas[0],...assemblySchemas.slice(2)]:[assemblySchemas[1]],validate:v=>validateAssembly(v,type)}]),
  [fileUpdateType,{schemas:[fileUpdateSchema],validate:validateFileUpdate}],
@@ -86,4 +88,4 @@ function validateSubmit(value,sourceId,allowedType){
 
 export const validateOfficialSubmit=value=>validateSubmit(value,'local',()=>true);
 // This entry point receives only snapshots re-fetched by the configured Site reader.
-export const validateVerifiedSpaceSubmit=value=>validateSubmit(value,'space',()=>true);
+export const validateVerifiedSpaceSubmit=value=>validateSubmit(value,'space',type=>type!==namedPortraitType);

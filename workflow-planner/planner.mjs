@@ -1,3 +1,4 @@
+import {namedPortraitType,namedPortraitSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
 import {titleType,titleTask,titleRef,validateTitleGenerate} from './title-contract.mjs';
 import {fileUpdateType,fileUpdateTaskKey,fileUpdateRef,validateFileUpdate} from './file-update-envelope.mjs';
 import {assemblyTypes,assemblyStage,assemblyRef,validateAssembly} from './assembly-contract.mjs';
@@ -43,7 +44,7 @@ export function checkRow(row){
  const site=exact(row,[...rowKeys,'sourceId','sourceKey'])&&row.sourceId==='space'&&
   typeof row.sourceKey==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(row.sourceKey)&&
   row.officialRequestId==='request.official.'+sha(canonical(['request.official.v1','space',row.projectId,row.sourceKey]));
- ensure((exact(row,rowKeys)||site)&&typeof row.officialRequestId==='string'&&identity.test(row.officialRequestId)&&['npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,audioRequestType,audioEffectType,audioDeleteType,fileDeleteType,fileUpdateType,audioSeparateType,motion2DRequestType,npcAnimationRegenerateType,propImageType,...allCinematicTypes,...uiAssetTypes,...propTypes,...mapTypes,...assemblyTypes,titleType].includes(row.requestType)&&row.projectId==='binari'&&
+ ensure((exact(row,rowKeys)||site)&&typeof row.officialRequestId==='string'&&identity.test(row.officialRequestId)&&['npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,audioRequestType,audioEffectType,audioDeleteType,fileDeleteType,fileUpdateType,audioSeparateType,motion2DRequestType,npcAnimationRegenerateType,propImageType,...allCinematicTypes,...uiAssetTypes,...propTypes,...mapTypes,...assemblyTypes,titleType].includes(row.requestType)&&row.projectId==='binari'&&
    row.status==='registered'&&Number.isSafeInteger(row.registeredAt)&&row.registeredAt>=0&&
    typeof row.payloadSha256==='string'&&/^[a-f0-9]{64}$/.test(row.payloadSha256),'WORKFLOW_ROW_INVALID');
  if(assemblyTypes.includes(row.requestType)){
@@ -70,6 +71,7 @@ export function checkRow(row){
   row.requestType===audioSeparateType?validateAudioSeparate:
   row.requestType===audioEffectType?validateAudioEffect:
   row.requestType===audioRequestType?validateAudioGenerate:
+  row.requestType===namedPortraitType?validateNamedPortrait:
   row.requestType===npcPlanningAddType?validateNPCPlanningAdd:
   row.requestType===npcPlanningUpdateType?validateNPCPlanningUpdate:
   row.requestType===conceptCategoryRequestType?validateConceptCategory:validateOneStop)(row.payload,row.projectId);
@@ -82,6 +84,9 @@ export function buildPlan(row,{pixelPortraits=true,multiDependencies=false,split
 }
 
 function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true){
+ if(row.requestType===namedPortraitType)return {payload,tasks:[{
+  id:'workflow.task.'+sha(canonical([row.officialRequestId,namedPortraitTask])),key:namedPortraitTask,type:namedPortraitType,
+  workerType:'image',dependsOn:null,input:Object.fromEntries(namedPortraitFields.map(key=>[key,row.payload[key]]))}]};
  if(row.requestType===titleType)return {payload,tasks:[{
   id:'workflow.task.'+sha(canonical([row.officialRequestId,titleTask])),key:titleTask,type:titleType,
   workerType:'document',dependsOn:null,input:row.payload,
@@ -391,6 +396,7 @@ function backgroundAnimationRows(run,plan,rows){
 const backgroundStageProof=({row,stage,resultRef})=>stage==='publish'?row.result_ref===resultRef:
  /^background\.transient\.[a-f0-9]{64}$/u.test(row.result_ref??'');
 const failurePolicies=new Map([
+ [namedPortraitType,hasExhaustedSingleTask],
  [npcAnimationRegenerateType,hasExhaustedRegenerationGraph],
  [audioSeparateType,hasExhaustedSingleTask],
  [audioEffectType,(run,readTasks)=>hasExhaustedRegenerationGraph(run,readTasks)||hasExhaustedSingleTask(run,readTasks)],
@@ -509,6 +515,12 @@ export class PlannerStore{
     ORDER BY r.registered_at,r.official_request_id`).all();
    const evidence=this.db.prepare('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT ?');
    for(const row of candidates){
+    if(row.request_type===namedPortraitType){
+     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,2);
+     if(plan&&rows.length===1&&exactStoredTask(rows[0],plan.tasks[0])&&rows[0].result_ref===namedPortraitRef(plan.tasks[0].input))
+      result.push({official_request_id:row.official_request_id});
+     continue;
+    }
     if(assemblyTypes.includes(row.request_type)){
      const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,2);
      if(!plan||rows.length!==1||!exactStoredTask(rows[0],plan.tasks[0]))continue;

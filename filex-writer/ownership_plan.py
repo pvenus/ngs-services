@@ -22,6 +22,11 @@ def plan(character_id,documents):
   explicit=pair.get('pixelSourceAssetId')
   if explicit and raw and explicit!=raw+'.png':raise ValueError('pixel source lineage')
   if explicit or raw:add('portraits/'+pose+'/pixel-source',explicit or raw+'.png')
+ named=meta.get('namedPortraits',{})
+ if type(named) is not dict:raise ValueError('named portraits')
+ for key,row in named.items():
+  if not re.fullmatch(r'[a-z0-9][a-z0-9_-]{0,47}',key) or not isinstance(row,dict) or set(row)!={'name','assetId','officialRequestId'} or not re.fullmatch(r'[0-9a-f]{64}\.png',row.get('assetId','')):raise ValueError('named portrait')
+  add('portraits/'+key+'/image',row['assetId'])
  for path,obj in documents.items():
   stem=path.removesuffix('.json')
   if isinstance(obj,dict) and obj.get('schemaVersion') in (directional.SCHEMA,directional.WORKFLOW_SCHEMA) and not path.startswith(directional.NAMESPACE):
