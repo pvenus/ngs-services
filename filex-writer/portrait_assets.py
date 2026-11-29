@@ -317,3 +317,131 @@ def portrait_production(store,b,a=None):
         OwnedNPCStore.commit_owned(store,None,None,{prefix+slot:raw,prefix+'.owned-assets.json':encoded(manifest),
             prefix+'metadata.json':encoded(updated),'metadata.json':encoded(next_root)})
         return result
+
+
+PORTRAIT_GROUP_ROOT='canonical-files/binari/npcs/portrait-groups'
+DELETABLE_SOURCE=r'(?:standard-(?:idle|combat)|named-(?!(?:representative|idle|combat|'+DEVICE+r')$)'+KEY+r')'
+
+def remove_portrait_group(store,command):
+    """Archive one exact portrait group and update its ownership in the same journal."""
+    from contextlib import nullcontext
+    from ownership_plan import plan
+    from owned_store import OwnedNPCStore
+    from npc_document import decode
+    from single_target_delete import PinnedDeleteRejected
+    if type(command)is not dict or set(command)!={'operationId','target','expected'}:
+        raise ValueError('NPC_PORTRAIT_GROUP_DELETE_COMMAND')
+    target=command['target'];expected=command['expected'];rid=command['operationId']
+    if (type(target)is not dict or set(target)!={'root','path','kind'} or
+        target['root']!=PORTRAIT_GROUP_ROOT or target['kind']!='directory' or
+        not matches(target['path'],NPC+'/'+DELETABLE_SOURCE) or
+        type(expected)is not dict or set(expected)!={'sourceSha256'} or
+        not matches(expected['sourceSha256'],HASH) or not matches(rid,r'workflow\.task\.[a-f0-9]{64}')):
+        raise ValueError('NPC_PORTRAIT_GROUP_DELETE_BINDING')
+    owner,source_id=target['path'].split('/');family,key=source_id.split('-',1);prefix=owner+'/'
+    binding=digest(command);backup='.versions/portrait-group-'+digest([owner,source_id,rid])
+    lock=getattr(store,'owner_lock',None)
+    with (lock(owner) if callable(lock) else nullcontext()),store.lock():
+        store.require_no_migration()
+        docs=store.documents_unlocked();root=docs['metadata.json']
+        meta=docs.get(prefix+'metadata.json')
+        if type(meta)is not dict or meta.get('id')!=owner:raise PinnedDeleteRejected('NPC_PORTRAIT_OWNER_MISSING')
+        state=store.state(owner);store.require_no_cleanup(state)
+        if state.get('state')!='active' or state.get('npcId')!=owner:
+            raise PinnedDeleteRejected('NPC_PORTRAIT_OWNER_CHANGED')
+        field,center_field=('namedPortraits','assetId') if family=='named' else ('portraitSets','portraitAssetId')
+        centers=meta.get(field,{})
+        prior=store.receipt_path(rid)
+        if prior.exists():
+            receipt=json.loads(prior.read_bytes())
+            # Do not treat a replay as absent if a group is live again.
+            if (receipt.get('portraitGroupDeleteBinding')!=binding or receipt.get('generationId')!=state['generationId'] or
+                key in centers or source_id in meta.get('portraitEightWay',{}) or
+                family=='named' and key in meta.get('portraitProduction',{})):
+                raise PinnedDeleteRejected('NPC_PORTRAIT_DELETE_REPLAY_CHANGED')
+            proof=store.safe(backup+'/manifest.json').read_bytes()
+            if hashlib.sha256(proof).hexdigest()!=receipt.get('archiveSha256'):
+                raise Conflict('NPC_PORTRAIT_DELETE_ARCHIVE_CHANGED')
+            return receipt['result']
+        center_aid=expected['sourceSha256']+'.png'
+        if centers.get(key,{}).get(center_field)!=center_aid:
+            raise PinnedDeleteRejected('NPC_PORTRAIT_DELETE_SOURCE_CHANGED')
+        owner_docs={path.removeprefix(prefix):body for path,body in docs.items() if path.startswith(prefix)}
+        current=plan(owner,owner_docs)
+        if store.manifests().get(owner)!=current:raise Conflict('NPC_PORTRAIT_DELETE_OWNER_CHANGED')
+        center='assets/portraits/'+key+('/image.png' if family=='named' else '/portrait.png')
+        if current['slots'].get(center,{}).get('assetId')!=center_aid:
+            raise Conflict('NPC_PORTRAIT_DELETE_CENTER_CHANGED')
+
+        def without(v,k):return {i:row for i,row in v.items() if i!=k}
+        updated={**meta,field:without(centers,key)}
+        if 'portraitEightWay' in meta:updated['portraitEightWay']=without(meta['portraitEightWay'],source_id)
+        removed_docs={}
+        if family=='named':
+            if 'portraitProduction' in meta:updated['portraitProduction']=without(meta['portraitProduction'],key)
+        else:
+            for path,body in owner_docs.items():
+                if path.startswith('pose-views/'+key+'/'):removed_docs[path]=body
+            if 'poseViewKeys' in meta:updated['poseViewKeys']=[k for k in meta['poseViewKeys'] if not k.startswith(key+'/')]
+        next_owner={path:body for path,body in owner_docs.items() if path not in removed_docs}
+        next_owner['metadata.json']=updated
+        remaining=plan(owner,next_owner)
+        removed=set(current['slots'])-set(remaining['slots'])
+        if center not in removed or any(remaining['slots'][slot]!=current['slots'].get(slot) for slot in remaining['slots']):
+            raise Conflict('NPC_PORTRAIT_DELETE_SLOT_SCOPE')
+        remaining_aids={row['assetId'] for row in remaining['slots'].values()}
+        removed_aids={current['slots'][slot]['assetId'] for slot in removed}-remaining_aids
+        if any(removed_aids):
+            updated['portraits']=[row for row in meta.get('portraits',[]) if row.get('assetId') not in removed_aids]
+            if 'portraits' not in meta:updated.pop('portraits')
+            remaining=plan(owner,next_owner)
+        if set(remaining['nonSlotReferences'])-set(current['nonSlotReferences']):
+            raise PinnedDeleteRejected('NPC_PORTRAIT_CURRENT_REFERENCE_REQUIRES_GROUP')
+        # Aliases used by ordinary legacy reads stay resolvable; fail closed if
+        # the final current slot would disappear. Cross-owner duplicates also
+        # resolve by hash and can safely keep their independent ownership.
+        if removed_aids:
+            manifests=store.manifests()
+            all_other_slots={entry['assetId'] for npc,manifest in manifests.items() if npc!=owner
+                             for entry in manifest['slots'].values()}
+            unserved=removed_aids-all_other_slots
+            if unserved:
+                for candidate in store.safe('.portrait-assets').glob('*.json'):
+                    rel=candidate.relative_to(store.root).as_posix()
+                    alias=json.loads(store.safe(rel).read_bytes())
+                    if alias.get('asset',{}).get('canonicalAssetId') in unserved:
+                        raise PinnedDeleteRejected('NPC_PORTRAIT_LEGACY_ALIAS_REQUIRES_GROUP')
+
+        removes=removed|set(removed_docs);archived={}
+        for path in sorted(removes):
+            src=store.safe(prefix+path)
+            if not src.is_file() or src.is_symlink():raise Conflict('NPC_PORTRAIT_DELETE_FILE_MISSING')
+            if path in removed and not 0<src.stat().st_size<=MAX:
+                raise Conflict('NPC_PORTRAIT_DELETE_FILE_SIZE')
+            data=src.read_bytes()
+            if path in removed and hashlib.sha256(data).hexdigest()!=current['slots'][path]['sha256']:
+                raise Conflict('NPC_PORTRAIT_DELETE_FILE_CHANGED')
+            if path in removed_docs and json.loads(data)!=removed_docs[path]:
+                raise Conflict('NPC_PORTRAIT_DELETE_SIDECAR_CHANGED')
+            archived[path]=data
+        archived['metadata.json']=encoded(meta)
+        archived['.owned-assets.json']=encoded(current)
+        proof=encoded({'schemaVersion':'npc-portrait-group-delete-backup.v1','binding':binding,
+                       'sourceId':source_id,'npcId':owner,'generationId':state['generationId'],
+                       'files':{k:hashlib.sha256(v).hexdigest() for k,v in archived.items()}})
+        new_docs={k:v for k,v in docs.items() if k.removeprefix(prefix) not in removed_docs or not k.startswith(prefix)}
+        new_docs[prefix+'metadata.json']=updated
+        document=decode(new_docs);document.pop('_pdsCurrent',None)
+        next_root={**root,'_pdsCurrent':{'revision':root['_pdsCurrent']['revision']+1,
+            'savedAt':datetime.now(timezone.utc).isoformat(),'note':'Workflow portrait group delete',
+            'operationHash':binding,'documentHash':digest(document)}}
+        store.check_document_hash({**new_docs,'metadata.json':next_root})
+        result={'ok':True,'operationId':rid,'targetAbsent':True,'recoveryId':digest([owner,source_id,rid])}
+        receipt={'requestId':rid,'portraitGroupDeleteBinding':binding,'generationId':state['generationId'],
+                 'archiveSha256':hashlib.sha256(proof).hexdigest(),'result':result}
+        writes={backup+'/'+path:data for path,data in archived.items()}
+        writes[backup+'/manifest.json']=proof
+        writes.update({prefix+'metadata.json':encoded(updated),prefix+'.owned-assets.json':encoded(remaining),
+                       'metadata.json':encoded(next_root)})
+        OwnedNPCStore.commit_owned(store,rid,receipt,writes,{prefix+path for path in removes})
+        return result

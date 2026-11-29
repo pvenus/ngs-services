@@ -10,8 +10,10 @@ export const legacyOneStopSchemas=Object.freeze([schemaVersion,replaceSchemaVers
 export const poseSelectionSchemas=Object.freeze([poseSelectionSchemaVersion,poseSelectionReplaceSchemaVersion]);
 export const selectionSchemas=Object.freeze([selectionSchemaVersion,selectionReplaceSchemaVersion,...poseSelectionSchemas]);
 export const basicSchemaVersion='ngs.npc-one-stop.basic.v1';
-export const isBasicSchema=schema=>schema===basicSchemaVersion;
-export const oneStopSchemas=Object.freeze([...legacyOneStopSchemas,...selectionSchemas,basicSchemaVersion]);
+export const representativeOnlySchemaVersion='ngs.npc-one-stop.basic.v2';
+export const isRepresentativeOnlySchema=schema=>schema===representativeOnlySchemaVersion;
+export const isBasicSchema=schema=>schema===basicSchemaVersion||isRepresentativeOnlySchema(schema);
+export const oneStopSchemas=Object.freeze([...legacyOneStopSchemas,...selectionSchemas,basicSchemaVersion,representativeOnlySchemaVersion]);
 export const isSelectionSchema=schema=>selectionSchemas.includes(schema);
 export const isPoseSelectionSchema=schema=>poseSelectionSchemas.includes(schema);
 export const isReplaceSchema=schema=>schema===replaceSchemaVersion||schema===selectionReplaceSchemaVersion||schema===poseSelectionReplaceSchemaVersion;
@@ -73,7 +75,7 @@ export function validateOneStop(value,projectId){
  const selected=isSelectionSchema(value.schemaVersion);
  const basic=isBasicSchema(value.schemaVersion);
  const hasCombatRequirements=Object.hasOwn(value,'combatRequirements');
- const validShape=basic?keys(value,[...fields,'includeCombat',...(hasCombatRequirements?['combatRequirements']:[])])&&
+ const validShape=isRepresentativeOnlySchema(value.schemaVersion)?keys(value,fields):basic?keys(value,[...fields,'includeCombat',...(hasCombatRequirements?['combatRequirements']:[])])&&
   typeof value.includeCombat==='boolean'&&(!hasCombatRequirements||(value.includeCombat===true&&
    fits(value.combatRequirements,1,900)&&value.combatRequirements===value.combatRequirements.trim()&&
    !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u.test(value.combatRequirements))):selected?keys(value,[...fields,'motionSelection']):

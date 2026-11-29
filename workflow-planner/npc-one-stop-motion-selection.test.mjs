@@ -130,3 +130,22 @@ test('multi-dependency rollout pins independent same-request planning and repres
  assert.throws(()=>enabled.db.prepare('UPDATE workflow_tasks SET depends_on_task_id_2=? WHERE task_id=?')
    .run(neighborRep.task_id,query(enabled,'portrait_idle_reference').task_id),/WORKFLOW_DEPENDENCY_FOREIGN_KEY/);
 });
+
+test('representative-only basic v2 plans exactly the five core stages and forbids implicit or explicit extra poses', t=>{
+ const schemaVersion='ngs.npc-one-stop.basic.v2';
+ const {row:{payload:prior,...base}}=cases[0];
+ const {motionSelection,...common}=prior;
+ const payload={...common,schemaVersion,character:{...common.character,actId:'act01',chapterId:'chapter01'}};
+ const row=hashRow({...base,schemaVersion},payload),store=new PlannerStore(':memory:');t.after(()=>store.close());
+ const {tasks}=buildPlan(row);
+ assert.deepEqual(tasks.map(x=>x.key),['preset','planning_overview','planning_portrait_art','planning_representative','portrait_representative']);
+ assert.deepEqual(tasks.map(x=>x.workerType),['document','document','document','document','image']);
+ assert.deepEqual(tasks.map(x=>x.dependsOn),[null,...tasks.slice(0,-1).map(x=>x.id)]);
+ assert.equal(store.stage(row),true);
+ for(const extra of [{includeCombat:false},{includeCombat:true},{combatRequirements:'sword'},{motionSelection:[]}])
+  assert.throws(()=>buildPlan(hashRow(row,{...payload,...extra})),/NGS_ONE_STOP_PAYLOAD_INVALID/);
+ const oldSchema='ngs.npc-one-stop.basic.v1';
+ const old=buildPlan(hashRow({...row,schemaVersion:oldSchema},{...payload,schemaVersion:oldSchema,includeCombat:true}));
+ assert(old.tasks.some(x=>x.key==='portrait_idle_reference'));
+ assert(old.tasks.some(x=>x.key==='portrait_combat_reference'));
+});

@@ -83,6 +83,21 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_EIGHT_WAY_PORTRAIT_ADAPTER_CONTRACT')
+  elif action['id'].startswith('npc.basic.'):
+   stages=['npc.basic.preset',
+                'npc.basic.overview',
+                'npc.basic.art',
+                'npc.basic.plan-representative',
+                'npc.basic.portrait-representative']
+   if action['id'] not in stages:raise ValueError('LAYA_NPC_BASIC_ADAPTER_CONTRACT')
+   index=stages.index(action['id'])
+   if (worker!=('image' if index==4 else 'document') or action.get('modelCalls')!=(0 if index==0 else 1) or
+       action['dependsOn']!=(stages[index-1:index] if index else []) or
+       registry['requestTypes'].get('npc.workflow',{}).get('stageIds')!=stages or
+       action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','const':'ngs.npc-one-stop.basic.v2'} or
+       policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
+       policy.get('apply')!='authorized-mutation'):
+    raise ValueError('LAYA_NPC_BASIC_ADAPTER_CONTRACT')
   elif action['id'].startswith('npc.portrait.production.'):
    profiles={'original':('image',8,'npc.portrait.add'),'quarter':('postprocess',0,'npc.portrait.production.original'),
        'pixel-source':('image',9,'npc.portrait.production.quarter'),'pixel':('postprocess',0,'npc.portrait.production.pixel-source')}

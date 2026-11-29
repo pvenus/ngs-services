@@ -5,9 +5,9 @@ import {titleType,titleUpdateRoot,titleMetaPayloadSchema,titleGeneratePayloadSch
 import {fileUpdateType,fileUpdateSchema,mapUpdateRoot,assemblyUpdateRoot} from './file-update-envelope.mjs';
 import {assemblyTypes,assemblyPayloadSchemas,assemblyContentSchema} from './assembly-contract.mjs';
 import {mapTypes,mapPayloadSchemas} from './map-contract.mjs';
-import {fileDeleteType,fileDeleteSchema,propDeleteRoot,npcDeleteRoot,backgroundDeleteRoot,cinematicDeleteRoot,mapDeleteRoot,assemblyDeleteRoot,motionPresetDeleteRoot,uiDeleteRoot,titleDeleteRoot,validateFileDelete} from './file-delete-envelope.mjs';
+import {fileDeleteType,fileDeleteSchema,propDeleteRoot,npcDeleteRoot,npcPortraitGroupDeleteRoot,npcPortraitGroupDeletePath,backgroundDeleteRoot,cinematicDeleteRoot,mapDeleteRoot,assemblyDeleteRoot,motionPresetDeleteRoot,uiDeleteRoot,titleDeleteRoot,validateFileDelete} from './file-delete-envelope.mjs';
 /** Same-host, stateless Streamable HTTP MCP. Register, list and track durable requests without executing them. */
-import {cancelTool,basicSchemaVersion,legacyOneStopSchemas,selectionSchemas,motionPresetIdPattern as selectedMotionIdPattern,motionSelectionPoses,submitTool,updateStatusTool,workflowStatuses} from './one-stop-envelope.mjs';
+import {cancelTool,basicSchemaVersion,representativeOnlySchemaVersion,legacyOneStopSchemas,selectionSchemas,motionPresetIdPattern as selectedMotionIdPattern,motionSelectionPoses,submitTool,updateStatusTool,workflowStatuses} from './one-stop-envelope.mjs';
 import {conceptCategoryRequestType,conceptCategorySchema,conceptCategoryAddIdPattern,conceptCategoryIdPattern,conceptCategoryGroupIdPattern} from './concept-category-envelope.mjs';
 import {npcPlanningUpdateType,npcPlanningUpdateSchema,npcPlanningRoles,npcPlanningUpdateIdPattern,
  npcPlanningRequirementsLimit} from './npc-planning-update-envelope.mjs';
@@ -54,6 +54,10 @@ const npcBasicPayload={type:'object',properties:{schemaVersion:{const:basicSchem
  includeCombat:{type:'boolean',description:'Optional combat original and plan on top of the required representative and idle originals. Never generates directions, pixels, or animation here.'},
  combatRequirements:{type:'string',minLength:1,maxLength:900,description:'Only when includeCombat is true. Optional weapon, stance, and combat-specific exclusions; applied to the combat plan only.'}},
  required:['schemaVersion','projectId','intent','character','sourceRefs','includeCombat'],additionalProperties:false};
+const npcRepresentativeOnlyPayload={type:'object',properties:{
+ ...Object.fromEntries(Object.entries(npcBasicPayload.properties).filter(([k])=>!['includeCombat','combatRequirements'].includes(k))),
+ schemaVersion:{const:representativeOnlySchemaVersion,description:'Basic NPC creation ends at the representative portrait. Idle and combat portraits are separate requests.'}},
+ required:['schemaVersion','projectId','intent','character','sourceRefs'],additionalProperties:false};
 const npcLegacyPayload={type:'object',properties:{schemaVersion:{enum:legacyOneStopSchemas},...npcCommon,
  includeCombat:{type:'boolean'},motionPresets:{type:'object'},combatMotionPresets:{type:'array',items:{type:'string'}}},
  required:['schemaVersion','projectId','intent','character','sourceRefs','includeCombat'],additionalProperties:false};
@@ -117,6 +121,11 @@ const npcFileDeletePayload={...fileDeletePayload,properties:{...fileDeletePayloa
  expected:{type:'object',properties:{creationTaskId:{type:'string',pattern:'^workflow\\.task\\.[a-f0-9]{64}$',minLength:78,maxLength:78}},
   required:['creationTaskId'],additionalProperties:false},
 }};
+const npcPortraitGroupFileDeletePayload={...fileDeletePayload,properties:{...fileDeletePayload.properties,
+ target:{...fileDeletePayload.properties.target,properties:{...fileDeletePayload.properties.target.properties,
+  root:{const:npcPortraitGroupDeleteRoot},path:{type:'string',pattern:npcPortraitGroupDeletePath.source}}},
+ expected:{type:'object',additionalProperties:false,required:['sourceSha256'],
+  properties:{sourceSha256:{type:'string',pattern:'^[a-f0-9]{64}$',minLength:64,maxLength:64}}}}};
 const motionPresetFileDeletePayload={...fileDeletePayload,properties:{...fileDeletePayload.properties,
  target:{...fileDeletePayload.properties.target,properties:{...fileDeletePayload.properties.target.properties,
   root:{const:motionPresetDeleteRoot},path:{type:'string',pattern:'^(?!(?:[Mm][Ee][Tt][Aa]|[Aa][Ss][Ss][Ee][Tt][Ss]|[Pp][Rr][Ee][Ss][Ee][Tt][Ss])$)[A-Za-z0-9][A-Za-z0-9._-]{0,127}$'}}},
@@ -176,7 +185,7 @@ const tool={
   sourceId:{const:'local'},requestType:{enum:['npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,eightType,audioRequestType,audioEffectType,audioDeleteType,audioSeparateType,motion2DRequestType,npcAnimationRegenerateType,...mapTypes,...assemblyTypes,fileUpdateType,titleType]},
   idempotencyKey:{type:'string',minLength:1,maxLength:200},payload:{type:'object'},
  },required:['sourceId','requestType','idempotencyKey','payload'],additionalProperties:false,
- oneOf:[{properties:{requestType:{const:'npc.workflow'},payload:{oneOf:[npcLegacyPayload,npcSelectionPayload,npcBasicPayload]}}},
+ oneOf:[{properties:{requestType:{const:'npc.workflow'},payload:{oneOf:[npcLegacyPayload,npcSelectionPayload,npcBasicPayload,npcRepresentativeOnlyPayload]}}},
   {properties:{requestType:{const:conceptCategoryRequestType},payload:conceptPayload}},
   {properties:{requestType:{const:npcPlanningUpdateType},payload:npcPlanningUpdatePayload}},
   {properties:{requestType:{const:eightType},payload:{type:'object',additionalProperties:false,
@@ -337,6 +346,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
   const deleteShapes=[];
   if(await deleteReady(propDeleteRoot))deleteShapes.push(fileDeletePayload);
   if(await deleteReady(npcDeleteRoot))deleteShapes.push(npcFileDeletePayload);
+  if(await deleteReady(npcPortraitGroupDeleteRoot))deleteShapes.push(npcPortraitGroupFileDeletePayload);
   if(await deleteReady(motionPresetDeleteRoot))deleteShapes.push(motionPresetFileDeletePayload);
   for(const root of [uiDeleteRoot,titleDeleteRoot])if(await deleteReady(root))deleteShapes.push(uiCatalogFileDeletePayload(root));
   if(await deleteReady(backgroundDeleteRoot))deleteShapes.push(backgroundFileDeletePayload);

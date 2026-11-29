@@ -26,7 +26,8 @@ SELECTION_V2=(SELECTION_V2_NEW,SELECTION_V2_REPLACE)
 SELECTION_SCHEMAS=(SELECTION_NEW,SELECTION_REPLACE,*SELECTION_V2)
 REPLACE_SCHEMAS=(SCHEMA,SELECTION_REPLACE,SELECTION_V2_REPLACE)
 BASIC_SCHEMA='ngs.npc-one-stop.basic.v1'
-NPC_SCHEMAS=(SCHEMA,NEW_SCHEMA,BASIC_SCHEMA,*SELECTION_SCHEMAS)
+REPRESENTATIVE_ONLY_SCHEMA='ngs.npc-one-stop.basic.v2'
+NPC_SCHEMAS=(SCHEMA,NEW_SCHEMA,BASIC_SCHEMA,REPRESENTATIVE_ONLY_SCHEMA,*SELECTION_SCHEMAS)
 MOTION_ID=r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}'
 POSES=tuple(POSE_RECIPES)
 DIRECTIONS=('n','ne','e','se','s','sw','w','nw')
@@ -250,7 +251,10 @@ class PrivatePlannerClaim:
             payload=json.loads(row['payload'])
             selection=regeneration or row['schema_version'] in SELECTION_SCHEMAS
             replacement=row['schema_version'] in REPLACE_SCHEMAS
-            basic=row['schema_version']==BASIC_SCHEMA
+            representative_only=row['schema_version']==REPRESENTATIVE_ONLY_SCHEMA
+            basic=row['schema_version'] in (BASIC_SCHEMA,REPRESENTATIVE_ONLY_SCHEMA)
+            if representative_only:
+                require(key in ('preset','planning_overview','planning_portrait_art','planning_representative','portrait_representative'))
             if basic:require(direction is None and not media and not pixel and key!='delete')
             if regeneration:
                 require(type(payload) is dict and set(payload)=={'schemaVersion','projectId','npcId','motionSelection'}
@@ -266,7 +270,10 @@ class PrivatePlannerClaim:
                         and bool(payload['intent'].strip()) and type(payload.get('sourceRefs')) is list
                         and bool(payload['sourceRefs'])
                         and all(type(x) is str and 1<=len(x)<=300 and bool(x.strip()) for x in payload['sourceRefs']))
-                if basic:
+                if representative_only:
+                    require(set(payload)==fields)
+                    slots={}
+                elif basic:
                     has_combat_requirements='combatRequirements' in payload
                     require(set(payload)==fields|{'includeCombat'}|({'combatRequirements'} if has_combat_requirements else set())
                             and type(payload['includeCombat']) is bool)
@@ -303,7 +310,7 @@ class PrivatePlannerClaim:
             selected_poses={'idle',*(v['posePreset'] for v in slots.values())} if row['schema_version'] in SELECTION_V2 else None
             if gated_pose is not None:
                 require(gated_pose in (selected_poses if selected_poses is not None else
-                    {'idle','combat'} if basic and payload['includeCombat'] else {'idle'}))
+                    {'idle','combat'} if basic and payload.get('includeCombat') else {'idle'}))
             delete_predecessor=None
             if key=='preset' and owner.startswith('character.'):
                 delete_predecessor='workflow.task.'+digest([oid,'delete'])
@@ -447,7 +454,7 @@ class PrivatePlannerClaim:
         if key=='delete':
             yield identity,c,tuple(slots.values()),selected_poses is not None
         elif key=='preset':
-            yield identity,c,delete_predecessor,{'idle','combat'} if basic and payload['includeCombat'] else selected_poses
+            yield identity,c,delete_predecessor,set() if representative_only else {'idle','combat'} if basic and payload.get('includeCombat') else selected_poses
         elif media_binding is not None:
             yield identity,c,media_binding
         elif chain_result:

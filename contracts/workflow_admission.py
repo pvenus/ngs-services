@@ -3,6 +3,17 @@ import re
 
 def validate_aggregate(request,request_type):
  schema=request.get('schemaVersion')
+ if request_type=='npc.workflow':
+  char=request.get('character'); refs=request.get('sourceRefs')
+  if (schema!='ngs.npc-one-stop.basic.v2' or set(request)!={'schemaVersion','projectId','intent','character','sourceRefs'} or
+      request.get('projectId')!='binari' or not isinstance(request.get('intent'),str) or not 5<=len(request['intent'])<=3500 or
+      not request['intent'].strip() or not isinstance(char,dict) or set(char)!={'npcId','name','slug','role','actId','chapterId'} or
+      not all(isinstance(char[k],str) and char[k].strip() for k in char) or char['npcId']!='npc.'+char['slug'] or
+      not re.fullmatch(r'[a-z0-9][a-z0-9._-]{1,79}',char['slug']) or char['actId'] not in ('act1','act01') or
+      not re.fullmatch(r'(?:ch|chapter0)[1-5]',char['chapterId']) or len(char['name'])>60 or len(char['role'])>300 or
+      not isinstance(refs,list) or not refs or any(not isinstance(x,str) or not 1<=len(x)<=300 or not x.strip() for x in refs)):
+   raise ValueError('NPC_REPRESENTATIVE_ONLY_REQUEST_INVALID')
+  return
  if request_type=='npc.portrait.add':
   if (schema not in ('ngs.npc-portrait-add.v1','ngs.npc-portrait-add.v2') or set(request)!={'schemaVersion','projectId','npcId','key','name','requirements'} or
       request.get('projectId')!='binari' or not isinstance(request.get('npcId'),str) or not re.fullmatch(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}',request['npcId']) or

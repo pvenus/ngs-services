@@ -8,7 +8,7 @@ import {assemblyTypes,assemblyStage,assemblyRef,validateAssembly} from './assemb
 import {mapTypes,mapSchemas,mapStagesFor,validMapRequest,mapCanonical,mapRoot} from './map-contract.mjs';
 import {fileDeleteType,fileDeleteTaskKey,validateFileDelete} from './file-delete-envelope.mjs';
 import {DatabaseSync} from 'node:sqlite';
-import {canonical,sha,validateOneStop,isReplaceSchema,isSelectionSchema,isPoseSelectionSchema,isBasicSchema,motionSelectionSlot,motionPoseRegistry,motionSelectionPoses} from './envelope.mjs';
+import {canonical,sha,validateOneStop,isReplaceSchema,isSelectionSchema,isPoseSelectionSchema,isBasicSchema,isRepresentativeOnlySchema,motionSelectionSlot,motionPoseRegistry,motionSelectionPoses} from './envelope.mjs';
 
 import {conceptCategoryRequestType,validateConceptCategory} from './concept-category-envelope.mjs';
 
@@ -267,6 +267,7 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
  add('planning_portrait_art','npc.plan-portrait-art','document','planning_overview');
  add('planning_representative','npc.plan-representative','document','planning_portrait_art');
  add('portrait_representative','npc.portrait-representative','image','planning_representative');
+ if(isRepresentativeOnlySchema(row.schemaVersion))return {payload,tasks};
  for(const pose of poses){
   const lane=motionPoseRegistry[pose],pixel='portrait_pixel_'+pose+'_reference';
   add(lane.planKey,lane.planType,'document','planning_representative');

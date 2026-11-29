@@ -1,6 +1,212 @@
 {
   "actions": [
     {
+      "id": "npc.basic.preset",
+      "workerId": "document",
+      "description": "Create the fresh NPC profile and the three core planning categories only.",
+      "generationKind": "candidate",
+      "inputs": [
+        "approved basic NPC request"
+      ],
+      "outputs": [
+        "one verified NPC stage artifact"
+      ],
+      "preconditions": [],
+      "provides": [
+        "npc.basic.preset.published"
+      ],
+      "requires": [],
+      "dependsOn": [],
+      "variations": [],
+      "candidateCount": 1,
+      "modelCalls": 0,
+      "outputPolicy": {
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail",
+        "count": 1,
+        "kind": "single-result",
+        "selection": "none"
+      },
+      "requiredUserFields": [
+        "role",
+        "intent"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.npc-one-stop.basic.v2"
+        }
+      }
+    },
+    {
+      "id": "npc.basic.overview",
+      "workerId": "document",
+      "description": "Generate the character overview from the approved request and project concepts.",
+      "generationKind": "candidate",
+      "inputs": [
+        "exact published predecessor"
+      ],
+      "outputs": [
+        "one verified NPC stage artifact"
+      ],
+      "preconditions": [],
+      "provides": [
+        "npc.basic.overview.published"
+      ],
+      "requires": [
+        "npc.basic.preset.published"
+      ],
+      "dependsOn": [
+        "npc.basic.preset"
+      ],
+      "variations": [],
+      "candidateCount": 1,
+      "modelCalls": 1,
+      "outputPolicy": {
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail",
+        "count": 1,
+        "kind": "single-result",
+        "selection": "none"
+      },
+      "requiredUserFields": [
+        "role",
+        "intent"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.npc-one-stop.basic.v2"
+        }
+      }
+    },
+    {
+      "id": "npc.basic.art",
+      "workerId": "document",
+      "description": "Generate the portrait art direction from the published overview.",
+      "generationKind": "candidate",
+      "inputs": [
+        "exact published predecessor"
+      ],
+      "outputs": [
+        "one verified NPC stage artifact"
+      ],
+      "preconditions": [],
+      "provides": [
+        "npc.basic.art.published"
+      ],
+      "requires": [
+        "npc.basic.overview.published"
+      ],
+      "dependsOn": [
+        "npc.basic.overview"
+      ],
+      "variations": [],
+      "candidateCount": 1,
+      "modelCalls": 1,
+      "outputPolicy": {
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail",
+        "count": 1,
+        "kind": "single-result",
+        "selection": "none"
+      },
+      "requiredUserFields": [
+        "role",
+        "intent"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.npc-one-stop.basic.v2"
+        }
+      }
+    },
+    {
+      "id": "npc.basic.plan-representative",
+      "workerId": "document",
+      "description": "Generate the representative pose plan from the published art direction.",
+      "generationKind": "candidate",
+      "inputs": [
+        "exact published predecessor"
+      ],
+      "outputs": [
+        "one verified NPC stage artifact"
+      ],
+      "preconditions": [],
+      "provides": [
+        "npc.basic.plan-representative.published"
+      ],
+      "requires": [
+        "npc.basic.art.published"
+      ],
+      "dependsOn": [
+        "npc.basic.art"
+      ],
+      "variations": [],
+      "candidateCount": 1,
+      "modelCalls": 1,
+      "outputPolicy": {
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail",
+        "count": 1,
+        "kind": "single-result",
+        "selection": "none"
+      },
+      "requiredUserFields": [
+        "role",
+        "intent"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.npc-one-stop.basic.v2"
+        }
+      }
+    },
+    {
+      "id": "npc.basic.portrait-representative",
+      "workerId": "image",
+      "description": "Generate one representative portrait. No additional pose or animation.",
+      "generationKind": "candidate",
+      "inputs": [
+        "exact published predecessor"
+      ],
+      "outputs": [
+        "one verified NPC stage artifact"
+      ],
+      "preconditions": [],
+      "provides": [
+        "npc.basic.portrait-representative.published"
+      ],
+      "requires": [
+        "npc.basic.plan-representative.published"
+      ],
+      "dependsOn": [
+        "npc.basic.plan-representative"
+      ],
+      "variations": [],
+      "candidateCount": 1,
+      "modelCalls": 1,
+      "outputPolicy": {
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail",
+        "count": 1,
+        "kind": "single-result",
+        "selection": "none"
+      },
+      "requiredUserFields": [
+        "role",
+        "intent"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.npc-one-stop.basic.v2"
+        }
+      }
+    },
+    {
       "id": "npc.portrait.production.original",
       "workerId": "image",
       "description": "Generate eight fresh directional original PNGs matching the new center dimensions and exact identity.",
@@ -2831,6 +3037,7 @@
 }
   ],
   "requestTypes": {
+    "npc.workflow": {"stageIds": ["npc.basic.preset", "npc.basic.overview", "npc.basic.art", "npc.basic.plan-representative", "npc.basic.portrait-representative"]},
     "npc.portrait.eight-way": {"requestContract": {"kind":"eight-way-portrait"}, "eligibleStageIds": ["npc.portrait.eight-way"], "stageIds": ["npc.portrait.eight-way"]},
     "npc.portrait.add": {"eligibleStageIds": ["npc.portrait.plan", "npc.portrait.add"], "stageIds": ["npc.portrait.plan", "npc.portrait.add"], "stageSchemas": {"ngs.npc-portrait-add.v1": ["npc.portrait.plan", "npc.portrait.add"], "ngs.npc-portrait-add.v2": ["npc.portrait.plan", "npc.portrait.add", "npc.portrait.production.original", "npc.portrait.production.quarter", "npc.portrait.production.pixel-source", "npc.portrait.production.pixel"]}},
     "audio.effect.generate":{"stageIds":["audio.effect.generate","audio.effect.trim"],"eligibleStageIds":["audio.effect.generate","audio.effect.trim"]},

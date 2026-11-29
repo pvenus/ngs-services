@@ -125,10 +125,13 @@ class OwnedNPCStore(NPCStore):
             if p.exists():
                 if hashlib.sha256(p.read_bytes()).hexdigest()!=item['sha256']:raise Conflict('concurrent removal change')
                 p.unlink()
+            fd=os.open(p.parent,os.O_RDONLY|os.O_DIRECTORY)
+            try:os.fsync(fd)
+            finally:os.close(fd)
         # Receipts become visible only after all bytes and documents committed.
         if receipt is not None:self.write(self.receipt_path(tx['requestId']),encoded(receipt))
         journal.unlink()
-        if tx.get('move') is not None or any(item.get('publishByRename') for item in tx['writes']):
+        if tx.get('move') is not None or tx['removes'] or any(item.get('publishByRename') for item in tx['writes']):
             # The committed receipt was durable before journal removal; never
             # discard stage bytes ahead of the removal becoming durable.
             fd=os.open(self.root,os.O_RDONLY|os.O_DIRECTORY)

@@ -110,7 +110,7 @@ class WorkflowPreset:
                         snapshot_basis=self.source._read(documents_only=True)
                         snap,marker,_=snapshot_basis
                         b={**supplied,'expectedSourceVersion':snap['sourceVersion'],'expectedRevision':marker['revision']}
-                return self._commit(b,a,pose_recipe=selected_poses is not None,snapshot_basis=snapshot_basis)
+                return self._commit(b,a,pose_recipe=bool(selected_poses),snapshot_basis=snapshot_basis)
         require(type(envelope) is dict and set(envelope)=={'binding','artifact','claim'},'WORKFLOW_PRESET_ENVELOPE')
         b=envelope['binding']
         require(type(b) is dict and set(b)==KEYS and type(envelope['claim']) is dict and b['projectId']=='binari'

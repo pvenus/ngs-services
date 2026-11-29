@@ -12,7 +12,7 @@ import test_workflow_preset_claim_http as fixture
 from project_data_service.filex_npc_authority import FilexCurrentNPC
 from project_data_service.filex_npc_store import FilexNPCStore
 from project_data_service.pds_owned_transport import OwnedNPCTransport
-from project_data_service.workflow_delete_claim import SELECTION_V2_NEW, REGENERATE_V2
+from project_data_service.workflow_delete_claim import SELECTION_V2_NEW, REGENERATE_V2, REPRESENTATIVE_ONLY_SCHEMA
 from project_data_service.workflow_native_media import NativeMedia
 from project_data_service.workflow_plan_idle import IdlePlan
 from project_data_service.workflow_plan_representative import RepresentativePlan
@@ -79,6 +79,33 @@ class Tests(unittest.TestCase):
         result,body=self.preset()
         self.assertEqual(result,200,body)
         self.done(self.c)
+
+    def test_basic_v2_publishes_representative_without_any_idle_or_combat_slots(self):
+        fixture.Tests.plan(self)
+        with sqlite3.connect(self.db) as db:
+            payload=json.loads(db.execute('SELECT payload FROM workflow_runs').fetchone()[0])
+            payload.pop('includeCombat')
+            payload['schemaVersion']=REPRESENTATIVE_ONLY_SCHEMA
+            payload['character']['slug']=OWNER.removeprefix('npc.')
+            self.art['character']=payload['character']
+            self.c['payloadSha256']=media.digest(payload)
+            db.execute('UPDATE workflow_runs SET schema_version=?,payload=?,payload_sha256=?',
+                       (REPRESENTATIVE_ONLY_SCHEMA,media.encoded(payload).decode(),self.c['payloadSha256']))
+        self.art['profile']['planningCategories']=[
+            row for row in self.art['profile']['planningCategories']
+            if row.get('planningRole')!='portrait.idle']
+        self.art['profile']['planningPreset']['visibleCategoryIds']=[
+            row['id'] for row in self.art['profile']['planningCategories']]
+        code,body=self.preset()
+        self.assertEqual(code,200,body)
+        self.done(self.c)
+        rep,raw=self.prepare_common()
+        self.assertTrue(raw)
+        files=self.writer.documents_snapshot()['documents']
+        owner={k:v for k,v in files.items() if k.startswith(OWNER+'/')}
+        self.assertEqual(len([k for k in owner if '/planning/' in k]),3)
+        forbidden=self.plan_claim('idle',rep)
+        self.assertEqual(self.post({'claim':forbidden,'inputMode':'folder-snapshot'},path=PLAN+'idle/read')[0],403)
 
     def task_claim(self,key,kind,lane,parent=None,*,fields=None,basis=None):
         base=self.c if basis is None else basis

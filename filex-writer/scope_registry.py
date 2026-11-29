@@ -27,7 +27,7 @@ _CONCEPT_GET={'/v1/snapshot','/v1/object','/v1/concept/removed-scope'}
 _CONCEPT_POST={'/v1/batch','/v1/concept/category-markdown','/v1/concept/remove-scope','/v1/cas'}
 _NPC_GET={'/v1/snapshot','/v1/object','/v1/asset','/v1/backup-preview','/v1/generation',
  '/v1/generation/staged-delete-fence','/v1/generation/equivalent','/v1/generation/publications','/v1/migration/status'}
-_NPC_POST={'/v1/asset','/v1/batch','/v1/cas','/v1/create-character','/v1/restore-character','/v1/delete-character',
+_NPC_POST={'/v1/storage/delete-target','/v1/asset','/v1/batch','/v1/cas','/v1/create-character','/v1/restore-character','/v1/delete-character',
  '/v1/generation/prepare-create','/v1/generation/prepare-restore','/v1/generation/bootstrap',
  '/v1/generation/admit','/v1/generation/finish','/v1/generation/stage-delete','/v1/generation/prepare-delete',
  '/v1/generation/reserve-equivalent','/v1/generation/release-equivalent','/v1/generation/abandon-creation',
