@@ -236,8 +236,22 @@ class ConceptMarkdown:
         historical=self.scope_delete_command(rid,receipt['categoryId'],historical=True)
         if row.get('target') not in (current['target'],historical['target']):
             raise Conflict('concept archive target mismatch')
-        self.delete_archive(stamp).verify_recovery_locked(
-            historical if row['target']==historical['target'] else current,recovery)
+        command=historical if row['target']==historical['target'] else current
+        if stamp is None:
+            self.delete_archive().verify_recovery_locked(command,recovery)
+            return
+        # Committed concept backups have a receipt-bound record and full tree
+        # hashes. Mount remapping may change virtual Unix inode IDs after a
+        # restart; keep the inode fence for an in-progress move, not replay.
+        expected=sha(json.dumps([self.namespace.rstrip('/'),rid],separators=(',',':')).encode())
+        if recovery!=expected or row.get('operationId')!=rid or row.get('state')!='moved':
+            raise Conflict('concept archive move proof')
+        if receipt.get('version') is not None:
+            record=self.read_version(stamp,receipt['backupHash'])
+            if record.get('requestId')!=rid or record.get('categoryId')!=receipt['categoryId']:
+                raise Conflict('concept archive record identity')
+        elif self.historical_version(rid,receipt)[0]!=stamp:
+            raise Conflict('concept historical archive stamp')
 
     def markdown_update(self,p,target):
         cid,rid,h=(p[k] for k in ('categoryId','requestId','inputHash'))
