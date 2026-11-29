@@ -417,6 +417,11 @@ s.acknowledge(oid);s.db.prepare("UPDATE workflow_tasks SET status='running',upda
         read_variant=call('/read',claim(alt,variant_request,'background_original'),base=PROJECT_ORIGIN+ORIGINAL)
         self.assertEqual(read_variant['sceneReference']['sha256'],results[ORIGINAL]['sha256'])
         self.assertEqual(base64.b64decode(read_variant['sceneReference']['base64']),results[ORIGINAL]['raw'])
+        derivative_claim=claim(alt,variant_request,'background_original')
+        rendered=make(png(11,width,height))
+        posted=call('',{**derivative_claim,'artifact':rendered},base=PROJECT_ORIGIN+ORIGINAL)
+        self.assertTrue(posted['ok'])
+        self.assertEqual(call('/reconcile',derivative_claim,base=PROJECT_ORIGIN+ORIGINAL)['resultRef'],posted['resultRef'])
         invalid='request.official.'+'8'*64
         draft_ref={**p,'sourceSceneSha256':results[DRAFT]['sha256']}
         register(invalid,draft_ref,'background.pixel.workflow')

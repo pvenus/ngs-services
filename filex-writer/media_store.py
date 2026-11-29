@@ -924,8 +924,20 @@ class CinematicProjectStore(CinematicPlaybackStore):
   parent=source_entry(json.loads(raw),True)
   require(wire(parent)==raw and parent['sha256']==m['sourceSha256'],'background parent pin')
   if m['variant']=='original':
-   require((parent.get('variant') in ('spiritual','pixel') if parent['schemaVersion']==BACKGROUND_VARIANT_SCHEMA
-            else not parent['title'].endswith(' · 픽셀 생성본')),'background scene reference not visible')
+   if parent['schemaVersion']==BACKGROUND_VARIANT_SCHEMA and parent['variant']=='original':
+    # A hidden unedited original is a valid scene reference only after the
+    # complete source family exists. It is still not an animation input.
+    pid=parent['parentRequestId']
+    roles={'original':'background_original','spiritual':'background_spiritual','pixel-draft':'background_pixel_generate'}
+    family={v:self._result_source('request.official.'+sha(wire([pid,k])),True) for v,k in roles.items()}
+    family['pixel']=self._result_source(pid,True)
+    require(all(x.get('variant')==v and x.get('parentRequestId')==pid for v,x in family.items())
+         and family['original']==parent and family['spiritual']['sourceSha256']==parent['sha256']
+         and family['pixel-draft']['sourceSha256']==parent['sha256']
+         and family['pixel']['sourceSha256']==family['pixel-draft']['sha256'],'background original reference family incomplete')
+   else:
+    require((parent.get('variant') in ('spiritual','pixel') if parent['schemaVersion']==BACKGROUND_VARIANT_SCHEMA
+             else not parent['title'].endswith(' · 픽셀 생성본')),'background scene reference not visible')
   else:
    require(parent.get('variant')==('pixel-draft' if m['variant']=='pixel' else 'original')
       and parent.get('parentRequestId')==m['parentRequestId'],'background variant parent mismatch')
