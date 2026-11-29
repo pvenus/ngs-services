@@ -13,6 +13,8 @@ TYPE='file.delete'
 SCHEMA='ngs.file-delete.v1'
 KEY='file_delete'
 PROP_ROOT='canonical-files/binari/props'
+UI_ROOT='canonical-files/binari/ui/assets'
+TITLE_ROOT='canonical-files/binari/ui/titles'
 CINEMATIC_ROOT='canonical-files/binari/cinematics'
 NPC_ROOT='canonical-files/binari/npcs'
 MOTION_ROOT='canonical-files/binari/motion-presets'
@@ -112,6 +114,9 @@ def authorize_for(planner,root):
         if root==PROP_ROOT:
             need(target['kind']=='directory' and 2<=len(target['path'])<=80 and re.fullmatch(r'[a-z0-9]+(?:[-._][a-z0-9]+)*',target['path']))
             need(keys(expected,('revision','sha256')) and type(expected['revision']) is int and 1<=expected['revision']<=2147483647
+                 and type(expected['sha256']) is str and re.fullmatch('[a-f0-9]{64}',expected['sha256']))
+        elif root in (UI_ROOT,TITLE_ROOT):
+            need(target['kind']=='directory' and re.fullmatch(MAP_ID,target['path']) and keys(expected,('sha256',))
                  and type(expected['sha256']) is str and re.fullmatch('[a-f0-9]{64}',expected['sha256']))
         elif root==BACKGROUND_ROOT:
             need(target['kind']=='file' and re.fullmatch(r'[a-f0-9]{64}\.(?:png|json)',target['path']) and keys(expected,('sourceRequestId',))

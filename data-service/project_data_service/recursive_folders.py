@@ -265,16 +265,20 @@ _MOTION='motion-presets'
 _SCOPED_CATALOGS=(*_DIRECT_CATALOGS,_MOTION)
 _CINEMATIC='cinematics'
 _CINEMATIC_DIRECT=(_CINEMATIC,'@root')
+_BACKGROUND=(_CINEMATIC,'backgrounds')
+_BACKGROUND_DIRECT=(*_BACKGROUND,'@root')
+_DIRECT_ALIASES=(_CINEMATIC_DIRECT,_BACKGROUND_DIRECT)
 _CINEMATIC_GROUPS=('assemblies','backgrounds','maps','meta','scene-index','sources','results','sequences')
 _UI_GROUPS=('assets','titles')
 _ITEM=re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}')
-_OPTIONAL_CATALOGS={('motion-presets',),('cinematics',),('ui','assets'),('ui','titles')}
+_OPTIONAL_CATALOGS={('motion-presets',),('cinematics',),('ui','assets'),('ui','titles'),('props',),_BACKGROUND}
 
 def _valid_folder(scope):
     if len(scope)<=1:return True
-    if scope==_CINEMATIC_DIRECT:return True
+    if scope in _DIRECT_ALIASES:return True
+    if scope[:2]==_BACKGROUND and len(scope)==3:return scope[2] in ('meta','sequences') or SHA.fullmatch(scope[2]) is not None
     if len(scope)==2:
-        return (scope[0] in _SCOPED_CATALOGS and _ITEM.fullmatch(scope[1]) is not None or
+        return (scope[0] in (*_SCOPED_CATALOGS,'props') and _ITEM.fullmatch(scope[1]) is not None or
                 scope[0]==_CINEMATIC and scope[1] in _CINEMATIC_GROUPS or
                 scope[0]=='ui' and scope[1] in _UI_GROUPS)
     return (len(scope)==3 and (scope[:2]==(_CINEMATIC,'scenes') or
@@ -304,7 +308,8 @@ def _checkpoint(folders,root,paths):
             with _under(root,scope) as domain:
                 if scope[-1]==_MOTION:
                     journals=(journal,'.batch.json') # fence before and after cutover
-                else:journals=(journal,)
+                elif scope[-1]==_CINEMATIC:journals=(journal,'.background-tx.json')
+                else:journals=(journal,) if journal is not None else ()
                 for item in journals:
                     try:os.stat(item,dir_fd=domain,follow_symlinks=False)
                     except FileNotFoundError:pass
@@ -348,7 +353,16 @@ def _child_dirs(parent,device,allowed=None):
     return values
 
 
-def _discover_new_catalogs(folders,root,project,project_path,name,device):
+def _discover_new_catalogs(folders,root,project,project_path,name,device,*,asset_scopes=False):
+    if name=='props':
+        paths=project_path+(name,)
+        check=_checkpoint(folders,root,paths)
+        with _under(project,(name,)) as prop:
+            marker=_catalog_marker(prop)
+            if marker is None:return []
+            children=[name+'/'+child for child in _child_dirs(prop,device)]
+            if marker!=_catalog_marker(prop) or check!=_checkpoint(folders,root,paths):_bad()
+            return children
     if name==_CINEMATIC:
         check=_checkpoint(folders,root,project_path+(name,))
         with _under(project,(name,)) as cinema:
@@ -359,6 +373,14 @@ def _discover_new_catalogs(folders,root,project,project_path,name,device):
                 with _under(cinema,('scenes',)) as scenes:
                     children.extend(name+'/scenes/'+child for child in _child_dirs(scenes,device))
             except FileNotFoundError:pass
+            if asset_scopes and name+'/backgrounds' in children:
+                with _under(cinema,('backgrounds',)) as backgrounds:
+                    marker_bg=_catalog_marker(backgrounds)
+                    if marker_bg is not None:
+                        children.extend('/'.join((*_BACKGROUND,child)) for child in _child_dirs(backgrounds,device)
+                                        if child in ('meta','sequences') or SHA.fullmatch(child))
+                        children.append('/'.join(_BACKGROUND_DIRECT))
+                    if marker_bg!=_catalog_marker(backgrounds):_bad()
             if marker!=_catalog_marker(cinema) or check!=_checkpoint(folders,root,project_path+(name,)):_bad()
         return children+['/'.join(_CINEMATIC_DIRECT)]
     children=[]
@@ -390,8 +412,9 @@ def sync_folders(folders,scope,*,motion_preset_scopes=False,catalog_scopes=False
             try:_parts(name)
             except FolderError:_bad(409,'FOLDER_SOURCE_UNSAFE')
             names.append(name)
-            if catalog_scopes and name in (_CINEMATIC,'ui'):
-                names.extend(_discover_new_catalogs(folders,root,project,paths,name,before.st_dev))
+            if catalog_scopes and (name in (_CINEMATIC,'ui') or catalog_scopes==2 and name=='props'):
+                names.extend(_discover_new_catalogs(folders,root,project,paths,name,before.st_dev,
+                                                    asset_scopes=catalog_scopes==2))
             if name in _DIRECT_CATALOGS or name==_MOTION and (motion_preset_scopes or catalog_scopes):
                 with _under(project,(name,)) as domain:
                     checkpoint=_stat(os.fstat(domain))
@@ -469,8 +492,8 @@ def compare(folders,value,*,operation='internal_compare'):
     scope_folder=_parts(value['folder'],empty=True) if 'folder' in value else None
     if scope_folder is not None and (not _valid_folder(scope_folder) or len(paths)!=1 or not PROJECT.fullmatch(paths[0])):
         _bad(400,'FOLDER_COMPARE_INVALID')
-    direct_only=scope_folder==_CINEMATIC_DIRECT
-    folder=(_CINEMATIC,) if direct_only else scope_folder
+    direct_only=scope_folder in _DIRECT_ALIASES
+    folder=scope_folder[:-1] if direct_only else scope_folder
     for item in value['files']:
         if (type(item) is not dict or set(item)!={'path','sha256'} or not isinstance(item['sha256'],str)
                 or not SHA.fullmatch(item['sha256'])):_bad(400,'FOLDER_COMPARE_INVALID')
@@ -478,7 +501,7 @@ def compare(folders,value,*,operation='internal_compare'):
         if (key in seen or (include_deleted or folder is not None) and len(paths)+len(key)>64
                 or folder==() and len(key)!=1
                 or folder and (key[:len(folder)]!=folder or len(key)<=len(folder))
-                or folder and len(folder)==1 and (direct_only or folder[0] in _DIRECT_CATALOGS) and len(key)!=2):
+                or folder and (direct_only or len(folder)==1 and folder[0] in _DIRECT_CATALOGS) and len(key)!=len(folder)+1):
             _bad(400,'FOLDER_COMPARE_INVALID')
         seen[key]=item['sha256']
     if folder is not None:

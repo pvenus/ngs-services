@@ -1,8 +1,14 @@
-import {propDeleteRoot,npcDeleteRoot,backgroundDeleteRoot,cinematicDeleteRoot,mapDeleteRoot,assemblyDeleteRoot,motionPresetDeleteRoot} from './file-delete-envelope.mjs';
+import {propDeleteRoot,npcDeleteRoot,backgroundDeleteRoot,cinematicDeleteRoot,mapDeleteRoot,assemblyDeleteRoot,motionPresetDeleteRoot,uiDeleteRoot,titleDeleteRoot} from './file-delete-envelope.mjs';
+const endpoints=new Map([
+ [propDeleteRoot,''],[npcDeleteRoot,'/npc-standalone'],[backgroundDeleteRoot,'/background'],
+ [cinematicDeleteRoot,'/cinematic'],[mapDeleteRoot,'/map'],[assemblyDeleteRoot,'/assembly'],
+ [motionPresetDeleteRoot,'/motion-preset'],[uiDeleteRoot,'/ui'],[titleDeleteRoot,'/title'],
+]);
 export async function fileDeleteReady(root=propDeleteRoot,fetcher=fetch){
  try{
-  if(![propDeleteRoot,npcDeleteRoot,backgroundDeleteRoot,cinematicDeleteRoot,mapDeleteRoot,assemblyDeleteRoot,motionPresetDeleteRoot].includes(root))return false;
-  const result=await fetcher('http://127.0.0.1:8030/v1/storage/delete-target'+(root===npcDeleteRoot?'/npc-standalone':root===backgroundDeleteRoot?'/background':root===cinematicDeleteRoot?'/cinematic':root===mapDeleteRoot?'/map':root===assemblyDeleteRoot?'/assembly':root===motionPresetDeleteRoot?'/motion-preset':''),
+  const suffix=endpoints.get(root);
+  if(suffix===undefined)return false;
+  const result=await fetcher('http://127.0.0.1:8030/v1/storage/delete-target'+suffix,
    {redirect:'error',cache:'no-store',signal:AbortSignal.timeout(3000)});
   if(result.status!==200||!/^application\/json(?:;|$)/iu.test(result.headers.get('content-type')??'')){
    await result.body?.cancel();return false;

@@ -1,5 +1,7 @@
 """Immutable prop revisions. The sole visibility point is one atomic head write."""
-import base64,json,os,shutil,stat,tempfile
+import base64,json,os,shutil,stat,tempfile,time
+from contextlib import contextmanager,nullcontext
+from datetime import datetime,timezone
 from pathlib import Path
 from server import Conflict,Store
 from workflow_audio_store import bytes_of,fsync_dir
@@ -162,6 +164,126 @@ class PropPackageStore(Store):
     def verify_managed(self,p):
         try:return bytes_of(self.beneath(p.name,'.prop-managed-v1'),128)==MANAGED
         except (FileNotFoundError,ValueError,Conflict):return False
+    CATALOG_SCHEMA='ngs.prop-folder-catalog.v1'
+    CATALOG_MAX=2*1024*1024
+
+    def _modern(self):
+        return self.beneath('meta','content.json').exists()
+
+    def _catalog(self):
+        c=read_json(self.beneath('meta','content.json'),self.CATALOG_MAX)
+        need(keys(c,('schemaVersion','itemIds','entries')) and c['schemaVersion']==self.CATALOG_SCHEMA
+             and type(c['entries']) is dict and len(c['entries'])<=4096 and
+             all(prop_id(x) and keys(y,('sha256',)) and hex64(y['sha256']) for x,y in c['entries'].items())
+             and c['itemIds']==sorted(c['entries']))
+        return c
+
+    def _head_sha(self,prop):
+        if self.head_locked(prop) is None:return None
+        return sha(bytes_of(self.beneath(prop,'metadata.json'),8192))
+
+    @contextmanager
+    def _legacy_gate(self):
+        if not self._modern():
+            with self.lock():
+                if not self._modern():
+                    yield False
+                    return
+        yield True
+
+    @contextmanager
+    def _item_lock(self,prop):
+        with self._legacy_gate() as modern:
+            if not modern:
+                yield False
+                return
+        directory=self.beneath('.locks')
+        directory.mkdir(mode=0o700,exist_ok=True)
+        with self.lock_at(self.beneath('.locks',prop+'.lock')):
+            with self._meta_lock():self._recover_catalog()
+            yield True
+
+    def _meta_lock(self):
+        return self.lock_at(self.beneath('.locks','meta.lock'))
+
+    def _clear_catalog_tx(self):
+        self.beneath('.catalog-txn.json').unlink()
+        fsync_dir(self.root)
+
+    def _recover_catalog(self):
+        try:tx=read_json(self.beneath('.catalog-txn.json'),16*1024)
+        except FileNotFoundError:return
+        need(keys(tx,('propId','before','after','delete')) and prop_id(tx['propId']) and
+             all(x is None or hex64(x) for x in (tx['before'],tx['after'])))
+        prop=tx['propId'];c=self._catalog()
+        recorded=c['entries'].get(prop,{}).get('sha256')
+        if recorded not in (tx['before'],tx['after']):raise Conflict('prop catalog journal conflict')
+        actual=self._head_sha(prop)
+        if actual not in (tx['before'],tx['after']):raise Conflict('prop catalog head drift')
+        result=None
+        if tx['delete'] is not None:
+            need(tx['after'] is None and tx['before'] is not None)
+            result=self._apply_catalog_delete(prop,tx['delete'])
+            actual=self._head_sha(prop)
+            need(actual is None)
+        if actual is None:c['entries'].pop(prop,None)
+        else:c['entries'][prop]={'sha256':actual}
+        c['itemIds']=sorted(c['entries'])
+        if actual!=recorded:self.write(self.beneath('meta','content.json'),wire(c))
+        self._clear_catalog_tx()
+        return result
+
+    def _start_catalog_tx(self,prop,after,delete=None):
+        self._recover_catalog()
+        c=self._catalog();before=self._head_sha(prop)
+        if before!=c['entries'].get(prop,{}).get('sha256'):raise Conflict('prop head not indexed')
+        if before is None and after is not None and len(c['entries'])>=4096:raise Conflict('prop catalog item limit')
+        self.write(self.beneath('.catalog-txn.json'),wire({'propId':prop,'before':before,'after':after,'delete':delete}))
+
+    def _delete_receipt_path(self,operation):
+        return self.beneath('.requests',digest(['prop-folder-delete',operation])+'.json')
+
+    def _apply_catalog_delete(self,prop,deletion):
+        from single_target_delete import SingleTargetDelete,STAMP
+        need(keys(deletion,('operationId','archiveVersion')) and type(deletion['operationId']) is str
+             and type(deletion['archiveVersion']) is str and STAMP.fullmatch(deletion['archiveVersion']))
+        root='canonical-files/binari/props'
+        archive=SingleTargetDelete(self,root,archive='.versions',slot=deletion['archiveVersion'])
+        result=archive.remove_locked({'operationId':deletion['operationId'],
+                                     'target':{'root':root,'kind':'directory','path':prop}})
+        self.write(self._delete_receipt_path(deletion['operationId']),wire({'propId':prop,**deletion,'result':result}))
+        return result
+
+    def _new_archive_version(self):
+        versions=self.beneath('.versions');versions.mkdir(mode=0o700,exist_ok=True)
+        now=time.time_ns()//1_000_000
+        for ms in range(now,now+1000):
+            slot=datetime.fromtimestamp(ms//1000,timezone.utc).strftime('%Y%m%dT%H%M%S')+f'.{ms%1000:03}Z'
+            if not self.beneath('.versions',slot).exists():return slot
+        raise Conflict('prop archive slots exhausted')
+
+    def migrate_layout(self):
+        """Operator-only catalog bootstrap. Run with the old writer quiesced."""
+        with self.lock():
+            if self._modern():
+                with self._meta_lock():
+                    self._recover_catalog()
+                    return {'props':len(self._catalog()['itemIds'])}
+            entries={}
+            for p in sorted(self.root.iterdir()):
+                if p.name.startswith('.') or p.name=='meta':continue
+                if not prop_id(p.name) or not self.verify_managed(self.beneath(p.name)):
+                    raise Conflict('unmanaged prop folder in catalog bootstrap')
+                head=self.head_locked(p.name)
+                if head is None:raise Conflict('incomplete prop folder in catalog bootstrap')
+                self.release_locked({k:head[k] for k in PIN_KEYS},head)
+                entries[p.name]={'sha256':self._head_sha(p.name)}
+            need(len(entries)<=4096)
+            self.beneath('.locks').mkdir(mode=0o700,exist_ok=True)
+            self.write(self.beneath('meta','content.json'),wire({'schemaVersion':self.CATALOG_SCHEMA,
+                       'itemIds':sorted(entries),'entries':entries}))
+            return {'props':len(entries)}
+
     def head_locked(self,prop):
         try:row=read_json(self.beneath(prop,'metadata.json'),8192)
         except FileNotFoundError:return None
@@ -178,7 +300,7 @@ class PropPackageStore(Store):
         need(keys(expected,('revision','sha256')))
         q=pin({'propId':p,**expected})
         storage=SingleTargetDelete(self,root)
-        with self.lock():
+        with self._item_lock(p) as modern:
             path=self.beneath(p)
             try:path.lstat()
             except FileNotFoundError:pass # existing recovery record only; no new move
@@ -187,10 +309,25 @@ class PropPackageStore(Store):
                 if not self.verify_managed(path) or head is None or any(head[k]!=v for k,v in q.items()):
                     raise PinnedDeleteRejected('prop delete pin stale')
                 self.release_locked(q,head)
-            return storage.remove_locked({'operationId':command['operationId'],'target':target})
+            if not modern:return storage.remove_locked({'operationId':command['operationId'],'target':target})
+            from single_target_delete import OPERATION
+            operation=command['operationId']
+            need(type(operation) is str and OPERATION.fullmatch(operation))
+            with self._meta_lock():
+                self._recover_catalog()
+                try:prior=read_json(self._delete_receipt_path(operation),16*1024)
+                except FileNotFoundError:prior=None
+                if prior is not None:
+                    if prior['propId']!=p or path.exists():raise Conflict('prop delete operation reused')
+                    return self._apply_catalog_delete(p,{k:prior[k] for k in ('operationId','archiveVersion')})
+                if not path.exists():
+                    # Preserve access to old archived receipts without moving them.
+                    return storage.remove_locked({'operationId':operation,'target':target})
+                self._start_catalog_tx(p,None,{'operationId':operation,'archiveVersion':self._new_archive_version()})
+                return self._recover_catalog()
     def head(self,prop):
         need(prop_id(prop))
-        with self.lock():return self.head_locked(prop)
+        with self._item_lock(prop):return self.head_locked(prop)
     def assembly_bindings(self,query):
         from assembly_contract import ROLES,pin as assembly_pin,binding_pin,image_scale
         generate=keys(query,())
@@ -203,8 +340,14 @@ class PropPackageStore(Store):
                 row['visibility'] in ('both','pixel','cinematic') for row in rows))
         need(generate or decorate or keys(query,('pins',)) and type(query['pins']) is list and len(query['pins'])<=128 and
              all(binding_pin(q) for q in query['pins']))
-        with self.lock():
+        with self._legacy_gate() as modern:
             self.check_root()
+            if modern:
+                with self._meta_lock():
+                    self._recover_catalog()
+                    ids=self._catalog()['itemIds']
+            else:ids=[d.name for d in self.root.iterdir()]
+            item=lambda name:self._item_lock(name) if modern else nullcontext()
             def verified(q,head,lanes=('pixel',),scale=None):
                 m=self.release_locked(q,head)
                 media=m['media']
@@ -221,13 +364,13 @@ class PropPackageStore(Store):
                     if 'imageScalePercent' in q else {'prop':q,'visibility':'pixel'} for q in query['pins']]
                 for row in rows:
                     q=row['prop'];v=row['visibility']
-                    if not self.verify_managed(self.beneath(q['propId'])):raise FileNotFoundError('bound prop missing')
-                    lanes=('pixel','spirit') if v=='both' else ('spirit',) if v=='cinematic' else ('pixel',)
-                    verified(q,self.head_locked(q['propId']),lanes,row.get('imageScalePercent'))
+                    with item(q['propId']):
+                        if not self.verify_managed(self.beneath(q['propId'])):raise FileNotFoundError('bound prop missing')
+                        lanes=('pixel','spirit') if v=='both' else ('spirit',) if v=='cinematic' else ('pixel',)
+                        verified(q,self.head_locked(q['propId']),lanes,row.get('imageScalePercent'))
                 return {'ok':True}
             candidates={k:[] for k in ROLES}
-            for dir in self.root.iterdir():
-                name=dir.name
+            for name in ids:
                 if not prop_id(name):continue
                 role='table' if name.startswith('ritual-seal-altar-') else 'well' if name.startswith('ritual-seal-well-v') else 'lid' if name.startswith('ritual-seal-well-cover-') else 'bowl' if 'water-bowl' in name or name.startswith('ritual-seal-ash-catcher-') else None
                 if role is None:continue
@@ -242,7 +385,10 @@ class PropPackageStore(Store):
             for role in ROLES:
                 for _,_,name,h in sorted(candidates[role],reverse=True):
                     try:
-                        out[role]=verified({k:h[k] for k in PIN_KEYS},h)
+                        with item(name):
+                            current=self.head_locked(name)
+                            if h!=current:continue
+                            out[role]=verified({k:h[k] for k in PIN_KEYS},current)
                         break
                     except (FileNotFoundError,ValueError,Conflict):continue
                 else:raise FileNotFoundError('assembly prop role missing: '+role)
@@ -264,7 +410,7 @@ class PropPackageStore(Store):
         return raw
     def read(self,q,asset=None):
         pin(q)
-        with self.lock():
+        with self._item_lock(q['propId']):
             self.check_root();head=self.head_locked(q['propId'])
             m=self.release_locked(q,head)
             if asset is not None:
@@ -299,7 +445,7 @@ class PropPackageStore(Store):
             member=all_next.get(key);need(member is not None and type(text) is str and len(text)==4*((member['bytes']+2)//3))
             raw=base64.b64decode(text,validate=True);verify_media(raw,member,variant=key in scale_assets);decoded[key]=raw
         receipt={'schemaVersion':RECEIPT_SCHEMA,'authority':'filex','status':'committed',**c}
-        with self.lock():
+        with self._item_lock(prop) as modern:
             self.check_root()
             target=self.beneath(prop);head=self.head_locked(prop)
             rel=self.beneath(prop,'releases',str(n))
@@ -363,6 +509,11 @@ class PropPackageStore(Store):
                     if staging.exists():shutil.rmtree(staging)
             pointer={'schemaVersion':HEAD_SCHEMA,'projectId':'binari','propId':prop,'title':m['title'],
                      'revision':n,'sha256':c['manifestSha256']}
-            self.write(self.beneath(prop,'metadata.json'),wire(pointer))
+            if modern:
+                with self._meta_lock():
+                    self._start_catalog_tx(prop,sha(wire(pointer)))
+                    self.write(self.beneath(prop,'metadata.json'),wire(pointer))
+                    self._recover_catalog()
+            else:self.write(self.beneath(prop,'metadata.json'),wire(pointer))
             need(self.head_locked(prop)==pointer)
             return receipt

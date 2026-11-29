@@ -232,11 +232,12 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                     from single_target_delete import PinnedDeleteRejected,SingleTargetDelete
                     ordinary=isinstance(single_target_delete,SingleTargetDelete) and single_target_delete.store is store
                     audio=workflow_audio_delete is True and workflow_audio is not None and workflow_audio.store is store
-                    from media_store import CinematicProjectStore
+                    from media_store import CinematicProjectStore,UiAssetStore
+                    ui=isinstance(store,UiAssetStore)
                     cinematic=isinstance(store,CinematicProjectStore)
                     background=hasattr(store,'remove_background_file')
                     motion=hasattr(store,'remove_motion')
-                    if not (ordinary or audio or workflow_props is store or cinematic or motion):
+                    if not (ordinary or audio or workflow_props is store or cinematic or motion or ui):
                         return self.reply(404,{'error':'NOT_FOUND'})
                     inventory=url.path.endswith('/cinematic-inventory')
                     if inventory and not cinematic:return self.reply(404,{'error':'NOT_FOUND'})
@@ -251,6 +252,9 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                     if len(body)!=int(n):raise ValueError('storage delete writer incomplete')
                     command=json.loads(body)
                     target=command.get('target',{}) if type(command) is dict else {}
+                    if ui and type(target) is dict and target.get('root') in ('canonical-files/binari/ui/assets','canonical-files/binari/ui/titles'):
+                        try:return self.reply(200,store.remove_ui_folder(command))
+                        except PinnedDeleteRejected:return self.reply(409,{'error':'PINNED_DELETE_REJECTED_BEFORE_MOVE'})
                     if audio and type(target) is dict and target.get('root')=='canonical-files/binari/audio':
                         return self.reply(200,workflow_audio.remove_result(command))
                     if cinematic and (inventory or (type(target) is dict and target.get('root')=='canonical-files/binari/cinematics')):
@@ -642,6 +646,8 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
             except OSError: return self.reply(503, {'error':'STORAGE_FAILURE'})
         do_GET = dispatch
         do_POST = dispatch
+    if hasattr(store,'folder_delete_ready'):
+        Handler.ui_folder_delete_ready=staticmethod(store.folder_delete_ready)
     return Handler
 
 if __name__ == '__main__':

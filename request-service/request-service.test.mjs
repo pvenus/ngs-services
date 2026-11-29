@@ -658,6 +658,8 @@ test('only correctly bound registered unknown types, obsolete schemas and canoni
  const legit=add('supported-pending',{body:replacement()});
  const motion=add('supported-motion',{type:'motion-preset.convert-2d',body:{schemaVersion:'ngs.motion-preset-convert-2d.v1',
   projectId:'binari',sourcePresetId:'walk',variantPresetId:'walk-2d',label:'걷기 2D'}});
+ const uiImport={schemaVersion:'ngs.ui-asset-import.v1',projectId:'binari',kind:'logo',title:'기존 로고',sha256:'a'.repeat(64)};
+ const pendingImport=add('old-ui-import-pending',{type:'ui.asset.import',body:uiImport});
  add('already-planned',{type:'retired.workflow',body:old,state:'planned'});
  add('already-completed',{type:'retired.workflow',body:old,state:'completed'});
  add('already-failed',{type:'retired.workflow',body:old,state:'failed'});
@@ -672,11 +674,11 @@ test('only correctly bound registered unknown types, obsolete schemas and canoni
   const insert=db.prepare('INSERT INTO official_requests VALUES(?,?,?,?,?,?,?,?,?,?)');
   cases.forEach((r,i)=>insert.run(r.id,r.source,r.project,r.key,r.type,r.schema,r.raw,r.digest,r.state,i));
  }finally{db.close();}
- const marked=[unknown,obsolete,spaceKnown];
+ const marked=[unknown,obsolete,spaceKnown,pendingImport];
  const app=openOfficialInbox(directory);
  try{
   assert.equal(read(path,'SELECT * FROM official_request_terminal_reasons').length,0);
-  assert.equal(read(path).filter(x=>marked.includes(x.official_request_id)&&x.state==='registered').length,3);
+  assert.equal(read(path).filter(x=>marked.includes(x.official_request_id)&&x.state==='registered').length,4);
   assert.throws(()=>app.updateStatus({officialRequestId:legit,status:'completed'}),/OFFICIAL_REQUEST_STATUS_CONFLICT/);
   let cursor=null;const emitted=[];
   do{
@@ -1153,4 +1155,65 @@ test('motion preset deletion is independently advertised and pinned to one publi
  }
  assert.equal((await submit(payload)).result.structuredContent.status,'registered');
  assert.equal(read(path).length,1);assert.ok(calls.length>=4);
+});
+
+test('UI asset and title deletion each require their dedicated PDS readiness',async t=>{
+ const {directory,path}=folder(t);
+ const {fileDeleteReady}=await import('./file-delete-readiness.mjs');
+ const ui='canonical-files/binari/ui/assets',title='canonical-files/binari/ui/titles';
+ const active=new Set(),calls=[];
+ const service=createRequestService({directory,fileDeleteReadiness:root=>fileDeleteReady(root,async(url)=>{
+  if(root!==ui&&root!==title)return Response.json({enabled:false});
+  calls.push(url);
+  return Response.json({schemaVersion:'workflow.single-target-delete.v1',enabled:active.has(root),roots:[root]});
+ })});
+ await new Promise(resolve=>service.listen(0,host,resolve));
+ t.after(()=>new Promise(resolve=>service.close(resolve)));
+ const rpc=async(method,params={})=>await(await fetch('http://'+host+':'+service.address().port+'/mcp',{
+  method:'POST',headers:{Accept:'application/json, text/event-stream','Content-Type':'application/json'},
+  body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})})).json();
+ const available=async()=>{
+  const submitTool=(await rpc('tools/list')).result.tools.find(tool=>tool.name==='request_submit');
+  const rule=submitTool.inputSchema.oneOf.find(entry=>entry.properties?.requestType?.const==='file.delete');
+  const shape=rule?.properties?.payload;
+  return (shape?.oneOf??(shape?[shape]:[])).map(entry=>entry.properties.target.properties.root.const);
+ };
+ const payload=root=>({schemaVersion:'ngs.file-delete.v1',projectId:'binari',
+  target:{root,path:'request.official.'+'a'.repeat(64),kind:'directory'},expected:{sha256:'b'.repeat(64)}});
+ const submit=p=>rpc('tools/call',{name:'request_submit',arguments:{
+  sourceId:'local',requestType:'file.delete',idempotencyKey:'one-ui-delete-'+p.target.root.split('/').at(-1),payload:p}});
+ active.add(ui);
+ assert.deepEqual(await available(),[ui]);
+ assert.match(JSON.stringify(await submit(payload(title))),/NGS_FILE_DELETE_UNAVAILABLE/);
+ const invalid=payload(ui);invalid.expected.revision=1;
+ assert.match(JSON.stringify(await submit(invalid)),/NGS_FILE_DELETE_PAYLOAD_INVALID/);
+ assert.equal((await submit(payload(ui))).result.structuredContent.status,'registered');
+ active.add(title);
+ assert.deepEqual(await available(),[ui,title]);
+ assert.equal((await submit(payload(title))).result.structuredContent.status,'registered');
+ assert.deepEqual(new Set(calls),new Set(['http://127.0.0.1:8030/v1/storage/delete-target/ui',
+  'http://127.0.0.1:8030/v1/storage/delete-target/title']));
+ assert.equal(read(path).length,2);
+});
+
+
+test('successfully retired UI PNG import stays in historical operator view',t=>{
+ const {directory,path}=folder(t);
+ const inbox=openOfficialInbox(directory);
+ try{
+  const idempotencyKey='old-ui-import-completed';
+  const officialId='request.official.'+sha(canonical(['request.official.v1','local','binari',idempotencyKey]));
+  const schema='ngs.ui-asset-import.v1';
+  const raw=canonical({schemaVersion:schema,projectId:'binari',kind:'logo',title:'기존 로고',sha256:'a'.repeat(64)});
+  const db=new DatabaseSync(path);
+  try{
+   db.prepare('INSERT INTO official_requests VALUES(?,?,?,?,?,?,?,?,?,?)').run(
+    officialId,'local','binari',idempotencyKey,'ui.asset.import',schema,raw,sha(raw),'completed',1);
+  }finally{db.close();}
+  const [completed]=inbox.list({status:'completed'}).requests;
+  assert.equal(completed.officialRequestId,officialId);
+  assert.equal(completed.requestType,'ui.asset.import');
+  assert.equal(completed.targetName,'기존 로고');
+  assert.equal(completed.status,'completed');
+ }finally{inbox.close();}
 });

@@ -50,7 +50,7 @@ _ALLOW=MappingProxyType({
  'motion':(frozenset({'/v1/snapshot','/v1/object','/v1/asset'}),frozenset({'/v1/asset','/v1/batch','/v1/cas','/v1/storage/delete-target'})),
  'media':(_EXACT,frozenset({'/v1/media-artifacts/publish'})),
  'audio':(_EXACT,frozenset(_AUDIO_POST)),
- 'ui':(_EXACT,frozenset({'/v1/workflow/ui/assets','/v1/workflow/ui/assets/result','/v1/workflow/ui/titles','/v1/workflow/ui/titles/revision'})),
+ 'ui':(_EXACT,frozenset({'/v1/workflow/ui/assets','/v1/workflow/ui/assets/result','/v1/workflow/ui/titles','/v1/workflow/ui/titles/revision','/v1/storage/delete-target'})),
  'props':(_EXACT,frozenset(_PROPS_POST)),
  'cinematics':(_EXACT,frozenset('/v1/workflow/cinematics'+p for p in
   ('','/asset','/source-status','/result','-sequence','-sequence/frame','-sequence/result','-sequence/upscale-input','-playback','-playback/target-status','-playback/result','-source','-source/result','-source/reconcile',
@@ -202,7 +202,12 @@ def unified_handler(bindings):
             if not allowed(spec.profile,self.command,sub):return self.reply(404,{'error':'NOT_FOUND'})
             if sub==CAPS and q.query:return self.reply(400,{'error':'INVALID_REQUEST'})
             caps=_special_caps(spec.profile,spec.folder) if sub==CAPS else None
-            if caps is not None:return self.reply(200,caps)
+            if caps is not None:
+                if spec.profile=='ui':
+                    ready=getattr(domain,'ui_folder_delete_ready',lambda group:False)
+                    caps['workflowPinnedTitleFolderDeleteV1']=ready('titles')
+                    caps['workflowPinnedUiAssetFolderDeleteV1']=ready('assets') and ready('titles')
+                return self.reply(200,caps)
             original=self.path
             try:
                 self.path=sub+('?' + q.query if q.query else '')

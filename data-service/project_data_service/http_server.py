@@ -62,8 +62,8 @@ class Handler(DomainHandler):
         if media_path in (npc_planning_add_path,npc_planning_add_path+'/read'):
             return npc_planning_add(self)
 
-        from .single_target_delete import PATH as single_delete_path,NPC_STANDALONE_CAPABILITY,BACKGROUND_CAPABILITY,MAP_CAPABILITY,ASSEMBLY_CAPABILITY,MOTION_CAPABILITY,CINEMATIC_CAPABILITY,CINEMATIC_INVENTORY,serve as single_delete
-        if media_path in (single_delete_path,NPC_STANDALONE_CAPABILITY,BACKGROUND_CAPABILITY,MAP_CAPABILITY,ASSEMBLY_CAPABILITY,MOTION_CAPABILITY,CINEMATIC_CAPABILITY,CINEMATIC_INVENTORY):return single_delete(self)
+        from .single_target_delete import PATH as single_delete_path,NPC_STANDALONE_CAPABILITY,BACKGROUND_CAPABILITY,MAP_CAPABILITY,ASSEMBLY_CAPABILITY,MOTION_CAPABILITY,UI_CAPABILITY,TITLE_CAPABILITY,CINEMATIC_CAPABILITY,CINEMATIC_INVENTORY,serve as single_delete
+        if media_path in (single_delete_path,NPC_STANDALONE_CAPABILITY,BACKGROUND_CAPABILITY,MAP_CAPABILITY,ASSEMBLY_CAPABILITY,MOTION_CAPABILITY,UI_CAPABILITY,TITLE_CAPABILITY,CINEMATIC_CAPABILITY,CINEMATIC_INVENTORY):return single_delete(self)
 
         from .workflow_motion_2d import ROUTES as motion_2d_routes,serve as motion_2d
         if media_path in motion_2d_routes:return motion_2d(self)
@@ -720,7 +720,8 @@ def serve(storage_root: Path, host: str, port: int):
     if assembly_delete not in ('0','1') or assembly_delete=='1' and (host!='127.0.0.1' or not hasattr(server,'workflow_delete')):
         raise ValueError('WORKFLOW_ASSEMBLY_DELETE_OPT_IN')
     motion_delete=host=='127.0.0.1' and hasattr(server,'workflow_delete')
-    if motion_delete or assembly_delete=='1' or npc_folder_delete=='1' or concept_folder_delete=='1' or audio_delete=='1' or prop_folder_delete=='1' or background_delete=='1' or cinematic_delete=='1' or map_delete=='1':
+    ui_title_delete=host=='127.0.0.1' and hasattr(server,'workflow_delete')
+    if ui_title_delete or motion_delete or assembly_delete=='1' or npc_folder_delete=='1' or concept_folder_delete=='1' or audio_delete=='1' or prop_folder_delete=='1' or background_delete=='1' or cinematic_delete=='1' or map_delete=='1':
         from .single_target_delete import SingleTargetDelete
         roots={}
         if npc_folder_delete=='1':
@@ -746,7 +747,7 @@ def serve(storage_root: Path, host: str, port: int):
             def prop_delete_ready():
                 with writer('props') as conn:return conn.capabilities().get('workflowPinnedPropFolderDeleteV1') is True
             roots[PROP_ROOT]=storage_provider(planner,lambda:writer('props'),prop_delete_ready)
-        from .workflow_file_delete import BACKGROUND_ROOT,MAP_ROOT,ASSEMBLY_ROOT,MOTION_ROOT
+        from .workflow_file_delete import BACKGROUND_ROOT,MAP_ROOT,ASSEMBLY_ROOT,MOTION_ROOT,UI_ROOT,TITLE_ROOT
         if background_delete=='1':
             from .workflow_file_delete import storage_provider
             from .filex_writer_binding import writer
@@ -781,7 +782,18 @@ def serve(storage_root: Path, host: str, port: int):
             def motion_delete_ready():
                 with writer('motion') as conn:return conn.capabilities().get('workflowPinnedMotionPresetDeleteV1') is True
             roots[MOTION_ROOT]=storage_provider(planner,lambda:writer('motion'),motion_delete_ready,root=MOTION_ROOT)
-        server.single_target_delete=SingleTargetDelete(roots,planner=planner,dedicated=[k for k in roots if k in (BACKGROUND_ROOT,MAP_ROOT,ASSEMBLY_ROOT,MOTION_ROOT,'canonical-files/binari/cinematics')])
+        if ui_title_delete:
+            from .workflow_file_delete import storage_provider
+            from .filex_writer_binding import writer
+            def ready_ui_domain(flag):
+                with writer('ui') as conn:
+                    caps=conn.capabilities()
+                    return caps.get('namespace')=='canonical-files/binari/ui/' and caps.get(flag) is True
+            roots[UI_ROOT]=storage_provider(planner,lambda:writer('ui'),
+                lambda:ready_ui_domain('workflowPinnedUiAssetFolderDeleteV1'),root=UI_ROOT)
+            roots[TITLE_ROOT]=storage_provider(planner,lambda:writer('ui'),
+                lambda:ready_ui_domain('workflowPinnedTitleFolderDeleteV1'),root=TITLE_ROOT)
+        server.single_target_delete=SingleTargetDelete(roots,planner=planner,dedicated=[k for k in roots if k in (BACKGROUND_ROOT,MAP_ROOT,ASSEMBLY_ROOT,MOTION_ROOT,UI_ROOT,TITLE_ROOT,'canonical-files/binari/cinematics')])
     representative_enabled=os.environ.get('PDS_WORKFLOW_PLAN_REPRESENTATIVE','0')
     if representative_enabled not in ('0','1'):raise ValueError('WORKFLOW_REPRESENTATIVE_OPT_IN')
     if representative_enabled=='1':
@@ -834,6 +846,8 @@ def serve(storage_root: Path, host: str, port: int):
         server.project_folders = configure_project_folders(project_folders_root, host, validate_mount=False)
         checkpoints=[(('binari','motion-presets'),'.motion-tx.json'),
                      (('binari','cinematics'),'.scene-tx.json'),
+                     (('binari','cinematics','backgrounds'),None),
+                     (('binari','props'),'.catalog-txn.json'),
                      *[(('binari','ui',group),'.catalog-txn.json') for group in ('assets','titles')]]
         if npc_folder_delete=='1' or planning_update=='1' or planning_add=='1' or shared_plan=='1':
             checkpoints.append((('binari','npcs'),'.owned-tx.json'))
@@ -874,8 +888,7 @@ def serve(storage_root: Path, host: str, port: int):
         server.workflow_cinematic_background_pixel_draft=WorkflowCinematicProject(planner,DRAFT)
         server.workflow_cinematic_sequence_remove=WorkflowCinematicProject(planner,ARCHIVE)
         from .workflow_ui_asset import WorkflowUiAsset
-        server.workflow_ui_generate=WorkflowUiAsset(planner,'generate',app.concept.current)
-        server.workflow_ui_import=WorkflowUiAsset(planner,'import',app.concept.current)
+        server.workflow_ui_generate=WorkflowUiAsset(planner,app.concept.current)
         from .workflow_prop_animation_remove import WorkflowPropAnimationRemove
         server.workflow_prop_animation_remove=WorkflowPropAnimationRemove(planner)
     from .workflow_prop_image import configured as configure_prop_image

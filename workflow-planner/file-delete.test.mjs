@@ -59,3 +59,24 @@ test('motion preset delete plans one directory and preserves the exact published
  assert.throws(()=>plan({...payload,expected:{...expected,revision:1}}));
  assert.throws(()=>plan({...payload,expected:{presetSha256:expected.presetSha256.toUpperCase()}}));
 });
+
+test('UI asset and title delete each plan one official item directory, pinned to the raw published digest',()=>{
+ const id='request.official.'+'a'.repeat(64),expected={sha256:'b'.repeat(64)};
+ const schemaVersion='ngs.file-delete.v1',projectId='binari';
+ const plan=payload=>buildPlan({
+  officialRequestId:'request.official.'+'c'.repeat(64),requestType:'file.delete',schemaVersion,projectId,
+  payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:1,
+ });
+ for(const root of ['canonical-files/binari/ui/assets','canonical-files/binari/ui/titles']){
+  const target={root,path:id,kind:'directory'};
+  const payload={schemaVersion,projectId,target,expected};
+  assert.deepEqual(plan(payload).tasks.map(({key,workerType,input})=>({key,workerType,input})),
+   [{key:'file_delete',workerType:'file',input:{target,expected}}]);
+  for(const path of ['meta','../'+id,id+'/metadata.json',id+'\n',id.toUpperCase()]){
+   assert.throws(()=>plan({...payload,target:{...target,path}}));
+  }
+  assert.throws(()=>plan({...payload,target:{...target,kind:'file'}}));
+  assert.throws(()=>plan({...payload,expected:{...expected,revision:1}}));
+  assert.throws(()=>plan({...payload,expected:{sha256:expected.sha256.toUpperCase()}}));
+ }
+});

@@ -74,11 +74,12 @@ test('local and independently verified Space background animations share exact r
  assert.deepEqual((await call('request_workflow_list',{limit:8})).structuredContent.requests.map(x=>x.payload),[payload,payload]);
 });
 
-test('official UI asset requests are advertised and submitted without a cinematic feature flag',async t=>{
+test('only official UI generation is advertised and submitted without a cinematic flag',async t=>{
  const parent=await mkdtemp(join(await realpath(tmpdir()),'ui-asset-rs-'));
  t.after(()=>rm(parent,{recursive:true,force:true}));
  let ready=false;
  const supported=['ui.asset.generate','ui.asset.import'];
+ const importPayload={projectId:'binari',schemaVersion:'ngs.ui-asset-import.v1',kind:'button',title:'기존 버튼',sha256:'a'.repeat(64)};
  const server=createRequestService({directory:join(parent,'inbox'),cinematicEnabled:false,
   cinematicOperationReadiness:type=>ready&&supported.includes(type)});
  await new Promise(resolve=>server.listen(0,host,resolve));
@@ -92,9 +93,9 @@ test('official UI asset requests are advertised and submitted without a cinemati
  const allowed=async()=> (await rpc('tools/list')).tools[0].inputSchema.properties.requestType.enum;
  assert.equal((await allowed()).some(type=>supported.includes(type)),false);
  ready=true;
- assert.equal((await allowed()).filter(type=>supported.includes(type)).length,2);
+ assert.deepEqual((await allowed()).filter(type=>supported.includes(type)),['ui.asset.generate']);
  assert.equal((await allowed()).includes(cinematicType),false);
- for(const mode of ['generate','import']){
+ for(const mode of ['generate']){
   const payload={projectId:'binari',schemaVersion:'ngs.ui-asset-'+mode+'.v1',kind:'button',title:'들어가기',
    ...(mode==='generate'?{prompt:'한지로 만든 가로형 버튼'}:{sha256:'a'.repeat(64)})};
   const arguments_={sourceId:'local',requestType:'ui.asset.'+mode,idempotencyKey:'fixture-ui-'+mode,payload};
@@ -105,5 +106,9 @@ test('official UI asset requests are advertised and submitted without a cinemati
   assert.equal(invalid.isError,true);
  }
  const listing=(await rpc('tools/call',{name:'request_workflow_list',arguments:{limit:8}})).structuredContent.requests;
- assert.deepEqual(listing.map(job=>job.requestType).sort(),supported);
+ assert.deepEqual(listing.map(job=>job.requestType),['ui.asset.generate']);
+ const retired=await rpc('tools/call',{name:'request_submit',arguments:{sourceId:'local',requestType:'ui.asset.import',idempotencyKey:'retired-ui-import',payload:importPayload}});
+ assert.equal(retired.structuredContent.error,'REQUEST_SUBMIT_INVALID');
+ const {validateVerifiedSpaceSubmit}=await import('./request-envelope.mjs');
+ assert.throws(()=>validateVerifiedSpaceSubmit({sourceId:'space',requestType:'ui.asset.import',idempotencyKey:'retired-ui-import',payload:importPayload}),/REQUEST_SUBMIT_INVALID/);
 });

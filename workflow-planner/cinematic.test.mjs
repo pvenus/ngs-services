@@ -169,3 +169,11 @@ test('cinematic still readback supports 2:1 and legacy; background remains 3:2',
   assert.equal(verifyExtraCinematicReadback(candidate,{ok:true,resultRef,manifest:{...manifest,height:768}}),!background);
  }
 });
+
+test('Planner rejects retired UI PNG import while accepting official ImageGen',()=>{
+ const plan=(requestType,payload)=>buildPlan({...request(payload),requestType,schemaVersion:payload.schemaVersion});
+ const input={projectId:'binari',kind:'logo',title:'비나리'};
+ assert.throws(()=>plan('ui.asset.import',{...input,schemaVersion:'ngs.ui-asset-import.v1',sha256:'a'.repeat(64)}),/WORKFLOW_ROW_INVALID/);
+ const result=plan('ui.asset.generate',{...input,schemaVersion:'ngs.ui-asset-generate.v1',prompt:'Translucent ink'});
+ assert.deepEqual(result.tasks.map(({type,workerType})=>[type,workerType]),[['ui.asset.generate','image']]);
+});

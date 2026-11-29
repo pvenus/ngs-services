@@ -123,15 +123,15 @@ const req=(schema,fields)=>{const properties={...familyBase,schemaVersion:{const
  type:'object',additionalProperties:false,required:Object.keys(properties),properties,
 };};
 export const uiAssetGenerateType='ui.asset.generate',uiAssetImportType='ui.asset.import';
-export const uiAssetTypes=Object.freeze([uiAssetGenerateType,uiAssetImportType]);
+export const uiAssetTypes=Object.freeze([uiAssetGenerateType]);
+const uiAssetGenerateSchema='ngs.ui-asset-generate.v1';
 const uiKind={type:'string',enum:['logo','button']},uiTitle={type:'string',minLength:1,maxLength:120};
-const uiSpec=(mode)=> {
- const gen=mode==='generate',schema='ngs.ui-asset-'+mode+'.v1';
- return {schema,key:'ui_asset_'+mode,worker:'image',route:'/v1/ui/ownership/workflow-asset/'+mode,
-  capability:'workflow.ui-asset-'+mode+'.v1',
-  payload:req(schema,{kind:uiKind,title:uiTitle,...(gen?{prompt:{type:'string',minLength:1,maxLength:2000}}:{sha256:hashSchema})}),
-  fields:['kind','title',gen?'prompt':'sha256'],
-  valid:v=>['logo','button'].includes(v.kind)&&cleanText(v.title,120,480)&&(gen?cleanText(v.prompt,2000,4000):validHash(v.sha256))};
+const uiGenerateSpec={
+ schema:uiAssetGenerateSchema,key:'ui_asset_generate',worker:'image',route:'/v1/ui/ownership/workflow-asset/generate',
+ capability:'workflow.ui-asset-generate.v1',
+ payload:req(uiAssetGenerateSchema,{kind:uiKind,title:uiTitle,prompt:{type:'string',minLength:1,maxLength:2000}}),
+ fields:['kind','title','prompt'],
+ valid:v=>['logo','button'].includes(v.kind)&&cleanText(v.title,120,480)&&cleanText(v.prompt,2000,4000),
 };
 export const cinematicCropType='cinematic.source.crop',cinematicCropSchema='ngs.cinematic-source-crop.v1';
 const cropFields=['title','sourceSha256','width','height','left','top','right','bottom'];
@@ -140,7 +140,7 @@ const validCrop=v=>validHash(v.sourceSha256)&&cleanText(v.title,120,480)&&
  cropFields.slice(2).every(k=>integer(v[k],0,4096))&&v.width*v.height<=8388608&&
  v.width!==v.height*2&&v.right<=v.width&&v.bottom<=v.height&&v.bottom>v.top&&v.right-v.left===2*(v.bottom-v.top);
 export const extraCinematicRequests=Object.freeze({
- [uiAssetGenerateType]:uiSpec('generate'),[uiAssetImportType]:uiSpec('import'),
+ [uiAssetGenerateType]:uiGenerateSpec,
  [cinematicUpscaleType]:{schema:cinematicUpscaleSchema,key:'cinematic_sequence_upscale',worker:'animation',route:'/v1/cinematics/ownership/workflow-sequence/upscale',
   capability:'workflow.cinematic-sequence-upscale.v1',
   payload:req(cinematicUpscaleSchema,{sequenceId:{type:'string',minLength:81,maxLength:81,pattern:sequenceId.source},

@@ -47,7 +47,10 @@ class TitleWorkflowFixture(UnifiedFixture):
             manifest={'schemaVersion':'ngs.ui-asset-result.v1','projectId':'binari','officialRequestId':pin['id'],
                       'kind':kind,'title':'번들','sha256':pin['sha256'],'bytes':len(art),'width':1,'height':1,
                       'origin':'manual','designSha256':None}
-            self.call('/v1/scopes/ui/workflow/ui/assets','media',{'manifest':manifest,'base64':base64.b64encode(art).decode()})
+            preexisting=self.data/'ui/assets'/pin['id']
+            preexisting.mkdir(parents=True)
+            (preexisting/'manifest.json').write_bytes(rawjson(manifest))
+            (preexisting/'asset.png').write_bytes(art)
         db=self.root/'planner.sqlite'
         script="""import {PlannerStore} from './workflow-planner/planner.mjs';
 import {validateOfficialSubmit} from './request-service/request-envelope.mjs';

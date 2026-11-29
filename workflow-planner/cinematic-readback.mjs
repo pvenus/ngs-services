@@ -81,7 +81,7 @@ export function verifyExtraCinematicReadback(candidate,value){
  if(candidate.family==='cinematic.sequence.upscale')return verifyCinematicSequenceReadback(candidate,value);
  if(!value||value.ok!==true||value.resultRef!==candidate.resultRef)return false;
  const keys=Object.keys(value).sort().join(',');
- if(uiAssetTypes.includes(candidate.family)){
+ if(uiAssetTypes.includes(candidate.family)||candidate.family===uiAssetImportType){
   const m=value.manifest,manual=candidate.family===uiAssetImportType,h=v=>typeof v==='string'&&/^[a-f0-9]{64}$/u.test(v);
   return keys==='manifest,ok,resultRef'&&m&&Object.keys(m).sort().join(',')==='bytes,designSha256,height,kind,officialRequestId,origin,projectId,schemaVersion,sha256,title,width'&&
    candidate.resultRef===`binari/ui/assets/${candidate.officialRequestId}/manifest.json`&&m.schemaVersion==='ngs.ui-asset-result.v1'&&m.projectId==='binari'&&

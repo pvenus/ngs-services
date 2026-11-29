@@ -15,7 +15,7 @@ import zlib
 from project_data_service.filex_cas_transport import FilexCASTransport
 from project_data_service.http_server import Handler
 from project_data_service.workflow_delete_claim import PrivatePlannerClaim
-from project_data_service.workflow_ui_asset import BASE, DESIGN, STAGED, WorkflowUiAsset
+from project_data_service.workflow_ui_asset import BASE, DESIGN, WorkflowUiAsset
 from test_scope_registry import UnifiedFixture
 
 REPO=Path(__file__).resolve().parents[1]
@@ -31,26 +31,26 @@ def blob(raw):return {'sha256':sha(raw),'base64':base64.b64encode(raw).decode()}
 
 
 class UiAssetHttp(UnifiedFixture):
-    def build(self,mode):
+    def build(self):
         self.data_db=self.root/'planner.sqlite'
         db=self.data_db
-        self.oid='request.official.'+('a' if mode=='generate' else 'b')*64
+        self.oid='request.official.'+'a'*64
         self.raw=png()
-        values={'schemaVersion':'ngs.ui-asset-'+mode+'.v1','projectId':'binari','kind':'button','title':'들어가기'}
-        values.update({'prompt':'넓은 가로형 한지 버튼'} if mode=='generate' else {'sha256':sha(self.raw)})
+        values={'schemaVersion':'ngs.ui-asset-generate.v1','projectId':'binari','kind':'button','title':'들어가기',
+                'prompt':'넓은 가로형 한지 버튼'}
         js="""
 import {PlannerStore} from './workflow-planner/planner.mjs';
 import {canonical,sha} from './workflow-planner/envelope.mjs';
-const [file,oid,mode,raw]=process.argv.slice(1),payload=JSON.parse(raw),s=new PlannerStore(file);
+const [file,oid,raw]=process.argv.slice(1),payload=JSON.parse(raw),s=new PlannerStore(file);
 const payloadSha256=sha(canonical(payload));
-s.stage({officialRequestId:oid,projectId:'binari',requestType:'ui.asset.'+mode,schemaVersion:payload.schemaVersion,
+s.stage({officialRequestId:oid,projectId:'binari',requestType:'ui.asset.generate',schemaVersion:payload.schemaVersion,
  payload,payloadSha256,registeredAt:1,status:'registered'});s.acknowledge(oid);
 const taskId=s.db.prepare('SELECT task_id FROM workflow_tasks').get().task_id;
 s.db.prepare("UPDATE workflow_tasks SET status='running',updated_at=5").run();
 console.log(JSON.stringify({officialRequestId:oid,projectId:'binari',taskId,payloadSha256,claimStamp:5}));
 s.close();
 """
-        self.claim=json.loads(subprocess.run(['node','--input-type=module','-e',js,str(db),self.oid,mode,json.dumps(values)],
+        self.claim=json.loads(subprocess.run(['node','--input-type=module','-e',js,str(db),self.oid,json.dumps(values)],
                          cwd=REPO,check=True,capture_output=True).stdout)
         db.chmod(0o600);st=db.stat()
         planner=PrivatePlannerClaim(str(db),st.st_dev,st.st_ino)
@@ -60,13 +60,12 @@ s.close();
                        'fields':[{'id':'content','value':MARKDOWN}]}],
                        'hierarchy':{'groups':[{'id':'group.art-design','categoryIds':[DESIGN]}],'archivedCategoryIds':[]}}}
         self.pds=ThreadingHTTPServer(('127.0.0.1',0),Handler)
-        for k in ('generate','import'):
-            setattr(self.pds,'workflow_ui_'+k,WorkflowUiAsset(planner,k,lambda:self.concept,
-                writer_factory=lambda:FilexCASTransport(writer),stage_dir=self.root/'stage'))
+        self.pds.workflow_ui_generate=WorkflowUiAsset(planner,lambda:self.concept,
+            writer_factory=lambda:FilexCASTransport(writer))
         t=Thread(target=self.pds.serve_forever,daemon=True);t.start()
         def stop():self.pds.shutdown();self.pds.server_close();t.join()
         self.addCleanup(stop)
-        return BASE+mode
+        return BASE+'generate'
     def pds_call(self,path,body=None,status=200,extra=None):
         q=Request(f'http://127.0.0.1:{self.pds.server_port}'+path,
                   data=None if body is None else json.dumps(body).encode(),
@@ -98,18 +97,25 @@ store.close();
             cwd=REPO,check=True,capture_output=True).stdout)
         self.assertTrue(terminal['ready'])
         return m
-    def test_actual_manual_bytes_claim_and_ownership(self):
-        route=self.build('import')
-        self.pds_call(STAGED,blob(self.raw),403,{'Origin':'https://wrong.example'})
-        self.pds_call(STAGED,blob(png(color=2)),403)
-        self.assertEqual(self.pds_call(STAGED,blob(self.raw)),{'ok':True,'sha256':sha(self.raw)})
-        self.assertEqual(self.pds_call(route)['schemaVersion'],'workflow.ui-asset-import.v1')
-        self.pds_call(route,{'claim':{**self.claim,'claimStamp':4}},403)
-        self.assertTrue(self.pds_call(route,{'claim':self.claim})['ok'])
-        m=self.verify_result(route)
-        self.assertEqual((m['origin'],m['designSha256']),('manual',None))
+    def test_retired_manual_routes_and_filex_publication_reject_new_upload(self):
+        self.build()
+        self.pds_call('/v1/ui/ownership/staged',blob(self.raw),404)
+        for tail in ('','/read','/result'):
+            self.pds_call(BASE+'import'+tail,{'claim':self.claim},404)
+        oid='request.official.'+'b'*64
+        m={'schemaVersion':'ngs.ui-asset-result.v1','projectId':'binari','officialRequestId':oid,
+           'kind':'button','title':'fixture','sha256':sha(self.raw),'bytes':len(self.raw),'width':8,'height':3,
+           'origin':'manual','designSha256':None}
+        self.call('/v1/scopes/ui/workflow/ui/assets','media',{'manifest':m,'base64':blob(self.raw)['base64']},status=400)
+        self.assertFalse((self.data/'ui/assets'/oid).exists())
+        past=self.data/'ui/assets'/oid;past.mkdir(parents=True)
+        (past/'asset.png').write_bytes(self.raw)
+        (past/'manifest.json').write_text(json.dumps(m))
+        result=self.call('/v1/scopes/ui/workflow/ui/assets/result','media',{'officialRequestId':oid})
+        self.assertEqual(json.loads(result),m)
+
     def test_generation_must_use_registered_published_design(self):
-        route=self.build('generate')
+        route=self.build()
         self.assertEqual(self.pds_call(route)['schemaVersion'],'workflow.ui-asset-generate.v1')
         e=self.pds_call(route+'/read',{'claim':self.claim})
         proof=sha(MARKDOWN.encode())

@@ -30,7 +30,7 @@ _ANNOTATIONS={'readOnlyHint':True,'destructiveHint':False,'idempotentHint':True,
 _LIST_ARGS=object_()
 _SYNC_ARGS=object_(scope=_PATH)
 _SYNC_ARGS['properties']['motionPresetScopes']={'type':'boolean','const':True}
-_SYNC_ARGS['properties']['catalogScopes']={'type':'boolean','const':True}
+_SYNC_ARGS['properties']['catalogScopes']={'oneOf':[{'type':'boolean','const':True},{'type':'integer','const':2}]}
 _COMPARE_ARGS=object_(scope=_PATH,files=array(object_(path=_PATH,sha256=_HASH),files.MAX_ENTRIES))
 _COMPARE_ARGS['properties']['folder']={'type':'string','maxLength':255,'description':'One top-level folder name; empty selects direct project files only.'}
 _COMPARE_ARGS['properties']['includeDeleted']={'type':'boolean','const':True}
@@ -75,7 +75,7 @@ def _call(handler,id,folders,name,args):
     if (type(args) is not dict or not required<=set(args) or not set(args)<=allowed
             or 'includeDeleted' in args and args['includeDeleted'] is not True
             or 'motionPresetScopes' in args and args['motionPresetScopes'] is not True
-            or 'catalogScopes' in args and args['catalogScopes'] is not True
+            or 'catalogScopes' in args and not (args['catalogScopes'] is True or type(args['catalogScopes']) is int and args['catalogScopes']==2)
             or 'motionPresetScopes' in args and 'catalogScopes' in args):
         return _error(handler,id,-32602,'Invalid tool arguments')
     try:

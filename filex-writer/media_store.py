@@ -5,7 +5,7 @@ import base64, hashlib, io, json, re, struct, wave, zlib
 from pathlib import Path
 from contextlib import contextmanager
 from datetime import datetime,timezone
-import time
+import time,shutil
 from server import Store, Conflict
 
 from media_validation import SCOPE,wire,sha,require,validate,png
@@ -113,6 +113,7 @@ class CinematicStore(Store):
  def lock(self):
   with super().lock():
    self.recover_scene_transaction()
+   self.recover_background_transaction()
    yield
  def layout_path(self,relative):
   root=self.root
@@ -184,10 +185,45 @@ class CinematicStore(Store):
    name=datetime.fromtimestamp(tick//1000,timezone.utc).strftime('%Y%m%dT%H%M%S')+f'.{tick%1000:03d}Z'
    if name not in used and not self.layout_path('.versions/'+name).exists():return name
   raise Conflict('cinematic archive slot exhausted')
+ BACKGROUND_INDEX='backgrounds/meta/content.json'
+ BACKGROUND_JOURNAL='.background-tx.json'
+ def background_catalog(self):
+  try:raw=self._read(self.layout_path(self.BACKGROUND_INDEX),1024*1024)
+  except FileNotFoundError:return None
+  value=json.loads(raw)
+  require(raw==wire(value) and type(value)is dict and set(value)=={'schemaVersion','itemIds','entries'}
+          and value['schemaVersion']=='ngs.background-folder-catalog.v1'
+          and type(value['itemIds'])is list and type(value['entries'])is dict
+          and value['itemIds']==sorted(value['entries'])
+          and all(cinematic_match(h,CINEMATIC_DIGEST) and type(row)is dict and set(row)=={'sha256'}
+                  and cinematic_match(row['sha256'],CINEMATIC_DIGEST) for h,row in value['entries'].items()),
+          'background catalog integrity')
+  return value
+ def background_item_lock(self,h):
+  base=self.layout_path('backgrounds/.locks')
+  base.mkdir(mode=0o700,parents=True,exist_ok=True)
+  return self.lock_at(self.layout_path('backgrounds/.locks/'+h+'.lock'))
+ def recover_background_transaction(self):
+  path=self.layout_path(self.BACKGROUND_JOURNAL)
+  try:raw=self._read(path,1024*1024)
+  except FileNotFoundError:return
+  tx=json.loads(raw);require(wire(tx)==raw,'background folder transaction bytes')
+  for src,dst in tx['moves']:self.layout_move(src,dst)
+  for rel,row in tx['records'].items():self.write(self.layout_path(rel),wire(row))
+  self.write(self.layout_path(self.BACKGROUND_INDEX),wire(tx['catalog']))
+  self.background_catalog()
+  path.unlink();seq_sync_dir(self.root)
+ def background_transaction(self,catalog,moves,records=()):
+  self.write(self.layout_path(self.BACKGROUND_JOURNAL),
+             wire({'moves':moves,'records':dict(records),'catalog':catalog}))
+  self.recover_background_transaction()
  def _ensure_unretired_source(self,sha256):
   CinematicTargetDelete(self).ensure_source_active(sha256)
  def _path(self,folder,name):
   require(folder in ('sources','results','backgrounds') and not (self.root/folder).is_symlink(),'cinematic folder')
+  if folder=='backgrounds' and re.fullmatch(r'[a-f0-9]{64}\.(?:json|png)',name) and self.background_catalog() is not None:
+   h,ext=name.rsplit('.',1)
+   return self.layout_path('backgrounds/'+h+'/source.'+ext)
   p=self.root/folder/name
   require(not p.is_symlink(),'cinematic symlink')
   return p
@@ -810,6 +846,61 @@ class CinematicProjectStore(CinematicPlaybackStore):
    catalog,moves,records,summary=self.plan_folder_migration()
    if not dry_run:self.commit_scene_transaction(catalog,moves,records)
    return summary
+ def migrate_background_layout(self,*,dry_run=False):
+  """Operator-only normalization of complete image/metadata pairs."""
+  with self.lock():
+   if existing:=self.background_catalog():
+    return {'alreadyActive':True,'backgrounds':len(existing['itemIds'])}
+   root=self.layout_path('backgrounds')
+   markers={'sequences'}
+   entries={};moves=[]
+   for leaf in sorted(root.iterdir()):
+    if leaf.name.startswith('.') or leaf.name in markers:continue
+    require(leaf.suffix in ('.json','.png') and cinematic_match(leaf.stem,CINEMATIC_DIGEST)
+            and leaf.with_suffix('.png' if leaf.suffix=='.json' else '.json').is_file(),
+            'unbound background source')
+    if leaf.suffix!='.json':continue
+    h=leaf.stem;raw=self._read(leaf,8192);m=source_entry(json.loads(raw),True)
+    require(raw==wire(m) and m['sha256']==h and not self.layout_path('backgrounds/'+h).exists(),'background migration binding')
+    source_image(self._read(leaf.with_suffix('.png'),CINEMATIC_MAX),m)
+    entries[h]={'sha256':sha(raw)}
+    moves.extend([('backgrounds/'+h+'.png','backgrounds/'+h+'/source.png'),
+                  ('backgrounds/'+h+'.json','backgrounds/'+h+'/source.json')])
+   catalog={'schemaVersion':'ngs.background-folder-catalog.v1','itemIds':sorted(entries),'entries':entries}
+   if not dry_run:self.background_transaction(catalog,moves)
+   return {'backgrounds':len(entries)}
+ def _publish_background_item(self,m,raw,stamp):
+  h=m['sha256'];oid=m['officialRequestId'];encoded=wire(m)
+  stage='backgrounds/.locks/stage.'+sha(wire([oid,h]))
+  target='backgrounds/'+h
+  with self.background_item_lock(h):
+   with self.lock():
+    if self._background_delete_marker(h).exists():raise Conflict('background source retired')
+    _,fence=self._source_fence(oid,True)
+    if stamp<=fence:raise Conflict('source claim fenced')
+    receipt=self._private_result('.background-receipts',oid)
+    if receipt.exists():
+     if self._read(receipt,8192)!=encoded:raise Conflict('source image request reused')
+     return self._result_source(oid,True)
+    catalog=self.background_catalog()
+    if h in catalog['entries']:
+     canonical=source_entry(json.loads(self._read(self._path('backgrounds',h+'.json'),8192)),True)
+     require(all(canonical[k]==m[k] for k in ('sha256','bytes','width','height'))
+             and self._read(self._path('backgrounds',h+'.png'),CINEMATIC_MAX)==raw,'background source collision')
+     self.write(receipt,encoded)
+     return self._result_source(oid,True)
+   staged=self.layout_path(stage)
+   if staged.exists():shutil.rmtree(staged)
+   self.write(staged/'source.png',raw);self.write(staged/'source.json',encoded)
+   with self.lock():
+    if self._background_delete_marker(h).exists():raise Conflict('background source retired')
+    _,fence=self._source_fence(oid,True)
+    if stamp<=fence:raise Conflict('source claim fenced')
+    catalog=self.background_catalog()
+    if h in catalog['entries'] or self.layout_path(target).exists():raise Conflict('background owner changed')
+    catalog['entries'][h]={'sha256':sha(encoded)};catalog['itemIds']=sorted(catalog['entries'])
+    self.background_transaction(catalog,[(stage,target)],[(receipt.relative_to(self.root).as_posix(),m)])
+    return self._result_source(oid,True)
  def _background_delete_marker(self,digest):
   require(cinematic_match(digest,CINEMATIC_DIGEST),'background removal digest')
   folder=self.root/'.background-deleted'
@@ -828,7 +919,11 @@ class CinematicProjectStore(CinematicPlaybackStore):
            cinematic_match(operation,r'workflow\.task\.[a-f0-9]{64}'),'background deletion binding')
   except (ValueError,KeyError) as exc:raise PinnedDeleteRejected('background deletion rejected before moving') from exc
   digest=target['path'].split('.')[0];oid=expected['sourceRequestId']
+  if self.background_catalog() is not None:
+   with self.background_item_lock(digest),self.lock():
+    return self._remove_background_item(command,digest,oid)
   with self.lock():
+   if self.background_catalog() is not None:raise PinnedDeleteRejected('background layout changed; retry')
    try:
     marker=self._background_delete_marker(digest)
     try: frozen=self._read(marker,8192)
@@ -858,6 +953,47 @@ class CinematicProjectStore(CinematicPlaybackStore):
    return SingleTargetDelete(SimpleNamespace(root=root),BACKGROUND_DELETE_ROOT).remove_locked(
     {'operationId':operation,'target':target})
 
+ def _remove_background_item(self,command,h,oid):
+  # The existing official workflow sends the two pinned file requests.
+  # The first archives the complete owner; the second verifies the same
+  # immutable archive, rather than leaving a half-visible background.
+  target=command['target'];rid=command['operationId']
+  canonical='backgrounds/'+h
+  receipt='.background-folder-removals/'+h+'.json'
+  catalog=self.background_catalog()
+  current=catalog['entries'].get(h)
+  if current is None:
+   try:raw=self._read(self.layout_path(receipt),8192)
+   except FileNotFoundError:raise PinnedDeleteRejected('background item missing') from None
+   prior=json.loads(raw)
+   if (prior.get('sourceRequestId')!=oid or self.layout_path(canonical).exists() or
+       not isinstance(prior.get('version'),str) or not re.fullmatch(r'\d{8}T\d{6}\.\d{3}Z',prior['version'])):
+    raise PinnedDeleteRejected('background deleted item changed')
+   backup='backgrounds/.versions/'+prior['version']+'/target'
+   manifest=self._read(self.layout_path(backup+'/source.json'),8192)
+   m=source_entry(json.loads(manifest),True)
+   require(sha(manifest)==prior['manifestSha256'] and m['sha256']==h,'background archive binding')
+   source_image(self._read(self.layout_path(backup+'/source.png'),CINEMATIC_MAX),m)
+  else:
+   m=self._result_source(oid,True)
+   raw=self._read(self.layout_path(canonical+'/source.json'),8192)
+   if m['sha256']!=h or sha(raw)!=current['sha256']:
+    raise PinnedDeleteRejected('background item pin changed')
+   folder=self.layout_path(canonical)
+   if {child.name for child in folder.iterdir()}!={'source.json','source.png'}:
+    raise PinnedDeleteRejected('background folder has unexpected data')
+   version=self.archive_slot();used=set()
+   while self.layout_path('backgrounds/.versions/'+version).exists():
+    used.add(version)
+    version=self.archive_slot(used)
+   backup='backgrounds/.versions/'+version
+   record={'sourceRequestId':oid,'sourceSha256':h,'manifestSha256':sha(raw),'version':version}
+   catalog['entries'].pop(h);catalog['itemIds']=sorted(catalog['entries'])
+   marker=self._background_delete_marker(h).relative_to(self.root).as_posix()
+   self.background_transaction(catalog,[(canonical,backup+'/target')],
+        [(marker,m),(receipt,record),(backup+'/archive.json',record)])
+  proof=sha(json.dumps([target['root'],rid],separators=(',',':')).encode())
+  return {'ok':True,'operationId':rid,'targetAbsent':True,'recoveryId':proof}
  def _private_result(self,folder,oid):
   require(cinematic_match(oid,CINEMATIC_ID) and folder in ('.source-receipts','.source-abandoned','.archive-receipts','.background-receipts','.background-abandoned'),'cinematic receipt')
   directory=self.root/folder;require(not directory.is_symlink(),'cinematic receipt folder')
@@ -902,8 +1038,11 @@ class CinematicProjectStore(CinematicPlaybackStore):
    len(p['base64'])<=4*((CINEMATIC_MAX+2)//3),'source generation packet')
   m=source_entry(p['manifest'],background); raw=base64.b64decode(p['base64'],validate=True);source_image(raw,m)
   oid=m['officialRequestId'];s=m['sha256'];frozen=wire(m)
+  if background and self.background_catalog() is not None:
+   return self._publish_background_item(m,raw,p['claimStamp'])
   with self.lock():
    if background:
+    if self.background_catalog() is not None:raise Conflict('background layout changed; retry')
     try:self._read(self._background_delete_marker(s),8192)
     except FileNotFoundError:pass
     else:raise Conflict('background source retired')
@@ -1301,20 +1440,113 @@ class UiAssetStore(MediaStore):
   try:return sha(CinematicStore._read(self,self.internal(group,oid,self._item_meta(group)),title_LIMIT))
   except FileNotFoundError:return None
 
+ def folder_delete_ready(self,group):
+  try:self._catalog_read(group)
+  except (ValueError,TypeError,KeyError,OSError,Conflict):return False
+  return True
+
+ def _relationship_lock(self):
+  self.internal('.locks').mkdir(mode=0o700,exist_ok=True)
+  return self.lock_at(self.internal('.locks','title-ui-pins.lock'))
+
+ def _delete_receipt(self,group,operation):
+  return self.internal(group,'.requests',sha(wire(['ui-folder-delete',operation]))+'.json')
+
+ def _deleted_item_marker(self,group,oid):
+  return self.internal(group,'.requests','.retired-'+oid+'.json')
+
+ def _archive_version(self,group):
+  self.internal(group,'.versions').mkdir(mode=0o700,exist_ok=True)
+  now=time.time_ns()//1_000_000
+  for ms in range(now,now+1000):
+   stamp=datetime.fromtimestamp(ms//1000,timezone.utc).strftime('%Y%m%dT%H%M%S')+f'.{ms%1000:03}Z'
+   if not self.internal(group,'.versions',stamp).exists():return stamp
+  raise Conflict('ui archive slots exhausted')
+
+ def _archive_item(self,group,oid,before,deletion):
+  from single_target_delete import SingleTargetDelete,STAMP,OPERATION
+  require(type(deletion)is dict and set(deletion)=={'operationId','archiveVersion'} and
+   type(deletion['operationId'])is str and OPERATION.fullmatch(deletion['operationId']) and
+   type(deletion['archiveVersion'])is str and STAMP.fullmatch(deletion['archiveVersion']),'ui archive format')
+  operation=deletion['operationId'];stamp=deletion['archiveVersion'];root=self.namespace+group
+  mover=SingleTargetDelete(Store(self.internal(group)),root,archive='.versions',slot=stamp)
+  result=mover.remove_locked({'operationId':operation,'target':{'root':root,'kind':'directory','path':oid}})
+  saved=self.internal(group,'.versions',stamp,'target',self._item_meta(group))
+  require(sha(CinematicStore._read(self,saved,title_LIMIT))==before,'ui archived metadata mismatch')
+  record={'id':oid,'sha256':before,**deletion,'result':result}
+  self.write(self._deleted_item_marker(group,oid),wire(record))
+  self.write(self._delete_receipt(group,operation),wire(record))
+  return result
+
+ def _assert_asset_unused(self,oid):
+  from single_target_delete import PinnedDeleteRejected
+  with self.lock_at(self._group_lock_path('titles','meta.lock')):
+   self._catalog_recover('titles')
+   title_ids=self._catalog_read('titles')['itemIds']
+  for ident in title_ids:
+   base=title_dir(self,ident)
+   head=title_published(self,base)
+   def uses(state):
+    c=state['content']
+    return any(p is not None and p['id']==oid for p in [c['logo'],*(b['asset'] for b in c['buttons'])])
+   if uses(head):raise PinnedDeleteRejected('ui asset used by title')
+   for path in self.internal('titles',ident,'.revisions').iterdir():
+    if not re.fullmatch(r'[1-9][0-9]{0,15}\.json',path.name):continue
+    n=int(path.stem)
+    if n<head['revision'] and uses(title_published(self,base,n)):
+     raise PinnedDeleteRejected('ui asset used by a retained title revision')
+
+ def remove_ui_folder(self,command):
+  from single_target_delete import OPERATION,PinnedDeleteRejected,validate_target
+  require(type(command)is dict and set(command)=={'operationId','target','expected'},'ui delete command')
+  target=validate_target(command['target']);expected=command['expected'];operation=command['operationId']
+  oid=target['path'];group=target['root'].removeprefix(self.namespace)
+  require(target['root']==self.namespace+group and group in ('assets','titles') and
+   target['kind']=='directory' and cinematic_match(oid,CINEMATIC_ID) and
+   type(operation)is str and OPERATION.fullmatch(operation) and type(expected)is dict and
+   set(expected)=={'sha256'} and cinematic_match(expected['sha256'],CINEMATIC_DIGEST),'ui delete binding')
+  before=expected['sha256']
+  if not self.folder_delete_ready(group) or group=='assets' and not self.folder_delete_ready('titles'):
+   raise PinnedDeleteRejected('ui deletion catalog not ready')
+  with self._relationship_lock():
+   with self._catalog_item(group,oid):
+    receipt=self._delete_receipt(group,operation)
+    try:prior=json.loads(CinematicStore._read(self,receipt,title_LIMIT))
+    except FileNotFoundError:prior=None
+    if prior is not None:
+     if (prior['id'],prior['sha256'])!=(oid,before) or self.internal(group,oid).exists():
+      raise PinnedDeleteRejected('ui delete operation reused')
+     return self._archive_item(group,oid,before,{k:prior[k] for k in ('operationId','archiveVersion')})
+    if self._metadata_hash(group,oid)!=before:raise PinnedDeleteRejected('ui delete pin stale')
+    if group=='assets':self._assert_asset_unused(oid)
+    with self.lock_at(self._group_lock_path(group,'meta.lock')):
+     self._catalog_recover(group)
+     rows=self._catalog_read(group)['entries']
+     require(rows.get(oid,{}).get('sha256')==before and self._metadata_hash(group,oid)==before,'ui delete drift')
+     deletion={'operationId':operation,'archiveVersion':self._archive_version(group)}
+     self.write(self._group_recovery_path(group),wire({'id':oid,'before':before,'after':None,'delete':deletion}))
+     return self._catalog_recover(group)
+
  def _catalog_recover(self,group):
   import os
   journal=self._group_recovery_path(group)
   try:raw=CinematicStore._read(self,journal,title_LIMIT)
   except FileNotFoundError:return
-  txn=json.loads(raw);require(type(txn)is dict and set(txn)=={'id','before','after'}
-   and cinematic_match(txn['id'],CINEMATIC_ID) and cinematic_match(txn['after'],CINEMATIC_DIGEST)
-   and (txn['before'] is None or cinematic_match(txn['before'],CINEMATIC_DIGEST))
+  txn=json.loads(raw);require(type(txn)is dict and set(txn) in ({'id','before','after'},{'id','before','after','delete'})
+   and cinematic_match(txn['id'],CINEMATIC_ID)
+   and (txn['after'] is None and 'delete' in txn and cinematic_match(txn['before'],CINEMATIC_DIGEST)
+    or 'delete' not in txn and cinematic_match(txn['after'],CINEMATIC_DIGEST)
+    and (txn['before'] is None or cinematic_match(txn['before'],CINEMATIC_DIGEST)))
    and raw==wire(txn),'ui catalog journal')
   catalog=self._catalog_read(group);entries=catalog['entries'];oid=txn['id']
   old=entries.get(oid,{}).get('sha256')
   before=txn['before'];after=txn['after'];live=self._metadata_hash(group,oid)
   require(old in (before,after) and live in (before,after),'ui catalog journal conflict')
-  if live!=after:
+  result=None
+  if after is None:
+   result=self._archive_item(group,oid,before,txn['delete'])
+   entries.pop(oid,None)
+  elif live!=after:
    stage=self._catalog_stage(group,oid)
    if group=='assets':
     require(before is None and not self.internal(group,oid).exists()
@@ -1326,10 +1558,11 @@ class UiAssetStore(MediaStore):
     os.replace(stage,target)
     self._sync_directories(target.parent)
    self._sync_directories(self.internal(group),self.internal(group,'.locks'))
-  entries[oid]={'sha256':after}
+  if after is not None:entries[oid]={'sha256':after}
   if old!=after:self._catalog_write(group,entries)
   journal.unlink()
   self._sync_directories(journal.parent)
+  return result
 
  def _catalog_item(self,group,oid):
   from contextlib import contextmanager
@@ -1413,7 +1646,9 @@ class UiAssetStore(MediaStore):
   import os, shutil, tempfile
   require(type(p)is dict and set(p)=={'manifest','base64'} and type(p['manifest'])is dict
    and type(p['base64'])is str and len(p['base64'])<=4*((CINEMATIC_MAX+2)//3),'ui artifact')
-  m=p['manifest'];oid=m.get('officialRequestId');data=base64.b64decode(p['base64'],validate=True)
+  m=p['manifest'];oid=m.get('officialRequestId')
+  require(m.get('origin')=='imagegen','manual UI import retired')
+  data=base64.b64decode(p['base64'],validate=True)
   self._validate(m,data,oid)
   dest=self.internal('assets',oid);assets=dest.parent
   with self._catalog_item('assets',oid) as indexed:
@@ -1422,6 +1657,7 @@ class UiAssetStore(MediaStore):
      raise Conflict('ui asset already published with different bytes or metadata')
     return m
    if indexed:
+    if self._deleted_item_marker('assets',oid).exists():raise Conflict('UI_ASSET_ALREADY_DELETED')
     stage=self._catalog_stage('assets',oid)
     if stage.exists():shutil.rmtree(stage)
     self.write(stage/'asset.png',data)
@@ -1615,19 +1851,33 @@ def title_call(store,op,packet):
             return old
         head_pin={k:h[k] for k in ('revision','officialRequestId')} if h else None
         if head_pin!=expected:raise Conflict('TITLE_REVISION_CONFLICT')
+        if h is None and store._deleted_item_marker('titles',result['id']).exists():
+            raise Conflict('TITLE_ALREADY_DELETED')
         return None
     with store._catalog_item('titles',result['id']) as indexed:
         if checked_head() is not None:return result
     title_verify_pins(store,result['content'])
-    with store._catalog_item('titles',result['id']) as indexed:
-        if checked_head() is not None:return result
-        raw=title_wire(result)+b'\n';title_need(len(raw)<=title_LIMIT)
-        if indexed:
-            previous=store._metadata_hash('titles',result['id'])
-            store.write(store._catalog_stage('titles',result['id']),raw)
-        # Keep the original immutable revision path and bytes; a private
-        # orphan after interruption is not a published revision.
-        store.write(title_safe(base,'.revisions',str(rev)+'.json'),raw)
-        if indexed:store._catalog_commit('titles',result['id'],previous,sha(raw))
-        else:store.write(title_safe(base,'metadata.json'),raw)
-        return result
+    with store._relationship_lock():
+        # Recheck only the small UI manifests under the relationship lock:
+        # publication already validated their image bytes and preserves them.
+        content=result['content']
+        for kind,pin in [('logo',content['logo']),*(('button',b['asset']) for b in content['buttons'])]:
+            if pin is None:continue
+            identity=pin['id']
+            with store._catalog_item('assets',identity):
+                try:m=title_read(store,store.internal('assets',identity,'manifest.json'))
+                except FileNotFoundError:raise Conflict('TITLE_PIN_UNAVAILABLE') from None
+                if (m.get('officialRequestId'),m.get('kind'),m.get('sha256'))!=(identity,kind,pin['sha256']):
+                    raise Conflict('TITLE_PIN_UNAVAILABLE')
+        with store._catalog_item('titles',result['id']) as indexed:
+            if checked_head() is not None:return result
+            raw=title_wire(result)+b'\n';title_need(len(raw)<=title_LIMIT)
+            if indexed:
+                previous=store._metadata_hash('titles',result['id'])
+                store.write(store._catalog_stage('titles',result['id']),raw)
+            # Keep the original immutable revision path and bytes; a private
+            # orphan after interruption is not a published revision.
+            store.write(title_safe(base,'.revisions',str(rev)+'.json'),raw)
+            if indexed:store._catalog_commit('titles',result['id'],previous,sha(raw))
+            else:store.write(title_safe(base,'metadata.json'),raw)
+            return result

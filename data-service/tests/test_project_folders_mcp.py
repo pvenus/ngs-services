@@ -188,6 +188,32 @@ class Tests(unittest.TestCase):
         with self.assertRaisesRegex(recursive_folders.FolderError,'FOLDER_COMPARE_INVALID'):
             recursive_folders.compare(source,{**removed,'folder':'cinematics/scenes/scene1/extra'})
 
+    def test_asset_catalog_revision_two_preserves_old_reads_and_fences_direct_cleanup(self):
+        project=self.file.parent;owner='a'*64
+        for rel in ('cinematics/meta/content.json',f'cinematics/backgrounds/{owner}/source.png',
+                    'cinematics/backgrounds/sequences/animation-a/frame.png','cinematics/backgrounds/meta/content.json',
+                    'props/chest/metadata.json','props/meta/content.json'):
+            path=project/rel;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(b'fixture')
+        scopes=lambda **opts:set(self.value('npc_project_sync_folders',scope='binari',**opts)['folders'])
+        self.assertEqual(scopes(),{'cinematics','props'})
+        self.assertEqual(scopes(catalogScopes=True),{'cinematics','cinematics/@root','cinematics/meta','cinematics/backgrounds','props'})
+        self.assertEqual(scopes(catalogScopes=2)-scopes(catalogScopes=True),{
+            f'cinematics/backgrounds/{owner}','cinematics/backgrounds/meta','cinematics/backgrounds/@root',
+            'cinematics/backgrounds/sequences','props/chest','props/meta'})
+        source=configured(project.parent,'127.0.0.1')
+        source.read_checkpoints=((('binari','cinematics'),'.scene-tx.json'),(('binari','cinematics','backgrounds'),None),
+                                 (('binari','props'),'.catalog-txn.json'))
+        cleanup={'scope':'binari','folder':'cinematics/backgrounds/@root','includeDeleted':True,
+            'files':[{'path':'cinematics/backgrounds/'+owner+'.png','sha256':'f'*64}]}
+        result=recursive_folders.compare(source,cleanup)
+        self.assertEqual(result['deleted'],cleanup['files']);self.assertEqual(result['groups'],[])
+        with self.assertRaisesRegex(recursive_folders.FolderError,'FOLDER_COMPARE_INVALID'):
+            recursive_folders.compare(source,{**cleanup,'files':[{'path':f'cinematics/backgrounds/{owner}/source.png','sha256':'f'*64}]})
+        (project/'cinematics'/'.background-tx.json').write_bytes(b'{}')
+        with self.assertRaisesRegex(recursive_folders.FolderError,'FOLDER_DOMAIN_COMMIT_IN_PROGRESS'):
+            recursive_folders.compare(source,cleanup)
+        self.assertTrue(recursive_folders.compare(source,{'scope':'binari','folder':'props/chest','files':[]})['groups'])
+
     def test_info_header_validation_is_identical_on_scoped_compare_and_pinned_read(self):
         info=self.file.parent/'info';info.mkdir()
         bad=b'[]';candidate=info/'project.json';candidate.write_bytes(bad)

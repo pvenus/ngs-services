@@ -20,21 +20,25 @@ class UiFolderCatalogTests(TestCase):
         self.root = Path(temp.name).resolve()
         self.store = UiAssetStore(self.root)
         self.title_content = json.loads((REPO / 'contracts/title-generate.v1.fixture.json').read_text())['content']
+        self.title_content['logo'] = None
+        for b in self.title_content['buttons']: b['asset'] = None
 
-    def asset(self, digit, color=5):
+    def asset(self, digit, color=5, *, historical=False):
         data = png(color)
         return {'manifest': {'schemaVersion': 'ngs.ui-asset-result.v1', 'projectId': 'binari',
                 'officialRequestId': OID(digit), 'kind': 'logo', 'title': 'fixture',
                 'sha256': sha(data), 'bytes': len(data), 'width': 1, 'height': 1,
-                'origin': 'manual', 'designSha256': None}, 'base64': base64.b64encode(data).decode()}
+                'origin': 'manual' if historical else 'imagegen', 'designSha256': None if historical else 'f'*64}, 'base64': base64.b64encode(data).decode()}
 
     def title(self, revision, digit, *, name='검증용 타이틀'):
         return {'id': OID('a'), 'revision': revision, 'officialRequestId': OID(digit),
                 'content': {**self.title_content, 'displayName': name}}
 
     def test_bootstrap_existing_preserves_immutable_public_bytes_and_updates_only_changed_item(self):
-        art = self.asset('b')
-        self.store.ui_asset_publish(art)
+        art = self.asset('b',historical=True)
+        old=self.root/'assets'/OID('b');old.mkdir(parents=True)
+        (old/'manifest.json').write_bytes(wire(art['manifest']))
+        (old/'asset.png').write_bytes(base64.b64decode(art['base64']))
         initial = self.title(1, 'a')
         with patch('media_store.title_verify_pins'):
             title_call(self.store, 'publish', {'expected': None, 'state': initial})
@@ -90,3 +94,47 @@ class UiFolderCatalogTests(TestCase):
             ids = list(pool.map(lambda d: self.store.ui_asset_publish(self.asset(d))['officialRequestId'], ('b', 'c')))
         self.assertEqual(self.store._catalog_read('assets')['itemIds'], sorted(ids))
         self.assertEqual(len(list((self.root / 'assets' / '.locks').glob('request.official.*.lock'))), 2)
+
+    def test_interruption_after_archive_recovery_recognizes_exact_replay(self):
+        self.store.migrate_layout()
+        art = self.asset('b')
+        self.store.ui_asset_publish(art)
+        payload={'operationId':'deletion-interrupted','target':{'root':'canonical-files/binari/ui/assets',
+                 'path':OID('b'),'kind':'directory'},'expected':{'sha256':sha(wire(art['manifest']))}}
+        writer = self.store.write
+        def fail_once(path, raw):
+            if path == self.store._group_catalog_path('assets'):
+                raise OSError(errno.EIO, 'fixture interrupt')
+            return writer(path, raw)
+        with patch.object(self.store, 'write', side_effect=fail_once), self.assertRaises(OSError):
+            self.store.remove_ui_folder(payload)
+        self.assertTrue((self.root / 'assets' / '.catalog-txn.json').is_file())
+        self.assertTrue(self.store.remove_ui_folder(payload)['targetAbsent'])
+        self.assertFalse((self.root / 'assets' / '.catalog-txn.json').exists())
+        self.assertEqual(self.store._catalog_read('assets')['itemIds'], [])
+        self.assertEqual(len(list((self.root / 'assets' / '.versions').iterdir())), 1)
+        with self.assertRaises(Conflict):
+            self.store.ui_asset_publish(art)
+
+    def test_title_cannot_publish_after_asset_deleted_during_prevalidation(self):
+        from threading import Event
+        self.store.migrate_layout()
+        art=self.asset('b')
+        self.store.ui_asset_publish(art)
+        state=self.title(1,'a')
+        state['content']['logo']={'id':OID('b'),'sha256':art['manifest']['sha256']}
+        ready,proceed=Event(),Event()
+        def pretend_prevalidated(store,content):
+            self.assertEqual(store.ui_asset_result({'officialRequestId':OID('b')}),art['manifest'])
+            ready.set()
+            self.assertTrue(proceed.wait(3))
+        payload={'operationId':'deletion-race','target':{'root':'canonical-files/binari/ui/assets',
+                 'path':OID('b'),'kind':'directory'},'expected':{'sha256':sha(wire(art['manifest']))}}
+        with patch('media_store.title_verify_pins',side_effect=pretend_prevalidated),ThreadPoolExecutor(1) as pool:
+            publish=pool.submit(title_call,self.store,'publish',{'expected':None,'state':state})
+            self.assertTrue(ready.wait(3))
+            self.assertTrue(self.store.remove_ui_folder(payload)['targetAbsent'])
+            proceed.set()
+            with self.assertRaisesRegex(Conflict,'TITLE_PIN_UNAVAILABLE'):
+                publish.result(timeout=3)
+        self.assertEqual(self.store._catalog_read('titles')['itemIds'],[])
