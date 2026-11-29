@@ -1,4 +1,4 @@
-import {extraCinematicRequests} from './cinematic-envelope.mjs';
+import {extraCinematicRequests,backgroundPixelType,backgroundAnimationSpiritualSchema} from './cinematic-envelope.mjs';
 const origin='http://127.0.0.1:8030/v1/cinematics/ownership/workflow';
 const sequenceOrigin=origin+'-sequence',playbackOrigin=origin+'-playback';
 async function probe(path,body,fetcher,base=origin){
@@ -59,14 +59,15 @@ export async function cinematicOperationReady(type,fetcher=fetch){
  try{
   if(!Object.hasOwn(extraCinematicRequests,type))return false;
   const {route,capability}=extraCinematicRequests[type];
-  const v=await probe('',undefined,fetcher,'http://127.0.0.1:8030'+route);
-  return v&&Object.keys(v).sort().join(',')==='enabled,schemaVersion'&&v.enabled===true&&v.schemaVersion===capability;
+  const extra=type===backgroundPixelType?[origin+'-background-original',origin+'-background-spiritual',origin+'-background-pixel-draft']:[];
+  const ready=await Promise.all(['http://127.0.0.1:8030'+route,...extra].map(url=>probe('',undefined,fetcher,url)));
+  return ready.every(v=>v&&Object.keys(v).sort().join(',')==='enabled,schemaVersion'&&v.enabled===true&&v.schemaVersion===capability);
  }catch{return false;}
 }
 
-export async function backgroundAnimationReferencesReady({backgroundSha256,references},fetcher=fetch){
+export async function backgroundAnimationReferencesReady({backgroundSha256,references,schemaVersion},fetcher=fetch){
  try{
-  const v=await probe('/background-status',{backgroundSha256,references},fetcher,sequenceOrigin);
+  const v=await probe('/background-status',{backgroundSha256,references,...(schemaVersion===backgroundAnimationSpiritualSchema?{schemaVersion}:{})},fetcher,sequenceOrigin);
   if(v===null)return null;
   return v&&Object.keys(v).join(',')==='ok'&&v.ok===true;
  }catch{return false;}

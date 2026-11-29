@@ -6,6 +6,10 @@ ADAPTERS={'npc-field-edit','motion-preset-registration','npc-animation-frames','
 # They are not NPC adapters and must not be routed to the legacy NPC runtime.
 BACKGROUND_QUEUE_ADAPTERS={'background.cinematic-source':('image',1),'background.pixel-image':('image',1),
                            'background.pixel-correct':('postprocess',0)}
+BACKGROUND_V2_ADAPTERS={'background.original':('image',1,[]),'background.spiritual':('image',1,['background.original']),
+                        'background.pixel-image-v2':('image',1,['background.original']),
+                        'background.pixel-correct-v2':('postprocess',0,['background.pixel-image-v2'])}
+
 
 def validate_registry(registry):
  if not isinstance(registry,dict) or registry.get('schemaVersion')!='ngs.worker-registry.v1' or not registry.get('version'):raise ValueError('LAYA_REGISTRY_INVALID')
@@ -161,6 +165,13 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_NAMED_PORTRAIT_ADAPTER_CONTRACT')
+  elif action['id'] in BACKGROUND_V2_ADAPTERS:
+   family='background.pixel.workflow';schema='ngs.background-pixel-workflow.v2'
+   if (BACKGROUND_V2_ADAPTERS[action['id']]!=(worker,action.get('modelCalls'),action['dependsOn']) or
+       action.get('requestRequirements',{}).get('schemaVersion',{}).get('const')!=schema or
+       registry['requestTypes'].get(family,{}).get('stageSchemas',{}).get(schema)!=list(BACKGROUND_V2_ADAPTERS) or
+       policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
+       policy.get('apply')!='authorized-mutation'):raise ValueError('LAYA_BACKGROUND_V2_ADAPTER_CONTRACT')
   elif worker in ('image','postprocess'):
    expected=BACKGROUND_QUEUE_ADAPTERS.get(action['id'])
    if (expected!=(worker,action.get('modelCalls')) or
@@ -216,17 +227,20 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
     raise ValueError('LAYA_CINEMATIC_UPSCALE_ADAPTER_CONTRACT')
   elif worker=='animation':
    stage_ids=['background.animation-cinematic','background.animation-pixel']
-   pixel=action['id']=='background.animation-pixel'
+   next_ids=['background.animation-spiritual','background.animation-pixel-v3']
+   modern=action['id'] in next_ids
+   pixel=action['id'] in ('background.animation-pixel','background.animation-pixel-v3')
+   schema='ngs.background-animation-workflow.'+('v3' if modern else 'v2')
    expected_pipeline=[
     {'id':'wan','operation':'media.animation.render','dependsOn':[]},
     {'id':'upscale','operation':'media.frames.upscale','dependsOn':['wan']},
     *([{'id':'pixel_correct','operation':'media.frames.pixel-correct','dependsOn':['upscale']}] if pixel else []),
     {'id':'publish','operation':'media.sequence.publish','dependsOn':['pixel_correct' if pixel else 'upscale']},
    ]
-   if (action['id'] not in stage_ids or action.get('modelCalls')!=2 or action.get('dependsOn')!=[] or
+   if (action['id'] not in (next_ids if modern else stage_ids) or action.get('modelCalls')!=2 or action.get('dependsOn')!=[] or
        action.get('executionStages')!=expected_pipeline or
-       action.get('requestRequirements',{}).get('schemaVersion',{}).get('const')!='ngs.background-animation-workflow.v2' or
-       registry['requestTypes'].get('background.animation.workflow',{}).get('stageIds')!=stage_ids or
+       action.get('requestRequirements',{}).get('schemaVersion',{}).get('const')!=schema or
+       registry['requestTypes'].get('background.animation.workflow',{}).get('stageSchemas',{}).get(schema)!=(next_ids if modern else stage_ids) or
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_BACKGROUND_ANIMATION_ADAPTER_CONTRACT')

@@ -2791,6 +2791,319 @@
       }
     },
     {
+      "id": "background.original",
+      "workerId": "image",
+      "candidateCount": 1,
+      "modelCalls": 1,
+      "dependsOn": [],
+      "description": "Publish the exact clean environment original as hidden working input; optional hash pins an existing background for a changed event, never just style imitation.",
+      "inputs": [
+        "pinned scene requirements"
+      ],
+      "outputs": [
+        "one bounded still PNG and immutable variant/source pin"
+      ],
+      "requires": [],
+      "provides": [
+        "background.hidden-original"
+      ],
+      "generationKind": "generative",
+      "variations": [],
+      "requiredUserFields": [
+        "title",
+        "timeOfDay",
+        "season",
+        "mood",
+        "color",
+        "location",
+        "requirements"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.background-pixel-workflow.v2"
+        },
+        "projectId": {
+          "type": "string",
+          "const": "binari"
+        }
+      },
+      "outputPolicy": {
+        "kind": "single-result",
+        "count": 1,
+        "selection": "none",
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail"
+      }
+    },
+    {
+      "id": "background.spiritual",
+      "workerId": "image",
+      "candidateCount": 1,
+      "modelCalls": 1,
+      "dependsOn": [
+        "background.original"
+      ],
+      "description": "Use the same exact original and the published background spiritual master concept; change overall palette, lighting, and spiritual atmosphere without changing room arrangement or camera.",
+      "inputs": [
+        "exact same-parent predecessor PNG"
+      ],
+      "outputs": [
+        "one bounded still PNG and immutable variant/source pin"
+      ],
+      "requires": [
+        "background.hidden-original"
+      ],
+      "provides": [
+        "background.spiritual-image"
+      ],
+      "generationKind": "generative",
+      "variations": [],
+      "requiredUserFields": [
+        "title",
+        "timeOfDay",
+        "season",
+        "mood",
+        "color",
+        "location",
+        "requirements"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.background-pixel-workflow.v2"
+        },
+        "projectId": {
+          "type": "string",
+          "const": "binari"
+        }
+      },
+      "outputPolicy": {
+        "kind": "single-result",
+        "count": 1,
+        "selection": "none",
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail"
+      }
+    },
+    {
+      "id": "background.pixel-image-v2",
+      "workerId": "image",
+      "candidateCount": 1,
+      "modelCalls": 1,
+      "dependsOn": [
+        "background.original"
+      ],
+      "description": "Use the same hidden original PNG, independently of spiritual generation, as the sole image basis for the gameplay pixel draft.",
+      "inputs": [
+        "exact same-parent predecessor PNG"
+      ],
+      "outputs": [
+        "one bounded still PNG and immutable variant/source pin"
+      ],
+      "requires": [
+        "background.hidden-original"
+      ],
+      "provides": [
+        "background.pixel-draft-v2"
+      ],
+      "generationKind": "generative",
+      "variations": [],
+      "requiredUserFields": [],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.background-pixel-workflow.v2"
+        },
+        "projectId": {
+          "type": "string",
+          "const": "binari"
+        }
+      },
+      "outputPolicy": {
+        "kind": "single-result",
+        "count": 1,
+        "selection": "none",
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail"
+      }
+    },
+    {
+      "id": "background.pixel-correct-v2",
+      "workerId": "postprocess",
+      "candidateCount": 1,
+      "modelCalls": 0,
+      "dependsOn": [
+        "background.pixel-image-v2"
+      ],
+      "description": "Run deterministic pixel correction and publish the final gameplay pixel image. Do not call the image model.",
+      "inputs": [
+        "exact same-parent predecessor PNG"
+      ],
+      "outputs": [
+        "one bounded still PNG and immutable variant/source pin"
+      ],
+      "requires": [
+        "background.pixel-draft-v2"
+      ],
+      "provides": [
+        "background.corrected-pixel"
+      ],
+      "generationKind": "deterministic",
+      "variations": [],
+      "requiredUserFields": [],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.background-pixel-workflow.v2"
+        },
+        "projectId": {
+          "type": "string",
+          "const": "binari"
+        }
+      },
+      "outputPolicy": {
+        "kind": "single-result",
+        "count": 1,
+        "selection": "none",
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail"
+      }
+    },
+    {
+      "id": "background.animation-spiritual",
+      "workerId": "animation",
+      "candidateCount": 1,
+      "modelCalls": 2,
+      "dependsOn": [],
+      "executionStages": [
+        {
+          "id": "wan",
+          "operation": "media.animation.render",
+          "dependsOn": []
+        },
+        {
+          "id": "upscale",
+          "operation": "media.frames.upscale",
+          "dependsOn": [
+            "wan"
+          ]
+        },
+        {
+          "id": "publish",
+          "operation": "media.sequence.publish",
+          "dependsOn": [
+            "upscale"
+          ]
+        }
+      ],
+      "description": "Animate only the exact final spiritual or corrected pixel variant in the same background package; original and draft inputs are disallowed.",
+      "inputs": [
+        "pinned background PNG",
+        "motionPrompt",
+        "playback"
+      ],
+      "outputs": [
+        "one upscaled PNG sequence and immutable model proof manifest; no native frames published"
+      ],
+      "requires": [],
+      "provides": [
+        "background.animation-spiritual.sequence"
+      ],
+      "generationKind": "generative",
+      "variations": [],
+      "requiredUserFields": [
+        "motionPrompt"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.background-animation-workflow.v3"
+        },
+        "projectId": {
+          "type": "string",
+          "const": "binari"
+        }
+      },
+      "outputPolicy": {
+        "kind": "single-result",
+        "count": 1,
+        "selection": "none",
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail"
+      }
+    },
+    {
+      "id": "background.animation-pixel-v3",
+      "workerId": "animation",
+      "candidateCount": 1,
+      "modelCalls": 2,
+      "dependsOn": [],
+      "executionStages": [
+        {
+          "id": "wan",
+          "operation": "media.animation.render",
+          "dependsOn": []
+        },
+        {
+          "id": "upscale",
+          "operation": "media.frames.upscale",
+          "dependsOn": [
+            "wan"
+          ]
+        },
+        {
+          "id": "pixel_correct",
+          "operation": "media.frames.pixel-correct",
+          "dependsOn": [
+            "upscale"
+          ]
+        },
+        {
+          "id": "publish",
+          "operation": "media.sequence.publish",
+          "dependsOn": [
+            "pixel_correct"
+          ]
+        }
+      ],
+      "description": "Animate only the exact final spiritual or corrected pixel variant in the same background package; original and draft inputs are disallowed.",
+      "inputs": [
+        "pinned background PNG",
+        "motionPrompt",
+        "playback"
+      ],
+      "outputs": [
+        "one upscaled and pixel-corrected PNG sequence and dependency proof; no intermediate frames published"
+      ],
+      "requires": [],
+      "provides": [
+        "background.animation-pixel-v3.sequence"
+      ],
+      "generationKind": "generative",
+      "variations": [],
+      "requiredUserFields": [
+        "motionPrompt"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.background-animation-workflow.v3"
+        },
+        "projectId": {
+          "type": "string",
+          "const": "binari"
+        }
+      },
+      "outputPolicy": {
+        "kind": "single-result",
+        "count": 1,
+        "selection": "none",
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail"
+      }
+    },
+    {
       "id": "background.cinematic-source",
       "workerId": "image",
       "candidateCount": 1,
@@ -3477,6 +3790,7 @@
       "background.animation-cinematic",
       "background.animation-pixel"
     ],
+      "stageSchemas": {"ngs.background-animation-workflow.v2": ["background.animation-cinematic", "background.animation-pixel"], "ngs.background-animation-workflow.v3": ["background.animation-spiritual", "background.animation-pixel-v3"]},
     "stageIds": [
       "background.animation-cinematic",
       "background.animation-pixel"
@@ -3488,6 +3802,7 @@
         "background.pixel-image",
         "background.pixel-correct"
       ],
+      "stageSchemas": {"ngs.background-pixel-workflow.v1": ["background.cinematic-source", "background.pixel-image", "background.pixel-correct"], "ngs.background-pixel-workflow.v2": ["background.original", "background.spiritual", "background.pixel-image-v2", "background.pixel-correct-v2"]},
       "stageIds": [
         "background.cinematic-source",
         "background.pixel-image",

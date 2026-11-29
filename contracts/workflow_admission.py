@@ -33,6 +33,27 @@ def validate_aggregate(request,request_type):
      raise ValueError('NPC_NAMED_ANIMATION_REQUEST_INVALID')
     seen.add(name.lower())
   return
+ if request_type=='background.pixel.workflow':
+  limits={'title':105,'timeOfDay':80,'season':80,'mood':160,'color':120,'location':160,'requirements':900,'additionalNotes':900}
+  optional={'sourceSceneSha256'} if schema=='ngs.background-pixel-workflow.v2' else set()
+  actual=set(request)
+  if (schema not in ('ngs.background-pixel-workflow.v1','ngs.background-pixel-workflow.v2') or
+      request.get('projectId')!='binari' or actual-optional!={'schemaVersion','projectId',*limits} or
+      any(type(request[k])is not str or not (0 if k=='additionalNotes' else 1)<=len(request[k])<=limit or
+          request[k]!=request[k].strip() for k,limit in limits.items()) or
+      'sourceSceneSha256' in request and (type(request['sourceSceneSha256'])is not str or not re.fullmatch('[a-f0-9]{64}',request['sourceSceneSha256']))):
+   raise ValueError('BACKGROUND_GENERATION_REQUEST_INVALID')
+  return
+ if request_type=='background.animation.workflow':
+  refs=request.get('references');anchor=request.get('backgroundSha256')
+  permitted={'spiritual','pixel'} if schema=='ngs.background-animation-workflow.v3' else {'cinematic','pixel'}
+  if (schema not in ('ngs.background-animation-workflow.v2','ngs.background-animation-workflow.v3') or
+      set(request)!={'schemaVersion','projectId','backgroundSha256','references','motionPrompt','playback'} or request.get('projectId')!='binari' or
+      type(anchor)is not str or not re.fullmatch('[a-f0-9]{64}',anchor) or type(refs)is not dict or not refs or not set(refs)<=permitted or
+      any(type(x)is not str or not re.fullmatch('[a-f0-9]{64}',x) for x in refs.values()) or len(set(refs.values()))!=len(refs) or
+      type(request['motionPrompt'])is not str or not request['motionPrompt'].strip() or type(request['playback'])is not dict):
+   raise ValueError('BACKGROUND_ANIMATION_REQUEST_INVALID')
+  return
  if request_type=='npc.workflow':
   char=request.get('character'); refs=request.get('sourceRefs')
   if (schema!='ngs.npc-one-stop.basic.v2' or set(request)!={'schemaVersion','projectId','intent','character','sourceRefs'} or

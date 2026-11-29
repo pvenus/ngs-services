@@ -98,6 +98,8 @@ export const cinematicPlaybackResultRef=id=>'binari/cinematics/sequences/'+id+'/
 export const cinematicSourceType='cinematic.source.generate',cinematicSourceRequestSchema='ngs.cinematic-source-generate.v1';
 export const backgroundSourceType='background.source.generate',backgroundSourceRequestSchema='ngs.background-source-generate.v1';
 export const backgroundPixelType='background.pixel.workflow',backgroundPixelSchema='ngs.background-pixel-workflow.v1';
+export const backgroundPixelStageSchema='ngs.background-pixel-workflow.v2';
+export const backgroundAnimationSpiritualSchema='ngs.background-animation-workflow.v3';
 export const backgroundAnimationType='background.animation.workflow',backgroundAnimationSchema='ngs.background-animation-workflow.v1';
 // Deliberately checked at intake only: legacy requests must remain readable
 // and allowed to settle, but new background requests are ambient loops.
@@ -106,12 +108,12 @@ export const validBackgroundAnimationLoop=p=>{
  return typeof p?.motionPrompt==='string'&&p.motionPrompt.startsWith('Continuous seamless ambient loop, static camera. ')&&
   validCinematicPlayback(v)&&v.speedCurve.length===1&&
   (v.durationFrames===264&&v.speedCurve[0].rate===1/3||
-   p.schemaVersion===backgroundAnimationStageSchema&&v.durationFrames===84&&v.speedCurve[0].rate===1/6)&&
+   [backgroundAnimationStageSchema,backgroundAnimationSpiritualSchema].includes(p.schemaVersion)&&v.durationFrames===84&&v.speedCurve[0].rate===1/6)&&
   v.cameraCurve.length===1&&v.cameraCurve[0].zoom===1&&v.cameraCurve[0].x===.5&&v.cameraCurve[0].y===.5;
 };
 export const backgroundAnimationStageSchema='ngs.background-animation-workflow.v2';
-export const backgroundAnimationStages={cinematic:['wan','upscale','publish'],pixel:['wan','upscale','pixel_correct','publish']};
-export const backgroundAnimationKeys={cinematic:'background_animation_cinematic',pixel:'background_animation_pixel'};
+export const backgroundAnimationStages={cinematic:['wan','upscale','publish'],spiritual:['wan','upscale','publish'],pixel:['wan','upscale','pixel_correct','publish']};
+export const backgroundAnimationKeys={cinematic:'background_animation_cinematic',spiritual:'background_animation_spiritual',pixel:'background_animation_pixel'};
 export const cinematicArchiveType='cinematic.sequences.remove',cinematicArchiveRequestSchema='ngs.cinematic-sequences-remove.v1';
 export const propAnimationRemoveType='prop.animation.remove',propAnimationRemoveRequestSchema='ngs.prop-animation-remove.v1';
 export const cinematicUpscaleType='cinematic.sequence.upscale',cinematicUpscaleSchema='ngs.cinematic-sequence-upscale.v1';
@@ -199,9 +201,23 @@ export const extraCinematicRequests=Object.freeze({
 });
 export const extraCinematicTypes=Object.freeze(Object.keys(extraCinematicRequests));
 export const allCinematicTypes=Object.freeze([cinematicType,cinematicSequenceType,cinematicPlaybackType,...extraCinematicTypes.filter(type=>!uiAssetTypes.includes(type))]);
+export function currentBackgroundRequestSchema(type){
+ const cfg=extraCinematicRequests[type].payload,properties=cfg.properties;
+ if(type===backgroundPixelType)return {...cfg,properties:{...properties,schemaVersion:{const:backgroundPixelStageSchema},sourceSceneSha256:hashSchema}};
+ if(type===backgroundAnimationType)return {...cfg,properties:{...properties,schemaVersion:{const:backgroundAnimationSpiritualSchema},
+   references:{...properties.references,properties:{spiritual:hashSchema,pixel:hashSchema}}}};
+ return cfg;
+}
 export function validateExtraCinematic(payload,projectId,type){
  const cfg=Object.hasOwn(extraCinematicRequests,type)?extraCinematicRequests[type]:null;
- if(!cfg||!exact(payload,cfg.payload.required)||projectId!=='binari'||payload.projectId!==projectId||(payload.schemaVersion!==cfg.schema&&!(type===backgroundAnimationType&&payload.schemaVersion===backgroundAnimationStageSchema))||!cfg.valid(payload))
+ const bgV2=type===backgroundPixelType&&payload?.schemaVersion===backgroundPixelStageSchema;
+ const animV3=type===backgroundAnimationType&&payload?.schemaVersion===backgroundAnimationSpiritualSchema;
+ const fields=cfg?.payload.required??[];
+ if(!cfg||!exact(payload,bgV2&&Object.hasOwn(payload,'sourceSceneSha256')?[...fields,'sourceSceneSha256']:fields)||
+   projectId!=='binari'||payload.projectId!==projectId||
+   (payload.schemaVersion!==cfg.schema&&!bgV2&&!animV3&&!(type===backgroundAnimationType&&payload.schemaVersion===backgroundAnimationStageSchema))||!cfg.valid(payload)||
+   (bgV2&&Object.hasOwn(payload,'sourceSceneSha256')&&!validHash(payload.sourceSceneSha256))||
+   (type===backgroundAnimationType&&Object.keys(payload.references).some(k=>k!=='pixel'&&k!==(animV3?'spiritual':'cinematic'))))
   throw Error(cinematicInvalid);
  return JSON.stringify(sortValue(payload));
 }

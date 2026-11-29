@@ -914,11 +914,13 @@ def serve(storage_root: Path, host: str, port: int):
         server.workflow_title=WorkflowTitle(planner)
         from .workflow_assembly import WorkflowAssembly
         server.workflow_assembly=WorkflowAssembly(planner)
-        from .workflow_cinematic_project import WorkflowCinematicProject,SOURCE,CROP,BACKGROUND,CINE_BG,DRAFT,PIXEL,ARCHIVE
+        from .workflow_cinematic_project import WorkflowCinematicProject,SOURCE,CROP,BACKGROUND,CINE_BG,ORIGINAL,SPIRITUAL,DRAFT,PIXEL,ARCHIVE
         server.workflow_cinematic_source=WorkflowCinematicProject(planner,SOURCE)
         server.workflow_cinematic_source_crop=WorkflowCinematicProject(planner,CROP)
         server.workflow_cinematic_background=WorkflowCinematicProject(planner,BACKGROUND)
         server.workflow_cinematic_background_pixel=WorkflowCinematicProject(planner,PIXEL)
+        server.workflow_cinematic_background_original=WorkflowCinematicProject(planner,ORIGINAL)
+        server.workflow_cinematic_background_spiritual=WorkflowCinematicProject(planner,SPIRITUAL)
         server.workflow_cinematic_background_cinematic_source=WorkflowCinematicProject(planner,CINE_BG)
         server.workflow_cinematic_background_pixel_draft=WorkflowCinematicProject(planner,DRAFT)
         server.workflow_cinematic_sequence_remove=WorkflowCinematicProject(planner,ARCHIVE)

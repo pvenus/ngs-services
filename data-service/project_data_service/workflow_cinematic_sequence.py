@@ -32,10 +32,11 @@ RENDER_TYPE=TYPE+'.render'
 BACKGROUND_TYPE='background.animation.workflow'
 BACKGROUND_SCHEMA='ngs.background-animation-workflow.v1'
 BACKGROUND_STAGE_SCHEMA='ngs.background-animation-workflow.v2'
+BACKGROUND_SPIRITUAL_SCHEMA='ngs.background-animation-workflow.v3'
 SEQUENCE_OPERATIONS={'wan':'media.animation.render','upscale':'media.frames.upscale',
                      'pixel_correct':'media.frames.pixel-correct','publish':'media.sequence.publish'}
-BACKGROUND_STAGES={'cinematic':('wan','upscale','publish'),'pixel':('wan','upscale','pixel_correct','publish')}
-BACKGROUND_KEYS={variant:'background_animation_'+variant for variant in ('cinematic','pixel')}
+BACKGROUND_STAGES={'cinematic':('wan','upscale','publish'),'spiritual':('wan','upscale','publish'),'pixel':('wan','upscale','pixel_correct','publish')}
+BACKGROUND_KEYS={variant:'background_animation_'+variant for variant in ('cinematic','spiritual','pixel')}
 BACKGROUND_WRITER='/v1/workflow/cinematics-background'
 
 READY_FILE=OLD_READY_FILE.with_name('cinematic-sequence-animation-ready.json')
@@ -218,14 +219,16 @@ def validate_input(value):
 def background_graph(db,oid,task_id):
     need(match(oid,OFFICIAL))
     r=db.execute('SELECT * FROM workflow_runs WHERE official_request_id=?',(oid,)).fetchone()
-    need(r is not None and r['request_type']==BACKGROUND_TYPE and r['schema_version'] in (BACKGROUND_SCHEMA,BACKGROUND_STAGE_SCHEMA) and
+    need(r is not None and r['request_type']==BACKGROUND_TYPE and r['schema_version'] in (BACKGROUND_SCHEMA,BACKGROUND_STAGE_SCHEMA,BACKGROUND_SPIRITUAL_SCHEMA) and
          r['project_id']=='binari' and r['state']=='planned' and r['reason'] in (None,'RS_COMPLETED','RS_FAILED'))
     raw=r['payload'].encode('utf-8');p=strict_json(raw)
     need(keys(p,('schemaVersion','projectId','backgroundSha256','references','motionPrompt','playback')) and
          p['schemaVersion']==r['schema_version'] and p['projectId']=='binari' and
          sha256(raw).hexdigest()==r['payload_sha256'])
     validate_references(p['backgroundSha256'],p['references'])
-    staged=p['schemaVersion']==BACKGROUND_STAGE_SCHEMA
+    v3=p['schemaVersion']==BACKGROUND_SPIRITUAL_SCHEMA
+    need(not (set(p['references'])-({'spiritual','pixel'} if v3 else {'cinematic','pixel'})))
+    staged=p['schemaVersion'] in (BACKGROUND_STAGE_SCHEMA,BACKGROUND_SPIRITUAL_SCHEMA)
     rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 8',(oid,)).fetchall()
     need(len(rows)==sum(len(BACKGROUND_STAGES[v]) if staged else 1 for v in p['references']))
     by_id={t['task_id']:t for t in rows}
@@ -307,10 +310,23 @@ class WorkflowCinematicSequence(WorkflowCinematic):
         return r
 
     def background_status(self,p):
-        need(keys(p,('backgroundSha256','references')))
+        v3=keys(p,('backgroundSha256','references','schemaVersion'))
+        need(keys(p,('backgroundSha256','references')) or v3 and p['schemaVersion']==BACKGROUND_SPIRITUAL_SCHEMA)
         anchor=p['backgroundSha256'];refs=p['references'];validate_references(anchor,refs)
         identity=self.background_call('/identity',{'sourceSha256':anchor})
         title=identity['title']
+        if v3:need(identity.get('schemaVersion')=='ngs.background-source-result.v2')
+        if identity.get('schemaVersion')=='ngs.background-source-result.v2':
+            parent=identity.get('parentRequestId')
+            need(identity.get('variant') in ('spiritual','pixel') and identity.get('sha256')==anchor and
+                 match(parent,OFFICIAL) and set(refs)<={'spiritual','pixel'})
+            for variant,source in refs.items():
+                if source==anchor:linked=identity
+                else:linked=self.background_call('/identity',{'sourceSha256':source})
+                need(linked.get('schemaVersion')=='ngs.background-source-result.v2' and linked.get('parentRequestId')==parent and
+                     linked.get('variant')==variant and linked.get('sha256')==source)
+            return {'ok':True}
+        need('spiritual' not in refs)
         if title.endswith(' · 픽셀 보정'):
             original_id='request.official.'+digest([identity['officialRequestId'],'background_cinematic_source'])
             if 'cinematic' in refs:
@@ -337,6 +353,10 @@ class WorkflowCinematicSequence(WorkflowCinematic):
             need(r['reason'] is None and r['payload_sha256']==claim['payloadSha256'] and t['task_id']==claim['taskId'] and
                  t['status']=='running' and t['result_ref'] is None and t['updated_at']==claim['claimStamp'] and
                  0<=r['registered_at']<=claim['claimStamp'])
+        if group is not None and r['schema_version']==BACKGROUND_SPIRITUAL_SCHEMA:
+            # Check anchor and selected own stage before either input reading or a final write.
+            # Pixel-only v3 cannot be smuggled through the legacy title-based branch.
+            self.background_status({'backgroundSha256':group['backgroundSha256'],'references':refs,'schemaVersion':BACKGROUND_SPIRITUAL_SCHEMA})
         yield save_id,inp,group,refs,stage
 
     def upscale_ready(self):
@@ -428,7 +448,7 @@ class WorkflowCinematicSequence(WorkflowCinematic):
             with self.planner.snapshot() as db:
                 run=db.execute('SELECT schema_version FROM workflow_runs WHERE official_request_id=?',(group['requestId'],)).fetchone()
                 need(run is not None)
-                key=BACKGROUND_KEYS[group['variant']]+('_publish' if run['schema_version']==BACKGROUND_STAGE_SCHEMA else '')
+                key=BACKGROUND_KEYS[group['variant']]+('_publish' if run['schema_version'] in (BACKGROUND_STAGE_SCHEMA,BACKGROUND_SPIRITUAL_SCHEMA) else '')
                 tid='workflow.task.'+digest([group['requestId'],key])
                 _,task,inp,oid,expected,_,_=background_graph(db,group['requestId'],tid)
                 need(group==expected and packet['officialRequestId']==oid and task['status']=='completed' and task['result_ref']==ref(oid))

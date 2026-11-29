@@ -457,7 +457,7 @@ def seq_manifest(m):
   group=m['group']
   require(type(group)is dict and set(group)=={'requestId','variant','backgroundSha256'} and
    cinematic_match(group['requestId'],CINEMATIC_ID) and cinematic_match(group['backgroundSha256'],CINEMATIC_DIGEST) and
-   group['variant'] in ('cinematic','pixel') and m['officialRequestId']=='request.official.'+
+   group['variant'] in ('cinematic','spiritual','pixel') and m['officialRequestId']=='request.official.'+
    sha(json.dumps([group['requestId'],'background_animation_'+group['variant']],separators=(',',':')).encode()),'sequence group integrity')
  return m
 
@@ -720,13 +720,26 @@ ARCHIVE_ROUTE='/v1/workflow/cinematics-sequence-remove'
 SOURCE_SCHEMA='ngs.cinematic-source-result.v1'
 BACKGROUND_ROUTE='/v1/workflow/cinematics-background'
 BACKGROUND_SCHEMA='ngs.background-source-result.v1'
+BACKGROUND_VARIANT_SCHEMA='ngs.background-source-result.v2'
 ARCHIVE_SCHEMA='ngs.cinematic-sequence-archive.v1'
 ARCHIVE_LIMIT=1024*1024
 MAX_ARCHIVED=4096
 
 def source_entry(m,background=False):
- require(type(m)is dict and set(m)=={'schemaVersion','projectId','officialRequestId','title','sha256','bytes','width','height'} and
-  m['schemaVersion']==(BACKGROUND_SCHEMA if background else SOURCE_SCHEMA) and m['projectId']=='binari' and cinematic_match(m['officialRequestId'],CINEMATIC_ID) and
+ fields={'schemaVersion','projectId','officialRequestId','title','sha256','bytes','width','height'}
+ variant=background and type(m)is dict and m.get('schemaVersion')==BACKGROUND_VARIANT_SCHEMA
+ if variant:
+  fields|={'variant','parentRequestId','sourceSha256'}
+  require(set(m)==fields and m['variant'] in ('original','spiritual','pixel-draft','pixel') and
+     cinematic_match(m['parentRequestId'],CINEMATIC_ID) and
+     (m['sourceSha256'] is None and m['variant']=='original' or cinematic_match(m['sourceSha256'],CINEMATIC_DIGEST)) and
+     m['sourceSha256']!=m['sha256'],'background variant binding')
+  keys={'original':'background_original','spiritual':'background_spiritual','pixel-draft':'background_pixel_generate'}
+  expected=('request.official.'+sha(wire([m['parentRequestId'],keys[m['variant']]]))
+           if m['variant'] in keys else m['parentRequestId'])
+  require(m['officialRequestId']==expected,'background variant result identity')
+ require(type(m)is dict and set(m)==fields and
+  m['schemaVersion']==(BACKGROUND_VARIANT_SCHEMA if variant else BACKGROUND_SCHEMA if background else SOURCE_SCHEMA) and m['projectId']=='binari' and cinematic_match(m['officialRequestId'],CINEMATIC_ID) and
   cinematic_match(m['sha256'],CINEMATIC_DIGEST) and type(m['bytes'])is int and 0<m['bytes']<=(BACKGROUND_MAX if background and (m['width'],m['height'])==BACKGROUND_QHD else CINEMATIC_MAX) and
   type(m['title'])is str and 1<=len(m['title'])<=120 and m['title']==m['title'].strip() and
   type(m['width'])is int and type(m['height'])is int and ((m['width'],m['height']) in ((1536,1024),BACKGROUND_QHD) if background else
@@ -884,6 +897,17 @@ class CinematicProjectStore(CinematicPlaybackStore):
    catalog={'schemaVersion':'ngs.background-folder-catalog.v1','itemIds':sorted(entries),'entries':entries}
    if not dry_run:self.background_transaction(catalog,moves)
    return {'backgrounds':len(entries)}
+ def _verify_background_variant_source(self,m):
+  if m['schemaVersion']!=BACKGROUND_VARIANT_SCHEMA or m['sourceSha256'] is None:return
+  raw=self._read(self._path('backgrounds',m['sourceSha256']+'.json'),8192)
+  parent=source_entry(json.loads(raw),True)
+  require(wire(parent)==raw and parent['sha256']==m['sourceSha256'],'background parent pin')
+  if m['variant']=='original':
+   require((parent.get('variant') in ('spiritual','pixel') if parent['schemaVersion']==BACKGROUND_VARIANT_SCHEMA
+            else not parent['title'].endswith(' · 픽셀 생성본')),'background scene reference not visible')
+  else:
+   require(parent.get('variant')==('pixel-draft' if m['variant']=='pixel' else 'original')
+      and parent.get('parentRequestId')==m['parentRequestId'],'background variant parent mismatch')
  def _publish_background_item(self,m,raw,stamp):
   h=m['sha256'];oid=m['officialRequestId'];encoded=wire(m)
   stage='backgrounds/.locks/stage.'+sha(wire([oid,h]))
@@ -902,6 +926,7 @@ class CinematicProjectStore(CinematicPlaybackStore):
      canonical=source_entry(json.loads(self._read(self._path('backgrounds',h+'.json'),8192)),True)
      require(all(canonical[k]==m[k] for k in ('sha256','bytes','width','height'))
              and self._read(self._path('backgrounds',h+'.png'),BACKGROUND_MAX)==raw,'background source collision')
+     require(canonical==m or BACKGROUND_VARIANT_SCHEMA not in (canonical['schemaVersion'],m['schemaVersion']),'background variant collision')
      self.write(receipt,encoded)
      return self._result_source(oid,True)
    staged=self.layout_path(stage)
@@ -913,6 +938,7 @@ class CinematicProjectStore(CinematicPlaybackStore):
     if stamp<=fence:raise Conflict('source claim fenced')
     catalog=self.background_catalog()
     if h in catalog['entries'] or self.layout_path(target).exists():raise Conflict('background owner changed')
+    self._verify_background_variant_source(m)
     catalog['entries'][h]={'sha256':sha(encoded)};catalog['itemIds']=sorted(catalog['entries'])
     self.background_transaction(catalog,[(stage,target)],[(receipt.relative_to(self.root).as_posix(),m)])
     return self._result_source(oid,True)
@@ -1021,7 +1047,8 @@ class CinematicProjectStore(CinematicPlaybackStore):
   source_image(self._read(p,BACKGROUND_MAX if background else CINEMATIC_MAX),m)
   public=self._read(self._path('backgrounds',m['sha256']+'.json') if background else self._source_path(m['sha256'],'json'),8192)
   alias=source_entry(json.loads(public),background)
-  require(wire(alias)==public and all(alias[k]==m[k] for k in ('sha256','bytes','width','height')),'source alias integrity')
+  require(wire(alias)==public and all(alias[k]==m[k] for k in ('sha256','bytes','width','height')) and
+          (alias==m or BACKGROUND_VARIANT_SCHEMA not in (alias['schemaVersion'],m['schemaVersion'])),'source alias integrity')
   return m
  def _source_fence(self,oid,background=False):
   path=self._private_result('.background-abandoned' if background else '.source-abandoned',oid)
@@ -1067,9 +1094,14 @@ class CinematicProjectStore(CinematicPlaybackStore):
    receipt=self._private_result('.background-receipts' if background else '.source-receipts',oid)
    if receipt.exists() or receipt.is_symlink():
     if self._read(receipt,8192)!=frozen:raise Conflict('source image request reused')
-   else:self.write(receipt,frozen)
    image=self._path('backgrounds',s+'.png') if background else self._source_path(s,'png',write=True)
    meta=self._path('backgrounds',s+'.json') if background else self._source_path(s,'json',write=True)
+   if background and meta.exists():
+    alias=source_entry(json.loads(self._read(meta,8192)),True)
+    require(alias==m or BACKGROUND_VARIANT_SCHEMA not in (alias['schemaVersion'],m['schemaVersion']),'background variant collision')
+   if not receipt.exists():
+    if background:self._verify_background_variant_source(m)
+    self.write(receipt,frozen)
    if image.exists():
     require(self._read(image,BACKGROUND_MAX if background else CINEMATIC_MAX)==raw,'source bytes collision')
    else:self.write(image,raw)

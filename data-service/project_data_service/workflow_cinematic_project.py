@@ -21,9 +21,16 @@ PIXEL='background-pixel'
 CINE_BG='background-cinematic-source'
 DRAFT='background-pixel-draft'
 PIXEL_MODES=(CINE_BG,DRAFT,PIXEL)
-SOURCE_MODES=(SOURCE,CROP,BACKGROUND,*PIXEL_MODES)
+ORIGINAL='background-original'
+SPIRITUAL='background-spiritual'
+V2_MODES=(ORIGINAL,SPIRITUAL,DRAFT,PIXEL)
+ALL_PIXEL_MODES=tuple(dict.fromkeys((*PIXEL_MODES,*V2_MODES)))
+V2_SCHEMA='ngs.background-pixel-workflow.v2'
+V2_VARIANT={ORIGINAL:'original',SPIRITUAL:'spiritual',DRAFT:'pixel-draft',PIXEL:'pixel'}
+V2_PARENT={SPIRITUAL:ORIGINAL,DRAFT:ORIGINAL,PIXEL:DRAFT}
+SOURCE_MODES=(SOURCE,CROP,BACKGROUND,*ALL_PIXEL_MODES)
 PIXEL_FIELDS=('title','timeOfDay','season','mood','color','location','requirements','additionalNotes')
-PIXEL_SUFFIX={CINE_BG:' · 시네마틱 원본',DRAFT:' · 픽셀 생성본',PIXEL:' · 픽셀 보정'}
+PIXEL_SUFFIX={ORIGINAL:' · 원본',SPIRITUAL:' · 영적 시야',CINE_BG:' · 시네마틱 원본',DRAFT:' · 픽셀 생성본',PIXEL:' · 픽셀 보정'}
 ARCHIVE='sequence-remove'
 CONFIG={
  SOURCE:{'type':'cinematic.source.generate','schema':'ngs.cinematic-source-generate.v1',
@@ -38,6 +45,9 @@ CONFIG={
           'input':PIXEL_FIELDS,'capability':'workflow.background-pixel-write.v1','filex':'workflowBackgroundPixelV1'}
     for mode,key,worker in zip(PIXEL_MODES,('background_cinematic_source','background_pixel_generate','background_pixel_postprocess'),
                                ('image','image','postprocess'))},
+ **{mode:{'type':'background.pixel.workflow','schema':V2_SCHEMA,'key':key,'worker':'image',
+          'input':PIXEL_FIELDS,'capability':'workflow.background-pixel-write.v1','filex':'workflowBackgroundPixelV1'}
+    for mode,key in ((ORIGINAL,'background_original'),(SPIRITUAL,'background_spiritual'))},
  ARCHIVE:{'type':'cinematic.sequences.remove','schema':'ngs.cinematic-sequences-remove.v1',
           'key':'cinematic_sequences_remove','worker':'file','input':('sequenceIds',),
           'capability':'workflow.cinematic-sequence-remove.v1','filex':'workflowCinematicSequenceRemoveV1'},
@@ -46,7 +56,7 @@ RESULT_ARCHIVE='binari/cinematics/sequence-archive.json'
 ROUTES=(ORIGIN+SOURCE,ORIGIN+SOURCE+'/read',ORIGIN+SOURCE+'/result',ORIGIN+SOURCE+'/reconcile',
         *(ORIGIN+CROP+suffix for suffix in ('','/read','/asset','/result','/reconcile')),
         *(ORIGIN+BACKGROUND+suffix for suffix in ('','/read','/result','/reconcile')),
-        *(ORIGIN+mode+suffix for mode in PIXEL_MODES for suffix in ('','/read','/asset','/result','/reconcile')),
+        *(ORIGIN+mode+suffix for mode in ALL_PIXEL_MODES for suffix in ('','/read','/asset','/result','/reconcile')),
         ORIGIN+ARCHIVE,ORIGIN+ARCHIVE+'/result')
 
 
@@ -55,8 +65,9 @@ def clean(v,chars,bytes_max):
             v.strip(JS_ENDS)==v and BAD_TEXT.search(v) is None)
 
 
-def validate_input(mode,v):
-    need(keys(v,CONFIG[mode]['input']))
+def validate_input(mode,v,v2=False):
+    need(keys(v,(*CONFIG[mode]['input'],'sourceSceneSha256') if v2 else CONFIG[mode]['input']))
+    if v2:need(v['sourceSceneSha256'] is None or match(v['sourceSceneSha256'],HASH))
     if mode==SOURCE:need(clean(v['title'],120,480) and clean(v['prompt'],2000,4000))
     elif mode==CROP:
         need(clean(v['title'],120,480) and match(v['sourceSha256'],HASH) and
@@ -64,8 +75,8 @@ def validate_input(mode,v):
              v['width']*v['height']<=8388608 and v['width']!=2*v['height'] and
              v['left']<v['right']<=v['width'] and v['top']<v['bottom']<=v['height'] and
              v['right']-v['left']==2*(v['bottom']-v['top']))
-    elif mode==BACKGROUND or mode in PIXEL_MODES:
-        limits={'title':105 if mode in PIXEL_MODES else 120,'timeOfDay':80,'season':80,'mood':160,'color':120,'location':160,'requirements':900,'additionalNotes':900}
+    elif mode==BACKGROUND or mode in ALL_PIXEL_MODES:
+        limits={'title':105 if mode in ALL_PIXEL_MODES else 120,'timeOfDay':80,'season':80,'mood':160,'color':120,'location':160,'requirements':900,'additionalNotes':900}
         need(all((k=='additionalNotes' and v[k]=='') or clean(v[k],n,n*4) for k,n in limits.items()))
     else:
         ids=v['sequenceIds']
@@ -76,36 +87,49 @@ def validate_input(mode,v):
 def graph(mode,db,oid):
     need(match(oid,OFFICIAL));c=CONFIG[mode]
     r=db.execute('SELECT * FROM workflow_runs WHERE official_request_id=?',(oid,)).fetchone()
-    need(r is not None and r['request_type']==c['type'] and r['schema_version']==c['schema'] and r['project_id']=='binari'
+    need(r is not None and r['request_type']==c['type'] and r['project_id']=='binari'
          and r['state']=='planned' and r['reason'] in (None,'RS_COMPLETED'))
+    v2=mode in ALL_PIXEL_MODES and r['schema_version']==V2_SCHEMA
+    modes=V2_MODES if v2 else PIXEL_MODES if mode in ALL_PIXEL_MODES else (mode,)
+    need(mode in modes and (v2 or r['schema_version']==c['schema']))
     raw=r['payload'].encode('utf8');p=strict_json(raw)
-    need(keys(p,('schemaVersion','projectId',*c['input'])) and p['schemaVersion']==c['schema'] and p['projectId']=='binari'
-         and sha256(raw).hexdigest()==r['payload_sha256'])
-    inp=validate_input(mode,{k:p[k] for k in c['input']})
-    tasks=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 4',(oid,)).fetchall()
-    modes=PIXEL_MODES if mode in PIXEL_MODES else (mode,)
+    fields=('schemaVersion','projectId',*c['input'])
+    need(keys(p,(*fields,'sourceSceneSha256') if v2 and 'sourceSceneSha256' in p else fields) and
+         p['schemaVersion']==r['schema_version'] and p['projectId']=='binari' and sha256(raw).hexdigest()==r['payload_sha256'])
+    inp={k:p[k] for k in c['input']}
+    if v2:
+        need('sourceSceneSha256' not in p or match(p['sourceSceneSha256'],HASH))
+        inp['sourceSceneSha256']=p.get('sourceSceneSha256')
+    validate_input(mode,inp,v2)
+    tasks=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 5',(oid,)).fetchall()
     need(len(tasks)==len(modes))
     by_key={t['task_key']:t for t in tasks};previous=None
     for stage in modes:
-        spec=CONFIG[stage]; key=spec['key']; t=by_key.get(key)
+        spec=CONFIG[stage];key=spec['key'];t=by_key.get(key)
+        parent=V2_PARENT.get(stage) if v2 else None
+        dependency=('workflow.task.'+digest([oid,CONFIG[parent]['key']]) if parent else None) if v2 else previous
         need(t is not None and t['task_id']=='workflow.task.'+digest([oid,key]) and
              t['task_type']==c['type'] and t['worker_type']==spec['worker'] and
-             t['depends_on_task_id']==previous and validate_input(stage,strict_json(t['task_input'].encode('utf8')))==inp)
+             t['depends_on_task_id']==dependency and validate_input(stage,strict_json(t['task_input'].encode('utf8')),v2)==inp)
         previous=t['task_id']
-    t=by_key[c['key']]
-    return r,t,inp
+    return r,by_key[c['key']],inp
 
 
-def source_result(m,oid,title,mode=SOURCE):
-    background=mode==BACKGROUND or mode in PIXEL_MODES
+def source_result(m,oid,title,mode=SOURCE,*,parent=None,source=None):
+    background=mode==BACKGROUND or mode in ALL_PIXEL_MODES
     limit=BACKGROUND_PNG_BYTES if background and type(m)is dict and (m.get('width'),m.get('height'))==BACKGROUND_QHD else 8*1024*1024
-    need(keys(m,('schemaVersion','projectId','officialRequestId','title','sha256','bytes','width','height')) and
-         m['schemaVersion']==('ngs.background-source-result.v1' if (mode==BACKGROUND or mode in PIXEL_MODES) else 'ngs.cinematic-source-result.v1') and m['projectId']=='binari' and m['officialRequestId']==oid and
+    base=('schemaVersion','projectId','officialRequestId','title','sha256','bytes','width','height')
+    if parent is not None:
+        need(keys(m,(*base,'variant','parentRequestId','sourceSha256')) and m['variant']==V2_VARIANT[mode] and
+             m['parentRequestId']==parent and m['sourceSha256']==source)
+    else:need(keys(m,base))
+    need(m['schemaVersion']==('ngs.background-source-result.v2' if parent is not None else
+         'ngs.background-source-result.v1' if background else 'ngs.cinematic-source-result.v1') and m['projectId']=='binari' and m['officialRequestId']==oid and
          m['title']==title and match(m['sha256'],HASH) and type(m['bytes'])is int and 0<m['bytes']<=limit and
          type(m['width'])is int and type(m['height'])is int and
          ((m['width'],m['height']) in ((1536,1024),BACKGROUND_QHD) if background else
           1<=m['width']<=4096 and 1<=m['height']<=4096 and m['width']*m['height']<=8388608))
-    return 'binari/cinematics/'+('backgrounds' if (mode==BACKGROUND or mode in PIXEL_MODES) else 'sources')+'/'+m['sha256']+'.json'
+    return 'binari/cinematics/'+('backgrounds' if (mode==BACKGROUND or mode in ALL_PIXEL_MODES) else 'sources')+'/'+m['sha256']+'.json'
 
 
 class WorkflowCinematicProject(WorkflowCinematic):
@@ -121,25 +145,36 @@ class WorkflowCinematicProject(WorkflowCinematic):
     def provider(self,endpoint,p,missing=False):
         need(endpoint in ('','/result','/reconcile'))
         with self.writer_factory() as tx:
-            r=tx.call('POST',WRITER+(BACKGROUND if self.mode in PIXEL_MODES else SOURCE if self.mode==CROP else self.mode)+endpoint,p,missing=missing)
+            r=tx.call('POST',WRITER+(BACKGROUND if self.mode in ALL_PIXEL_MODES else SOURCE if self.mode==CROP else self.mode)+endpoint,p,missing=missing)
         if r is None:raise FileNotFoundError('cinematic project result not found')
         return r
     def graph(self,db,oid):return graph(self.mode,db,oid)
     @staticmethod
     def publication_id(oid,mode):
-        return 'request.official.'+digest([oid,CONFIG[mode]['key']]) if mode in (CINE_BG,DRAFT) else oid
-    def predecessor(self,oid,inp):
-        index=PIXEL_MODES.index(self.mode)
-        need(index>0)
-        stage=PIXEL_MODES[index-1]
+        return 'request.official.'+digest([oid,CONFIG[mode]['key']]) if mode in (CINE_BG,DRAFT,ORIGINAL,SPIRITUAL) else oid
+    def predecessor(self,oid,inp,mode=None):
+        mode=mode or self.mode
+        v2='sourceSceneSha256' in inp
+        if mode==ORIGINAL:return inp['sourceSceneSha256']
+        if v2:stage=V2_PARENT[mode]
+        else:stage=PIXEL_MODES[PIXEL_MODES.index(mode)-1]
         with self.planner.snapshot() as db:
             _,task,_=graph(stage,db,oid)
             need(task['status']=='completed')
         source_id=self.publication_id(oid,stage)
         m=self.provider('/result',{'officialRequestId':source_id},missing=True)
-        need(task['result_ref']==source_result(m,source_id,inp['title']+PIXEL_SUFFIX[stage],stage))
+        prior=self.predecessor(oid,inp,stage) if v2 else None
+        need(task['result_ref']==source_result(m,source_id,inp['title']+PIXEL_SUFFIX[stage],stage,
+            parent=oid if v2 else None,source=prior))
         return m['sha256']
 
+    def scene_reference(self,digest,include_bytes=True):
+        with self.writer_factory() as tx:
+            item=tx.call('POST',WRITER+BACKGROUND+'/identity',{'sourceSha256':digest},missing=True)
+        need(type(item)is dict and item.get('sha256')==digest and
+             (item.get('variant') in ('spiritual','pixel') if item.get('schemaVersion')=='ngs.background-source-result.v2'
+              else item.get('schemaVersion')=='ngs.background-source-result.v1' and not item['title'].endswith(' · 픽셀 생성본')))
+        if include_bytes:return {'sha256':digest,'base64':base64.b64encode(self.pixel_source(digest,True)).decode('ascii')}
     def pixel_source(self,digest,include_bytes=False):
         with self.writer_factory() as tx:
             row=tx.call('POST',WRITER+BACKGROUND+('/asset' if include_bytes else '/source-status'),{'sourceSha256':digest},missing=True)
@@ -162,7 +197,19 @@ class WorkflowCinematicProject(WorkflowCinematic):
             save_id=self.publication_id(oid,self.mode)
             m=self.provider('/result',{'officialRequestId':save_id},missing=True)
             title=inp['title']+PIXEL_SUFFIX.get(self.mode,'')
-            ref=source_result(m,save_id,title,self.mode);out={'manifest':m}
+            v2='sourceSceneSha256' in inp
+            source=self.predecessor(oid,inp) if v2 else None
+            if v2 and self.mode==PIXEL:
+                # RS sees the combined package as done only after both branches
+                # independently publish and pass the exact same original pin.
+                with self.planner.snapshot() as db:
+                    _,spirit,_=graph(SPIRITUAL,db,oid)
+                    need(spirit['status']=='completed')
+                sid=self.publication_id(oid,SPIRITUAL)
+                sm=self.provider('/result',{'officialRequestId':sid},missing=True)
+                need(spirit['result_ref']==source_result(sm,sid,inp['title']+PIXEL_SUFFIX[SPIRITUAL],SPIRITUAL,
+                    parent=oid,source=self.predecessor(oid,inp,SPIRITUAL)))
+            ref=source_result(m,save_id,title,self.mode,parent=oid if v2 else None,source=source);out={'manifest':m}
         else:
             expected={**p,**inp};need(self.provider('/result',expected,missing=True)==expected)
             ref=RESULT_ARCHIVE;out={**inp}
@@ -170,19 +217,24 @@ class WorkflowCinematicProject(WorkflowCinematic):
         return {'ok':True,'resultRef':ref,**out}
     def operate(self,op,p):
         if op=='result':return self.result(p)
-        need((op in ('read','asset','publish','reconcile') if self.mode in (DRAFT,PIXEL,CROP) else ('read','publish','reconcile') if self.mode in SOURCE_MODES else op=='publish') and
+        need((op in ('read','asset','publish','reconcile') if self.mode in (DRAFT,PIXEL,CROP,SPIRITUAL) else ('read','publish','reconcile') if self.mode in SOURCE_MODES else op=='publish') and
              keys(p,('claim','artifact') if self.mode in SOURCE_MODES and op=='publish' else ('claim',)))
         saving=op=='publish'
         reservation_context=(save_handoff(self.planner,p['claim'],require_reservation=True)
                              if saving and self.mode==CROP else optionally_save(self.planner,p['claim'],saving))
         with exact_claim(self.planner,p['claim'],self.graph) as (oid,inp), reservation_context as reservation:
             if op=='read':
-                if self.mode not in (DRAFT,PIXEL):return inp
+                if self.mode==ORIGINAL:
+                    selected=inp['sourceSceneSha256']
+                    return {**inp,**({'sceneReference':self.scene_reference(selected)} if selected is not None else {})}
+                if self.mode not in (SPIRITUAL,DRAFT,PIXEL):return inp
                 previous=self.predecessor(oid,inp)
                 out={**inp,'sourceSha256':previous}
-                if self.mode==DRAFT:out['base64']=base64.b64encode(self.pixel_source(previous,True)).decode('ascii')
+                if self.mode in (SPIRITUAL,DRAFT):out['base64']=base64.b64encode(self.pixel_source(previous,True)).decode('ascii')
                 return out
-            source=self.predecessor(oid,inp) if self.mode in (DRAFT,PIXEL) and op in ('asset','publish') else None
+            v2='sourceSceneSha256' in inp
+            source=self.predecessor(oid,inp) if (self.mode in (SPIRITUAL,DRAFT,PIXEL) and op in ('asset','publish')
+                 or v2 and op in ('publish','reconcile')) else None
             if self.mode==CROP and op=='asset':
                 with self.writer_factory() as tx:
                     row=tx.call('POST','/v1/workflow/cinematics/asset',{'sourceSha256':inp['sourceSha256']},missing=True)
@@ -201,16 +253,18 @@ class WorkflowCinematicProject(WorkflowCinematic):
                 if value=={'state':'absent_fenced'}:return value
                 need(keys(value,('state','manifest')) and value['state']=='published')
                 m=value['manifest']
-                return {'state':'published','resultRef':source_result(m,save_id,title,self.mode)}
+                return {'state':'published','resultRef':source_result(m,save_id,title,self.mode,parent=oid if v2 else None,source=source)}
             if self.mode in SOURCE_MODES:
                 a=p['artifact'];need(keys(a,('sha256','bytes','width','height','base64')) and type(a['base64'])is str and
-                                    0<len(a['base64'])<=4*(((BACKGROUND_PNG_BYTES if self.mode==BACKGROUND or self.mode in PIXEL_MODES else 8*1024*1024)+2)//3))
-                m={**{k:v for k,v in a.items() if k!='base64'},'schemaVersion':('ngs.background-source-result.v1' if (self.mode==BACKGROUND or self.mode in PIXEL_MODES) else 'ngs.cinematic-source-result.v1'),
+                                    0<len(a['base64'])<=4*(((BACKGROUND_PNG_BYTES if self.mode==BACKGROUND or self.mode in ALL_PIXEL_MODES else 8*1024*1024)+2)//3))
+                m={**{k:v for k,v in a.items() if k!='base64'},'schemaVersion':('ngs.background-source-result.v1' if (self.mode==BACKGROUND or self.mode in ALL_PIXEL_MODES) else 'ngs.cinematic-source-result.v1'),
                    'projectId':'binari','officialRequestId':save_id,'title':title}
+                if v2:m={**m,'schemaVersion':'ngs.background-source-result.v2','variant':V2_VARIANT[self.mode],
+                         'parentRequestId':oid,'sourceSha256':source}
                 if source is not None:need(m['sha256']!=source)
                 if self.mode==CROP:need(m['sha256']!=inp['sourceSha256'] and
                     (m['width'],m['height'])==(inp['right']-inp['left'],inp['bottom']-inp['top']))
-                ref=source_result(m,save_id,title,self.mode)
+                ref=source_result(m,save_id,title,self.mode,parent=oid if v2 else None,source=source)
                 need(self.provider('',{'manifest':m,'base64':a['base64'],'claimStamp':p['claim']['claimStamp']})==m)
                 if self.mode==CROP:reservation.complete(ref)
             else:
@@ -227,4 +281,4 @@ def serve(handler):
     mode=next((x for x in SOURCE_MODES if pathname in tuple(ORIGIN+x+y for y in ('','/read','/result','/reconcile','/asset'))),ARCHIVE)
     return serve_cinematic(handler,attribute='workflow_cinematic_'+mode.replace('-','_'),path=ORIGIN+mode,
                            capability=CONFIG[mode]['capability'],
-                           body_limits={ORIGIN+mode:BACKGROUND_BODY} if mode==BACKGROUND or mode in PIXEL_MODES else None)
+                           body_limits={ORIGIN+mode:BACKGROUND_BODY} if mode==BACKGROUND or mode in ALL_PIXEL_MODES else None)

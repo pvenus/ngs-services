@@ -33,7 +33,7 @@ import {buildPropGeneratePlan,exactPropTask,isPropRef,isPropScaleKey,propKeys,pr
 import {propCompletionCandidate,verifyPropPublicationProof} from './prop-package-proof.mjs';
 import {propImageType,propImageKey,propImageInvalid,propImageUnavailable,validatePropImage,validPropImageRef} from './prop-image-envelope.mjs';
 
-import {cinematicType,cinematicTask,cinematicTaskType,cinematicInvalid,cinematicUnavailable,cinematicResultRef,validateCinematic,cinematicSequenceType,cinematicSequenceTask,cinematicSequenceTaskType,cinematicSequenceResultRef,nativeCinematicPlayback,validateCinematicSequence,cinematicPlaybackType,cinematicPlaybackTask,cinematicPlaybackResultRef,validateCinematicPlaybackUpdate,cinematicSourceType,backgroundSourceType,backgroundPixelType,backgroundAnimationType,backgroundAnimationKeys,backgroundAnimationStages,backgroundAnimationStageSchema,sequenceOperations,cinematicArchiveType,propAnimationRemoveType,extraCinematicTypes,extraCinematicRequests,validateExtraCinematic,allCinematicTypes,uiAssetTypes} from './cinematic-envelope.mjs';
+import {cinematicType,cinematicTask,cinematicTaskType,cinematicInvalid,cinematicUnavailable,cinematicResultRef,validateCinematic,cinematicSequenceType,cinematicSequenceTask,cinematicSequenceTaskType,cinematicSequenceResultRef,nativeCinematicPlayback,validateCinematicSequence,cinematicPlaybackType,cinematicPlaybackTask,cinematicPlaybackResultRef,validateCinematicPlaybackUpdate,cinematicSourceType,backgroundSourceType,backgroundPixelType,backgroundAnimationType,backgroundAnimationKeys,backgroundAnimationStages,backgroundAnimationStageSchema,backgroundAnimationSpiritualSchema,backgroundPixelStageSchema,sequenceOperations,cinematicArchiveType,propAnimationRemoveType,extraCinematicTypes,extraCinematicRequests,validateExtraCinematic,allCinematicTypes,uiAssetTypes} from './cinematic-envelope.mjs';
 import {verifyCinematicReadback,verifyCinematicSequenceReadback,verifyCinematicPlaybackReadback,verifyExtraCinematicReadback} from './cinematic-readback.mjs';
 
 export const portraitPixelTaskType='npc.portrait-pixel';
@@ -149,7 +149,7 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
  }
  if(extraCinematicTypes.includes(row.requestType)){
   const cfg=extraCinematicRequests[row.requestType],input=Object.fromEntries(cfg.fields.map(k=>[k,row.payload[k]]));
-  if(row.requestType===backgroundAnimationType&&row.schemaVersion===backgroundAnimationStageSchema){
+  if(row.requestType===backgroundAnimationType&&[backgroundAnimationStageSchema,backgroundAnimationSpiritualSchema].includes(row.schemaVersion)){
    const id=key=>'workflow.task.'+sha(canonical([row.officialRequestId,key]));
    return {payload,tasks:Object.entries(backgroundAnimationKeys).filter(([variant])=>Object.hasOwn(input.references,variant)).flatMap(([variant,base])=>
     backgroundAnimationStages[variant].map((stage,i,chain)=>({id:id(base+'_'+stage),key:base+'_'+stage,type:sequenceOperations[stage],workerType:'animation',
@@ -162,10 +162,14 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
    }))};
   }
   if(row.requestType===backgroundPixelType){
-   const stages=[['background_cinematic_source','image'],['background_pixel_generate','image'],['background_pixel_postprocess','postprocess']];
+   const v2=row.schemaVersion===backgroundPixelStageSchema;
+   const stages=v2?[['background_original','image',null],['background_spiritual','image','background_original'],
+     ['background_pixel_generate','image','background_original'],['background_pixel_postprocess','postprocess','background_pixel_generate']]:
+    [['background_cinematic_source','image',null],['background_pixel_generate','image','background_cinematic_source'],['background_pixel_postprocess','postprocess','background_pixel_generate']];
    const id=key=>'workflow.task.'+sha(canonical([row.officialRequestId,key]));
-   return {payload,tasks:stages.map(([key,workerType],i)=>({id:id(key),key,type:row.requestType,workerType,
-    dependsOn:i?id(stages[i-1][0]):null,input}))};
+   const stageInput=v2?{...input,sourceSceneSha256:row.payload.sourceSceneSha256??null}:input;
+   return {payload,tasks:stages.map(([key,workerType,depends])=>({id:id(key),key,type:row.requestType,workerType,
+    dependsOn:depends?id(depends):null,input:stageInput}))};
   }
 
   return {payload,tasks:[{id:'workflow.task.'+sha(canonical([row.officialRequestId,cfg.key])),
@@ -444,6 +448,7 @@ function hasExhaustedPortraitGraph(run,readTasks){
  });
 }
 const failurePolicies=new Map([
+ [backgroundPixelType,hasExhaustedPortraitGraph],
  [eightType,hasExhaustedPortraitGraph],
  [namedPortraitType,hasExhaustedPortraitGraph],
  [npcAnimationRegenerateType,hasExhaustedRegenerationGraph],
@@ -661,7 +666,7 @@ export class PlannerStore{
     }
     if(extraCinematicTypes.includes(row.request_type)){
      if(!this.#cinematicEnabled&&!uiAssetTypes.includes(row.request_type))continue;
-     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,4);
+     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,5);
      if(!plan||rows.length!==plan.tasks.length||!plan.tasks.every(t=>rows.some(r=>exactStoredTask(r,t))))continue;
      const final=plan.tasks.at(-1),resultRef=rows.find(r=>r.task_id===final.id)?.result_ref;
      if(typeof resultRef!=='string')continue;
@@ -671,12 +676,12 @@ export class PlannerStore{
         row.request_type===cinematicArchiveType&&resultRef!=='binari/cinematics/sequence-archive.json'||
         row.request_type===propAnimationRemoveType&&!/^prop\.package\.[a-f0-9]{64}$/u.test(resultRef))continue;
      result.push({official_request_id:row.official_request_id,publication:{
-      family:row.request_type,officialRequestId:row.official_request_id,resultRef,...plan.tasks[0].input}});
+      family:row.request_type,officialRequestId:row.official_request_id,resultRef,...(row.schema_version===backgroundPixelStageSchema?{schemaVersion:row.schema_version}:{}),...plan.tasks[0].input}});
      continue;
     }
     if(row.request_type===cinematicPlaybackType){
      if(!this.#cinematicEnabled)continue;
-     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,4);
+     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,5);
      if(!plan||rows.length!==plan.tasks.length||!plan.tasks.every(t=>rows.some(r=>exactStoredTask(r,t))))continue;
      const resultRef=cinematicPlaybackResultRef(plan.tasks[0].input.sequenceId);
      if(rows[0].result_ref!==resultRef)continue;

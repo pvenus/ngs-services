@@ -18,7 +18,7 @@ from project_data_service.workflow_cinematic_sequence import WorkflowCinematicSe
 from project_data_service.workflow_delete_claim import PrivatePlannerClaim
 from project_data_service.workflow_cinematic_playback import WorkflowCinematicPlayback,PATH as PLAYBACK_PATH
 from test_scope_registry import UnifiedFixture
-from project_data_service.workflow_cinematic_project import WorkflowCinematicProject,ORIGIN as PROJECT_ORIGIN,SOURCE,CROP,BACKGROUND
+from project_data_service.workflow_cinematic_project import WorkflowCinematicProject,ORIGIN as PROJECT_ORIGIN,SOURCE,CROP,BACKGROUND,ORIGINAL,SPIRITUAL,DRAFT,PIXEL
 
 REPO=Path(__file__).resolve().parents[1]
 OID='request.official.'+'4'*64
@@ -75,6 +75,9 @@ s.close();"""
         app.workflow_cinematic_source=WorkflowCinematicProject(planner,SOURCE,writer_factory=lambda:FilexCASTransport(writer))
         app.workflow_cinematic_source_crop=WorkflowCinematicProject(planner,CROP,writer_factory=lambda:FilexCASTransport(writer))
         app.workflow_cinematic_background=WorkflowCinematicProject(planner,BACKGROUND,writer_factory=lambda:FilexCASTransport(writer))
+        for mode in (ORIGINAL,SPIRITUAL,DRAFT,PIXEL):
+            setattr(app,'workflow_cinematic_'+mode.replace('-','_'),WorkflowCinematicProject(
+                planner,mode,writer_factory=lambda:FilexCASTransport(writer)))
         from project_data_service.workflow_file_delete import BACKGROUND_ROOT,storage_provider
         from project_data_service.single_target_delete import SingleTargetDelete
         app.single_target_delete=SingleTargetDelete({BACKGROUND_ROOT:storage_provider(
@@ -293,6 +296,98 @@ console.log(payloadSha256);s.close();"""
         result=call('/result',{'officialRequestId':OID},base=base)
         self.assertEqual(result['resultRef'],ref)
         self.assertEqual(result['manifest']['schemaVersion'],'ngs.background-source-result.v1')
+
+    def test_background_v2_branches_share_original_and_only_final_variants_can_animate(self):
+        import base64
+        from project_data_service.filex_read import digest,canonical
+        root,db,_,call,prior,_=self.sequence(background=True)
+        p={**prior,'schemaVersion':'ngs.background-pixel-workflow.v2'}
+        lead='request.official.'+'2'*64
+        old_job='request.official.'+'3'*64
+        # Exact already published background, not style. An unrelated cinematic
+        # (seeded by the fixture) would not resolve from the background source route.
+        width,height=1536,1024
+        make=lambda raw:{'base64':base64.b64encode(raw).decode(),'sha256':sha(raw),'width':width,'height':height,'bytes':len(raw)}
+        sample=png(1,width,height);sample_art=make(sample)
+        args={'schemaVersion':'ngs.background-source-result.v1','projectId':'binari',
+              'officialRequestId':old_job,'title':'기존 배경',**{k:v for k,v in sample_art.items() if k!='base64'}}
+        self.call('/v1/scopes/cinematics/workflow/cinematics-background','media',
+                  {'manifest':args,'base64':sample_art['base64'],'claimStamp':2})
+        p['sourceSceneSha256']=sample_art['sha256']
+        js="""import {PlannerStore} from './workflow-planner/planner.mjs';
+import {canonical,sha} from './workflow-planner/envelope.mjs';
+const [file,oid,raw,type]=process.argv.slice(1),payload=JSON.parse(raw),s=new PlannerStore(file,{cinematicEnabled:true});
+s.stage({officialRequestId:oid,projectId:'binari',requestType:type,schemaVersion:payload.schemaVersion,
+ payload,payloadSha256:sha(canonical(payload)),registeredAt:1,status:'registered'});
+s.acknowledge(oid);s.db.prepare("UPDATE workflow_tasks SET status='running',updated_at=5 WHERE official_request_id=?").run(oid);s.close();
+"""
+        def register(oid,payload,kind):
+            subprocess.run(['node','--input-type=module','-e',js,str(db),oid,json.dumps(payload),kind],cwd=REPO,check=True)
+        def claim(oid,payload,key):
+            tid='workflow.task.'+digest([oid,key])
+            return {'claim':{'officialRequestId':oid,'projectId':'binari','taskId':tid,'claimStamp':5,'payloadSha256':digest(payload)}}
+        register(lead,p,'background.pixel.workflow')
+        modes=((ORIGINAL,'background_original','original'),(SPIRITUAL,'background_spiritual','spiritual'),
+               (DRAFT,'background_pixel_generate','pixel-draft'),(PIXEL,'background_pixel_postprocess','pixel'))
+        tickets={mode:claim(lead,p,k) for mode,k,v in modes}
+        read=lambda mode,status=200:call('/read',tickets[mode],status,base=PROJECT_ORIGIN+mode)
+        read(SPIRITUAL,403);read(DRAFT,403)
+        self.assertEqual(base64.b64decode(read(ORIGINAL)['sceneReference']['base64']),sample)
+        results={}
+        # Deliberately publish corrected pixel before spiritual to prove no
+        # branch dependency and that final verification waits for both.
+        for number,mode in enumerate((ORIGINAL,DRAFT,PIXEL,SPIRITUAL),2):
+            raw=png(number,width,height);artifact=make(raw)
+            if mode in (SPIRITUAL,DRAFT):
+                self.assertEqual(read(mode)['sourceSha256'],results[ORIGINAL]['sha256'])
+                self.assertEqual(base64.b64decode(read(mode)['base64']),results[ORIGINAL]['raw'])
+            elif mode==PIXEL:
+                self.assertEqual(read(mode)['sourceSha256'],results[DRAFT]['sha256'])
+                self.assertEqual(call('/asset',tickets[mode],binary=True,base=PROJECT_ORIGIN+mode),results[DRAFT]['raw'])
+            result=call('',{**tickets[mode],'artifact':artifact},base=PROJECT_ORIGIN+mode)
+            with sqlite3.connect(db) as cx:
+                cx.execute("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE task_id=?",
+                           (result['resultRef'],tickets[mode]['claim']['taskId']))
+            results[mode]={'raw':raw,'sha256':artifact['sha256']}
+            if mode==PIXEL:call('/result',{'officialRequestId':lead},403,base=PROJECT_ORIGIN+PIXEL)
+        full=call('/result',{'officialRequestId':lead},base=PROJECT_ORIGIN+PIXEL)
+        self.assertEqual(full['manifest']['variant'],'pixel')
+        self.assertEqual(full['manifest']['sourceSha256'],results[DRAFT]['sha256'])
+        self.assertEqual(full['manifest']['parentRequestId'],lead)
+        slots={x[0]:x[2] for x in modes}
+        visible={slots[m]:results[m]['sha256'] for m in (SPIRITUAL,PIXEL)}
+        anchor=visible['pixel']
+        self.assertEqual(call('/background-status',{'backgroundSha256':anchor,'references':visible}),{'ok':True})
+        call('/background-status',{'backgroundSha256':results[ORIGINAL]['sha256'],'references':visible},403)
+        call('/background-status',{'backgroundSha256':anchor,'references':{'spiritual':results[DRAFT]['sha256']}},403)
+        call('/background-status',{'backgroundSha256':anchor,'references':{'spiritual':sample_art['sha256']}},403)
+        animation={'schemaVersion':'ngs.background-animation-workflow.v3','projectId':'binari', 'backgroundSha256':anchor,
+                   'references':visible,'motionPrompt':'창문 너머 안개가 지나간다','playback':{'durationFrames':84,'speedCurve':[{'frame':0,'rate':1/6}], 'cameraCurve':[{'frame':0,'x':.5,'y':.5,'zoom':1}]}}
+        mid='request.official.'+'6'*64;register(mid,animation,'background.animation.workflow')
+        req=claim(mid,animation,'background_animation_spiritual_wan')
+        self.assertEqual(call('/read',req)['sourceSha256'],visible['spiritual'])
+        self.assertEqual(call('/asset',req,binary=True),results[SPIRITUAL]['raw'])
+        with sqlite3.connect(db) as cx:
+            cx.execute("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE official_request_id=? AND task_key IN (?,?)",
+                ('background.transient.'+'b'*64,mid,'background_animation_spiritual_wan','background_animation_spiritual_upscale'))
+        pub=claim(mid,animation,'background_animation_spiritual_publish')
+        frame=png(20,256,256);proof={'bytes':len(frame),'sha256':sha(frame)}
+        frames=[]
+        for i in range(8):
+            row={**proof,'index':i}
+            call('/frame',{**pub,'frame':{**row,'base64':base64.b64encode(frame).decode()}})
+            frames.append(row)
+        sid='request.official.'+digest([mid,'background_animation_spiritual'])
+        group={'requestId':mid,'variant':'spiritual','backgroundSha256':anchor}
+        manifest={'schemaVersion':'ngs.cinematic-sequence-result.v1','projectId':'binari','officialRequestId':sid,
+            'sourceSha256':visible['spiritual'],'group':group,'width':256,'height':256,'masterFps':24,
+            'frameCount':8,'upscale':{'model':'seedvr2-7b-fp16','scale':2,'sourceWidth':128,'sourceHeight':128},
+            'frames':frames,'playback':animation['playback']}
+        result=call('',{**pub,'manifest':manifest})
+        self.assertEqual(result['resultRef'],'binari/cinematics/sequences/'+sid+'/manifest.json')
+        with sqlite3.connect(db) as cx:
+            cx.execute("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE task_id=?",(result['resultRef'],pub['claim']['taskId']))
+        self.assertEqual(call('/result',{'officialRequestId':sid,'group':group})['manifest'],manifest)
 
     def test_background_two_independent_pinned_deletes_and_no_resurrection(self):
         from project_data_service.workflow_file_delete import BACKGROUND_ROOT

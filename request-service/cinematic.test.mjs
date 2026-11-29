@@ -44,9 +44,9 @@ test('MCP advertises scoped cinematic only when ready and rejects missing digest
 });
 
 test('local and independently verified Space background animations share exact reference checks',async t=>{
- const {backgroundAnimationType:type,backgroundAnimationStageSchema:schema}=await import('./cinematic-envelope.mjs');
+ const {backgroundAnimationType:type,backgroundAnimationSpiritualSchema:schema}=await import('./cinematic-envelope.mjs');
  const parent=await mkdtemp(join(await realpath(tmpdir()),'background-animation-rs-'));t.after(()=>rm(parent,{recursive:true,force:true}));
- const pixel='b'.repeat(64),refs={pixel,cinematic:'a'.repeat(64)};
+ const pixel='b'.repeat(64),refs={pixel,spiritual:'a'.repeat(64)};
  const payload={schemaVersion:schema,projectId:'binari',backgroundSha256:pixel,references:refs,motionPrompt:'Continuous seamless ambient loop, static camera. Lantern flame keeps flickering.',
   playback:{durationFrames:84,speedCurve:[{frame:0,rate:1/6}],cameraCurve:[{frame:0,x:.5,y:.5,zoom:1}]}};
  let supported=false,exists=false;
@@ -64,6 +64,7 @@ test('local and independently verified Space background animations share exact r
  const packet={sourceId:'local',requestType:type,idempotencyKey:'fixture-background-pair',payload};
  assert.equal((await call('request_submit',packet)).structuredContent.error,cinematicUnavailable);
  supported=true;
+ assert.equal((await call('request_submit',{...packet,payload:{...payload,references:{pixel,cinematic:'a'.repeat(64)}}})).structuredContent.error,'NGS_CINEMATIC_PAYLOAD_INVALID');
  assert.equal((await call('request_submit',{...packet,payload:{...payload,motionPrompt:'A leaf stops.'}})).structuredContent.error,'NGS_CINEMATIC_PAYLOAD_INVALID');
  assert.equal((await call('request_submit',packet)).structuredContent.error,cinematicSourceMissing);
  const submitSpace=()=>call('request_submit_space',{queueId:'fixture-space-background'});

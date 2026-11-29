@@ -26,7 +26,7 @@ import {npcAnimationRegenerateType,npcAnimationRegenerateSchemas,validateNpcAnim
 import {propGenerateType,propGenerateSchema,validatePropGenerate,propRegenerateType,propRegenerateRetired,propRegenerateSchema,validatePropRegenerate,propAnimationType,propAnimationSchema,validatePropAnimation,propScaleType,propScaleSchema,validatePropScale} from './prop-generate-envelope.mjs';
 import {propImageType,propImageSchema,validatePropImage} from './prop-image-envelope.mjs';
 
-import {cinematicType,cinematicSchema,validateCinematic,cinematicSequenceType,cinematicSequenceSchema,cinematicSequenceNamedSchema,validateCinematicSequence,cinematicPlaybackType,cinematicPlaybackRequestSchema,validateCinematicPlaybackUpdate,backgroundAnimationType,backgroundAnimationStageSchema,uiAssetImportType,extraCinematicTypes,extraCinematicRequests,validateExtraCinematic} from './cinematic-envelope.mjs';
+import {cinematicType,cinematicSchema,validateCinematic,cinematicSequenceType,cinematicSequenceSchema,cinematicSequenceNamedSchema,validateCinematicSequence,cinematicPlaybackType,cinematicPlaybackRequestSchema,validateCinematicPlaybackUpdate,backgroundAnimationType,backgroundAnimationStageSchema,backgroundAnimationSpiritualSchema,backgroundPixelType,backgroundPixelStageSchema,uiAssetImportType,extraCinematicTypes,extraCinematicRequests,validateExtraCinematic} from './cinematic-envelope.mjs';
 
 const fields=['sourceId','requestType','idempotencyKey','payload'];
 const workflowFamilies=new Map([
@@ -38,7 +38,7 @@ const workflowFamilies=new Map([
  [fileUpdateType,{schemas:[fileUpdateSchema],validate:validateFileUpdate}],
  ...mapTypes.map((type,i)=>[type,{schemas:i===0?[mapSchemas[0],...mapSchemas.slice(2)]:[mapSchemas[1]],validate:(v)=>{if(!validMapRequest(v,type))throw Error('NGS_MAP_PAYLOAD_INVALID');return mapCanonical(v);}}]),
  [fileDeleteType,{schemas:[fileDeleteSchema],validate:validateFileDelete}],
- ...extraCinematicTypes.map(type=>[type,{schemas:[extraCinematicRequests[type].schema,...(type===backgroundAnimationType?[backgroundAnimationStageSchema]:[])],
+ ...extraCinematicTypes.map(type=>[type,{schemas:[extraCinematicRequests[type].schema,...(type===backgroundAnimationType?[backgroundAnimationStageSchema,backgroundAnimationSpiritualSchema]:type===backgroundPixelType?[backgroundPixelStageSchema]:[])],
   validate:(payload,project)=>validateExtraCinematic(payload,project,type)}]),
  [cinematicPlaybackType,{schemas:[cinematicPlaybackRequestSchema],validate:validateCinematicPlaybackUpdate}],
  [cinematicType,{schemas:[cinematicSchema],validate:validateCinematic}],
