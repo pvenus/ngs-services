@@ -428,7 +428,15 @@ def seq_manifest(m):
  count=8 if compact else SEQUENCE_FRAME_COUNT
  require(m['frameCount']==count and len(m['frames'])==count and (not compact or 'upscale' in m),'sequence frame count')
  qhd=False
- if 'upscale' in m:
+ bg_derived='group' in m and type(m.get('upscale'))is dict and 'sourceSequenceId' in m['upscale']
+ if bg_derived:
+  u=m['upscale']
+  require(set(u)=={'model','scale','sourceWidth','sourceHeight','sourceSequenceId'} and
+   u['model']=='seedvr2-7b-fp16' and type(u['scale'])is int and u['scale']==2 and cinematic_match(u['sourceSequenceId'],CINEMATIC_ID) and
+   u['sourceSequenceId']!=m['officialRequestId'] and all(type(u[k])is int and 128<=u[k]<=2560 for k in ('sourceWidth','sourceHeight')) and
+   u['sourceWidth']*9==u['sourceHeight']*16 and (m['width'],m['height'])==(2*u['sourceWidth'],2*u['sourceHeight']),'background derivative geometry')
+  qhd=True
+ elif 'upscale' in m:
   u=m['upscale']
   if type(u)is dict and 'finalGeometry' in u:
    require(compact and u['finalGeometry']==QHD_PROOF and (u.get('sourceWidth'),u.get('sourceHeight'))==(512,288),'sequence QHD proof')
@@ -457,17 +465,20 @@ def seq_manifest(m):
   group=m['group']
   require(type(group)is dict and set(group)=={'requestId','variant','backgroundSha256'} and
    cinematic_match(group['requestId'],CINEMATIC_ID) and cinematic_match(group['backgroundSha256'],CINEMATIC_DIGEST) and
-   group['variant'] in ('cinematic','spiritual','pixel') and m['officialRequestId']=='request.official.'+
-   sha(json.dumps([group['requestId'],'background_animation_'+group['variant']],separators=(',',':')).encode()),'sequence group integrity')
+   group['variant'] in ('cinematic','spiritual','pixel') and m['officialRequestId']==(group['requestId'] if bg_derived else 'request.official.'+
+   sha(json.dumps([group['requestId'],'background_animation_'+group['variant']],separators=(',',':')).encode())),'sequence group integrity')
  return m
+
+def seq_large(w,h):
+ return (w,h)==BACKGROUND_QHD or 512<w<=5120 and w*9==h*16
 
 def seq_png(raw,line):
  require(len(raw)==line['bytes'] and sha(raw)==line['sha256'] and len(raw)>=57 and
   raw[:16]==b'\x89PNG\r\n\x1a\n\0\0\0\rIHDR' and raw[24:29]==b'\x08\x02\0\0\0','sequence RGB integrity')
  w,h=struct.unpack_from('>II',raw,16)
- require((w,h)==BACKGROUND_QHD or all(128<=v<=512 and v%32==0 for v in (w,h)) or
+ require(seq_large(w,h) or all(128<=v<=512 and v%32==0 for v in (w,h)) or
   all(256<=v<=1024 and v%64==0 for v in (w,h)),'sequence geometry')
- require(len(raw)<=(SEQUENCE_QHD_FRAME if (w,h)==BACKGROUND_QHD else SEQUENCE_MAX_FRAME),'sequence frame geometry/byte binding')
+ require(len(raw)<=(SEQUENCE_QHD_FRAME if seq_large(w,h) else SEQUENCE_MAX_FRAME),'sequence frame geometry/byte binding')
  png(raw)
  at=8
  while at<len(raw):
@@ -508,7 +519,7 @@ class CinematicSequenceStore(CinematicStore):
   expected={f'{row["index"]:04}.png' for row in m['frames']}
   require({p.name for p in folder.iterdir()}==expected,'sequence files incomplete')
   for row in m['frames']:
-   raw=self._read(folder/f'{row["index"]:04}.png',SEQUENCE_QHD_FRAME if (m['width'],m['height'])==BACKGROUND_QHD else SEQUENCE_MAX_FRAME)
+   raw=self._read(folder/f'{row["index"]:04}.png',SEQUENCE_QHD_FRAME if seq_large(m['width'],m['height']) else SEQUENCE_MAX_FRAME)
    require(seq_png(raw,row)==(m['width'],m['height']),'sequence frame geometry mismatch')
  def _seq_result(self,oid):
   require(cinematic_match(oid,CINEMATIC_ID),'sequence result id')
@@ -531,8 +542,8 @@ class CinematicSequenceStore(CinematicStore):
   meta=seq_frame_meta({k:v for k,v in frame.items() if k!='base64'},qhd=True)
   data=base64.b64decode(frame['base64'],validate=True)
   geometry=seq_png(data,meta)
-  qhd=geometry==BACKGROUND_QHD
-  require(not qhd or attempt=='' and meta['index']<8,'sequence QHD compact stage only')
+  qhd=seq_large(*geometry)
+  require(not qhd or (attempt or geometry==BACKGROUND_QHD and meta['index']<8),'sequence large stage binding')
   frame_limit=SEQUENCE_QHD_FRAME if qhd else SEQUENCE_MAX_FRAME
   index=meta['index']; name=f'{index:04}.png'
   with self.lock():
@@ -570,7 +581,7 @@ class CinematicSequenceStore(CinematicStore):
  def cinematic_sequence_publish(self,p):
   require(type(p)is dict and set(p) in ({'manifest'},{'manifest','claimStamp','expectedRevision'}),'sequence publish request')
   manifest=seq_manifest(p['manifest']);oid=manifest['officialRequestId'];attempt=self._upscale_stage_suffix(p)
-  require(bool(attempt)==('upscale' in manifest and 'group' not in manifest),'sequence upscale attempt binding')
+  require(bool(attempt)==('sourceSequenceId' in manifest.get('upscale',{})),'sequence upscale attempt binding')
   with self.lock():
    self._ensure_unretired_source(manifest['sourceSha256'])
    catalog=self.folder_catalog()
@@ -580,7 +591,13 @@ class CinematicSequenceStore(CinematicStore):
     revision=p['expectedRevision']; original=manifest['upscale']['sourceSequenceId']
     require(type(revision)is int and 0<=revision<MAX_SAFE_INTEGER and original!=oid,'sequence upscale source pin')
     pin_folder,pin=self._playback_base(original)
-    require('group' not in pin and 'upscale' not in pin and pin['sourceSha256']==manifest['sourceSha256'] and
+    group=manifest.get('group')
+    if group is None:require('group' not in pin and 'upscale' not in pin,'sequence upscale source kind')
+    else:
+     require(type(pin.get('group'))is dict and group=={**pin['group'],'requestId':oid} and
+      'sourceSequenceId' not in pin.get('upscale',{}),'background upscale source kind')
+     self._ensure_unretired_source(group['backgroundSha256'])
+    require(pin['sourceSha256']==manifest['sourceSha256'] and
      (pin['width'],pin['height'])==(manifest['upscale']['sourceWidth'],manifest['upscale']['sourceHeight']) and
      (not hasattr(self,'_archived') or original not in self._archived()),'sequence upscale source pin')
     timeline=self._playback_current(pin_folder,pin)
@@ -657,19 +674,23 @@ class CinematicPlaybackStore(CinematicSequenceStore):
   receipt={'officialRequestId':edit['officialRequestId'],'state':state}
   return state,entry,receipt
  def cinematic_upscale_input(self,p):
-  require(type(p)is dict and set(p) in ({'sequenceId','expectedRevision'},{'sequenceId','expectedRevision','index'}) and
+  require(type(p)is dict and set(p)-{'background'} in ({'sequenceId','expectedRevision'},{'sequenceId','expectedRevision','index'}) and ('background' not in p or p['background'] is True) and
    type(p['expectedRevision'])is int and 0<=p['expectedRevision']<MAX_SAFE_INTEGER,'upscale input scope')
   with self.lock():
    folder,m=self._playback_base(p['sequenceId'])
    self._ensure_unretired_source(m['sourceSha256'])
    require(not hasattr(self,'_archived') or p['sequenceId'] not in self._archived(),'upscale source archived')
-   require('group' not in m and 'upscale' not in m,'upscale requires original cinematic')
+   if p.get('background'):
+    require('group' in m and m['width']*9==m['height']*16 and
+      'sourceSequenceId' not in m.get('upscale',{}),'upscale requires native 16:9 background')
+    self._ensure_unretired_source(m['group']['backgroundSha256'])
+   else:require('group' not in m and 'upscale' not in m,'upscale requires original cinematic')
    current=self._playback_current(folder,m)
    if current['revision']!=p['expectedRevision']:raise Conflict('upscale playback revision changed')
    if 'index' not in p:return {'manifest':m,'playback':current['playback']}
    i=p['index']
    require(type(i)is int and 0<=i<len(m['frames']),'upscale frame index')
-   f=m['frames'][i];raw=self._read(self._seq_frames(folder)/f'{i:04}.png',SEQUENCE_MAX_FRAME)
+   f=m['frames'][i];raw=self._read(self._seq_frames(folder)/f'{i:04}.png',SEQUENCE_QHD_FRAME if seq_large(m['width'],m['height']) else SEQUENCE_MAX_FRAME)
    require(seq_png(raw,f)==(m['width'],m['height']),'upscale input frame integrity')
    return {**f,'base64':base64.b64encode(raw).decode('ascii')}
  def cinematic_playback_target(self,packet):

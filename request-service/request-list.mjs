@@ -21,7 +21,7 @@ import {audioSeparateType} from './audio-separate-envelope.mjs';
 import {allowedWorkflowSourceSql} from './space-intake.mjs';
 import {createPendingRetirement,unsupportedReason} from './pending-unsupported.mjs';
 import {propTypes,propGenerateType,propRegenerateType,propScaleType,propAnimationType} from './prop-generate-envelope.mjs';
-import {cinematicType,cinematicSequenceType,cinematicPlaybackType,allCinematicTypes,cinematicSourceType,cinematicCropType,cinematicUpscaleType,uiAssetTypes,backgroundSourceType,backgroundPixelType,backgroundAnimationType,cinematicArchiveType,propAnimationRemoveType} from './cinematic-envelope.mjs';
+import {cinematicType,cinematicSequenceType,cinematicPlaybackType,allCinematicTypes,cinematicSourceType,cinematicCropType,cinematicUpscaleType,backgroundUpscaleType,uiAssetTypes,backgroundSourceType,backgroundPixelType,backgroundAnimationType,cinematicArchiveType,propAnimationRemoveType} from './cinematic-envelope.mjs';
 import {propImageType} from './prop-image-envelope.mjs';
 export const listTool='request_list',workflowListTool='request_workflow_list';
 export const statuses=Object.freeze(['registered',...workflowStatuses,'cancelled']);
@@ -64,6 +64,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${cinematicType}' THEN official_request_id
    WHEN '${cinematicSequenceType}' THEN official_request_id
    WHEN '${cinematicUpscaleType}' THEN json_extract(payload_json,'$.sequenceId')
+   WHEN '${backgroundUpscaleType}' THEN json_extract(payload_json,'$.sequenceId')
    WHEN '${cinematicCropType}' THEN json_extract(payload_json,'$.sourceSha256')
    WHEN '${cinematicPlaybackType}' THEN json_extract(payload_json,'$.sequenceId')
    ${uiAssetTypes.map(t=>"WHEN '"+t+"' THEN official_request_id").join(' ')}
@@ -115,6 +116,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${cinematicType}' THEN '시네마틱 영상 생성'
    WHEN '${cinematicCropType}' THEN '시네마틱 원본 자르기'
    WHEN '${cinematicUpscaleType}' THEN '시네마틱 업스케일링'
+   WHEN '${backgroundUpscaleType}' THEN '배경 애니메이션 업스케일링'
    WHEN '${cinematicSequenceType}' THEN '시네마틱 프레임 생성'
    WHEN '${cinematicPlaybackType}' THEN '시네마틱 재생 수정'
    ${uiAssetTypes.map(t=>"WHEN '"+t+"' THEN json_extract(payload_json,'$.title')").join(' ')}

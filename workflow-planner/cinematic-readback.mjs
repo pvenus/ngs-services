@@ -10,7 +10,7 @@ export async function readCinematicPublication({officialRequestId,family,group})
  const path=family===fileUpdateType?fileUpdatePds:family===titleType?titlePds:assemblyTypes.includes(family)?assemblyPds:mapTypes.includes(family)?mapPds:family===backgroundAnimationType?'/v1/cinematics/ownership/workflow-sequence':Object.hasOwn(extraCinematicRequests,family)?extraCinematicRequests[family].route:'/v1/cinematics/ownership/'+route;
  const r=await fetch('http://127.0.0.1:8030'+path+'/result',{
   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(family===backgroundAnimationType?{officialRequestId,group}:{officialRequestId}),
-  signal:AbortSignal.timeout(family===backgroundAnimationType||family==='cinematic.sequence.upscale'?20_000:5000),redirect:'error',cache:'no-store',
+  signal:AbortSignal.timeout(family===backgroundAnimationType||['cinematic.sequence.upscale','background.animation.upscale'].includes(family)?20_000:5000),redirect:'error',cache:'no-store',
  });
  if(r.status!==200||!/^application\/json(?:;|$)/iu.test(r.headers.get('content-type')??'')){
   await r.body?.cancel();throw Error('CINEMATIC_READBACK_UNAVAILABLE');
@@ -82,6 +82,17 @@ export function verifyCinematicPlaybackReadback(candidate,value){
 }
 
 export function verifyExtraCinematicReadback(candidate,value){
+ if(candidate.family==='background.animation.upscale'){
+  const m=value?.manifest,u=m?.upscale,g=m?.group,count=candidate.playback?.durationFrames===84&&candidate.playback?.speedCurve?.[0]?.rate===1/6?8:45;
+  return value?.ok===true&&value.resultRef===candidate.resultRef&&m?.schemaVersion==='ngs.cinematic-sequence-result.v1'&&m.projectId==='binari'&&
+   m.officialRequestId===candidate.officialRequestId&&m.sourceSha256===candidate.sourceSha256&&
+   g?.requestId===candidate.officialRequestId&&['cinematic','spiritual','pixel'].includes(g.variant)&&/^[a-f0-9]{64}$/u.test(g.backgroundSha256)&&
+   u?.model==='seedvr2-7b-fp16'&&u.scale===2&&u.sourceSequenceId===candidate.sequenceId&&
+   Number.isInteger(m.width)&&Number.isInteger(m.height)&&m.width>0&&m.width<=5120&&m.width*9===m.height*16&&
+   m.width===2*u.sourceWidth&&m.height===2*u.sourceHeight&&m.masterFps===24&&m.frameCount===count&&
+   canonical(m.playback)===canonical(candidate.playback)&&Array.isArray(m.frames)&&m.frames.length===count&&
+   m.frames.every((f,i)=>f?.index===i&&Number.isInteger(f.bytes)&&f.bytes>0&&f.bytes<=16*1024*1024&&/^[a-f0-9]{64}$/u.test(f.sha256));
+ }
  if(candidate.family==='cinematic.sequence.upscale')return verifyCinematicSequenceReadback(candidate,value);
  if(!value||value.ok!==true||value.resultRef!==candidate.resultRef)return false;
  const keys=Object.keys(value).sort().join(',');

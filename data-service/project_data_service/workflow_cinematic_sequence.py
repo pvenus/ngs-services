@@ -19,9 +19,12 @@ from .workflow_motion_2d import strict_json
 
 PATH='/v1/cinematics/ownership/workflow-sequence'
 WRITER='/v1/workflow/cinematics-sequence'
-ROUTES=(PATH,*[PATH+'/'+suffix for suffix in ('source-status','background-status','read','asset','frame','result','upscale','upscale/result','upscale-input-frame')])
+ROUTES=(PATH,*[PATH+'/'+suffix for suffix in ('source-status','background-status','read','asset','frame','result','upscale','upscale/result','upscale-input-frame','background-upscale','background-upscale/result')])
 CAPABILITY='workflow.cinematic-sequence-write.v1'
 UPSCALE_TYPE='cinematic.sequence.upscale'
+BACKGROUND_UPSCALE_TYPE='background.animation.upscale'
+BACKGROUND_UPSCALE_SCHEMA='ngs.background-animation-upscale.v1'
+BACKGROUND_UPSCALE_KEY='background_animation_upscale'
 UPSCALE_SCHEMA='ngs.cinematic-sequence-upscale.v1'
 UPSCALE_KEY='cinematic_sequence_upscale'
 UPSCALE_FIELDS=('sequenceId','sourceSha256','expectedRevision','playback')
@@ -120,6 +123,26 @@ def upscale_title_matches(title,original):
     return title==prior[:120-len(suffix)].rstrip(JS_ENDS)+suffix
 
 
+def background_derive_manifest(m,oid,inp,group,original=None):
+    need(keys(m,MANIFEST|{'group','upscale'}) and keys(group,('requestId','variant','backgroundSha256')) and
+         group['requestId']==oid and group['variant'] in BACKGROUND_KEYS and match(group['backgroundSha256'],HASH))
+    u=m['upscale'];count=8 if short_background(inp['playback']) else COUNT
+    need(keys(u,('model','scale','sourceWidth','sourceHeight','sourceSequenceId')) and
+         u['model']=='seedvr2-7b-fp16' and type(u['scale'])is int and u['scale']==2 and
+         u['sourceSequenceId']==inp['sequenceId'] and oid!=inp['sequenceId'] and
+         all(type(u[k])is int and 128<=u[k]<=2560 for k in ('sourceWidth','sourceHeight')) and
+         u['sourceWidth']*9==u['sourceHeight']*16 and all(type(m[k])is int for k in ('width','height')) and
+         (m['width'],m['height'])==(2*u['sourceWidth'],2*u['sourceHeight']))
+    if original is not None:
+        need((u['sourceWidth'],u['sourceHeight'])==(original['width'],original['height']) and
+             group=={**original['group'],'requestId':oid})
+    need(m['schemaVersion']=='ngs.cinematic-sequence-result.v1' and m['projectId']=='binari' and
+         m['officialRequestId']==oid and m['sourceSha256']==inp['sourceSha256'] and
+         type(m['masterFps'])is int and m['masterFps']==24 and type(m['frameCount'])is int and m['frameCount']==count and
+         playback(m['playback'])==inp['playback'] and type(m['frames'])is list and len(m['frames'])==count)
+    need(sum(frame_meta(row,i,qhd=True)['bytes'] for i,row in enumerate(m['frames']))<=2*MAX_TOTAL)
+
+
 def verify_manifest(m,oid,inp,group=None,original=None,stored_derivative=False):
     upscale=type(m)is dict and 'upscale' in m
     compact=group is not None and short_background(inp['playback'])
@@ -157,10 +180,12 @@ def verify_manifest(m,oid,inp,group=None,original=None,stored_derivative=False):
 
 def upscale_graph(db,oid):
     r=db.execute('SELECT * FROM workflow_runs WHERE official_request_id=?',(oid,)).fetchone()
-    need(r is not None and r['request_type']==UPSCALE_TYPE and r['schema_version']==UPSCALE_SCHEMA and
+    background=r is not None and r['request_type']==BACKGROUND_UPSCALE_TYPE
+    typ,schema,key=(BACKGROUND_UPSCALE_TYPE,BACKGROUND_UPSCALE_SCHEMA,BACKGROUND_UPSCALE_KEY) if background else (UPSCALE_TYPE,UPSCALE_SCHEMA,UPSCALE_KEY)
+    need(r is not None and r['request_type']==typ and r['schema_version']==schema and
          r['project_id']=='binari' and r['state']=='planned' and r['reason'] in (None,'RS_COMPLETED'))
     raw=r['payload'].encode('utf-8');p=strict_json(raw)
-    need(keys(p,('schemaVersion','projectId',*UPSCALE_FIELDS)) and p['schemaVersion']==UPSCALE_SCHEMA and
+    need(keys(p,('schemaVersion','projectId',*UPSCALE_FIELDS)) and p['schemaVersion']==schema and
          p['projectId']=='binari' and sha256(raw).hexdigest()==r['payload_sha256'] and
          match(p['sequenceId'],OFFICIAL) and p['sequenceId']!=oid and match(p['sourceSha256'],HASH) and
          type(p['expectedRevision']) is int and 0<=p['expectedRevision']<SAFE_INT)
@@ -168,7 +193,7 @@ def upscale_graph(db,oid):
     rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 2',(oid,)).fetchall()
     need(len(rows)==1);t=rows[0]
     inp={k:p[k] for k in UPSCALE_FIELDS}
-    need(t['task_id']=='workflow.task.'+digest([oid,UPSCALE_KEY]) and t['task_key']==UPSCALE_KEY and t['task_type']==UPSCALE_TYPE and
+    need(t['task_id']=='workflow.task.'+digest([oid,key]) and t['task_key']==key and t['task_type']==typ and
          t['worker_type']=='animation' and t['depends_on_task_id'] is None and strict_json(t['task_input'].encode('utf-8'))==inp)
     return r,t,inp
 
@@ -364,35 +389,42 @@ class WorkflowCinematicSequence(WorkflowCinematic):
         if os.environ.get('WORKFLOW_CINEMATIC_SEQUENCE_UPSCALE')=='0' or self.upscale_readiness() is not True or not self.ready():return False
         with self.writer_factory() as tx:return tx.capabilities().get('workflowCinematicUpscaleV1') is True
 
-    def upscale_source(self,inp):
-        source=self.seq_call('/upscale-input',{'sequenceId':inp['sequenceId'],'expectedRevision':inp['expectedRevision']},missing=True)
+    def background_upscale_ready(self):
+        if not self.upscale_ready():return False
+        with self.writer_factory() as tx:return tx.capabilities().get('workflowBackgroundAnimationUpscaleV1') is True
+
+    def upscale_source(self,inp,background=False):
+        source=self.seq_call('/upscale-input',{'sequenceId':inp['sequenceId'],'expectedRevision':inp['expectedRevision'],**({'background':True} if background else {})},missing=True)
         need(keys(source,('manifest','playback')) and source['playback']==inp['playback'])
         m=source['manifest']
-        verify_manifest(m,inp['sequenceId'],{'sourceSha256':inp['sourceSha256'],'playback':m['playback'],**({'title':m['title']} if 'title' in m else {})})
+        group=m.get('group') if background else None
+        if background:need(type(group)is dict and m['width']*9==m['height']*16 and 'sourceSequenceId' not in m.get('upscale',{}))
+        verify_manifest(m,inp['sequenceId'],{'sourceSha256':inp['sourceSha256'],'playback':m['playback'],**({'title':m['title']} if 'title' in m else {})},group=group)
         return m
 
-    def upscale_operate(self,op,packet):
+    def upscale_operate(self,op,packet,background=False):
         need(os.environ.get('WORKFLOW_CINEMATIC_SEQUENCE_UPSCALE')!='0' and op in ('read','upscale-input-frame','frame','publish') and
              keys(packet,('claim','index') if op=='upscale-input-frame' else ('claim','frame') if op=='frame'
                   else ('claim','manifest') if op=='publish' else ('claim',)))
         c=packet['claim']
         with exact_claim(self.planner,c,upscale_graph) as (oid,inp), (save_handoff(
                 self.planner,c,continuation=True,require_reservation=True) if op in ('frame','publish') else nullcontext()) as reservation:
-            if op=='read':return {'input':inp,'original':self.upscale_source(inp)}
+            if op=='read':return {'input':inp,'original':self.upscale_source(inp,background)}
             if op=='upscale-input-frame':
                 i=packet['index'];need(type(i)is int and 0<=i<COUNT)
-                return self.seq_call('/upscale-input',{'sequenceId':inp['sequenceId'],'expectedRevision':inp['expectedRevision'],'index':i},missing=True)
+                return self.seq_call('/upscale-input',{'sequenceId':inp['sequenceId'],'expectedRevision':inp['expectedRevision'],'index':i,**({'background':True} if background else {})},missing=True)
             if op=='frame':
                 f=packet['frame']
                 need(keys(f,('index','sha256','bytes','base64')) and type(f['base64'])is str and
-                     0<len(f['base64'])<=4*((MAX_FRAME+2)//3))
-                frame_meta({k:v for k,v in f.items() if k!='base64'})
+                     0<len(f['base64'])<=4*(((QHD_FRAME if background else MAX_FRAME)+2)//3))
+                frame_meta({k:v for k,v in f.items() if k!='base64'},qhd=background)
                 out=self.seq_call('/frame',{'officialRequestId':oid,'frame':f,'claimStamp':c['claimStamp']})
                 need(out=={'ok':True,'index':f['index'],'sha256':f['sha256']})
                 return out
-            original=self.upscale_source(inp)
+            original=self.upscale_source(inp,background)
             manifest=packet['manifest']
-            verify_manifest(manifest,oid,inp,original=original)
+            if background:background_derive_manifest(manifest,oid,inp,manifest.get('group'),original)
+            else:verify_manifest(manifest,oid,inp,original=original)
             need(self.seq_call('',{'manifest':manifest,'claimStamp':c['claimStamp'],'expectedRevision':inp['expectedRevision']})==manifest)
             reservation.complete(ref(oid))
             return {'ok':True,'resultRef':ref(oid)}
@@ -405,7 +437,7 @@ class WorkflowCinematicSequence(WorkflowCinematic):
         if type(c)is dict and match(c.get('officialRequestId'),OFFICIAL):
             with self.planner.snapshot() as db:
                 r=db.execute('SELECT request_type FROM workflow_runs WHERE official_request_id=?',(c['officialRequestId'],)).fetchone()
-            if r is not None and r['request_type']==UPSCALE_TYPE:return self.upscale_operate(op,packet)
+            if r is not None and r['request_type'] in (UPSCALE_TYPE,BACKGROUND_UPSCALE_TYPE):return self.upscale_operate(op,packet,r['request_type']==BACKGROUND_UPSCALE_TYPE)
         need(op in ('read','asset','frame','publish') and keys(packet,
              ('claim','frame') if op=='frame' else ('claim','manifest') if op=='publish' else ('claim',)))
         with self.render_claim(packet['claim']) as (oid,inp,group,refs,stage), optionally_save(
@@ -459,7 +491,8 @@ class WorkflowCinematicSequence(WorkflowCinematic):
         oid=packet['officialRequestId']
         with self.planner.snapshot() as db:
             r=db.execute('SELECT request_type FROM workflow_runs WHERE official_request_id=?',(oid,)).fetchone()
-            derived=r is not None and r['request_type']==UPSCALE_TYPE
+            derived=r is not None and r['request_type'] in (UPSCALE_TYPE,BACKGROUND_UPSCALE_TYPE)
+            background=derived and r['request_type']==BACKGROUND_UPSCALE_TYPE
             _,t,inp=(upscale_graph if derived else sequence_graph)(db,oid)
             need(t['status']=='completed' and t['result_ref']==ref(oid))
         m=self.seq_call('/result',packet,missing=True)
@@ -467,12 +500,15 @@ class WorkflowCinematicSequence(WorkflowCinematic):
         # published derivative if the user edits the original's playback later.
         u=m.get('upscale',{})
         original={'officialRequestId':inp['sequenceId'],'width':u.get('sourceWidth'),'height':u.get('sourceHeight')} if derived else None
-        verify_manifest(m,oid,inp,original=original,stored_derivative=derived)
+        if background:background_derive_manifest(m,oid,inp,m.get('group'))
+        else:verify_manifest(m,oid,inp,original=original,stored_derivative=derived)
         return {'ok':True,'resultRef':ref(oid),'manifest':m}
 
 
 def serve(handler):
     ready=(PATH+'/upscale','workflow.cinematic-sequence-upscale.v1','upscale_ready') if urlsplit(handler.path).path==PATH+'/upscale' else (PATH+'/background-status','workflow.background-animation-write.v1')
+    if urlsplit(handler.path).path==PATH+'/background-upscale':
+        ready=(PATH+'/background-upscale','workflow.background-animation-upscale.v1','background_upscale_ready')
     return serve_cinematic(handler,attribute='workflow_cinematic_sequence',path=PATH,capability=CAPABILITY,
                            body_limits={PATH:64*1024,PATH+'/frame':24*1024*1024},
                            additional_ready=ready)

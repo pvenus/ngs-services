@@ -215,12 +215,12 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_NAMED_CINEMATIC_ADAPTER_CONTRACT')
-  elif worker=='animation' and action['id']=='cinematic.sequence.upscale':
+  elif worker=='animation' and action['id'] in ('cinematic.sequence.upscale','background.animation.upscale'):
    ident=action['id']
    expected=[{'id':'upscale','operation':'media.frames.upscale','dependsOn':[]},
              {'id':'publish','operation':'media.sequence.publish','dependsOn':['upscale']}]
    if (action.get('modelCalls')!=1 or action.get('dependsOn')!=[] or action.get('executionStages')!=expected or
-       action.get('requestRequirements',{}).get('schemaVersion',{}).get('const')!='ngs.cinematic-sequence-upscale.v1' or
+       action.get('requestRequirements',{}).get('schemaVersion',{}).get('const')!=('ngs.background-animation-upscale.v1' if action['id']=='background.animation.upscale' else 'ngs.cinematic-sequence-upscale.v1') or
        registry['requestTypes'].get(ident,{}).get('stageIds')!=[ident] or
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):

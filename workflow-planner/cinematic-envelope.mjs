@@ -110,6 +110,7 @@ export const backgroundAnimationStages={cinematic:['wan','upscale','publish'],sp
 export const backgroundAnimationKeys={cinematic:'background_animation_cinematic',spiritual:'background_animation_spiritual',pixel:'background_animation_pixel'};
 export const cinematicArchiveType='cinematic.sequences.remove',cinematicArchiveRequestSchema='ngs.cinematic-sequences-remove.v1';
 export const propAnimationRemoveType='prop.animation.remove',propAnimationRemoveRequestSchema='ngs.prop-animation-remove.v1';
+export const backgroundUpscaleType='background.animation.upscale',backgroundUpscaleSchema='ngs.background-animation-upscale.v1';
 export const cinematicUpscaleType='cinematic.sequence.upscale',cinematicUpscaleSchema='ngs.cinematic-sequence-upscale.v1';
 const familyBase={projectId:{const:'binari'}}, hashSchema={type:'string',pattern:'^[a-f0-9]{64}$',minLength:64,maxLength:64};
 const slugRE=/^[a-z0-9]+(?:[-._][a-z0-9]+)*$/u;
@@ -150,6 +151,12 @@ export const extraCinematicRequests=Object.freeze({
   fields:['sequenceId','sourceSha256','expectedRevision','playback'],valid:v=>typeof v.sequenceId==='string'&&v.sequenceId.length===81&&
    sequenceId.test(v.sequenceId)&&validHash(v.sourceSha256)&&integer(v.expectedRevision,0,Number.MAX_SAFE_INTEGER-1)&&validCinematicPlayback(v.playback)},
 
+ [backgroundUpscaleType]:{schema:backgroundUpscaleSchema,key:'background_animation_upscale',worker:'animation',route:'/v1/cinematics/ownership/workflow-sequence/background-upscale',
+  capability:'workflow.background-animation-upscale.v1',
+  payload:req(backgroundUpscaleSchema,{sequenceId:{type:'string',minLength:81,maxLength:81,pattern:sequenceId.source},
+   sourceSha256:hashSchema,expectedRevision:{type:'integer',minimum:0,maximum:Number.MAX_SAFE_INTEGER-1},playback:cinematicPlaybackSchema}),
+  fields:['sequenceId','sourceSha256','expectedRevision','playback'],valid:v=>typeof v.sequenceId==='string'&&v.sequenceId.length===81&&
+   sequenceId.test(v.sequenceId)&&validHash(v.sourceSha256)&&integer(v.expectedRevision,0,Number.MAX_SAFE_INTEGER-1)&&validCinematicPlayback(v.playback)},
  [cinematicCropType]:{schema:cinematicCropSchema,key:'cinematic_source_crop',worker:'postprocess',
   route:'/v1/cinematics/ownership/workflow-source-crop',capability:'workflow.cinematic-source-crop.v1',
   payload:req(cinematicCropSchema,{title:{type:'string',minLength:1,maxLength:120},sourceSha256:hashSchema,

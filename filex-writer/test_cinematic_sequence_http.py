@@ -196,6 +196,60 @@ console.log(JSON.stringify(await runCinematicCrop({dbPath,pds:cinematicCropPorts
             call('/frame',{'claim':c,'frame':{}},403)
             self.assertEqual(manifest_file.read_bytes(),saved)
 
+    def test_background_upscale_maintains_16_9_and_separate_source_and_result(self):
+        from unittest.mock import patch
+        from project_data_service.filex_read import digest
+        from media_store import CinematicProjectStore
+        root,db,_,call,p,_=self.sequence()
+        store=CinematicProjectStore(root)
+        anchor='request.official.'+'1'*64
+        original_id='request.official.'+digest([anchor,'background_animation_pixel'])
+        dest='request.official.'+'7'*64
+        ref='binari/cinematics/sequences/'+dest+'/manifest.json'
+        loop={'durationFrames':84,'speedCurve':[{'frame':0,'rate':1/6}],
+              'cameraCurve':[{'frame':0,'zoom':1,'x':.5,'y':.5}]}
+        group={'requestId':anchor,'variant':'pixel','backgroundSha256':p['sourceSha256']}
+        def load_frame(i,width,height):
+            raw=png(i,width,height)
+            meta={'index':i,'bytes':len(raw),'sha256':sha(raw)}
+            return meta,{**meta,'base64':base64.b64encode(raw).decode()}
+        frames=[]
+        for i in range(8):
+            meta,packet=load_frame(i,2560,1440);frames.append(meta)
+            store.cinematic_sequence_frame({'officialRequestId':original_id,'frame':packet})
+        orig={'schemaVersion':'ngs.cinematic-sequence-result.v1','projectId':'binari','officialRequestId':original_id,
+              'sourceSha256':p['sourceSha256'],'width':2560,'height':1440,'masterFps':24,'frameCount':8,
+              'frames':frames,'playback':loop,'group':group,
+              'upscale':{'model':'seedvr2-7b-fp16','scale':2,'sourceWidth':512,'sourceHeight':288,
+                         'finalGeometry':{'method':'uniform-resize-v1','width':2560,'height':1440},
+                         'pixelCorrection':{'method':'reference-palette-v1','upscaledFramesSha256':'b'*64,'downscale':2}}}
+        store.cinematic_sequence_publish({'manifest':orig})
+        j='background.animation.upscale';k='background_animation_upscale';schema='ngs.background-animation-upscale.v1'
+        inp={'sequenceId':original_id,'sourceSha256':p['sourceSha256'],'expectedRevision':0,'playback':loop}
+        wire=json.dumps({'schemaVersion':schema,'projectId':'binari',**inp},sort_keys=True,separators=(',',':'))
+        claim={'officialRequestId':dest,'taskId':'workflow.task.'+digest([dest,k]),'projectId':'binari',
+           'claimStamp':8,'payloadSha256':sha(wire.encode())}
+        with sqlite3.connect(db) as q:
+            q.execute("""INSERT INTO workflow_runs (official_request_id,project_id,request_type,schema_version,payload,payload_sha256,registered_at,state,updated_at,reason)
+                     VALUES(?,?,?,?,?,?,1,'planned',1,NULL)""",(dest,'binari',j,schema,wire,claim['payloadSha256']))
+            q.execute("""INSERT INTO workflow_tasks (task_id,official_request_id,task_key,task_type,worker_type,task_input,result_ref,updated_at,depends_on_task_id,status)
+                     VALUES(?,?,?,?,'animation',?,NULL,8,NULL,'running')""",(claim['taskId'],dest,k,j,json.dumps(inp)))
+        with patch.dict('os.environ',{'TEST_SEEDVR2_READY':'1'}):
+            self.assertEqual(call('/background-upscale',None)['schemaVersion'],'workflow.background-animation-upscale.v1')
+            self.assertEqual(call('/read',{'claim':claim}),{'input':inp,'original':orig})
+            self.assertEqual(call('/upscale-input-frame',{'claim':claim,'index':7})['sha256'],frames[7]['sha256'])
+            final=[]
+            for i in range(8):
+                meta,packet=load_frame(i,5120,2880);final.append(meta)
+                call('/frame',{'claim':claim,'frame':packet})
+            m={**orig,'officialRequestId':dest,'width':5120,'height':2880,'group':{**group,'requestId':dest},'frames':final,
+               'upscale':{'model':'seedvr2-7b-fp16','scale':2,'sourceWidth':2560,'sourceHeight':1440,'sourceSequenceId':original_id}}
+            with sqlite3.connect(db) as q:
+                self.assertEqual(q.execute('SELECT status FROM workflow_tasks WHERE task_id=?',(claim['taskId'],)).fetchone(),('running',))
+            self.assertEqual(call('',{'claim':claim,'manifest':m}),{'ok':True,'resultRef':ref})
+            self.assertEqual(call('/background-upscale/result',{'officialRequestId':dest})['manifest'],m)
+            self.assertEqual(store.cinematic_sequence_result({'officialRequestId':original_id}),orig)
+
     def test_background_animation_group_keeps_pinned_sources_and_exact_independent_sequence_results(self):
         self.background_graph_test(staged=False)
 
