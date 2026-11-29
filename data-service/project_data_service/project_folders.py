@@ -78,25 +78,26 @@ class ProjectFolders:
 
     @contextmanager
     def _project_info(self,project):
-        # Legacy project roots remain readable until canonical metadata is
-        # published under info/. Never fall back past an unsafe info directory.
-        try:fd=os.open('info',DIR_FLAGS,dir_fd=project)
-        except FileNotFoundError:
-            yield project
-            return
-        except OSError as exc:raise FolderError(409,'PROJECT_FOLDER_UNSAFE') from exc
-        try:
-            before=os.fstat(fd)
-            if before.st_dev!=os.fstat(project).st_dev:
-                raise FolderError(409,'PROJECT_FOLDER_UNSAFE')
-            try:os.stat('project.json',dir_fd=fd,follow_symlinks=False)
-            except FileNotFoundError:yield project
-            else:yield fd
-            try:current=os.stat('info',dir_fd=project,follow_symlinks=False)
-            except FileNotFoundError as exc:raise FolderError(409,'PROJECT_FOLDER_CHANGED') from exc
-            if self._identity(before)!=self._identity(current):
-                raise FolderError(409,'PROJECT_FOLDER_CHANGED')
-        finally:os.close(fd)
+        # Prefer the current folder as a pair. When a transfer has not yet
+        # written project.json, the previous complete location is readable.
+        for name in ('projectMeta','info'):
+            try:fd=os.open(name,DIR_FLAGS,dir_fd=project)
+            except FileNotFoundError:continue
+            except OSError as exc:raise FolderError(409,'PROJECT_FOLDER_UNSAFE') from exc
+            try:
+                before=os.fstat(fd)
+                if before.st_dev!=os.fstat(project).st_dev:
+                    raise FolderError(409,'PROJECT_FOLDER_UNSAFE')
+                try:os.stat('project.json',dir_fd=fd,follow_symlinks=False)
+                except FileNotFoundError:continue
+                yield fd
+                try:current=os.stat(name,dir_fd=project,follow_symlinks=False)
+                except FileNotFoundError as exc:raise FolderError(409,'PROJECT_FOLDER_CHANGED') from exc
+                if self._identity(before)!=self._identity(current):
+                    raise FolderError(409,'PROJECT_FOLDER_CHANGED')
+                return
+            finally:os.close(fd)
+        yield project
 
     def projects(self):
         with self._root() as root:

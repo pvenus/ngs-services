@@ -87,6 +87,20 @@ class Tests(unittest.TestCase):
         self.assertEqual(json.loads(self.call()[1]),{'projects':['binari']})
         self.assertEqual(self.call('/binari/files/icon.png?sha256='+self.best[1]['sha256'])[:2],(200,self.icon))
 
+    def test_project_meta_preferred_in_each_project_even_with_legacy_shadow(self):
+        for project in ('binari','neighbor'):
+            path=self.root/project
+            for folder in ('info','projectMeta'):(path/folder).mkdir(parents=True,exist_ok=True)
+            (path/'info'/'project.json').write_bytes(b'{"name":"legacy"}')
+            (path/'info'/'icon.png').write_bytes(self.icon)
+            (path/'projectMeta'/'project.json').write_bytes(('{"name":"'+project+'"}').encode())
+        status,body=self.groups(('binari',[]),('neighbor',[]))
+        expected=[{'projectId':name,'files':[entry('project.json',('{"name":"'+name+'"}').encode())]}
+                  for name in ('binari','neighbor')]
+        self.assertEqual((status,body),(200,{'groups':expected,'unavailable':[]}))
+        self.assertEqual(json.loads(self.call()[1]),{'projects':['binari','neighbor']})
+        self.assertEqual(self.call('/neighbor/files/icon.png?sha256='+self.best[1]['sha256'])[0],409)
+
     def test_group_result_is_independent_and_unchanged_omitted(self):
         second=self.root/'second';second.mkdir();(second/'project.json').write_bytes(b'{"second":true}')
         expected={'projectId':'second','files':[entry('project.json',b'{"second":true}')]}

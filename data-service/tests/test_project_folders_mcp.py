@@ -227,6 +227,21 @@ class Tests(unittest.TestCase):
         (info/'icon.png').write_bytes(b'not a PNG')
         self.assertTrue(self.tool('npc_folders_compare',**args)['isError'])
 
+    def test_project_meta_is_a_regular_multi_project_timer_scope_with_validated_headers(self):
+        expected={}
+        for project in ('binari','neighbor'):
+            new=self.file.parent.parent/project/'projectMeta';new.mkdir(parents=True)
+            data=('{"name":"'+project+'"}').encode();literal='projectMeta/project.json'
+            (new/'project.json').write_bytes(data)
+            expected[project]=(data,hashlib.sha256(data).hexdigest())
+            folders=self.value('npc_project_sync_folders',scope=project)
+            self.assertIn('projectMeta',folders['folders'])
+            groups=self.value('npc_folders_compare',scope=project,folder='projectMeta',files=[])['groups']
+            self.assertEqual(groups,[{'folder':'projectMeta','files':[{'path':literal,'sha256':expected[project][1],'size':len(data)}]}])
+        self.assertEqual(self.value('npc_project_folders_list'),{'projects':['binari','neighbor']})
+        self.assertTrue(self.tool('npc_folder_file_chunk',scope='neighbor',path='projectMeta/project.json',
+                                  sha256=expected['binari'][1],offset=0)['isError'])
+
     def test_deleted_folder_requires_existing_project_and_refuses_links(self):
         project=self.file.parent
         old={'path':'removed/old','sha256':'a'*64}

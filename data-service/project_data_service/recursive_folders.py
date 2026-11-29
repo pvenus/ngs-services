@@ -211,7 +211,7 @@ def _read(fd,name,initial,*,keep=False,window=None):
 
 
 def _header(parts):
-    if (len(parts)==3 and parts[1]=='info' and PROJECT.fullmatch(parts[0])
+    if (len(parts)==3 and parts[1] in ('projectMeta','info') and PROJECT.fullmatch(parts[0])
             and parts[2] in LIMITS):
         return parts[2]
     return None
