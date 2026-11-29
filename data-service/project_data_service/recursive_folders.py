@@ -12,7 +12,7 @@ from time import monotonic_ns
 from uuid import uuid4
 from urllib.parse import parse_qs
 
-from .project_folders import DIR_FLAGS,FILE_FLAGS,FolderError,PROJECT,SHA,LIMITS,validate_project_header
+from .project_folders import DIR_FLAGS,FILE_FLAGS,FolderError,PROJECT,SHA,HEADER_NAMES,PROJECT_JSON_LIMIT,validate_project_header,validate_project_icon
 
 PREFIX='/v1/folders'
 MAX_ENTRIES=32768
@@ -169,7 +169,7 @@ def _cached(pin,sha=None):
         if len(_HASH_CACHE)>_HASH_MAX:_HASH_CACHE.popitem(last=False)
 
 
-def _read(fd,name,initial,*,keep=False,window=None):
+def _read(fd,name,initial,*,keep=False,window=None,png=False):
     with os.fdopen(os.open(name,FILE_FLAGS,dir_fd=fd),'rb')as stream:
         before=os.fstat(stream.fileno())
         if _stat(before)!=_stat(initial):_bad()
@@ -182,12 +182,16 @@ def _read(fd,name,initial,*,keep=False,window=None):
         # Reuse only a fully read SHA for the exact inode, device, size,
         # timestamps and link count, with the same pre/post FD and path checks.
         # Large-file chunking does not re-read all previous bytes one MiB at a time.
-        use_cache=before.st_size>MAX_LEGACY_BUFFERED_FILE and (not keep or window is not None)
-        digest=_cached(pin) if use_cache else None
+        use_cache=(png or before.st_size>MAX_LEGACY_BUFFERED_FILE) and (not keep or window is not None)
+        # A generic file SHA is never evidence that those bytes passed PNG validation.
+        cache_key=('png',pin) if png else pin
+        digest=_cached(cache_key) if use_cache else None
         raw=bytearray() if keep else None
         if digest is None:
             sha=hashlib.sha256();total=0
-            while data:=stream.read(CHUNK):
+            def load(size):
+                nonlocal total
+                data=stream.read(size)
                 start=total
                 total+=len(data)
                 if total>before.st_size:_bad()
@@ -197,6 +201,10 @@ def _read(fd,name,initial,*,keep=False,window=None):
                     else:
                         lo,hi=max(window[0],start),min(window[1],total)
                         if lo<hi:raw.extend(memoryview(data)[lo-start:hi-start])
+                return data
+            if png:validate_project_icon(load,before.st_size)
+            else:
+                while load(CHUNK):pass
             if total!=before.st_size:_bad()
             digest=sha.hexdigest()
         elif raw is not None:
@@ -206,22 +214,25 @@ def _read(fd,name,initial,*,keep=False,window=None):
             if len(raw)!=length:_bad()
         if (_stat(os.fstat(stream.fileno()))!=pin
                 or _stat(os.stat(name,dir_fd=fd,follow_symlinks=False))!=pin):_bad()
-        if use_cache:_cached(pin,digest)
+        if use_cache:_cached(cache_key,digest)
     return digest,raw
 
 
 def _header(parts):
     if (len(parts)==3 and parts[1] in ('projectMeta','info') and PROJECT.fullmatch(parts[0])
-            and parts[2] in LIMITS):
+            and parts[2] in HEADER_NAMES):
         return parts[2]
     return None
 
 
-def _read_header(fd,name,item):
-    if not 0<item.st_size<=LIMITS[name]:_bad(409,'PROJECT_FILE_UNSAFE')
+def _read_header(fd,name,item,*,keep=False,window=None):
+    if name=='icon.png':
+        if not item.st_size:_bad(409,'PROJECT_FILE_UNSAFE')
+        return _read(fd,name,item,keep=keep,window=window,png=True)
+    if not 0<item.st_size<=PROJECT_JSON_LIMIT:_bad(409,'PROJECT_FILE_UNSAFE')
     sha,raw=_read(fd,name,item,keep=True)
     validate_project_header(name,raw)
-    return sha,raw
+    return sha,(raw if window is None else raw[window[0]:window[1]]) if keep else None
 
 
 def _inventory(fd,*,hash_files,scope_parts,root_only=False):
@@ -594,8 +605,8 @@ def _fetch(folders,scope,path,hash_,offset=None):
                     _bad(409,'FOLDER_SOURCE_UNSAFE')
                 if offset is not None and offset>initial.st_size:_bad(416,'FOLDER_OFFSET_INVALID')
                 if _header(parents+(name,)):
-                    sha,raw=_read_header(directory,name,initial)
-                    if offset is not None:raw=raw[offset:offset+CHUNK]
+                    sha,raw=_read_header(directory,name,initial,keep=True,
+                                          window=None if offset is None else (offset,offset+CHUNK))
                 elif offset is not None:sha,raw=_read(directory,name,initial,keep=True,window=(offset,offset+CHUNK))
                 else:sha,raw=_read(directory,name,initial,keep=True)
                 with _under(root,parents)as check:

@@ -1,6 +1,7 @@
 import hashlib
 import json
 import os
+import random
 from pathlib import Path
 import struct
 import tempfile
@@ -20,6 +21,17 @@ def png():
         return struct.pack('>I',len(value))+label+value+struct.pack('>I',zlib.crc32(label+value))
     return (b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',1,1,8,6,0,0,0))
             +chunk(b'IDAT',zlib.compress(b'\0\xff\0\0\xff'))+chunk(b'IEND',b''))
+
+
+def large_png():
+    width,height=1024,601
+    generator=random.Random(818)
+    data=b''.join(b'\0'+generator.randbytes(width*4) for _ in range(height))
+    def chunk(kind,value):
+        return struct.pack('>I',len(value))+kind+value+struct.pack('>I',zlib.crc32(kind+value))
+    encoded=zlib.compress(data)
+    return (b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',width,height,8,6,0,0,0))+
+            b''.join(chunk(b'IDAT',encoded[i:i+350000]) for i in range(0,len(encoded),350000))+chunk(b'IEND',b''))
 
 
 def entry(name,raw):return {'name':name,'sha256':hashlib.sha256(raw).hexdigest()}
@@ -61,6 +73,21 @@ class Tests(unittest.TestCase):
 
     def compare(self,files,project='binari'):
         return self.groups((project,files))
+
+    def test_large_project_icon_compare_and_private_http_read_validate_bytes(self):
+        meta=self.project/'projectMeta';meta.mkdir()
+        (meta/'project.json').write_bytes(self.config)
+        data=large_png();icon=meta/'icon.png';icon.write_bytes(data)
+        self.assertGreater(len(data),2*1024*1024)
+        digest=entry('icon.png',data)
+        self.assertEqual(self.compare([self.best[0]])[1]['groups'][0]['files'],[digest])
+        status,raw,headers=self.call('/binari/files/icon.png?sha256='+digest['sha256'])
+        self.assertEqual((status,len(raw),hashlib.sha256(raw).hexdigest()),(200,len(data),digest['sha256']))
+        self.assertEqual(headers['Content-Type'],'image/png')
+        damaged=data[:-20]+bytes([data[-20]^1])+data[-19:]
+        icon.write_bytes(damaged)
+        status,body,_=self.call('/binari/files/icon.png?sha256='+entry('icon.png',damaged)['sha256'])
+        self.assertEqual((status,json.loads(body)),(409,{'error':'PROJECT_FILE_INVALID'}))
 
     def test_empty_compare_and_changed_only_with_separate_exact_reads(self):
         self.assertEqual(json.loads(self.call()[1]),{'projects':['binari']})

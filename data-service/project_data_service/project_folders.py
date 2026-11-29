@@ -1,16 +1,23 @@
 """Opt-in owner-local reads of two named canonical project files. No writes."""
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
 import re
 import stat
+import struct
+import tempfile
+import zlib
 from contextlib import contextmanager
 
 PREFIX='/v1/project-folders'
 PROJECT=re.compile(r'[A-Za-z0-9][A-Za-z0-9_-]{0,63}')
 SHA=re.compile(r'[a-f0-9]{64}')
-LIMITS={'project.json':64*1024,'icon.png':2*1024*1024}
+HEADER_NAMES=('project.json','icon.png')
+PROJECT_JSON_LIMIT=64*1024
+STREAM_CHUNK=64*1024
+MAX_TRANSFER_INTEGER=2**53-1
 TYPES={'project.json':'application/json','icon.png':'image/png'}
 MAX_GROUPS=64
 MAX_COMPARE_BODY=32*1024
@@ -24,15 +31,79 @@ class FolderError(ValueError):
         super().__init__(code)
 
 
-def validate_project_header(name,raw):
-    if name not in LIMITS or not 0<len(raw)<=LIMITS[name]:
-        raise FolderError(409,'PROJECT_FILE_UNSAFE')
+def validate_project_icon(read, size):
+    """Validate the existing PNG profile without retaining encoded/decoded data."""
+    consumed=0
+
+    def take(n):
+        nonlocal consumed
+        if consumed+n>size:raise ValueError('png chunk length')
+        data=read(n)
+        if len(data)!=n:raise ValueError('png truncated')
+        consumed+=n
+        return data
+
     try:
-        if name=='project.json':
-            if not isinstance(json.loads(raw.decode('utf-8')),dict):raise ValueError()
-        else:
-            from .media_validation import png
-            png(raw)
+        if take(8)!=b'\x89PNG\r\n\x1a\n':raise ValueError('png signature')
+        before=None;palette=False;seen_idat=False;offset=0;stride=expected=None
+        inflater=zlib.decompressobj()
+        while consumed<size:
+            n,kind=struct.unpack('>I4s',take(8))
+            if (n+4>size-consumed or not re.fullmatch(b'[A-Za-z]{4}',kind) or
+                not (kind[0]&32 or kind in (b'IHDR',b'PLTE',b'IDAT',b'IEND')) or
+                before is None and kind!=b'IHDR'):
+                raise ValueError('png chunk')
+            crc=zlib.crc32(kind)
+            if kind==b'IHDR':
+                if before is not None or n!=13:raise ValueError('png header')
+                data=take(13);crc=zlib.crc32(data,crc)
+                w,h,depth,color,compression,filtering,interlace=struct.unpack('>IIBBBBB',data)
+                if (not 0<w<=8192 or not 0<h<=8192 or w*h>16777216 or color not in (2,6) or
+                    depth not in (8,16) or compression or filtering or interlace):
+                    raise ValueError('png profile')
+                stride=w*(3 if color==2 else 4)*depth//8+1
+                expected=stride*h
+                if expected>128*1024*1024:raise ValueError('png decoded size')
+            else:
+                if kind==b'PLTE':
+                    if palette or seen_idat or not 0<n<=768 or n%3:raise ValueError('png palette')
+                    palette=True
+                if kind==b'IDAT':
+                    if seen_idat and before!=kind:raise ValueError('png idat order')
+                    seen_idat=True
+                remaining=n
+                while remaining:
+                    data=take(min(remaining,STREAM_CHUNK));remaining-=len(data);crc=zlib.crc32(data,crc)
+                    if kind==b'IDAT':
+                        while data:
+                            block=inflater.decompress(data,STREAM_CHUNK)
+                            if offset+len(block)>expected or inflater.unused_data:
+                                raise ValueError('png compression')
+                            if any(block[index]>4 for index in range((-offset)%stride,len(block),stride)):
+                                raise ValueError('png scanline filter')
+                            offset+=len(block)
+                            tail=inflater.unconsumed_tail
+                            if len(tail)==len(data) and not block:raise ValueError('png compression stalled')
+                            data=tail
+            if (crc&0xffffffff)!=struct.unpack('>I',take(4))[0]:raise ValueError('png crc')
+            if kind==b'IEND':
+                if n or consumed!=size or not seen_idat or offset!=expected or not inflater.eof:
+                    raise ValueError('png structure')
+                return
+            before=kind
+        raise ValueError('png end')
+    except (ValueError,OverflowError,zlib.error,struct.error) as exc:
+        raise FolderError(409,'PROJECT_FILE_INVALID') from exc
+
+
+def validate_project_header(name,raw):
+    if name not in HEADER_NAMES or not raw or name=='project.json' and len(raw)>PROJECT_JSON_LIMIT:
+        raise FolderError(409,'PROJECT_FILE_UNSAFE')
+    if name=='icon.png':
+        validate_project_icon(io.BytesIO(raw).read,len(raw))
+        return
+    try:
+        if not isinstance(json.loads(raw.decode('utf-8')),dict):raise ValueError()
     except (ValueError,UnicodeError,OverflowError,RecursionError) as exc:
         raise FolderError(409,'PROJECT_FILE_INVALID') from exc
 
@@ -107,7 +178,7 @@ class ProjectFolders:
                 try:
                     with self._project(root,project) as folder,self._project_info(folder) as info:
                         s=os.stat('project.json',dir_fd=info,follow_symlinks=False)
-                        valid=stat.S_ISREG(s.st_mode) and s.st_nlink==1 and 0<s.st_size<=LIMITS['project.json']
+                        valid=stat.S_ISREG(s.st_mode) and s.st_nlink==1 and 0<s.st_size<=PROJECT_JSON_LIMIT
                     if valid:found.append(project)
                 except FileNotFoundError:continue
                 except FolderError as exc:
@@ -118,32 +189,41 @@ class ProjectFolders:
     def _identity(s):
         return (s.st_dev,s.st_ino,s.st_size,s.st_mtime_ns,s.st_ctime_ns,s.st_nlink)
 
-    def _file(self,fd,name):
-        if name not in LIMITS:raise FolderError(400,'PROJECT_FILE_NAME_INVALID')
+    def _file(self,fd,name,*,output=None):
+        if name not in HEADER_NAMES:raise FolderError(400,'PROJECT_FILE_NAME_INVALID')
         try:raw_fd=os.open(name,FILE_FLAGS,dir_fd=fd)
         except FileNotFoundError:return None
         except OSError as exc:raise FolderError(409,'PROJECT_FILE_UNSAFE') from exc
         with os.fdopen(raw_fd,'rb')as f:
             before=os.fstat(f.fileno())
-            if (not stat.S_ISREG(before.st_mode) or before.st_nlink!=1
-                    or not 0<before.st_size<=LIMITS[name]):
+            limit=PROJECT_JSON_LIMIT if name=='project.json' else MAX_TRANSFER_INTEGER
+            if (not stat.S_ISREG(before.st_mode) or before.st_nlink!=1 or before.st_dev!=os.fstat(fd).st_dev
+                    or not 0<before.st_size<=limit):
                 raise FolderError(409,'PROJECT_FILE_UNSAFE')
-            raw=f.read(LIMITS[name]+1)
+            digest=hashlib.sha256()
+            def read(size):
+                data=f.read(size);digest.update(data)
+                if output is not None:output.write(data)
+                return data
+            if name=='icon.png':validate_project_icon(read,before.st_size)
+            else:
+                raw=read(before.st_size+1)
+                if len(raw)!=before.st_size:raise FolderError(409,'PROJECT_FILE_CHANGED')
+                validate_project_header(name,raw)
             try:current=os.stat(name,dir_fd=fd,follow_symlinks=False)
             except FileNotFoundError as exc:raise FolderError(409,'PROJECT_FILE_CHANGED') from exc
-            if len(raw)!=before.st_size or self._identity(before)!=self._identity(current) or self._identity(before)!=self._identity(os.fstat(f.fileno())):
+            if self._identity(before)!=self._identity(current) or self._identity(before)!=self._identity(os.fstat(f.fileno())):
                 raise FolderError(409,'PROJECT_FILE_CHANGED')
-        validate_project_header(name,raw)
-        return raw,hashlib.sha256(raw).hexdigest()
+        return before.st_size,digest.hexdigest()
 
     @staticmethod
     def _files(files):
-        if type(files) is not list or len(files)>len(LIMITS):
+        if type(files) is not list or len(files)>len(HEADER_NAMES):
             raise FolderError(400,'PROJECT_COMPARE_INVALID')
         present={}
         for item in files:
             if (type(item) is not dict or set(item)!={'name','sha256'} or not isinstance(item['name'],str)
-                    or item['name'] not in LIMITS or item['name'] in present
+                    or item['name'] not in HEADER_NAMES or item['name'] in present
                     or not isinstance(item['sha256'],str) or not SHA.fullmatch(item['sha256'])):
                 raise FolderError(400,'PROJECT_COMPARE_INVALID')
             present[item['name']]=item['sha256']
@@ -152,7 +232,7 @@ class ProjectFolders:
     def _compare(self,root,project,present):
         with self._project(root,project) as fd,self._project_info(fd) as info:
             result=[]
-            for name in LIMITS:
+            for name in HEADER_NAMES:
                 value=self._file(info,name)
                 if name=='project.json' and value is None:
                     raise FolderError(404,'PROJECT_FOLDER_NOT_FOUND')
@@ -184,11 +264,16 @@ class ProjectFolders:
                 return {'groups':[],'unavailable':list(requests)}
         return {'groups':changed,'unavailable':unavailable}
 
+    @contextmanager
     def fetch(self,project,name,expected):
-        with self._root() as root,self._project(root,project) as fd,self._project_info(fd) as info:
-            value=self._file(info,name)
-        if value is None or value[1]!=expected:raise FolderError(409,'PROJECT_FILE_CHANGED')
-        return value[0]
+        # The outgoing bytes are the same snapshot whose PNG/JSON and SHA
+        # were validated, even if the canonical file is replaced during HTTP.
+        with tempfile.TemporaryFile() as snapshot:
+            with self._root() as root,self._project(root,project) as fd,self._project_info(fd) as info:
+                value=self._file(info,name,output=snapshot)
+            if value is None or value[1]!=expected:raise FolderError(409,'PROJECT_FILE_CHANGED')
+            snapshot.seek(0)
+            yield snapshot,value[0]
 
 
 def configured(root,host,*,validate_mount=True):
@@ -216,13 +301,17 @@ def route(handler,parsed,folders):
         if len(parts)==6 and parts[4]=='files' and method=='GET':
             name=parts[5];sha=re.fullmatch(r'sha256=([a-f0-9]{64})',parsed.query)
             if sha is None:raise FolderError(400,'PROJECT_FILE_HASH_REQUIRED')
-            raw=folders.fetch(parts[3],name,sha[1])
-            handler.send_response(200)
-            handler.send_header('Content-Type',TYPES[name])
-            handler.send_header('Content-Length',str(len(raw)))
-            handler.send_header('X-Content-Type-Options','nosniff')
-            handler.send_header('Cache-Control','no-store')
-            handler.end_headers();handler.wfile.write(raw)
+            handler.connection.settimeout(15)
+            with folders.fetch(parts[3],name,sha[1]) as (stream,size):
+                try:
+                    handler.send_response(200)
+                    handler.send_header('Content-Type',TYPES[name])
+                    handler.send_header('Content-Length',str(size))
+                    handler.send_header('X-Content-Type-Options','nosniff')
+                    handler.send_header('Cache-Control','no-store')
+                    handler.end_headers()
+                    while data:=stream.read(STREAM_CHUNK):handler.wfile.write(data)
+                except OSError:handler.close_connection=True
             return
         return handler.respond(404,{'error':'not_found'})
     except FolderError as exc:return handler.respond(exc.status,{'error':str(exc)})

@@ -227,6 +227,26 @@ class Tests(unittest.TestCase):
         (info/'icon.png').write_bytes(b'not a PNG')
         self.assertTrue(self.tool('npc_folders_compare',**args)['isError'])
 
+    def test_large_project_icon_is_validated_before_returning_bounded_chunks(self):
+        from test_project_folders import large_png
+        folder=self.file.parent/'projectMeta';folder.mkdir()
+        (folder/'project.json').write_bytes(b'{}')
+        path=folder/'icon.png'
+        icon=large_png();path.write_bytes(icon)
+        digest=hashlib.sha256(icon).hexdigest()
+        rows=self.value('npc_folders_compare',scope='binari',folder='projectMeta',files=[])['groups'][0]['files']
+        self.assertIn({'path':'projectMeta/icon.png','sha256':digest,'size':len(icon)},rows)
+        issued=[]
+        for offset in range(0,len(icon),CHUNK):
+            args={'scope':'binari','path':'projectMeta/icon.png','offset':offset,'sha256':digest}
+            reply=self.value('npc_folder_file_chunk',**args)
+            issued.append(base64.b64decode(reply['base64']))
+            self.assertLessEqual(len(issued[-1]),CHUNK)
+        self.assertEqual(b''.join(issued),icon)
+        damaged=icon[:-20]+bytes([icon[-20]^1])+icon[-19:];path.write_bytes(damaged)
+        self.assertTrue(self.tool('npc_folder_file_chunk',scope='binari',path='projectMeta/icon.png',offset=0,
+                                  sha256=hashlib.sha256(damaged).hexdigest())['isError'])
+
     def test_project_meta_is_a_regular_multi_project_timer_scope_with_validated_headers(self):
         expected={}
         for project in ('binari','neighbor'):
