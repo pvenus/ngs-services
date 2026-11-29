@@ -3,6 +3,7 @@ import json
 import re
 from hashlib import sha256
 from assembly_contract import pin as prop_pin,image_scale
+from cinematic_item_catalog import get_catalog,latest_only,updating
 
 MAP_ROUTE='/v1/workflow/maps'
 MAP_DELETE_ROOT='canonical-files/binari/cinematics/maps'
@@ -59,9 +60,10 @@ def remove_map_folder(store,command):
             raise PinnedDeleteRejected('stale map before moving') from exc
         # Same cinematic lock as map publication. A durable fenced marker prevents
         # delayed create/update from recreating a retired (or mid-move) map.
-        if frozen is None:store.write(marker,pin)
-        return SingleTargetDelete(SimpleNamespace(root=base.parent),MAP_DELETE_ROOT).remove_locked(
-            {'operationId':operation,'target':target})
+        with updating(store,'maps',mid):
+            if frozen is None:store.write(marker,pin)
+            return SingleTargetDelete(SimpleNamespace(root=base.parent),MAP_DELETE_ROOT).remove_locked(
+                {'operationId':operation,'target':target})
 
 def validate_colliders(graph):
     need(type(graph)is dict)
@@ -163,25 +165,39 @@ def map_context(store,p):
     root=store.root/'backgrounds'
     need(not root.is_symlink())
     if not root.is_dir():raise FileNotFoundError('no map backgrounds')
-    for path in root.glob('*.json'):
-        if not match(path.stem,HASH) or path.is_symlink():continue
-        try:m=json.loads(store._read(path,4096))
-        except FileNotFoundError:continue
-        oid=m.get('officialRequestId','')
-        if not match(oid,OID) or oid[-64:] not in wanted or m.get('sha256')!=path.stem:continue
-        title=m.get('title','')
-        if not isinstance(title,str) or title.endswith((' · 픽셀 생성본',' · 시네마틱 원본')):continue
-        data=path.with_suffix('.png')
-        if not data.is_file() or data.is_symlink():continue
-        row={'id':wanted[oid[-64:]],'title':title.removesuffix(' · 픽셀 보정'),'sha256':path.stem}
-        need(row['id'] not in found);found[row['id']]=row
-        if len(found)==len(ids):return {'backgrounds':[found[v] for v in ids]}
+    def candidates():
+        catalog=store.background_catalog()
+        if catalog is not None:
+            for digest in catalog['itemIds']:
+                yield digest,store.layout_path(f'backgrounds/{digest}/source.json'),store.layout_path(f'backgrounds/{digest}/source.png')
+        else:
+            for path in root.glob('*.json'):
+                if match(path.stem,HASH):yield path.stem,path,path.with_suffix('.png')
+    with store.lock():
+        for digest,path,data in candidates():
+            if path.is_symlink():continue
+            try:m=json.loads(store._read(path,4096))
+            except FileNotFoundError:continue
+            oid=m.get('officialRequestId','')
+            if not match(oid,OID) or oid[-64:] not in wanted or m.get('sha256')!=digest:continue
+            title=m.get('title','')
+            if not isinstance(title,str) or title.endswith((' · 픽셀 생성본',' · 시네마틱 원본')):continue
+            if not data.is_file() or data.is_symlink():continue
+            row={'id':wanted[oid[-64:]],'title':title.removesuffix(' · 픽셀 보정'),'sha256':digest}
+            need(row['id'] not in found);found[row['id']]=row
+            if len(found)==len(ids):return {'backgrounds':[found[v] for v in ids]}
     raise FileNotFoundError('map background not found')
 def map_revision(store,p,write=False,expected=None):
     from server import Conflict
     need(type(p)is dict and match(p.get('mapId'),OID) and type(p.get('revision'))is int and 1<=p['revision']<2**53)
     base=map_base(store,p['mapId']); n=p['revision']
-    if not write:return read_revision(store,base,n)
+    if not write:
+        with store.lock():
+            if latest_only(store,'maps'):
+                catalog=get_catalog(store,'maps')
+                head=None if catalog is None else catalog['entries'].get(p['mapId'])
+                if head is None or head['revision']!=n:raise FileNotFoundError('map revision not active')
+            return read_revision(store,base,n)
     need(set(p)=={'schemaVersion','projectId','mapId','revision','updatedAt','officialRequestId','graph'} and
          p['schemaVersion']=='ngs.map-metadata.v1' and p['projectId']=='binari' and match(p['officialRequestId'],OID))
     graph=p['graph']; validate_colliders(graph); validate_start(graph);validate_decorations(graph);validate_perspective(graph)
@@ -211,9 +227,10 @@ def map_revision(store,p,write=False,expected=None):
                graph['title']!=prior['graph']['title']):raise Conflict('map revision changed')
         # Parts from an interrupted attempt are not published; replacing them is
         # safe while the numeric commit marker is absent and this lock is held.
-        for part,raw in part_bytes.items():store.write(part_path(base,n,part),raw)
-        need(read_group(store,base,n,manifest)==p)
-        store.write(target,encode(manifest))
+        with updating(store,'maps',p['mapId']):
+            for part,raw in part_bytes.items():store.write(part_path(base,n,part),raw)
+            need(read_group(store,base,n,manifest)==p)
+            store.write(target,encode(manifest))
         return read_revision(store,base,n)
 
 

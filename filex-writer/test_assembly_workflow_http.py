@@ -13,7 +13,8 @@ from project_data_service.workflow_file_delete import ASSEMBLY_ROOT,storage_prov
 from project_data_service.workflow_file_update import WorkflowFileUpdate,PATH as UPDATE
 from project_data_service.single_target_delete import ASSEMBLY_CAPABILITY,PATH as DELETE,SCHEMA,SingleTargetDelete
 from project_data_service.workflow_assembly import WorkflowAssembly,PATH,CAP
-from test_cinematic_sequence_http import REPO
+from test_cinematic_sequence_http import REPO,sha
+from cinematic_item_catalog import get_catalog,migrate
 from test_prop_package_http import make,artifact_store
 from project_data_service.filex_read import digest
 from test_scope_registry import UnifiedFixture
@@ -95,10 +96,12 @@ s.close();"""
         failed_route={**model,'layout':{**model['layout'],'well':{**model['layout']['well'],'regionId':'zone-4'}}}
         self.assertEqual(call('',{'claim':gen,'state':{**draft,'puzzles':[failed_route]}},409),{'error':'ASSEMBLY_ROUTE_NOT_PLAYABLE'})
         self.assertEqual(call('/list',{}),{'assemblies':[]})
+        self.assertEqual(migrate(c,'assemblies'),{'items':0})
         first=call('',{'claim':gen,'state':st1})
         self.assertEqual(first['resultRef'],f'binari/cinematics/assemblies/{aid}/1.json')
         root=self.data/'cinematics'/'assemblies'/aid
         initial=(root/'1.json').read_bytes()
+        self.assertEqual(get_catalog(c,'assemblies')['entries'][aid],{'revision':1,'sha256':sha(initial)})
         self.assertEqual(json.loads((root/'revision.json').read_text()),{'revision':1,'officialRequestId':aid})
         with sqlite3.connect(db) as conn:
             conn.execute('UPDATE workflow_tasks SET updated_at=12 WHERE task_id=?',(gen['taskId'],))
@@ -297,6 +300,7 @@ s.close();"""
         self.assertTrue((self.data/'props'/bowl['propId']/'metadata.json').is_file())
         recovery=root.parent/'.storage-quarantine'/receipt['recoveryId']/'target'
         self.assertEqual((recovery/'1.json').read_bytes(),initial)
+        self.assertNotIn(aid,get_catalog(c,'assemblies')['itemIds'])
 
         # A v4 official request has a fresh identity and cannot publish its scaffold.
         from assembly_contract import WATER_STATES,WATER_RULES

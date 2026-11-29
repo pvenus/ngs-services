@@ -270,13 +270,17 @@ _BACKGROUND_DIRECT=(*_BACKGROUND,'@root')
 _DIRECT_ALIASES=(_CINEMATIC_DIRECT,_BACKGROUND_DIRECT)
 _CINEMATIC_GROUPS=('assemblies','backgrounds','maps','meta','scene-index','sources','results','sequences')
 _UI_GROUPS=('assets','titles')
+_CINEMATIC_ITEMS={'maps':'map','assemblies':'assembly'}
+_OFFICIAL_ITEM=re.compile(r'request\.official\.[a-f0-9]{64}')
 _ITEM=re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}')
-_OPTIONAL_CATALOGS={('motion-presets',),('cinematics',),('ui','assets'),('ui','titles'),('props',),_BACKGROUND}
+_OPTIONAL_CATALOGS={('motion-presets',),('cinematics',),('ui','assets'),('ui','titles'),('props',),_BACKGROUND,*((_CINEMATIC,group) for group in _CINEMATIC_ITEMS)}
 
 def _valid_folder(scope):
     if len(scope)<=1:return True
     if scope in _DIRECT_ALIASES:return True
     if scope[:2]==_BACKGROUND and len(scope)==3:return scope[2] in ('meta','sequences') or SHA.fullmatch(scope[2]) is not None
+    if len(scope)==3 and scope[0]==_CINEMATIC and scope[1] in _CINEMATIC_ITEMS:
+        return scope[2]=='meta' or _OFFICIAL_ITEM.fullmatch(scope[2]) is not None
     if len(scope)==2:
         return (scope[0] in (*_SCOPED_CATALOGS,'props') and _ITEM.fullmatch(scope[1]) is not None or
                 scope[0]==_CINEMATIC and scope[1] in _CINEMATIC_GROUPS or
@@ -353,7 +357,27 @@ def _child_dirs(parent,device,allowed=None):
     return values
 
 
-def _discover_new_catalogs(folders,root,project,project_path,name,device,*,asset_scopes=False):
+def _cinematic_item_ids(domain,group):
+    try:
+        with _under(domain,('meta',)) as meta:
+            info=os.stat('content.json',dir_fd=meta,follow_symlinks=False)
+            if not 0<info.st_size<=1024*1024:_bad(409,'FOLDER_SOURCE_UNSAFE')
+            _,raw=_read(meta,'content.json',info,keep=True)
+    except FileNotFoundError:return None
+    try:value=json.loads(raw)
+    except (ValueError,UnicodeError):_bad(409,'FOLDER_SOURCE_UNSAFE')
+    if (type(value)is not dict or set(value)!={'schemaVersion','itemIds','entries'} or
+        value['schemaVersion']!=f'ngs.{_CINEMATIC_ITEMS[group]}-folder-catalog.v1' or
+        type(value['itemIds'])is not list or type(value['entries'])is not dict or
+        value['itemIds']!=sorted(value['entries']) or len(value['itemIds'])>MAX_DIRS or
+        not all(_OFFICIAL_ITEM.fullmatch(oid) and type(entry)is dict and set(entry)=={'revision','sha256'} and
+                type(entry['revision'])is int and 1<=entry['revision']<=MAX_TRANSFER_INTEGER and
+                type(entry['sha256'])is str and SHA.fullmatch(entry['sha256']) for oid,entry in value['entries'].items())):
+        _bad(409,'FOLDER_SOURCE_UNSAFE')
+    return value['itemIds']
+
+
+def _discover_new_catalogs(folders,root,project,project_path,name,device,*,asset_scopes=False,cinematic_item_scopes=False):
     if name=='props':
         paths=project_path+(name,)
         check=_checkpoint(folders,root,paths)
@@ -381,6 +405,18 @@ def _discover_new_catalogs(folders,root,project,project_path,name,device,*,asset
                                         if child in ('meta','sequences') or SHA.fullmatch(child))
                         children.append('/'.join(_BACKGROUND_DIRECT))
                     if marker_bg!=_catalog_marker(backgrounds):_bad()
+            if cinematic_item_scopes:
+                for group in _CINEMATIC_ITEMS:
+                    if name+'/'+group not in children:continue
+                    paths=project_path+(name,group)
+                    group_check=_checkpoint(folders,root,paths)
+                    with _under(cinema,(group,)) as items:
+                        group_marker=_catalog_marker(items)
+                        if group_marker is not None:
+                            ids=_cinematic_item_ids(items,group)
+                            if ids is None:_bad()
+                            children.extend('/'.join((name,group,item)) for item in (*ids,'meta'))
+                        if group_marker!=_catalog_marker(items) or group_check!=_checkpoint(folders,root,paths):_bad()
             if marker!=_catalog_marker(cinema) or check!=_checkpoint(folders,root,project_path+(name,)):_bad()
         return children+['/'.join(_CINEMATIC_DIRECT)]
     children=[]
@@ -412,9 +448,9 @@ def sync_folders(folders,scope,*,motion_preset_scopes=False,catalog_scopes=False
             try:_parts(name)
             except FolderError:_bad(409,'FOLDER_SOURCE_UNSAFE')
             names.append(name)
-            if catalog_scopes and (name in (_CINEMATIC,'ui') or catalog_scopes==2 and name=='props'):
+            if catalog_scopes and (name in (_CINEMATIC,'ui') or catalog_scopes in (2,3) and name=='props'):
                 names.extend(_discover_new_catalogs(folders,root,project,paths,name,before.st_dev,
-                                                    asset_scopes=catalog_scopes==2))
+                                                    asset_scopes=catalog_scopes in (2,3),cinematic_item_scopes=catalog_scopes==3))
             if name in _DIRECT_CATALOGS or name==_MOTION and (motion_preset_scopes or catalog_scopes):
                 with _under(project,(name,)) as domain:
                     checkpoint=_stat(os.fstat(domain))

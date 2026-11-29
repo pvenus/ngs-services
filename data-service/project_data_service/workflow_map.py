@@ -211,9 +211,9 @@ class WorkflowMap(WorkflowCinematic):
     def ready(self):
         with self.planner.snapshot():pass
         with self.writer_factory() as tx:return tx.capabilities().get('workflowMapMetadataV1') is True
-    def call_map(self,path,p):
+    def call_map(self,path,p,*,missing=False):
         with self.writer_factory() as tx:
-            try:return tx.call('POST',WRITER+path,p)
+            try:return tx.call('POST',WRITER+path,p,missing=True) if missing else tx.call('POST',WRITER+path,p)
             except ValueError as e:
                 if str(e)=='KNOWLEDGE_SOURCE_CHANGED':raise CinematicConflict('MAP_REVISION_CONFLICT') from None
                 raise
@@ -236,6 +236,17 @@ class WorkflowMap(WorkflowCinematic):
                      p['imageSha256'] in {r['imageSha256'] for r in b['graph']['regions']})
                 with self.writer_factory() as tx:
                     return tx.call('POST','/v1/workflow/cinematics-background/asset',{'sourceSha256':p['imageSha256']})
+            if op=='publish' and 'intent' not in b:
+                # On a lost response, this exact claimed update may already
+                # be active while its predecessor has intentionally been removed.
+                mid,rev=identity(oid,b)
+                replay=self.call_map('/revision',{'mapId':mid,'revision':rev},missing=True)
+                if replay is not None:
+                    graph_matches(b,p['graph'],prior)
+                    need(stage in ('map_metadata','map_collisions') and replay.get('mapId')==mid and
+                         replay.get('revision')==rev and replay.get('officialRequestId')==oid and
+                         replay.get('graph')==p['graph'])
+                    return {'ok':True,'resultRef':ref(mid,rev)}
             ids=list(dict.fromkeys(r['backgroundId'] for r in b['graph']['regions'] if r['backgroundId'] is not None))
             refs=self.call_map('/context',{'backgroundIds':ids}) if ids else {'backgrounds':[]}
             by_id={r['id']:r['sha256'] for r in refs['backgrounds']}

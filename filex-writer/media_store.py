@@ -114,6 +114,8 @@ class CinematicStore(Store):
   with super().lock():
    self.recover_scene_transaction()
    self.recover_background_transaction()
+   from cinematic_item_catalog import GROUPS,recover
+   for group in GROUPS:recover(self,group)
    yield
  def layout_path(self,relative):
   root=self.root

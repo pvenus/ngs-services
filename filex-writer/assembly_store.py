@@ -3,6 +3,7 @@ import json
 from assembly_contract import LIMIT,OID,V3,V4,SPIRIT_TYPE,payload,definitions_preserved,int_range,keys,match,playable,state,wire,MAX_REV,puzzles,affected_conditions_exist,condition_index
 from map_store import map_base,read_revision,REVISION,deletion_marker
 from server import Conflict
+from cinematic_item_catalog import get_catalog,latest_only,updating
 
 ASSEMBLY='/v1/workflow/assemblies'
 ASSEMBLY_DELETE_ROOT='canonical-files/binari/cinematics/assemblies'
@@ -42,9 +43,10 @@ def remove_assembly_folder(store,command):
             else:need(frozen is not None)
         except (FileNotFoundError,NotADirectoryError,ValueError) as exc:
             raise PinnedDeleteRejected('stale assembly before moving') from exc
-        if frozen is None:store.write(marker,frozen_command)
-        return SingleTargetDelete(SimpleNamespace(root=p.parent),ASSEMBLY_DELETE_ROOT).remove_locked(
-            {'operationId':command['operationId'],'target':t})
+        with updating(store,'assemblies',aid):
+            if frozen is None:store.write(marker,frozen_command)
+            return SingleTargetDelete(SimpleNamespace(root=p.parent),ASSEMBLY_DELETE_ROOT).remove_locked(
+                {'operationId':command['operationId'],'target':t})
 
 def read(store,path,limit=LIMIT):
     need(not path.is_symlink())
@@ -66,9 +68,18 @@ def map_state(store,v):
     need(keys(v,('mapId',)) or keys(v,('mapId','revision','officialRequestId')))
     mid=v['mapId'];p=map_base(store,mid)
     if deletion_marker(store,mid).exists():raise FileNotFoundError('map retired')
+    catalog=get_catalog(store,'maps')
+    recorded=None if catalog is None else catalog['entries'].get(mid)
     if 'revision' in v:
         need(int_range(v['revision'],1,MAX_REV) and match(v['officialRequestId'],OID))
+        if latest_only(store,'maps') and (recorded is None or recorded['revision']!=v['revision']):
+            raise FileNotFoundError('map revision not active')
         m=read_revision(store,p,v['revision']);need(m['officialRequestId']==v['officialRequestId'])
+    elif catalog is not None:
+        if recorded is None:raise FileNotFoundError('map absent')
+        # The published marker, not whichever fragments happen to be present,
+        # selects the current original. Never fall back to an older revision.
+        m=read_revision(store,p,recorded['revision'])
     else:
         ns=[int(x.stem) for x in p.iterdir() if match(x.name,REVISION)]
         if not ns:raise FileNotFoundError('map absent')
@@ -108,7 +119,10 @@ def call(store,operation,body):
             need(keys(body,('assemblyId',) if operation=='head' else ('assemblyId','revision')))
             if retirement(store,body['assemblyId']).exists():raise FileNotFoundError('assembly retired')
             p=base(store,body['assemblyId']);h=head(store,p)
-            if h is None or operation=='revision' and not int_range(body['revision'],1,h['revision']):raise FileNotFoundError('assembly absent')
+            if h is None or operation=='revision' and (
+                    not int_range(body['revision'],1,h['revision']) or
+                    latest_only(store,'assemblies') and body['revision']!=h['revision']):
+                raise FileNotFoundError('assembly absent')
             row=revision(store,p,h['revision'] if operation=='head' else body['revision'])
             if row['revision']==h['revision']:need(row['officialRequestId']==h['officialRequestId'])
             return row
@@ -116,6 +130,10 @@ def call(store,operation,body):
         if retirement(store,body['assemblyId']).exists():raise Conflict('assembly retired')
         p=base(store,body['assemblyId']);h=head(store,p);n=body['revision']
         if expected is not None:
+            if h is not None and h['revision']==n and latest_only(store,'assemblies'):
+                old=revision(store,p,n)
+                if all(old[k]==body[k] for k in old if k!='updatedAt'):return old
+                raise Conflict('assembly revision changed')
             if h is None or h['revision']<expected['revision'] or revision(store,p,expected['revision'])['officialRequestId']!=expected['officialRequestId']:
                 raise Conflict('assembly revision changed')
             if h['revision']>=n:
@@ -151,6 +169,7 @@ def call(store,operation,body):
         raw=wire(body)+b'\n';need(len(raw)<=LIMIT)
         target=p/f'{n}.json';need(not target.is_symlink() and not (p/'revision.json').is_symlink())
         # The head is the commit point. A non-visible orphan may be rewritten.
-        store.write(target,raw)
-        store.write(p/'revision.json',wire({k:body[k] for k in ('revision','officialRequestId')})+b'\n')
+        with updating(store,'assemblies',body['assemblyId']):
+            store.write(target,raw)
+            store.write(p/'revision.json',wire({k:body[k] for k in ('revision','officialRequestId')})+b'\n')
         return body

@@ -847,6 +847,7 @@ def serve(storage_root: Path, host: str, port: int):
         checkpoints=[(('binari','motion-presets'),'.motion-tx.json'),
                      (('binari','cinematics'),'.scene-tx.json'),
                      (('binari','cinematics','backgrounds'),None),
+                     *[(('binari','cinematics',group),'.catalog-txn.json') for group in ('maps','assemblies')],
                      (('binari','props'),'.catalog-txn.json'),
                      *[(('binari','ui',group),'.catalog-txn.json') for group in ('assets','titles')]]
         if npc_folder_delete=='1' or planning_update=='1' or planning_add=='1' or shared_plan=='1':

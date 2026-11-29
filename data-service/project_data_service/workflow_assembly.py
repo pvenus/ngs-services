@@ -82,7 +82,8 @@ class WorkflowAssembly(WorkflowCinematic):
         existing=self.cine('revision',{'assemblyId':aid,'revision':rev},missing=True)
         if existing is not None:
             if existing['officialRequestId']!=oid:raise CinematicConflict('ASSEMBLY_REVISION_CONFLICT')
-            context=self.model_context(self.cine('map',existing['map'])) if 'assemblyId' not in p else None
+            current=self.cine('map',{'mapId':existing['map']['mapId']},missing=True) if 'assemblyId' not in p else None
+            context=self.model_context(current) if current is not None else None
             need(existing['updatedAt']<=stamp)
             return self.check(oid,existing['updatedAt'],p,existing),context,True
         if 'assemblyId' in p:

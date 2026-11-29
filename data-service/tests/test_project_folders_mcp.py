@@ -545,3 +545,47 @@ class Tests(unittest.TestCase):
             failed=self.tool(name,scope='binari',files=rows,includeDeleted=True)
             self.assertTrue(failed['isError']);self.assertNotIn('structuredContent',failed)
             self.assertEqual(json.loads(failed['content'][0]['text'])['status'],400)
+
+    def test_map_assembly_revision3_discovery_uses_only_catalogs_and_exact_item_scopes(self):
+        project=self.file.parent
+        map_id='request.official.'+'a'*64
+        assembly_id='request.official.'+'b'*64
+        orphan='request.official.'+'c'*64
+        def write(path,raw):
+            p=project/path;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(raw)
+        write('cinematics/meta/content.json',b'{}')
+        write(f'cinematics/maps/{map_id}/16.json',b'map revision')
+        write(f'cinematics/maps/{orphan}/5.part.json',b'not committed')
+        write(f'cinematics/assemblies/{assembly_id}/7.json',b'assembly revision')
+        write('cinematics/assemblies/.hidden/secret.txt',b'internal')
+        for kind,group,oid,revision,raw in (
+            ('map','maps',map_id,16,b'map revision'),('assembly','assemblies',assembly_id,7,b'assembly revision')):
+            write(f'cinematics/{group}/meta/content.json',json.dumps({
+                'schemaVersion':f'ngs.{kind}-folder-catalog.v1','itemIds':[oid],
+                'entries':{oid:{'revision':revision,'sha256':hashlib.sha256(raw).hexdigest()}}
+            }).encode())
+        roots=lambda version:set(self.value('npc_project_sync_folders',scope='binari',catalogScopes=version)['folders'])
+        with patch.object(recursive_folders,'_read',wraps=recursive_folders._read) as read:
+            self.assertEqual(roots(3)-roots(2),{
+                f'cinematics/maps/{map_id}','cinematics/maps/meta',
+                f'cinematics/assemblies/{assembly_id}','cinematics/assemblies/meta'})
+            self.assertEqual([x.args[1] for x in read.call_args_list],['content.json','content.json'])
+        source=configured(project.parent,'127.0.0.1',validate_mount=False)
+        source.read_checkpoints=((('binari','cinematics'),'.scene-tx.json'),
+            (('binari','cinematics','maps'),'.catalog-txn.json'),(('binari','cinematics','assemblies'),'.catalog-txn.json'))
+        args={'scope':'binari','folder':f'cinematics/maps/{map_id}','includeDeleted':True,'files':[]}
+        with patch.object(recursive_folders,'_read',wraps=recursive_folders._read) as read:
+            answer=recursive_folders.compare(source,args)
+            self.assertEqual([x.args[1] for x in read.call_args_list],['16.json'])
+            self.assertEqual(len(answer['groups'][0]['files']),1)
+        write('cinematics/assemblies/.catalog-txn.json',b'{}')
+        self.assertEqual(recursive_folders.compare(source,args),answer)
+        write('cinematics/maps/.catalog-txn.json',b'{}')
+        with self.assertRaisesRegex(recursive_folders.FolderError,'FOLDER_DOMAIN_COMMIT_IN_PROGRESS'):
+            recursive_folders.compare(source,args)
+        (project/'cinematics/maps/.catalog-txn.json').unlink()
+        (project/f'cinematics/maps/{map_id}/16.json').unlink()
+        (project/f'cinematics/maps/{map_id}').rmdir()
+        row=answer['groups'][0]['files'][0]
+        self.assertEqual(recursive_folders.compare(source,{**args,'files':[{k:row[k] for k in ('path','sha256')} ]})['deleted'],
+                         [{k:row[k] for k in ('path','sha256')}])

@@ -40,13 +40,17 @@ class MapMetadata:
     def write(self,provider,oid,p):
         mid=p['target']['path'];expected=p['expected'];rev=expected['revision']+1
         prior=provider.storage(MAP_WRITER+'/revision',{'mapId':mid,'revision':rev-1},missing=True)
-        if prior is None or prior['officialRequestId']!=expected['officialRequestId']:
-            raise CinematicConflict('FILE_UPDATE_REVISION_CONFLICT')
-        content=self.logical_content(prior['graph'],p['content'])
         replay=provider.storage(MAP_WRITER+'/revision',{'mapId':mid,'revision':rev},missing=True)
+        if prior is not None and prior['officialRequestId']!=expected['officialRequestId']:
+            raise CinematicConflict('FILE_UPDATE_REVISION_CONFLICT')
         if replay is not None:
+            # The same claimed official request can replay its currently
+            # published original after its predecessor was intentionally removed.
+            content=self.logical_content((prior or replay)['graph'],p['content'])
             if not self.matches(replay,oid,mid,rev,content):raise CinematicConflict('FILE_UPDATE_REVISION_CONFLICT')
             return replay
+        if prior is None:raise CinematicConflict('FILE_UPDATE_REVISION_CONFLICT')
+        content=self.logical_content(prior['graph'],p['content'])
         ids=list(dict.fromkeys(r['backgroundId'] for r in content['regions']))
         refs=provider.storage(MAP_WRITER+'/context',{'backgroundIds':ids})
         by_id={r['id']:r['sha256'] for r in refs['backgrounds']}
@@ -58,8 +62,9 @@ class MapMetadata:
         return provider.storage(MAP_WRITER+'/metadata-update',{'expected':expected,'state':result})
     def matches(self,result,oid,mid,rev,content,*,provider=None):
         if provider is not None:
-            prior=self.read(provider,mid,rev-1)
-            content=self.logical_content(prior['graph'],content)
+            if type(result) is not dict or result.get('mapId')!=mid or result.get('revision')!=rev or result.get('officialRequestId')!=oid:return False
+            prior=provider.storage(MAP_WRITER+'/revision',{'mapId':mid,'revision':rev-1},missing=True)
+            content=self.logical_content((prior or result)['graph'],content)
         return (type(result) is dict and result.get('mapId')==mid and result.get('revision')==rev and
                 result.get('officialRequestId')==oid and result.get('graph')==content)
 
@@ -79,15 +84,16 @@ class AssemblyMetadata:
     def write(self,provider,oid,p):
         aid=p['target']['path'];expected=p['expected'];content=p['content'];rev=expected['revision']+1
         prior=provider.storage(ASSEMBLY_WRITER+'/revision',{'assemblyId':aid,'revision':expected['revision']},missing=True)
-        if prior is None or prior['officialRequestId']!=expected['officialRequestId']:
-            raise CinematicConflict('FILE_UPDATE_REVISION_CONFLICT')
-        if content['title']!=prior['title'] or content['mapId']!=prior['map']['mapId']:
-            raise CinematicConflict('FILE_UPDATE_ASSEMBLY_IDENTITY_IMMUTABLE')
         replay=provider.storage(ASSEMBLY_WRITER+'/revision',{'assemblyId':aid,'revision':rev},missing=True)
+        if prior is not None and prior['officialRequestId']!=expected['officialRequestId']:
+            raise CinematicConflict('FILE_UPDATE_REVISION_CONFLICT')
         if replay is not None:
-            if not self.matches(replay,oid,aid,rev,content) or replay['map']!=prior['map']:
+            if not self.matches(replay,oid,aid,rev,content) or prior is not None and replay['map']!=prior['map']:
                 raise CinematicConflict('FILE_UPDATE_REVISION_CONFLICT')
             return replay
+        if prior is None:raise CinematicConflict('FILE_UPDATE_REVISION_CONFLICT')
+        if content['title']!=prior['title'] or content['mapId']!=prior['map']['mapId']:
+            raise CinematicConflict('FILE_UPDATE_ASSEMBLY_IDENTITY_IMMUTABLE')
         rows=content['puzzles'];mid=content['mapId']
         if not definitions_preserved(prior['puzzles'],rows):
             raise CinematicConflict('FILE_UPDATE_ASSEMBLY_DEFINITION_IMMUTABLE')

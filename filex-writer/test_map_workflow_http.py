@@ -16,6 +16,7 @@ from project_data_service.workflow_file_update import WorkflowFileUpdate,PATH as
 from project_data_service.single_target_delete import PATH as DELETE,MAP_CAPABILITY,SCHEMA,SingleTargetDelete
 from project_data_service.workflow_file_delete import MAP_ROOT,storage_provider
 from map_store import encode,map_revision
+from cinematic_item_catalog import get_catalog,migrate
 from server import Conflict
 from test_cinematic_sequence_http import REPO,png,sha
 from test_scope_registry import UnifiedFixture
@@ -104,6 +105,12 @@ s.close();"""
         self.assertEqual(call('/result',{'officialRequestId':oid}),result)
 
         original=f.read_bytes()
+        self.assertEqual(migrate(store,'maps',dry_run=True),{'items':1})
+        self.assertIsNone(get_catalog(store,'maps'))
+        self.assertEqual(migrate(store,'maps'),{'items':1})
+        self.assertEqual(get_catalog(store,'maps')['entries'][oid],{'revision':1,'sha256':sha(original)})
+        self.assertEqual(f.read_bytes(),original)
+        self.assertEqual(store.migrate_background_layout(),{'backgrounds':5})
         box={'id':'wall-1','regionId':'zone-2','rect':{'x':10,'y':20,'width':130,'height':300}}
         round_wall={**box,'id':'round-1','shape':'ellipse','rotation':45}
         changed={**posted,'startPoint':{'x':90,'y':350},'colliders':[box,round_wall]}
@@ -115,6 +122,7 @@ s.close();"""
         update_result=call('',{'claim':update_claim,'graph':changed})
         self.assertEqual(update_result,{'ok':True,'resultRef':f'binari/cinematics/maps/{oid}/2.json'})
         self.assertEqual(f.read_bytes(),original)
+        self.assertEqual(get_catalog(store,'maps')['entries'][oid],{'revision':2,'sha256':sha(f.with_name('2.json').read_bytes())})
         self.assertEqual(map_revision(store,{'mapId':oid,'revision':2})['graph'],changed)
         with sqlite3.connect(db) as conn:
             conn.execute("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE official_request_id=?",
