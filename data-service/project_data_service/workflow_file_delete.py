@@ -112,14 +112,18 @@ def active_portrait_group_dependency(db,owner,source):
           AND (t.status IN ('pending','running','saving') OR t.status='failed' AND t.retry_count<t.retry_limit)
           AND (
              json_extract(q.payload,'$.npcId')=? AND (
-               q.request_type='npc.portrait.eight-way' AND json_extract(q.payload,'$.sourceId')=?
+               q.request_type='npc.portrait.eight-way' AND json_extract(t.task_input,'$.source.id')=?
                OR ?='named' AND q.request_type='npc.portrait.add' AND json_extract(q.payload,'$.key')=?
-               OR ?='standard' AND q.request_type LIKE 'npc.%' AND json_extract(q.payload,'$.posePreset')=?
+               OR ?='standard' AND (
+                 q.request_type LIKE 'npc.%' AND json_extract(q.payload,'$.posePreset')=?
+                 OR q.request_type='npc.animation.regenerate' AND t.task_type='npc.animation-native-png'
+                   AND json_extract(t.task_input,'$.posePreset')=?
+               )
              )
              OR ?='standard' AND q.request_type LIKE 'npc.%'
                AND json_extract(q.payload,'$.character.npcId')=?
           ) LIMIT 1
-        ''',(owner,source,family,key,family,key,family,owner)).fetchone() is not None
+        ''',(owner,source,family,key,family,key,key,family,owner)).fetchone() is not None
 
 def authorize_for(planner,root):
     def graph(db,oid):
