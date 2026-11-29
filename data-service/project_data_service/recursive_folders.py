@@ -263,8 +263,25 @@ def _inventory(fd,*,hash_files,scope_parts,root_only=False):
 _DIRECT_CATALOGS=('concept','npcs')
 _MOTION='motion-presets'
 _SCOPED_CATALOGS=(*_DIRECT_CATALOGS,_MOTION)
+_CINEMATIC='cinematics'
+_CINEMATIC_DIRECT=(_CINEMATIC,'@root')
+_CINEMATIC_GROUPS=('assemblies','backgrounds','maps','meta','scene-index','sources','results','sequences')
+_UI_GROUPS=('assets','titles')
+_ITEM=re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}')
+_OPTIONAL_CATALOGS={('motion-presets',),('cinematics',),('ui','assets'),('ui','titles')}
 
-def _motion_catalog(domain):
+def _valid_folder(scope):
+    if len(scope)<=1:return True
+    if scope==_CINEMATIC_DIRECT:return True
+    if len(scope)==2:
+        return (scope[0] in _SCOPED_CATALOGS and _ITEM.fullmatch(scope[1]) is not None or
+                scope[0]==_CINEMATIC and scope[1] in _CINEMATIC_GROUPS or
+                scope[0]=='ui' and scope[1] in _UI_GROUPS)
+    return (len(scope)==3 and (scope[:2]==(_CINEMATIC,'scenes') or
+            scope[0]=='ui' and scope[1] in _UI_GROUPS) and _ITEM.fullmatch(scope[2]) is not None)
+
+
+def _catalog_marker(domain):
     # Legacy whole-folder deployments have no published index yet. Do not
     # silently treat an unsafe meta entry as absence.
     try:
@@ -292,8 +309,8 @@ def _checkpoint(folders,root,paths):
                     try:os.stat(item,dir_fd=domain,follow_symlinks=False)
                     except FileNotFoundError:pass
                     else:_bad(409,'FOLDER_DOMAIN_COMMIT_IN_PROGRESS')
-                if scope[-1]==_MOTION:
-                    out.append((_stat(os.fstat(domain)),_motion_catalog(domain)))
+                if scope[1:] in _OPTIONAL_CATALOGS:
+                    out.append((_stat(os.fstat(domain)),_catalog_marker(domain)))
                     continue
                 if scope[-1] in _DIRECT_CATALOGS:
                     with _under(domain,('meta',)) as catalog:
@@ -303,7 +320,7 @@ def _checkpoint(folders,root,paths):
                 if not stat.S_ISREG(current.st_mode) or current.st_nlink!=1:_bad(409,'FOLDER_SOURCE_UNSAFE')
                 out.append((_stat(os.fstat(domain)),_stat(current)))
         except FileNotFoundError:
-            if scope[-1]==_MOTION and len(paths)<=len(scope):out.append(None)
+            if scope[1:] in _OPTIONAL_CATALOGS and len(paths)<=len(scope):out.append(None)
             else:_bad(409,'FOLDER_DOMAIN_CATALOG_UNAVAILABLE')
     return tuple(out)
 
@@ -318,7 +335,47 @@ def _verify_project_device(root,project):
     if os.fstat(project).st_dev!=os.fstat(root).st_dev:_bad(409,'FOLDER_SOURCE_UNSAFE')
 
 
-def sync_folders(folders,scope,*,motion_preset_scopes=False):
+def _child_dirs(parent,device,allowed=None):
+    values=[]
+    before=_stat(os.fstat(parent))
+    for child in sorted(os.listdir(parent)):
+        if child.startswith('.') or allowed is not None and child not in allowed:continue
+        entry=os.stat(child,dir_fd=parent,follow_symlinks=False)
+        if not stat.S_ISDIR(entry.st_mode):continue
+        if entry.st_dev!=device or not _ITEM.fullmatch(child):_bad(409,'FOLDER_SOURCE_UNSAFE')
+        values.append(child)
+    if before!=_stat(os.fstat(parent)):_bad()
+    return values
+
+
+def _discover_new_catalogs(folders,root,project,project_path,name,device):
+    if name==_CINEMATIC:
+        check=_checkpoint(folders,root,project_path+(name,))
+        with _under(project,(name,)) as cinema:
+            marker=_catalog_marker(cinema)
+            if marker is None:return []
+            children=[name+'/'+child for child in _child_dirs(cinema,device,_CINEMATIC_GROUPS)]
+            try:
+                with _under(cinema,('scenes',)) as scenes:
+                    children.extend(name+'/scenes/'+child for child in _child_dirs(scenes,device))
+            except FileNotFoundError:pass
+            if marker!=_catalog_marker(cinema) or check!=_checkpoint(folders,root,project_path+(name,)):_bad()
+        return children+['/'.join(_CINEMATIC_DIRECT)]
+    children=[]
+    with _under(project,('ui',)) as ui:
+        groups=_child_dirs(ui,device,_UI_GROUPS)
+        for group in groups:
+            paths=project_path+('ui',group)
+            state=_checkpoint(folders,root,paths)
+            with _under(ui,(group,)) as cur:
+                marker=_catalog_marker(cur)
+                if marker is None:continue
+                children.extend('ui/'+group+'/'+item for item in _child_dirs(cur,device))
+                if marker!=_catalog_marker(cur) or state!=_checkpoint(folders,root,paths):_bad()
+    return ['ui/'+g for g in groups]+children if children else []
+
+
+def sync_folders(folders,scope,*,motion_preset_scopes=False,catalog_scopes=False):
     paths=_parts(scope)
     if len(paths)!=1 or not PROJECT.fullmatch(paths[0]):_bad(400,'FOLDER_PATH_INVALID')
     with folders._root() as root,folders._project(root,scope) as project:
@@ -333,11 +390,13 @@ def sync_folders(folders,scope,*,motion_preset_scopes=False):
             try:_parts(name)
             except FolderError:_bad(409,'FOLDER_SOURCE_UNSAFE')
             names.append(name)
-            if name in _DIRECT_CATALOGS or name==_MOTION and motion_preset_scopes:
+            if catalog_scopes and name in (_CINEMATIC,'ui'):
+                names.extend(_discover_new_catalogs(folders,root,project,paths,name,before.st_dev))
+            if name in _DIRECT_CATALOGS or name==_MOTION and (motion_preset_scopes or catalog_scopes):
                 with _under(project,(name,)) as domain:
                     checkpoint=_stat(os.fstat(domain))
                     motion_catalog=_checkpoint(folders,root,paths+(name,)) if name==_MOTION else ()
-                    published=_motion_catalog(domain) if name==_MOTION else None
+                    published=_catalog_marker(domain) if name==_MOTION else None
                     if name==_MOTION and published is None:
                         continue
                     for child in sorted(os.listdir(domain)):
@@ -347,14 +406,14 @@ def sync_folders(folders,scope,*,motion_preset_scopes=False):
                         if entry.st_dev!=before.st_dev or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}',child):
                             _bad(409,'FOLDER_SOURCE_UNSAFE')
                         names.append(name+'/'+child)
-                    if checkpoint!=_stat(os.fstat(domain)) or name==_MOTION and (published!=_motion_catalog(domain) or motion_catalog!=_checkpoint(folders,root,paths+(name,))):_bad()
+                    if checkpoint!=_stat(os.fstat(domain)) or name==_MOTION and (published!=_catalog_marker(domain) or motion_catalog!=_checkpoint(folders,root,paths+(name,))):_bad()
             if len(names)>MAX_DIRS:_bad(409,'FOLDER_TREE_LIMIT')
         if _stat(os.fstat(project))!=_stat(before):_bad()
         _verify_root(folders,root)
     return {'scope':scope,'folders':names}
 
 
-def _compare_folder(folders,root,paths,folder,*,include_deleted):
+def _compare_folder(folders,root,paths,folder,*,include_deleted,direct_only=False):
     target=paths+folder
     # Open and verify the project separately even when the selected folder was
     # removed. An unavailable project/mount is not evidence of deletion.
@@ -367,7 +426,7 @@ def _compare_folder(folders,root,paths,folder,*,include_deleted):
             with _under(project,folder) as directory:
                 opened=True
                 checkpoint=_checkpoint(folders,root,target) if folder else ()
-                options={'scope_parts':target,'root_only':not folder or len(folder)==1 and folder[0] in _DIRECT_CATALOGS}
+                options={'scope_parts':target,'root_only':direct_only or not folder or len(folder)==1 and folder[0] in _DIRECT_CATALOGS}
                 before,actual=_inventory(directory,hash_files=True,**options)
                 with _under(project,folder) as check:
                     after,_=_inventory(check,hash_files=False,**options)
@@ -381,13 +440,14 @@ def _compare_folder(folders,root,paths,folder,*,include_deleted):
                 with _under(project,folder[:-1]) as base:
                     os.stat(folder[-1],dir_fd=base,follow_symlinks=False)
             except FileNotFoundError:
-                if len(folder)==2:
+                if len(folder)>=2:
                     # A rename/delete must not bypass the domain commit checkpoint.
                     first=_checkpoint(folders,root,target)
-                    with _under(project,folder[:-1]) as base:
-                        try:os.stat(folder[-1],dir_fd=base,follow_symlinks=False)
-                        except FileNotFoundError:pass
-                        else:_bad()
+                    try:
+                        with _under(project,folder[:-1]) as base:
+                            os.stat(folder[-1],dir_fd=base,follow_symlinks=False)
+                    except FileNotFoundError:pass
+                    else:_bad()
                     if first!=_checkpoint(folders,root,target):_bad()
                 if not include_deleted:_bad(404,'FOLDER_SCOPE_NOT_FOUND')
                 if _stat(os.fstat(project))!=_stat(parent):_bad()
@@ -406,9 +466,11 @@ def compare(folders,value,*,operation='internal_compare'):
         _bad(400,'FOLDER_COMPARE_INVALID')
     include_deleted=value.get('includeDeleted',False)
     paths=_parts(value['scope'],empty=True);seen={}
-    folder=_parts(value['folder'],empty=True) if 'folder' in value else None
-    if folder is not None and ((len(folder)>1 and not (len(folder)==2 and folder[0] in _SCOPED_CATALOGS and re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}',folder[1]))) or len(paths)!=1 or not PROJECT.fullmatch(paths[0])):
+    scope_folder=_parts(value['folder'],empty=True) if 'folder' in value else None
+    if scope_folder is not None and (not _valid_folder(scope_folder) or len(paths)!=1 or not PROJECT.fullmatch(paths[0])):
         _bad(400,'FOLDER_COMPARE_INVALID')
+    direct_only=scope_folder==_CINEMATIC_DIRECT
+    folder=(_CINEMATIC,) if direct_only else scope_folder
     for item in value['files']:
         if (type(item) is not dict or set(item)!={'path','sha256'} or not isinstance(item['sha256'],str)
                 or not SHA.fullmatch(item['sha256'])):_bad(400,'FOLDER_COMPARE_INVALID')
@@ -416,12 +478,12 @@ def compare(folders,value,*,operation='internal_compare'):
         if (key in seen or (include_deleted or folder is not None) and len(paths)+len(key)>64
                 or folder==() and len(key)!=1
                 or folder and (key[:len(folder)]!=folder or len(key)<=len(folder))
-                or folder and len(folder)==1 and folder[0] in _DIRECT_CATALOGS and len(key)!=2):
+                or folder and len(folder)==1 and (direct_only or folder[0] in _DIRECT_CATALOGS) and len(key)!=2):
             _bad(400,'FOLDER_COMPARE_INVALID')
         seen[key]=item['sha256']
     if folder is not None:
-        with _SCOPED_COMPARE.hold(operation,'/'.join(paths+folder)),folders._root() as root:
-            actual=_compare_folder(folders,root,paths,folder,include_deleted=include_deleted)
+        with _SCOPED_COMPARE.hold(operation,'/'.join(paths+scope_folder)),folders._root() as root:
+            actual=_compare_folder(folders,root,paths,folder,include_deleted=include_deleted,direct_only=direct_only)
     else:
         capacity=_ROOT_COMPARE if _root_scope(paths) else _SCOPED_COMPARE
         with capacity.hold(operation,value['scope']),folders._root() as root:
@@ -451,7 +513,7 @@ def compare(folders,value,*,operation='internal_compare'):
     groups={}
     for key,(sha,size) in actual.items():
         if seen.get(key)!=sha:
-            groups.setdefault('/'.join(folder) if folder is not None else key[0] if len(key)>1 else '',[]).append({'path':'/'.join(key),'sha256':sha,'size':size})
+            groups.setdefault('/'.join(scope_folder) if scope_folder is not None else key[0] if len(key)>1 else '',[]).append({'path':'/'.join(key),'sha256':sha,'size':size})
     result={'scope':value['scope'],'groups':[{'folder':folder,'files':groups[folder]} for folder in sorted(groups)]}
     if include_deleted:
         removed=sorted(('/'.join(key),sha) for key,sha in seen.items() if key not in actual)

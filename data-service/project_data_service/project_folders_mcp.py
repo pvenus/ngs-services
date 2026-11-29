@@ -30,6 +30,7 @@ _ANNOTATIONS={'readOnlyHint':True,'destructiveHint':False,'idempotentHint':True,
 _LIST_ARGS=object_()
 _SYNC_ARGS=object_(scope=_PATH)
 _SYNC_ARGS['properties']['motionPresetScopes']={'type':'boolean','const':True}
+_SYNC_ARGS['properties']['catalogScopes']={'type':'boolean','const':True}
 _COMPARE_ARGS=object_(scope=_PATH,files=array(object_(path=_PATH,sha256=_HASH),files.MAX_ENTRIES))
 _COMPARE_ARGS['properties']['folder']={'type':'string','maxLength':255,'description':'One top-level folder name; empty selects direct project files only.'}
 _COMPARE_ARGS['properties']['includeDeleted']={'type':'boolean','const':True}
@@ -73,11 +74,13 @@ def _call(handler,id,folders,name,args):
     allowed=set(mapping[name]['properties'])
     if (type(args) is not dict or not required<=set(args) or not set(args)<=allowed
             or 'includeDeleted' in args and args['includeDeleted'] is not True
-            or 'motionPresetScopes' in args and args['motionPresetScopes'] is not True):
+            or 'motionPresetScopes' in args and args['motionPresetScopes'] is not True
+            or 'catalogScopes' in args and args['catalogScopes'] is not True
+            or 'motionPresetScopes' in args and 'catalogScopes' in args):
         return _error(handler,id,-32602,'Invalid tool arguments')
     try:
         if name==_LIST:value={'projects':folders.projects()}
-        elif name==_SYNC_FOLDERS:value=files.sync_folders(folders,args['scope'],motion_preset_scopes=args.get('motionPresetScopes',False))
+        elif name==_SYNC_FOLDERS:value=files.sync_folders(folders,args['scope'],motion_preset_scopes=args.get('motionPresetScopes',False),catalog_scopes=args.get('catalogScopes',False))
         elif name==_COMPARE:value=files.compare(folders,args,operation='mcp_compare')
         else:
             with files.fetch_capacity(args['scope']).hold('mcp_file_chunk',args['scope']):

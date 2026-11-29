@@ -3,6 +3,9 @@ Root is a dedicated deployment binding, never supplied by a worker.
 """
 import base64, hashlib, io, json, re, struct, wave, zlib
 from pathlib import Path
+from contextlib import contextmanager
+from datetime import datetime,timezone
+import time
 from server import Store, Conflict
 
 from media_validation import SCOPE,wire,sha,require,validate,png
@@ -86,8 +89,101 @@ def validate_cinematic_mp4(data,m):
   at+=size
  require(kinds=={b'ftyp',b'mdat',b'moov'},'cinematic mp4 incomplete')
 
+CINEMATIC_FOLDER_SCHEMA='ngs.cinematic-folder-catalog.v1'
+
+def validate_folder_catalog(value):
+ require(type(value)is dict and set(value)=={'schemaVersion','sequenceLocations','resultLocations','archiveSequenceIds'}
+  and value['schemaVersion']==CINEMATIC_FOLDER_SCHEMA
+  and type(value['sequenceLocations'])is dict and type(value['resultLocations'])is dict
+  and type(value['archiveSequenceIds'])is list,'cinematic folder catalog schema')
+ require(all(cinematic_match(k,CINEMATIC_ID) and type(v)is dict and set(v)=={'kind','sourceSha256'}
+             and v['kind'] in ('scene','background') and cinematic_match(v['sourceSha256'],CINEMATIC_DIGEST)
+             for k,v in value['sequenceLocations'].items()),'cinematic sequence catalog')
+ require(all(cinematic_match(k,CINEMATIC_ID) and cinematic_match(v,CINEMATIC_DIGEST)
+             for k,v in value['resultLocations'].items()),'cinematic result catalog')
+ require((not value['archiveSequenceIds'] or value['archiveSequenceIds']==sorted(archive_ids(value['archiveSequenceIds'],MAX_ARCHIVED))) and
+          not set(value['archiveSequenceIds'])&value['sequenceLocations'].keys(),'cinematic archive catalog')
+ return value
+
 class CinematicStore(Store):
  namespace='canonical-files/binari/cinematics/'
+ FOLDER_INDEX='meta/content.json'
+ SCENE_JOURNAL='.scene-tx.json'
+ @contextmanager
+ def lock(self):
+  with super().lock():
+   self.recover_scene_transaction()
+   yield
+ def layout_path(self,relative):
+  root=self.root
+  for part in relative.split('/'):
+   require(part not in ('','.','..'),'cinematic layout relative path')
+   root=root/part
+   require(not root.is_symlink(),'cinematic layout path link')
+  return root
+ def ensure_no_live_title_pins(self,sequence_ids):
+  ids=set(sequence_ids)
+  if not ids:return
+  titles=self.root.parent/'ui'/'titles'
+  require(not titles.is_symlink() and not titles.parent.is_symlink(),'cinematic title scope link')
+  if not titles.exists():return
+  for title in titles.iterdir():
+   if not cinematic_match(title.name,CINEMATIC_ID):continue
+   require(title.is_dir() and not title.is_symlink(),'cinematic title scope')
+   manifest=title/'metadata.json'
+   if not manifest.exists():continue
+   raw=self._read(manifest,1024*1024)
+   value=json.loads(raw)
+   if value.get('content',{}).get('background',{}).get('sequence',{}).get('id') in ids:
+    raise PinnedDeleteRejected('cinematic sequence referenced by current title')
+ def folder_catalog(self):
+  p=self.layout_path(self.FOLDER_INDEX)
+  try:raw=self._read(p,1024*1024)
+  except FileNotFoundError:return None
+  value=validate_folder_catalog(json.loads(raw))
+  require(raw==wire(value),'cinematic folder catalog bytes')
+  return value
+ def publish_catalog(self,catalog):
+  self.write(self.layout_path(self.FOLDER_INDEX),wire(validate_folder_catalog(catalog)))
+ def layout_move(self,source,target):
+  before=self.layout_path(source);after=self.layout_path(target)
+  if not before.exists():
+   require(after.exists(),'cinematic staged move lost both ends')
+   return
+  require(not after.exists(),'cinematic staged move destination already present')
+  after.parent.mkdir(mode=0o700,parents=True,exist_ok=True)
+  os.rename(before,after)
+  changed_dirs={before.parent}
+  parent=after.parent
+  while parent!=self.root:
+   changed_dirs.add(parent);parent=parent.parent
+  for folder in sorted(changed_dirs,key=lambda p:len(p.parts),reverse=True)+[self.root]:seq_sync_dir(folder)
+ def recover_scene_transaction(self):
+  p=self.layout_path(self.SCENE_JOURNAL)
+  try:raw=self._read(p,1024*1024)
+  except FileNotFoundError:return
+  tx=json.loads(raw);require(raw==wire(tx),'cinematic folder transaction bytes')
+  for before,after in tx['moves']:self.layout_move(before,after)
+  for relative,record in tx.get('records',{}).items():
+   self.write(self.layout_path(relative),wire(record))
+  self.publish_catalog(tx['catalog'])
+  p.unlink()
+  seq_sync_dir(self.root)
+ def commit_scene_transaction(self,catalog,moves=(),records=None):
+  self.write(self.layout_path(self.SCENE_JOURNAL),wire({'catalog':validate_folder_catalog(catalog),
+   'moves':list(moves),'records':records or {}}))
+  self.recover_scene_transaction()
+ def sequence_location(self,manifest):
+  return {'kind':'background' if manifest.get('group') else 'scene','sourceSha256':manifest['sourceSha256']}
+ def located_sequence(self,oid,entry):
+  return (self.layout_path('backgrounds/sequences/'+oid) if entry['kind']=='background'
+          else self._scene_child(self._scene_dir(entry['sourceSha256']),'sequences',oid))
+ def archive_slot(self,used=()):
+  ms=time.time_ns()//1_000_000
+  for tick in range(ms,ms+10000):
+   name=datetime.fromtimestamp(tick//1000,timezone.utc).strftime('%Y%m%dT%H%M%S')+f'.{tick%1000:03d}Z'
+   if name not in used and not self.layout_path('.versions/'+name).exists():return name
+  raise Conflict('cinematic archive slot exhausted')
  def _ensure_unretired_source(self,sha256):
   CinematicTargetDelete(self).ensure_source_active(sha256)
  def _path(self,folder,name):
@@ -111,7 +207,7 @@ class CinematicStore(Store):
   leaf=scene/('source.'+ext)
   require(not leaf.is_symlink(),'cinematic source link')
   old=self._path('sources',source+'.'+ext)
-  if scene.exists():return leaf
+  if scene.exists() or self.folder_catalog() is not None:return leaf
   if write and not any(self._path('sources',source+'.'+kind).exists() for kind in ('png','json')):return leaf
   return old
  def _location(self,folder,oid):
@@ -121,6 +217,14 @@ class CinematicStore(Store):
   require(not root.is_symlink() and not base.is_symlink() and not p.is_symlink(),'cinematic location links')
   return p
  def _located_scene(self,folder,oid):
+  catalog=self.folder_catalog()
+  if catalog is not None:
+   if folder=='results':
+    source=catalog['resultLocations'].get(oid)
+   else:
+    entry=catalog['sequenceLocations'].get(oid)
+    source=entry['sourceSha256'] if entry and entry['kind']=='scene' else None
+   return self._scene_dir(source) if source else None
   try:raw=self._read(self._location(folder,oid),256)
   except FileNotFoundError:return None
   value=json.loads(raw)
@@ -130,12 +234,20 @@ class CinematicStore(Store):
   previous=self._located_scene(folder,oid)
   scene=self._scene_dir(source)
   if previous is not None and previous!=scene:raise Conflict('cinematic location already assigned')
-  if previous is None:self.write(self._location(folder,oid),wire({'sourceSha256':source}))
+  if previous is None:
+   catalog=self.folder_catalog()
+   if catalog is None:self.write(self._location(folder,oid),wire({'sourceSha256':source}))
+   else:
+    require(folder=='results','scene sequence catalog commits with directory publish')
+    catalog['resultLocations'][oid]=source
+    self.publish_catalog(catalog)
   return scene
  def _result_path(self,oid,ext):
   require(ext in ('json','mp4'),'cinematic result extension')
   scene=self._located_scene('results',oid)
-  return (self._scene_child(scene,'results',oid+'.'+ext) if scene is not None else self._path('results',oid+'.'+ext))
+  if scene is not None:return self._scene_child(scene,'results',oid+'.'+ext)
+  if self.folder_catalog() is not None:return self.layout_path('.unpublished/results/'+oid+'.'+ext)
+  return self._path('results',oid+'.'+ext)
  def _read(self,path,maximum):
   # Directories and final entry are opened without following symlinks.
   import os,stat
@@ -187,6 +299,27 @@ class CinematicStore(Store):
   with self.lock():
    self._ensure_unretired_source(m['sourceSha256'])
    source=m['sourceSha256']
+   catalog=self.folder_catalog()
+   if catalog is not None:
+    scene=self._scene_dir(source)
+    require(scene.is_dir(),'cinematic result source folder unavailable')
+    previous=catalog['resultLocations'].get(oid)
+    if previous is not None:
+     if previous!=source or self._result(oid)!=m:raise Conflict('cinematic immutable receipt conflict')
+     return m
+    stage=self.layout_path('.result-stage/'+oid)
+    files=(('mp4',raw),('json',wire(m)))
+    moves=[]
+    for ext,data in files:
+     pth=stage/('result.'+ext)
+     if pth.exists() and self._read(pth,CINEMATIC_MAX)!=data:raise Conflict('cinematic staged result changed')
+     if not pth.exists():self.write(pth,data)
+     dest=self._scene_child(scene,'results',oid+'.'+ext)
+     moves.append((pth.relative_to(self.root).as_posix(),dest.relative_to(self.root).as_posix()))
+    catalog['resultLocations'][oid]=source
+    self.commit_scene_transaction(catalog,moves)
+    if stage.is_dir():stage.rmdir()
+    return self._result(oid)
    if self._scene_dir(source).exists() and not any(self._path('results',oid+'.'+x).exists() for x in ('json','mp4')):
     self._bind_scene('results',oid,source)
    video=self._result_path(oid,'mp4'); metadata=self._result_path(oid,'json')
@@ -302,6 +435,14 @@ def seq_sync_dir(p):
 
 class CinematicSequenceStore(CinematicStore):
  def _seq_dir(self,name):
+  catalog=self.folder_catalog()
+  if catalog is not None:
+   if name.startswith('.staged-'):
+    require(re.fullmatch(r'\.staged-request\.official\.[a-f0-9]{64}(?:-[0-9]+)?',name),'cinematic staged sequence id')
+    return self.layout_path('.sequence-stage/'+name)
+   require(cinematic_match(name,CINEMATIC_ID),'cinematic sequence id')
+   entry=catalog['sequenceLocations'].get(name)
+   return self.located_sequence(name,entry) if entry else self.layout_path('.unpublished/sequences/'+name)
   base=self.root/'sequences'
   require(not base.is_symlink(),'sequence scope folder')
   if not name.startswith('.'):
@@ -344,6 +485,8 @@ class CinematicSequenceStore(CinematicStore):
   geometry=seq_png(data,meta)
   index=meta['index']; name=f'{index:04}.png'
   with self.lock():
+   catalog=self.folder_catalog()
+   if catalog is not None and oid in catalog['archiveSequenceIds']:raise Conflict('cinematic sequence archived')
    final=self._seq_dir(oid)
    if final.exists():
     # Replayed frame acknowledgements validate just that immutable frame.
@@ -379,6 +522,9 @@ class CinematicSequenceStore(CinematicStore):
   require(bool(attempt)==('upscale' in manifest and 'group' not in manifest),'sequence upscale attempt binding')
   with self.lock():
    self._ensure_unretired_source(manifest['sourceSha256'])
+   catalog=self.folder_catalog()
+   if catalog is not None and oid in catalog['archiveSequenceIds']:
+    raise Conflict('cinematic sequence archived')
    if attempt:
     revision=p['expectedRevision']; original=manifest['upscale']['sourceSequenceId']
     require(type(revision)is int and 0<=revision<MAX_SAFE_INTEGER and original!=oid,'sequence upscale source pin')
@@ -397,6 +543,14 @@ class CinematicSequenceStore(CinematicStore):
    self._seq_verify_frames(stage,manifest)
    self.write(stage/'manifest.json',wire(manifest))
    require(self._read(stage/'manifest.json',64*1024)==wire(manifest),'sequence pre-publication manifest readback')
+   if catalog is not None:
+    entry=self.sequence_location(manifest)
+    final=self.located_sequence(oid,entry)
+    if entry['kind']=='scene':
+     require(self._scene_dir(manifest['sourceSha256']).is_dir(),'cinematic sequence source folder')
+    catalog['sequenceLocations'][oid]=entry
+    self.commit_scene_transaction(catalog,[(stage.relative_to(self.root).as_posix(),final.relative_to(self.root).as_posix())])
+    return self._seq_result(oid)
    # The rename is the single visibility boundary. Its source and destination
    # are siblings in the same controlled mount. Folders are committed once.
    if not manifest.get('group') and self._scene_dir(manifest['sourceSha256']).exists():
@@ -547,6 +701,115 @@ def archive_ids(ids,limit=30):
 BACKGROUND_DELETE_ROOT='canonical-files/binari/cinematics/backgrounds'
 
 class CinematicProjectStore(CinematicPlaybackStore):
+ def plan_folder_migration(self,*,verify_frames=True):
+  """Compute exact operator migration without touching files."""
+  require(self.folder_catalog() is None,'cinematic folder layout already active')
+  archive=self._archived();catalog={'schemaVersion':CINEMATIC_FOLDER_SCHEMA,
+      'sequenceLocations':{},'resultLocations':{},'archiveSequenceIds':sorted(archive)}
+  sources=set();used=[];out={'scenes':0,'movedSources':0,'movedSequences':0,'nestedSequences':0,
+                           'backgroundSequences':0,'archivedFolders':0,'retirementMarkers':0,'results':0}
+  moves=[];records={}
+  def rel(path):return path.relative_to(self.root).as_posix()
+  def move(before,after):
+   src=rel(before);dst=rel(after) if isinstance(after,Path) else after
+   require(not self.layout_path(dst).exists() and all(d!=dst and b!=src for b,d in moves),'cinematic migration collision')
+   moves.append((src,dst))
+  def picture(f,h,image):
+   raw=self._read(f,8192);manifest=source_entry(json.loads(raw))
+   require(raw==wire(manifest) and manifest['sha256']==h,'cinematic migration source pin')
+   source_image(self._read(image,CINEMATIC_MAX),manifest)
+  scene_root=self.layout_path('scenes')
+  if scene_root.exists():
+   for scene in sorted(scene_root.iterdir()):
+    h=scene.name;require(scene.is_dir() and not scene.is_symlink() and cinematic_match(h,CINEMATIC_DIGEST),'cinematic scene structure')
+    picture(scene/'source.json',h,scene/'source.png');sources.add(h)
+  legacy_sources=self.layout_path('sources')
+  if legacy_sources.exists():
+   visible=list(legacy_sources.iterdir())
+   for leaf in sorted(visible):
+    if leaf.name.startswith('.removed-'):
+     h=leaf.name.removeprefix('.removed-').removesuffix('.json')
+     require(cinematic_match(h,CINEMATIC_DIGEST) and leaf.name=='.removed-'+h+'.json','unknown source marker')
+     raw=self._read(leaf,8192);manifest=source_entry(json.loads(raw))
+     require(raw==wire(manifest) and h==manifest['sha256'],'cinematic retired source binding')
+     move(leaf,'.retired-sources/'+h+'.json');out['retirementMarkers']+=1
+     continue
+    require(leaf.suffix in ('.png','.json') and cinematic_match(leaf.stem,CINEMATIC_DIGEST),'unknown legacy source')
+    if leaf.suffix=='.png':
+     h=leaf.stem;require(h not in sources and leaf.with_suffix('.json').is_file(),'overlapping or unbound cinematic source')
+     picture(leaf.with_suffix('.json'),h,leaf)
+     scene=self._scene_dir(h)
+     move(leaf,scene/'source.png');move(leaf.with_suffix('.json'),scene/'source.json')
+     sources.add(h);out['movedSources']+=1
+    else:require(leaf.with_suffix('.png').is_file(),'cinematic standalone source metadata')
+  out['scenes']=len(sources)
+  def sequence(folder,nested_source=None):
+   oid=folder.name
+   require(folder.is_dir() and not folder.is_symlink() and cinematic_match(oid,CINEMATIC_ID),'unknown cinematic sequence folder')
+   raw=self._read(folder/'manifest.json',64*1024)
+   manifest=seq_manifest(json.loads(raw))
+   require(manifest['officialRequestId']==oid and wire(manifest)==raw,'cinematic migration sequence pin')
+   if verify_frames:self._seq_verify_frames(folder,manifest)
+   entry=self.sequence_location(manifest);h=entry['sourceSha256']
+   if oid in archive:
+    require(entry['kind']=='scene','background sequence archive conflict')
+    stamp=self.archive_slot(used);used.append(stamp)
+    move(folder,'.versions/'+stamp+'/target')
+    records['.versions/'+stamp+'/archive.json']={'sequenceId':oid,'sourceSha256':h,'manifestSha256':sha(raw),
+                                                 'origin':'legacy-sequence-archive'}
+    out['archivedFolders']+=1
+    return
+   require(oid not in catalog['sequenceLocations'],'cinematic duplicate sequence')
+   if nested_source is not None:
+    require(entry['kind']=='scene' and h==nested_source,'cinematic nested sequence binding')
+    out['nestedSequences']+=1
+   elif entry['kind']=='background':
+    move(folder,self.located_sequence(oid,entry));out['backgroundSequences']+=1
+   else:
+    require(h in sources,'active sequence source unavailable')
+    move(folder,self.located_sequence(oid,entry));out['movedSequences']+=1
+   catalog['sequenceLocations'][oid]=entry
+  for h in sorted(sources):
+   parent=self._scene_dir(h)/'sequences'
+   if parent.exists():
+    for folder in sorted(parent.iterdir()):sequence(folder,h)
+  flat_sequences=self.layout_path('sequences')
+  if flat_sequences.exists():
+   for folder in sorted(flat_sequences.iterdir()):
+    if folder.name.startswith('.staged-'):
+     require(folder.is_dir() and re.fullmatch(r'\.staged-request\.official\.[a-f0-9]{64}(?:-[0-9]+)?',folder.name),'unknown staged sequence')
+     move(folder,'.sequence-stage/'+folder.name)
+    else:sequence(folder)
+  def result_pair(folder,scene=None):
+   if not folder.exists():return
+   for leaf in sorted(folder.iterdir()):
+    require(leaf.suffix in ('.json','.mp4') and cinematic_match(leaf.stem,CINEMATIC_ID)
+            and leaf.with_suffix('.mp4' if leaf.suffix=='.json' else '.json').is_file(),'unbound cinematic result')
+    if leaf.suffix!='.json':continue
+    raw=self._read(leaf,8192);manifest=json.loads(raw);validate_cinematic_manifest(manifest)
+    h=manifest['sourceSha256'];oid=leaf.stem
+    require(h in sources and (scene is None or h==scene) and manifest['officialRequestId']==oid
+            and wire(manifest)==raw and oid not in catalog['resultLocations'],'cinematic result migration binding')
+    validate_cinematic_mp4(self._read(leaf.with_suffix('.mp4'),CINEMATIC_MAX),manifest)
+    catalog['resultLocations'][oid]=h;out['results']+=1
+    if scene is None:
+     base=self._scene_dir(h)/'results'
+     move(leaf,base/leaf.name);move(leaf.with_suffix('.mp4'),base/(oid+'.mp4'))
+  for h in sorted(sources):result_pair(self._scene_dir(h)/'results',h)
+  result_pair(self.layout_path('results'))
+  old='.layout-before-cinematic-v1/'
+  for name in ('sources','sequences','results','scene-index','sequence-archive.json'):
+   obj=self.layout_path(name)
+   if obj.exists():move(obj,old+name)
+  return validate_folder_catalog(catalog),moves,records,out
+ def migrate_layout(self,*,dry_run=False):
+  """Operator-only and recoverable across process loss; not an RPC."""
+  with self.lock():
+   active=self.folder_catalog()
+   if active is not None:return {'alreadyActive':True,'activeSequences':len(active['sequenceLocations'])}
+   catalog,moves,records,summary=self.plan_folder_migration()
+   if not dry_run:self.commit_scene_transaction(catalog,moves,records)
+   return summary
  def _background_delete_marker(self,digest):
   require(cinematic_match(digest,CINEMATIC_DIGEST),'background removal digest')
   folder=self.root/'.background-deleted'
@@ -680,6 +943,8 @@ class CinematicProjectStore(CinematicPlaybackStore):
   require(type(p)is dict and set(p)=={'officialRequestId'},'source result packet')
   with self.lock():return self._result_source(p['officialRequestId'],background)
  def _archived(self):
+  catalog=self.folder_catalog()
+  if catalog is not None:return set(catalog['archiveSequenceIds'])
   path=self.root/'sequence-archive.json'
   try:raw=self._read(path,ARCHIVE_LIMIT)
   except FileNotFoundError:return set()
@@ -702,12 +967,26 @@ class CinematicProjectStore(CinematicPlaybackStore):
   with self.lock():
    existing=self._archived();selection=set(p['sequenceIds']);new=existing|selection
    require(len(new)<=MAX_ARCHIVED,'archive bound')
-   for oid in selection:self._playback_base(oid)
+   for oid in selection-existing:self._playback_base(oid)
+   if self.folder_catalog() is not None:self.ensure_no_live_title_pins(selection-existing)
    if receipt.exists() or receipt.is_symlink():
     if self._read(receipt,8192)!=wire(p):raise Conflict('archive request reused')
    else:self.write(receipt,wire(p))
    if existing!=new:
-    self.write(self.root/'sequence-archive.json',wire({'schemaVersion':ARCHIVE_SCHEMA,'projectId':'binari','sequenceIds':sorted(new)}))
+    catalog=self.folder_catalog()
+    if catalog is None:
+     self.write(self.root/'sequence-archive.json',wire({'schemaVersion':ARCHIVE_SCHEMA,'projectId':'binari','sequenceIds':sorted(new)}))
+    else:
+     moves=[];records={};used=[]
+     for oid in sorted(selection-existing):
+      entry=catalog['sequenceLocations'].pop(oid,None)
+      require(entry is not None and entry['kind']=='scene','cinematic archive scene only')
+      source=self.located_sequence(oid,entry).relative_to(self.root).as_posix()
+      stamp=self.archive_slot(used);used.append(stamp)
+      moves.append((source,'.versions/'+stamp+'/target'))
+      records['.versions/'+stamp+'/archive.json']={'sequenceId':oid,'sourceSha256':entry['sourceSha256'],'officialRequestId':p['officialRequestId']}
+     catalog['archiveSequenceIds']=sorted(new)
+     self.commit_scene_transaction(catalog,moves,records)
    return self._archive_result(p)
 
 
@@ -727,6 +1006,8 @@ class CinematicTargetDelete:
         self.store=store
 
     def _marker(self,source):
+        if self.store.folder_catalog() is not None:
+            return self.store.layout_path('.retired-sources/'+source+'.json')
         return self.store._path('sources', '.removed-'+source+'.json')
 
     def ensure_source_active(self,source):
@@ -816,6 +1097,56 @@ class CinematicTargetDelete:
             raise PinnedDeleteRejected('cinematic scene migration incomplete')
         return raw
 
+    def _catalogue_delete(self,command,source,oid=None):
+        target=command['target'];rid=command['operationId'];path=target['path']
+        require(cinematic_match(rid,r'workflow\.task\.[a-f0-9]{64}'),'cinematic delete operation')
+        store=self.store
+        receipt_key=sha(json.dumps([target['root'],rid],separators=(',',':')).encode())
+        receipt_rel='.scene-delete-receipts/'+receipt_key+'.json'
+        result={'ok':True,'operationId':rid,'targetAbsent':True,'recoveryId':receipt_key}
+        p=store.layout_path(receipt_rel)
+        folder=store.layout_path(path)
+        if p.exists():
+            saved=json.loads(store._read(p,8192))
+            if saved.get('command')!=command or folder.exists():
+                raise PinnedDeleteRejected('cinematic delete receipt superseded')
+            backup=store.layout_path('.versions/'+saved['version']+'/target')
+            leaf=backup/('manifest.json' if oid is not None else 'source.json')
+            if sha(store._read(leaf,65536))!=saved['pinnedSha256']:
+                raise Conflict('cinematic delete archive changed')
+            return result
+        if not folder.exists():
+            # Historical operations may still have their original quarantine receipts.
+            return SingleTargetDelete(store,ROOT).remove_locked({'operationId':rid,'target':target})
+        catalog=store.folder_catalog();records={}
+        if oid is not None:
+            entry=catalog['sequenceLocations'].get(oid)
+            if entry!={'kind':'scene','sourceSha256':source} or path!='scenes/'+source+'/sequences/'+oid:
+                raise PinnedDeleteRejected('cinematic sequence location changed')
+            raw=store._read(folder/'manifest.json',65536)
+            row=seq_manifest(json.loads(raw))
+            if row['officialRequestId']!=oid or row['sourceSha256']!=source or row.get('group') or wire(row)!=raw:
+                raise PinnedDeleteRejected('cinematic sequence identity changed')
+            store._seq_verify_frames(folder,row)
+            catalog['sequenceLocations'].pop(oid)
+            archive={oid}
+        else:
+            raw=self._validate_scene(folder,source)
+            marker=self._marker(source)
+            if marker.exists() and store._read(marker,8192)!=raw:
+                raise PinnedDeleteRejected('cinematic retirement marker changed')
+            records[marker.relative_to(store.root).as_posix()]=json.loads(raw)
+            archive={r for r,v in catalog['sequenceLocations'].items() if v=={'kind':'scene','sourceSha256':source}}
+            for seq in archive:catalog['sequenceLocations'].pop(seq)
+            catalog['resultLocations']={r:h for r,h in catalog['resultLocations'].items() if h!=source}
+        store.ensure_no_live_title_pins(archive)
+        catalog['archiveSequenceIds']=sorted(set(catalog['archiveSequenceIds'])|archive)
+        slot=store.archive_slot()
+        records[receipt_rel]={'command':command,'version':slot,'pinnedSha256':sha(raw)}
+        records['.versions/'+slot+'/archive.json']={'sourceSha256':source,'sequenceId':oid,'operationId':rid,'target':target}
+        store.commit_scene_transaction(catalog,[(path,'.versions/'+slot+'/target')],records)
+        return result
+
     def _remove_sequence(self,command,target,source,oid):
         if (type(oid)is not str or not re.fullmatch(OID,oid) or target['kind']!='directory' or
                 target['path'] not in ('sequences/'+oid,'scenes/'+source+'/sequences/'+oid)):
@@ -823,6 +1154,8 @@ class CinematicTargetDelete:
         mover=SingleTargetDelete(self.store,ROOT)
         move={'operationId':command['operationId'],'target':target}
         with self.store.lock():
+            if self.store.folder_catalog() is not None:
+                return self._catalogue_delete(command,source,oid)
             resolved=self.store._seq_dir(oid)
             # Never alias a stale flat request to a migrated folder or infer
             # another scene from the same ID. Preserve the location index.
@@ -854,6 +1187,9 @@ class CinematicTargetDelete:
         mover=SingleTargetDelete(self.store,ROOT)
         move={k:command[k] for k in ('operationId','target')}
         with self.store.lock():
+            if self.store.folder_catalog() is not None:
+                if not scene_target:raise PinnedDeleteRejected('legacy cinematic target is no longer active')
+                return self._catalogue_delete(command,source)
             if scene_target:
                 scene=self.store._scene_dir(source)
                 if not scene.exists():return mover.remove_locked(move)
@@ -912,10 +1248,150 @@ UI_FIELDS={'schemaVersion','projectId','officialRequestId','kind','title','sha25
 class UiAssetStore(MediaStore):
  namespace='canonical-files/binari/ui/'
 
+ CATALOG_SCHEMA='ngs.ui-folder-catalog.v1'
+ CATALOG_LIMIT=2*1024*1024
+ CATALOG_MAX=4096
+
+ @staticmethod
+ def _item_meta(group):
+  require(group in ('assets','titles'),'ui catalog group')
+  return 'manifest.json' if group=='assets' else 'metadata.json'
+
+ def _group_catalog_path(self,group):
+  self._item_meta(group)
+  return self.internal(group,'meta','content.json')
+
+ def _group_lock_path(self,group,name):
+  self._item_meta(group)
+  d=self.internal(group,'.locks')
+  d.mkdir(parents=True,exist_ok=True)
+  return self.internal(group,'.locks',name)
+
+ def _group_recovery_path(self,group):
+  return self.internal(group,'.catalog-txn.json')
+
+ @staticmethod
+ def _sync_directories(*paths):
+  import os
+  for path in dict.fromkeys(paths):
+   fd=os.open(path,os.O_RDONLY|os.O_DIRECTORY)
+   try:os.fsync(fd)
+   finally:os.close(fd)
+
+ def _catalog_stage(self,group,oid):
+  require(cinematic_match(oid,CINEMATIC_ID),'ui catalog item')
+  return self.internal(group,'.locks','.stage-'+oid)
+
+ def _catalog_read(self,group):
+  raw=CinematicStore._read(self,self._group_catalog_path(group),self.CATALOG_LIMIT)
+  m=json.loads(raw);require(type(m)is dict and set(m)=={'schemaVersion','group','itemIds','entries'}
+   and m['schemaVersion']==self.CATALOG_SCHEMA and m['group']==group and type(m['itemIds'])is list
+   and len(m['itemIds'])<=self.CATALOG_MAX and all(cinematic_match(oid,CINEMATIC_ID) for oid in m['itemIds'])
+   and type(m['entries'])is dict and m['itemIds']==sorted(m['entries']) and all(
+    type(entry)is dict and set(entry)=={'sha256'} and cinematic_match(entry['sha256'],CINEMATIC_DIGEST)
+    for entry in m['entries'].values()) and raw==wire(m),'ui catalog format')
+  return m
+
+ def _catalog_write(self,group,entries):
+  require(len(entries)<=self.CATALOG_MAX,'ui catalog limit')
+  self.write(self._group_catalog_path(group),wire({'schemaVersion':self.CATALOG_SCHEMA,
+   'group':group,'itemIds':sorted(entries),'entries':entries}))
+
+ def _metadata_hash(self,group,oid):
+  try:return sha(CinematicStore._read(self,self.internal(group,oid,self._item_meta(group)),title_LIMIT))
+  except FileNotFoundError:return None
+
+ def _catalog_recover(self,group):
+  import os
+  journal=self._group_recovery_path(group)
+  try:raw=CinematicStore._read(self,journal,title_LIMIT)
+  except FileNotFoundError:return
+  txn=json.loads(raw);require(type(txn)is dict and set(txn)=={'id','before','after'}
+   and cinematic_match(txn['id'],CINEMATIC_ID) and cinematic_match(txn['after'],CINEMATIC_DIGEST)
+   and (txn['before'] is None or cinematic_match(txn['before'],CINEMATIC_DIGEST))
+   and raw==wire(txn),'ui catalog journal')
+  catalog=self._catalog_read(group);entries=catalog['entries'];oid=txn['id']
+  old=entries.get(oid,{}).get('sha256')
+  before=txn['before'];after=txn['after'];live=self._metadata_hash(group,oid)
+  require(old in (before,after) and live in (before,after),'ui catalog journal conflict')
+  if live!=after:
+   stage=self._catalog_stage(group,oid)
+   if group=='assets':
+    require(before is None and not self.internal(group,oid).exists()
+     and sha(CinematicStore._read(self,stage/'manifest.json',title_LIMIT))==after,'ui asset staged publication mismatch')
+    os.rename(stage,self.internal(group,oid))
+   else:
+    require(sha(CinematicStore._read(self,stage,title_LIMIT))==after,'ui title staged publication mismatch')
+    target=self.internal(group,oid,'metadata.json')
+    os.replace(stage,target)
+    self._sync_directories(target.parent)
+   self._sync_directories(self.internal(group),self.internal(group,'.locks'))
+  entries[oid]={'sha256':after}
+  if old!=after:self._catalog_write(group,entries)
+  journal.unlink()
+  self._sync_directories(journal.parent)
+
+ def _catalog_item(self,group,oid):
+  from contextlib import contextmanager
+  require(cinematic_match(oid,CINEMATIC_ID),'ui catalog item')
+  @contextmanager
+  def selected():
+   # Bootstrap and a legacy operation serialize on the original writer lock.
+   # Once the additive index exists, only the matching item is held during
+   # payload work, and the group lock only protects short index publication.
+   if not self._group_catalog_path(group).exists():
+    with self.lock():
+     if not self._group_catalog_path(group).exists():
+      yield False
+      return
+   with self.lock_at(self._group_lock_path(group,oid+'.lock')):
+    with self.lock_at(self._group_lock_path(group,'meta.lock')):
+     self._catalog_recover(group)
+     recorded=self._catalog_read(group)['entries'].get(oid,{}).get('sha256')
+     if recorded!=self._metadata_hash(group,oid):raise Conflict('UI_CATALOG_ITEM_CONFLICT')
+    yield True
+  return selected()
+
+ def _catalog_commit(self,group,oid,before,after):
+  with self.lock_at(self._group_lock_path(group,'meta.lock')):
+   self._catalog_recover(group)
+   rows=self._catalog_read(group)['entries']
+   if rows.get(oid,{}).get('sha256')!=before or self._metadata_hash(group,oid)!=before:
+    raise Conflict('UI_CATALOG_ITEM_CONFLICT')
+   require(oid in rows or len(rows)<self.CATALOG_MAX,'ui catalog limit')
+   self.write(self._group_recovery_path(group),wire({'id':oid,'before':before,'after':after}))
+   self._catalog_recover(group)
+
+ def migrate_layout(self):
+  """Private operator bootstrap: preserve active files and title pins exactly."""
+  built={}
+  with self.lock():
+   for group in ('assets','titles'):
+    with self.lock_at(self._group_lock_path(group,'meta.lock')):
+     if self._group_catalog_path(group).is_file():
+      self._catalog_recover(group)
+     entries={}
+     for folder in sorted(self.internal(group).iterdir()):
+      if folder.name.startswith('.') or folder.name=='meta':continue
+      oid=folder.name
+      require(cinematic_match(oid,CINEMATIC_ID) and self.internal(group,oid).is_dir(),'ui catalog item folder')
+      if group=='assets':
+       m=json.loads(CinematicStore._read(self,self.internal(group,oid,'manifest.json'),title_LIMIT))
+       self._validate(m,CinematicStore._read(self,self.internal(group,oid,'asset.png'),CINEMATIC_MAX),oid)
+      else:
+       current=title_published(self,folder)
+       require(title_published(self,folder,current['revision'])==current,'ui catalog title revision')
+      entries[oid]={'sha256':self._metadata_hash(group,oid)}
+     if self._group_catalog_path(group).is_file():
+      require(self._catalog_read(group)['entries']==entries,'ui catalog migration mismatch')
+     else:self._catalog_write(group,entries)
+     built[group]=len(entries)
+  return built
+
  def ui_asset_result(self,p):
   require(type(p)is dict and set(p)=={'officialRequestId'} and cinematic_match(p['officialRequestId'],CINEMATIC_ID),'ui result id')
   oid=p['officialRequestId']
-  with self.lock():
+  with self._catalog_item('assets',oid):
    m=json.loads(self.internal('assets',oid,'manifest.json').read_bytes())
    data=self.internal('assets',oid,'asset.png').read_bytes()
    self._validate(m,data,oid)
@@ -934,16 +1410,23 @@ class UiAssetStore(MediaStore):
    and all(type(m[k])is int and 0<m[k]<=4096 for k in ('width','height')),'ui png profile')
 
  def ui_asset_publish(self,p):
-  import os, tempfile
+  import os, shutil, tempfile
   require(type(p)is dict and set(p)=={'manifest','base64'} and type(p['manifest'])is dict
    and type(p['base64'])is str and len(p['base64'])<=4*((CINEMATIC_MAX+2)//3),'ui artifact')
   m=p['manifest'];oid=m.get('officialRequestId');data=base64.b64decode(p['base64'],validate=True)
   self._validate(m,data,oid)
   dest=self.internal('assets',oid);assets=dest.parent
-  with self.lock():
+  with self._catalog_item('assets',oid) as indexed:
    if dest.exists():
     if self.internal('assets',oid,'manifest.json').read_bytes()!=wire(m) or self.internal('assets',oid,'asset.png').read_bytes()!=data:
      raise Conflict('ui asset already published with different bytes or metadata')
+    return m
+   if indexed:
+    stage=self._catalog_stage('assets',oid)
+    if stage.exists():shutil.rmtree(stage)
+    self.write(stage/'asset.png',data)
+    self.write(stage/'manifest.json',wire(m))
+    self._catalog_commit('assets',oid,None,sha(wire(m)))
     return m
    assets.mkdir(exist_ok=True)
    # Move a complete directory as one publication; no visible incomplete item.
@@ -1061,9 +1544,16 @@ def title_verify_pins(store,content):
     cinema=title_safe(project,'cinematics')
     p=content['background']['sequence'];oid=p['id']
     try:
-        loc=title_safe(cinema,'scene-index','sequences',oid+'.json')
-        try:entry=title_read(store,loc,256)
-        except FileNotFoundError:entry=None
+        try:catalog=validate_folder_catalog(title_read(store,title_safe(cinema,'meta','content.json'),1024*1024))
+        except FileNotFoundError:catalog=None
+        if catalog is not None:
+            location=catalog['sequenceLocations'].get(oid)
+            title_need(location and location['kind']=='scene')
+            entry={'sourceSha256':location['sourceSha256']}
+        else:
+            loc=title_safe(cinema,'scene-index','sequences',oid+'.json')
+            try:entry=title_read(store,loc,256)
+            except FileNotFoundError:entry=None
         if entry is None:path=title_safe(cinema,'sequences',oid,'manifest.json')
         else:
             title_need(title_keys(entry,('sourceSha256',)) and title_match(entry['sourceSha256'],title_SHA))
@@ -1106,7 +1596,7 @@ def title_call(store,op,packet):
     if op=='revision':
         title_need(title_keys(packet,('id','revision')) and title_integer(packet['revision'],1,title_MAX_REV))
         base=title_dir(store,packet['id'])
-        with store.lock():
+        with store._catalog_item('titles',packet['id']):
             h=title_published(store,base)
             if h['revision']<packet['revision']:raise FileNotFoundError('title revision not published')
             return h if h['revision']==packet['revision'] else title_published(store,base,packet['revision'])
@@ -1126,14 +1616,18 @@ def title_call(store,op,packet):
         head_pin={k:h[k] for k in ('revision','officialRequestId')} if h else None
         if head_pin!=expected:raise Conflict('TITLE_REVISION_CONFLICT')
         return None
-    with store.lock():
+    with store._catalog_item('titles',result['id']) as indexed:
         if checked_head() is not None:return result
     title_verify_pins(store,result['content'])
-    with store.lock():
+    with store._catalog_item('titles',result['id']) as indexed:
         if checked_head() is not None:return result
         raw=title_wire(result)+b'\n';title_need(len(raw)<=title_LIMIT)
-        # A hidden history entry may be orphaned by interruption. The public
-        # exact metadata object is the single atomic publication commit point.
+        if indexed:
+            previous=store._metadata_hash('titles',result['id'])
+            store.write(store._catalog_stage('titles',result['id']),raw)
+        # Keep the original immutable revision path and bytes; a private
+        # orphan after interruption is not a published revision.
         store.write(title_safe(base,'.revisions',str(rev)+'.json'),raw)
-        store.write(title_safe(base,'metadata.json'),raw)
+        if indexed:store._catalog_commit('titles',result['id'],previous,sha(raw))
+        else:store.write(title_safe(base,'metadata.json'),raw)
         return result

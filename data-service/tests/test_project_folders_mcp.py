@@ -159,6 +159,35 @@ class Tests(unittest.TestCase):
         journal.unlink()
         self.assertEqual(recursive_folders.fetch(src,'binari','motion-presets/walk/directions/n.mp4',gone['sha256']),old_clip)
 
+    def test_cinematic_and_ui_catalog_scopes_fence_exact_subtrees(self):
+        project=self.file.parent
+        for rel in ('cinematics/meta/content.json','cinematics/scenes/scene1/source.png',
+                    'cinematics/backgrounds/sequences/animation/frame.png','cinematics/maps/map1/metadata.json',
+                    'ui/assets/asset1/metadata.json','ui/assets/meta/content.json',
+                    'ui/titles/title1/metadata.json'):
+            path=project/rel;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(b'fixture')
+        roots=self.value('npc_project_sync_folders',scope='binari')['folders']
+        self.assertEqual(roots,['cinematics','ui'])
+        active=self.value('npc_project_sync_folders',scope='binari',catalogScopes=True)['folders']
+        self.assertEqual(set(active),set(roots+['cinematics/@root','cinematics/backgrounds','cinematics/maps',
+            'cinematics/meta','cinematics/scenes/scene1','ui/assets','ui/assets/asset1','ui/assets/meta','ui/titles']))
+        source=configured(project.parent,'127.0.0.1')
+        source.read_checkpoints=((('binari','cinematics'),'.scene-tx.json'),(('binari','ui','assets'),'.catalog-txn.json'))
+        root_old={'path':'cinematics/sequence-archive.json','sha256':'a'*64}
+        removed={'scope':'binari','folder':'cinematics/@root','files':[root_old],'includeDeleted':True}
+        self.assertEqual(recursive_folders.compare(source,removed)['deleted'],[root_old])
+        old=project/root_old['path'];old.write_bytes(b'old')
+        self.assertEqual(recursive_folders.compare(source,removed)['groups'][0]['folder'],'cinematics/@root')
+        for target in ('cinematics/scenes/scene1','cinematics/backgrounds','ui/assets/asset1','ui/titles'):
+            data=recursive_folders.compare(source,{'scope':'binari','folder':target,'files':[]})
+            self.assertTrue(all(row['path'].startswith(target+'/') for row in data['groups'][0]['files']))
+        journal=project/'cinematics'/'.scene-tx.json';journal.write_bytes(b'{}')
+        with self.assertRaisesRegex(recursive_folders.FolderError,'FOLDER_DOMAIN_COMMIT_IN_PROGRESS'):
+            recursive_folders.compare(source,removed)
+        self.assertTrue(recursive_folders.compare(source,{'scope':'binari','folder':'ui/assets/asset1','files':[]})['groups'])
+        with self.assertRaisesRegex(recursive_folders.FolderError,'FOLDER_COMPARE_INVALID'):
+            recursive_folders.compare(source,{**removed,'folder':'cinematics/scenes/scene1/extra'})
+
     def test_info_header_validation_is_identical_on_scoped_compare_and_pinned_read(self):
         info=self.file.parent/'info';info.mkdir()
         bad=b'[]';candidate=info/'project.json';candidate.write_bytes(bad)
