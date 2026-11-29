@@ -151,11 +151,11 @@ def bind_scopes(registry, root, credentials, *, verify_mounts=None):
     from server import handler
     from concept_store import ConceptStore
     from fenced_store import ScopedNPCStore
-    from motion_store import MotionStore
+    from motion_store import ScopedMotionStore
     from media_store import MediaStore,CinematicProjectStore,UiAssetStore
     from workflow_audio_store import AudioResult
     from prop_package_store import PropPackageStore
-    constructors={'concept':ConceptStore,'npc':ScopedNPCStore,'motion':MotionStore,
+    constructors={'concept':ConceptStore,'npc':ScopedNPCStore,'motion':ScopedMotionStore,
                   'media':MediaStore,'props':PropPackageStore,'cinematics':CinematicProjectStore,'ui':UiAssetStore}
     stores={r.id:constructors[r.profile](roots[r.id]) for r in registry if r.profile!='audio'}
     for r in registry:

@@ -120,6 +120,45 @@ class Tests(unittest.TestCase):
         with self.assertRaises(recursive_folders.FolderError):
             recursive_folders.compare(src,arg)
 
+    def test_motion_opt_in_is_legacy_safe_and_targets_old_subtrees_exactly(self):
+        domain=self.file.parent/'motion-presets'
+        (domain/'presets').mkdir(parents=True)
+        old_json=b'{"presetId":"walk"}'
+        (domain/'presets'/'walk.json').write_bytes(old_json)
+        (domain/'assets').mkdir()
+        old_clip=b'legacy clip'
+        (domain/'assets'/'clip.mp4').write_bytes(old_clip)
+        names=lambda **extra:self.value('npc_project_sync_folders',scope='binari',**extra)['folders']
+        self.assertEqual(names(motionPresetScopes=True),['motion-presets'])
+        self.assertEqual(names(),['motion-presets'])
+        self.assertEqual(len(self.value('npc_folders_compare',scope='binari',folder='motion-presets',files=[])['groups'][0]['files']),2)
+        for child,name,raw in [('walk','metadata.json',old_json),('walk/directions','n.mp4',old_clip),('meta','content.json',b'{}')]:
+            dest=domain/child
+            dest.mkdir(parents=True,exist_ok=True)
+            (dest/name).write_bytes(raw)
+        self.assertEqual(names(),['motion-presets'])
+        self.assertEqual(names(motionPresetScopes=True),
+                         ['motion-presets','motion-presets/assets','motion-presets/meta','motion-presets/presets','motion-presets/walk'])
+        (domain/'assets'/'clip.mp4').unlink();(domain/'assets').rmdir()
+        (domain/'presets'/'walk.json').unlink();(domain/'presets').rmdir()
+        src=configured(self.file.parent.parent,'127.0.0.1')
+        src.read_checkpoints=((('binari','motion-presets'),'.motion-tx.json'),)
+        args={'scope':'binari','folder':'motion-presets/walk','files':[]}
+        and_this=[x['path'] for x in recursive_folders.compare(src,args)['groups'][0]['files']]
+        self.assertEqual(and_this,['motion-presets/walk/directions/n.mp4','motion-presets/walk/metadata.json'])
+        gone={'path':'motion-presets/assets/clip.mp4','sha256':hashlib.sha256(old_clip).hexdigest()}
+        args.update(folder='motion-presets/assets',includeDeleted=True,files=[gone])
+        self.assertEqual(recursive_folders.compare(src,args)['deleted'],[gone])
+        with self.assertRaisesRegex(recursive_folders.FolderError,'FOLDER_COMPARE_INVALID'):
+            recursive_folders.compare(src,{**args,'folder':'motion-presets/presets'})
+        journal=domain/'.motion-tx.json';journal.write_bytes(b'{}')
+        with self.assertRaisesRegex(recursive_folders.FolderError,'FOLDER_DOMAIN_COMMIT_IN_PROGRESS'):
+            recursive_folders.compare(src,args)
+        with self.assertRaisesRegex(recursive_folders.FolderError,'FOLDER_DOMAIN_COMMIT_IN_PROGRESS'):
+            recursive_folders.fetch(src,'binari','motion-presets/walk/directions/n.mp4',gone['sha256'])
+        journal.unlink()
+        self.assertEqual(recursive_folders.fetch(src,'binari','motion-presets/walk/directions/n.mp4',gone['sha256']),old_clip)
+
     def test_info_header_validation_is_identical_on_scoped_compare_and_pinned_read(self):
         info=self.file.parent/'info';info.mkdir()
         bad=b'[]';candidate=info/'project.json';candidate.write_bytes(bad)

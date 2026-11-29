@@ -825,7 +825,7 @@ def serve(storage_root: Path, host: str, port: int):
     if project_folders_root:
         from .project_folders import configured as configure_project_folders
         server.project_folders = configure_project_folders(project_folders_root, host, validate_mount=False)
-        checkpoints=[]
+        checkpoints=[(('binari','motion-presets'),'.motion-tx.json')]
         if npc_folder_delete=='1' or planning_update=='1' or planning_add=='1' or shared_plan=='1':
             checkpoints.append((('binari','npcs'),'.owned-tx.json'))
         if concept_folder_delete=='1':checkpoints.append((('binari','concept'),'.concept-markdown.json'))
