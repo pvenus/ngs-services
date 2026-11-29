@@ -141,7 +141,8 @@ class Tests(unittest.TestCase):
             root=Path(tmp).resolve()/'canonical-files';domain=root/'binari/npcs'
             domain.mkdir(parents=True)
             data=b'{"characterOrder":[]}'
-            (domain/'metadata.json').write_bytes(data)
+            (domain/'meta').mkdir()
+            (domain/'meta/content.json').write_bytes(data)
             folders=ProjectFolders(root)
             folders.read_checkpoints=((('binari','npcs'),'.owned-tx.json'),)
             request={'scope':'binari/npcs/npc.test','files':[{'path':'metadata.json','sha256':'b'*64}],
@@ -149,7 +150,7 @@ class Tests(unittest.TestCase):
             journal=domain/'.owned-tx.json';journal.write_bytes(b'{}')
             with self.assertRaisesRegex(FolderError,'FOLDER_DOMAIN_COMMIT_IN_PROGRESS'):compare(folders,request)
             with self.assertRaisesRegex(FolderError,'FOLDER_DOMAIN_COMMIT_IN_PROGRESS'):
-                fetch_chunk(folders,'binari/npcs','metadata.json',hashlib.sha256(data).hexdigest(),0)
+                fetch_chunk(folders,'binari/npcs','meta/content.json',hashlib.sha256(data).hexdigest(),0)
             self.assertEqual(compare(folders,{'scope':'binari/concept','files':[],'includeDeleted':True})['deleted'],[])
             journal.unlink()
             self.assertEqual(compare(folders,request)['deleted'],request['files'])
