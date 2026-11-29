@@ -69,11 +69,15 @@ def put_record(fd,record):
     os.rename(tmp,'operation.json',src_dir_fd=fd,dst_dir_fd=fd)
     os.fsync(fd)
 
+STAMP=re.compile(r'[0-9]{8}T[0-9]{6}\.[0-9]{3}Z',re.ASCII)
+
 class SingleTargetDelete:
-    def __init__(self,store,root,*,archive=".storage-quarantine"):
+    def __init__(self,store,root,*,archive=".storage-quarantine",slot=None):
         path_parts(root)
-        if archive not in ('.storage-quarantine','.deleted'):raise ValueError('storage archive')
-        self.store,self.root,self.archive=store,root,archive
+        if not ((archive in ('.storage-quarantine','.deleted') and slot is None) or
+                (archive=='.versions' and type(slot) is str and STAMP.fullmatch(slot))):
+            raise ValueError('storage archive')
+        self.store,self.root,self.archive,self.slot=store,root,archive,slot
 
     def verify_recovery_locked(self,command,recovery_id):
         """Verify the quarantined original without disturbing a new live target."""
@@ -85,7 +89,7 @@ class SingleTargetDelete:
         with ExitStack() as stack:
             root=os.open(self.store.root,DIRFD);stack.callback(os.close,root);dev=os.fstat(root).st_dev
             trash=open_dir(stack,root,self.archive,dev,private=True)
-            slot=open_dir(stack,trash,recovery_id,dev,private=True)
+            slot=open_dir(stack,trash,self.slot or recovery_id,dev,private=True)
             record=read_record(slot);saved=entry(slot,'target')
             if (not record or record.get('state')!='moved' or
                 (record.get('operationId'),record.get('target'))!=(oid,target) or
@@ -106,6 +110,7 @@ class SingleTargetDelete:
             raise ValueError('storage delete binding')
         parts=path_parts(target['path']);kind=target['kind'];leaf=parts[-1]
         rid=hashlib.sha256(json.dumps([self.root,oid],separators=(',',':')).encode()).hexdigest()
+        slot_name=self.slot or rid
         with ExitStack() as stack:
             root=os.open(self.store.root,DIRFD);stack.callback(os.close,root)
             dev=os.fstat(root).st_dev
@@ -115,8 +120,8 @@ class SingleTargetDelete:
             trash=slot=None;prior=None
             if entry(root,q) is not None:
                 trash=open_dir(stack,root,q,dev,private=True)
-                if entry(trash,rid) is not None:
-                    slot=open_dir(stack,trash,rid,dev,private=True)
+                if entry(trash,slot_name) is not None:
+                    slot=open_dir(stack,trash,slot_name,dev,private=True)
                     prior=read_record(slot)
             if prior is not None and (prior.get('operationId'),prior.get('target'),prior.get('state')) not in ((oid,target,'prepared'),(oid,target,'moved')):
                 raise Conflict('storage delete operation reused')
@@ -145,7 +150,7 @@ class SingleTargetDelete:
             if trash is None:
                 private_mkdir(root,q);trash=open_dir(stack,root,q,dev,private=True)
             if slot is None:
-                private_mkdir(trash,rid);slot=open_dir(stack,trash,rid,dev,private=True)
+                private_mkdir(trash,slot_name);slot=open_dir(stack,trash,slot_name,dev,private=True)
             record={'operationId':oid,'target':target,'identity':key,'state':'prepared'}
             if prior is None:put_record(slot,record)
             current=entry(parent,leaf)

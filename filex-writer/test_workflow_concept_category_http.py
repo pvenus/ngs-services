@@ -191,7 +191,14 @@ class Tests(unittest.TestCase):
                 self.complete(aid)
         self.assertEqual(directory_moves,[(self.custom,'target')])
         self.assertFalse(chosen.exists())
-        self.assertEqual((self.data/'.storage-quarantine'/receipt['recoveryId']/'target'/'fields'/'fixture.json').read_bytes(),former)
+        with self.source.factory() as tx:full=tx.receipt(aid['taskId'])
+        stamp=full['version']
+        self.assertRegex(stamp,r'^\d{8}T\d{6}\.\d{3}Z$')
+        slot=self.data/'.versions'/stamp
+        self.assertEqual((slot/'target'/'fields'/'fixture.json').read_bytes(),former)
+        self.assertEqual(json.loads((slot/'record.json').read_bytes())['categoryId'],self.custom)
+        self.assertFalse((self.data/'.storage-quarantine').exists())
+        self.assertFalse((self.data/'.markdown-removed').exists())
         self.assertEqual(untouched.read_bytes(),preserved)
         doc=self.source.current()['document']
         self.assertEqual(next(x for x in doc['sections'] if x['id']==self.other)['priority'],9)
@@ -260,6 +267,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.overwrite(upd,'Test 9',basis['source'],'0'*64)[0],403)
         self.assertEqual(path.read_bytes(),old)
         body=basis['source'].replace('한글','수정했어요')
+        versions=set((self.data/'.versions').iterdir())
         writes=[];original=self.writer.write
         def track(path_arg,content):
             if path_arg==path:
@@ -271,6 +279,7 @@ class Tests(unittest.TestCase):
             self.assertEqual(self.overwrite(upd,'Test 9',body,basis['sourceSha256']),(200,{'ok':True}))
             self.assertEqual(self.overwrite(upd,'Test 9',body,basis['sourceSha256']),(200,{'ok':True}))
         self.assertEqual(writes,[body.encode()]);self.assertEqual(path.read_bytes(),body.encode())
+        self.assertEqual(set((self.data/'.versions').iterdir()),versions)
         self.assertEqual(self.overwrite(stale,'Test 9',body,basis['sourceSha256'])[0],403)
         self.assertEqual(peer.read_bytes(),peer_bytes)
         nextdoc=self.source.current()['document']

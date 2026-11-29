@@ -3,9 +3,12 @@ import hashlib
 import json
 import os
 import re
+import stat
+import time
+from datetime import datetime, timezone
 
 from server import Conflict
-from single_target_delete import SingleTargetDelete
+from single_target_delete import SingleTargetDelete, STAMP
 
 def encoded(v):
     return json.dumps(v,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False).encode()
@@ -77,6 +80,74 @@ class ConceptMarkdown:
                 meta['priority']=priority
         return proofs
 
+    def version_slot(self,stamp):
+        if type(stamp) is not str or not STAMP.fullmatch(stamp):
+            raise ValueError('concept version timestamp')
+        return self.lifecycle_internal('.versions/'+stamp)
+
+    def reserve_version(self):
+        root=self.lifecycle_internal('.versions')
+        root.mkdir(mode=0o700,exist_ok=True)
+        st=root.lstat()
+        if st.st_uid!=os.getuid() or stat.S_IMODE(st.st_mode)!=0o700 or not stat.S_ISDIR(st.st_mode):
+            raise Conflict('concept version directory permissions')
+        now=time.time_ns()//1_000_000
+        # Existing owner lock serializes operations; still handle same-ms and clock collision.
+        for offset in range(1000):
+            ms=now+offset
+            stamp=datetime.fromtimestamp(ms//1000,timezone.utc).strftime('%Y%m%dT%H%M%S')+f'.{ms%1000:03d}Z'
+            slot=self.version_slot(stamp)
+            try:slot.mkdir(mode=0o700)
+            except FileExistsError:continue
+            return stamp
+        raise Conflict('concept version time collision')
+
+    def version_tree(self,folder,copy_to=None):
+        if not folder.is_dir() or folder.is_symlink():raise Conflict('concept version source missing')
+        entries={};total=0
+        if copy_to is not None:copy_to.mkdir(mode=0o700)
+        for src in sorted(folder.rglob('*')):
+            rel=src.relative_to(folder).as_posix()
+            flags=src.lstat()
+            if len(entries)>=2048 or src.is_symlink() or not (stat.S_ISREG(flags.st_mode) or stat.S_ISDIR(flags.st_mode)):
+                raise Conflict('concept version unsafe folder')
+            if src.is_dir():
+                entries[rel]=None
+                if copy_to is not None:(copy_to/rel).mkdir(mode=0o700,exist_ok=False)
+                continue
+            if flags.st_nlink!=1 or flags.st_size+total>16*1024*1024:
+                raise Conflict('concept version snapshot limit')
+            data=src.read_bytes()
+            if len(data)!=flags.st_size:raise Conflict('concept version size changed')
+            total+=len(data);entries[rel]=sha(data)
+            if copy_to is not None:self.write(copy_to/rel,data)
+        return entries
+
+    def read_version(self,stamp,hash_value,*,check_tree=True):
+        slot=self.version_slot(stamp)
+        raw=(slot/'record.json').read_bytes()
+        if sha(raw)!=hash_value:raise Conflict('concept version record changed')
+        record=json.loads(raw)
+        if check_tree and self.version_tree(slot/'target')!=record['entries']:
+            raise Conflict('concept version tree changed')
+        return record
+
+    def historical_version(self,rid,receipt):
+        p=self.lifecycle_internal('.versions/legacy-map.json')
+        if not p.is_file():return None
+        row=json.loads(p.read_bytes()).get(sha(rid.encode()))
+        if row is None:return None
+        record=self.read_version(row['version'],row['recordHash'])
+        before=record.get('legacyRecord')
+        if (record.get('requestId')!=rid or record.get('categoryId')!=receipt['categoryId'] or
+            not isinstance(before,dict) or sha(encoded(before))!=receipt['backupHash']):
+            raise Conflict('legacy concept backup identity')
+        return row['version'],before
+
+    def delete_archive(self,stamp=None):
+        return SingleTargetDelete(self,self.namespace.rstrip('/'),
+            **({'archive':'.versions','slot':stamp} if stamp is not None else {}))
+
     def recover_markdown(self):
         jp=self.lifecycle_internal('.concept-markdown.json')
         if not jp.exists():return
@@ -85,11 +156,14 @@ class ConceptMarkdown:
         if backup:
             saved=self.lifecycle_internal('.markdown-removed/'+backup+'/record.json')
             if sha(saved.read_bytes())!=tx['backupHash']:raise Conflict('concept markdown backup changed')
+        stamp=tx['receipt'].get('version')
+        if stamp is not None:self.read_version(stamp,tx['receipt']['backupHash'],check_tree=tx.get('storageTarget') is None)
         if tx.get('storageTarget') is not None:
             # Same ConceptStore lock covers generic move and catalog projection.
             # The prepared catalog journal is not observable through cooperating reads.
-            delete=SingleTargetDelete(self,self.namespace.rstrip('/'))
+            delete=self.delete_archive(stamp)
             tx['receipt']['storageDelete']=delete.remove_locked(tx['storageTarget'])
+            if stamp is not None:self.read_version(stamp,tx['receipt']['backupHash'])
         for item in tx['changes']:
             to=self.lifecycle_internal(item['path']);data=to.read_bytes() if to.exists() else None
             before=sha(data) if data is not None else None
@@ -116,14 +190,19 @@ class ConceptMarkdown:
             rec=self.receipt_path(rid)
             if not rec.is_file():raise FileNotFoundError('concept backup receipt')
             receipt=json.loads(rec.read_bytes())
+            if receipt.get('operation')!='remove':raise Conflict('concept prior not removal')
+            stamp=receipt.get('version')
+            migrated=None if stamp is not None else self.historical_version(rid,receipt)
+            if 'storageDelete' in receipt:
+                self.delete_archive(stamp or (migrated[0] if migrated else None)).verify_recovery_locked(self.scope_delete_command(rid,receipt['categoryId']),
+                                                                 receipt['storageDelete']['recoveryId'])
+            if stamp is not None:
+                record=self.read_version(stamp,receipt['backupHash'])
+                return {k:record[k] for k in ('categoryId','payloadSha256','operation','title','placement','source')}
+            if migrated:return {k:v for k,v in migrated[1].items() if k!='physical'}
             root=self.lifecycle_internal('.markdown-removed/'+sha(rid.encode())+'/record.json')
             raw=root.read_bytes()
             if receipt.get('backupHash')!=sha(raw):raise Conflict('concept markdown backup identity')
-            if receipt.get('operation')!='remove':raise Conflict('concept prior not removal')
-            if 'storageDelete' in receipt:
-                delete=SingleTargetDelete(self,self.namespace.rstrip('/'))
-                delete.verify_recovery_locked(self.scope_delete_command(rid,receipt['categoryId']),
-                                              receipt['storageDelete']['recoveryId'])
             return {k:v for k,v in json.loads(raw).items() if k!='physical'}
 
     def markdown_current(self,cid):
@@ -170,8 +249,11 @@ class ConceptMarkdown:
                 if (old.get('inputHash'),old.get('categoryId'),old.get('operation'))!=(h,cid,op) or generic!=('storageDelete' in old):
                     raise Conflict('concept markdown request reused')
                 if generic:
-                    SingleTargetDelete(self,self.namespace.rstrip('/')).verify_recovery_locked(storage_target,old['storageDelete']['recoveryId'])
+                    stamp=old.get('version')
+                    migrated=None if stamp is not None else self.historical_version(rid,old)
+                    self.delete_archive(stamp or (migrated[0] if migrated else None)).verify_recovery_locked(storage_target,old['storageDelete']['recoveryId'])
                     if target.parent.exists():raise Conflict('concept markdown target recreated')
+                if old.get('version') is not None:self.read_version(old['version'],old['backupHash'])
                 return old
             snap=self.snapshot_unlocked();docs=snap['documents']
             if snap['sourceVersion']!=p['sourceVersion']:raise Conflict('concept markdown stale source')
@@ -201,18 +283,9 @@ class ConceptMarkdown:
                 raise Conflict('concept markdown overwrite source changed')
             base='sections/'+cid+'/'
             scoped={k:v for k,v in docs.items() if k.startswith(base)}
-            backup_hash=None;backup_id=None
-            if op in ('remove','migrate'):
-                backup=p['backup']
-                if type(backup)is not dict or set(backup)!={'categoryId','payloadSha256','operation','title','placement','source'} or backup['categoryId']!=cid:
-                    raise ValueError('concept markdown backup binding')
-                backup_id=sha(rid.encode());bp=self.lifecycle_internal('.markdown-removed/'+backup_id+'/record.json')
-                record=encoded(backup if generic else {**backup,'physical':self._md_scoped_bytes(cid)})
-                backup_hash=sha(record)
-                if bp.exists() and sha(bp.read_bytes())!=backup_hash:raise Conflict('concept markdown backup conflict')
-                if not bp.exists():self.write(bp,record)
-                if sha(bp.read_bytes())!=backup_hash:raise Conflict('concept markdown backup unverified')
-            elif p['backup'] is not None:raise ValueError('concept markdown backup mode')
+            backup_hash=None;backup_id=None;stamp=None
+            versioned=op in ('remove','migrate')
+            if not versioned and p['backup'] is not None:raise ValueError('concept markdown backup mode')
             if op=='migrate' and current is not None:raise Conflict('concept markdown already migrated')
             if op in ('add','replace') and self._md_scoped_bytes(cid):raise Conflict('concept markdown canonical target occupied')
             changes={}
@@ -255,8 +328,20 @@ class ConceptMarkdown:
                 data=disk.read_bytes() if disk.exists() else None
                 record.append(dict(path=rel,beforeHash=sha(data) if data is not None else None,
                                    after=body,afterHash=sha(body.encode()) if body is not None else None))
+            if versioned:
+                stamp=self.reserve_version()
+                slot=self.version_slot(stamp)
+                entries=self.version_tree(target.parent,None if generic else slot/'target')
+                v=p['backup']
+                if type(v)is not dict or set(v)!={'categoryId','payloadSha256','operation','title','placement','source'} or v['categoryId']!=cid:
+                    raise ValueError('concept markdown backup binding')
+                raw=encoded({**v,'schemaVersion':'ngs.concept-folder-version.v1','version':stamp,
+                    'requestId':rid,'catalogRevision':root['revision'],'indexEntry':current,'entries':entries})
+                self.write(slot/'record.json',raw)
+                backup_hash=sha(raw)
             receipt=dict(requestId=rid,inputHash=h,operation=op,categoryId=cid,status='committed',
                          markdownSha256=index.get(cid,{}).get('sha256'),backupHash=backup_hash)
+            if stamp is not None:receipt['version']=stamp
             self.write(self.lifecycle_internal('.concept-markdown.json'),encoded(dict(changes=record,receipt=receipt,
                 backup=backup_id,backupHash=backup_hash,storageTarget=storage_target)))
             self.recover_markdown()
