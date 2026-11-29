@@ -1,6 +1,8 @@
 """Claim-bound additional NPC reference portrait; PDS owns terminal save."""
 import hashlib
 import re
+import time
+from .filex_cas_transport import PortraitPrewriteBusy
 from .filex_read import canonical,digest
 from .workflow_cinematic import MAX_BODY,WorkflowCinematic,keys,match,need,serve as serve_internal
 from .workflow_cinematic_sequence import exact_claim,strict_json
@@ -21,6 +23,17 @@ def valid_text(v,n,single=False):
     return type(v)is str and 1<=len(v)<=n and v==v.strip() and not re.search(
         r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]' if not single else
         r'[\x00-\x1f\x7f-\x9f\ud800-\udfff\u2028\u2029]',v)
+
+def portrait_filex_call(factory,path,packet):
+    # FILEX_WRITE_BUSY is emitted only when lock acquisition expires before
+    # the protected operation begins. Keep the exact same reservation/bytes.
+    # A generic storage, connection or uncertain outcome must not be replayed.
+    for attempt in range(6):
+        try:
+            with factory() as tx:return tx.call('POST',path,packet)
+        except PortraitPrewriteBusy:
+            if attempt==5:raise
+            time.sleep(0.15*(attempt+1))
 
 class WorkflowNamedPortrait(WorkflowCinematic):
     def __init__(self,planner,source):
@@ -58,11 +71,11 @@ class WorkflowNamedPortrait(WorkflowCinematic):
         with exact_claim(self.planner,p['claim'],self.graph) as (oid,inp):
             binding={**{k:inp[k] for k in ('npcId','key','name')},'officialRequestId':oid,'categoryId':category(oid)}
             if op=='read':
-                with self.writer_factory() as tx: return {**inp,**tx.call('POST',RPC+'/read',{'binding':binding})}
+                return {**inp,**portrait_filex_call(self.writer_factory,RPC+'/read',{'binding':binding})}
             need(keys(p['artifact'],('basis','base64','sha256')))
             result={'ok':True,'resultRef':f"binari/npcs/{inp['npcId']}/assets/portraits/{inp['key']}/image.png"}
             with save_handoff(self.planner,p['claim'],require_reservation=True) as reservation:
-                with self.writer_factory() as tx:need(tx.call('POST',RPC,{'binding':binding,'artifact':p['artifact']})==result)
+                need(portrait_filex_call(self.writer_factory,RPC,{'binding':binding,'artifact':p['artifact']})==result)
                 reservation.complete(result['resultRef'])
             return result
 
@@ -163,11 +176,11 @@ class WorkflowPortraitProduction(WorkflowNamedPortrait):
         with exact_claim(self.planner,p['claim'],lambda db,oid:self.graph(db,oid,p['claim']['taskId'])) as (oid,i):
             binding={**i,'officialRequestId':oid}
             if op=='read':
-                with self.writer_factory() as tx:return {**i,**tx.call('POST',PROD_RPC+'/read',{'binding':binding})}
+                return {**i,**portrait_filex_call(self.writer_factory,PROD_RPC+'/read',{'binding':binding})}
             need(keys(p['artifact'],('basis','base64','sha256')))
             result={'ok':True,'resultRef':f"binari/npcs/{i['npcId']}/assets/portraits/production/{i['key']}/{i['direction']}/{i['stage']}.png"}
             with save_handoff(self.planner,p['claim'],require_reservation=True) as reservation:
-                with self.writer_factory() as tx:need(tx.call('POST',PROD_RPC,{'binding':binding,'artifact':p['artifact']})==result)
+                need(portrait_filex_call(self.writer_factory,PROD_RPC,{'binding':binding,'artifact':p['artifact']})==result)
                 reservation.complete(result['resultRef'])
             return result
 

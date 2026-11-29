@@ -9,6 +9,10 @@ CONFIG=Path.home()/'Library/Application Support/NPCGen/pds-filex-cas.json'
 class AudioPrewriteRejected(ValueError):pass
 class PresetPrewriteRejected(ValueError):pass
 class PinnedDeleteRejected(ValueError):pass
+class PortraitPrewriteBusy(ValueError):pass
+PORTRAIT_LOCK_ROUTES=frozenset(
+    ("/v1/workflow/npc-portrait-add","/v1/workflow/npc-portrait-production",
+     "/v1/workflow/npc-portrait-add/read","/v1/workflow/npc-portrait-production/read"))
 
 class FilexCASTransport:
  def __init__(self,config=None):
@@ -49,6 +53,10 @@ class FilexCASTransport:
     try:failure=json.loads(e.read(513))
     except (ValueError,OSError,HTTPException):failure=None
     if failure=={'error':'PINNED_DELETE_REJECTED_BEFORE_MOVE'}:raise PinnedDeleteRejected()from None
+   if e.code==503 and method=='POST' and path in PORTRAIT_LOCK_ROUTES:
+    try:failure=json.loads(e.read(512))
+    except (ValueError,OSError,HTTPException):failure=None
+    if failure=={'error':'FILEX_WRITE_BUSY'}:raise PortraitPrewriteBusy('FILEX_WRITE_BUSY') from None
    if e.code==503 and (path.split('?',1)[0] in ('/v1/workflow/preset','/v1/workflow/plan-current','/v1/workflow/plan-idle',
             '/v1/workflow/plan-representative','/v1/workflow/portrait-representative',
             '/v1/workflow/portrait-idle-reference','/v1/workflow/portrait-direction',
