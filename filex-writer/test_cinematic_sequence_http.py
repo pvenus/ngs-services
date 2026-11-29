@@ -403,11 +403,24 @@ s.acknowledge(oid);s.db.prepare("UPDATE workflow_tasks SET status='running',upda
                 cx.execute("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE task_id=?",
                            (result['resultRef'],tickets[mode]['claim']['taskId']))
             results[mode]={'raw':raw,'sha256':artifact['sha256']}
+            if mode==ORIGINAL:
+                # A kept PNG alone is not sufficient for a new request.
+                alt='request.official.'+'7'*64
+                variant_request={**p,'sourceSceneSha256':results[ORIGINAL]['sha256']}
+                register(alt,variant_request,'background.pixel.workflow')
+                call('/read',claim(alt,variant_request,'background_original'),403,base=PROJECT_ORIGIN+ORIGINAL)
             if mode==PIXEL:call('/result',{'officialRequestId':lead},403,base=PROJECT_ORIGIN+PIXEL)
         full=call('/result',{'officialRequestId':lead},base=PROJECT_ORIGIN+PIXEL)
         self.assertEqual(full['manifest']['variant'],'pixel')
         self.assertEqual(full['manifest']['sourceSha256'],results[DRAFT]['sha256'])
         self.assertEqual(full['manifest']['parentRequestId'],lead)
+        read_variant=call('/read',claim(alt,variant_request,'background_original'),base=PROJECT_ORIGIN+ORIGINAL)
+        self.assertEqual(read_variant['sceneReference']['sha256'],results[ORIGINAL]['sha256'])
+        self.assertEqual(base64.b64decode(read_variant['sceneReference']['base64']),results[ORIGINAL]['raw'])
+        invalid='request.official.'+'8'*64
+        draft_ref={**p,'sourceSceneSha256':results[DRAFT]['sha256']}
+        register(invalid,draft_ref,'background.pixel.workflow')
+        call('/read',claim(invalid,draft_ref,'background_original'),403,base=PROJECT_ORIGIN+ORIGINAL)
         slots={x[0]:x[2] for x in modes}
         visible={slots[m]:results[m]['sha256'] for m in (SPIRITUAL,PIXEL)}
         anchor=visible['pixel']

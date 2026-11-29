@@ -172,8 +172,21 @@ class WorkflowCinematicProject(WorkflowCinematic):
         with self.writer_factory() as tx:
             item=tx.call('POST',WRITER+BACKGROUND+'/identity',{'sourceSha256':digest},missing=True)
         need(type(item)is dict and item.get('sha256')==digest and
-             (item.get('variant') in ('spiritual','pixel') if item.get('schemaVersion')=='ngs.background-source-result.v2'
+             (item.get('variant') in ('spiritual','pixel','original') if item.get('schemaVersion')=='ngs.background-source-result.v2'
               else item.get('schemaVersion')=='ngs.background-source-result.v1' and not item['title'].endswith(' · 픽셀 생성본')))
+        if item.get('variant')=='original':
+            # Resolve only a completed canonical same-project family, including
+            # both visible branches and the pixel draft that links to this original.
+            parent=item['parentRequestId']
+            original_id=self.publication_id(parent,ORIGINAL)
+            need(item['officialRequestId']==original_id and item.get('projectId')=='binari')
+            checker=WorkflowCinematicProject(self.planner,PIXEL,writer_factory=self.writer_factory)
+            checker.result({'officialRequestId':parent})
+            with self.planner.snapshot() as db:
+                _,old_task,old_inp=graph(ORIGINAL,db,parent)
+                need(old_task['status']=='completed' and old_task['result_ref']==source_result(
+                    item,original_id,old_inp['title']+PIXEL_SUFFIX[ORIGINAL],ORIGINAL,
+                    parent=parent,source=old_inp['sourceSceneSha256']))
         if include_bytes:return {'sha256':digest,'base64':base64.b64encode(self.pixel_source(digest,True)).decode('ascii')}
     def pixel_source(self,digest,include_bytes=False):
         with self.writer_factory() as tx:
