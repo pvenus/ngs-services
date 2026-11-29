@@ -57,6 +57,9 @@ class MediaStore(Store):
 CINEMATIC_ROUTE='/v1/workflow/cinematics'
 CINEMATIC_MAX=8*1024*1024
 CINEMATIC_BODY=12*1024*1024
+BACKGROUND_QHD=(2560,1440)
+BACKGROUND_MAX=16*1024*1024
+BACKGROUND_BODY=24*1024*1024
 CINEMATIC_ID=r'request\.official\.[a-f0-9]{64}'
 CINEMATIC_DIGEST=r'[a-f0-9]{64}'
 CINEMATIC_KEYS={'schemaVersion','projectId','officialRequestId','sourceSha256','sha256',
@@ -378,6 +381,8 @@ import math,os,stat
 
 SEQUENCE_ROUTE='/v1/workflow/cinematics-sequence'
 SEQUENCE_MAX_FRAME=4*1024*1024
+SEQUENCE_QHD_FRAME=16*1024*1024
+QHD_PROOF={'method':'uniform-resize-v1','width':2560,'height':1440}
 SEQUENCE_MAX_TOTAL=64*1024*1024
 SEQUENCE_FRAME_COUNT=45
 SEQUENCE_KEYS={'schemaVersion','projectId','officialRequestId','sourceSha256','width','height',
@@ -400,11 +405,11 @@ def sequence_playback(p):
    prior=pt['frame']
  return p
 
-def seq_frame_meta(value,index=None):
+def seq_frame_meta(value,index=None,*,qhd=False):
  require(type(value)is dict and set(value)=={'index','sha256','bytes'} and
   type(value['index'])is int and 0<=value['index']<SEQUENCE_FRAME_COUNT and
   (index is None or value['index']==index) and cinematic_match(value['sha256'],CINEMATIC_DIGEST) and
-  type(value['bytes'])is int and 0<value['bytes']<=SEQUENCE_MAX_FRAME,'sequence frame metadata')
+  type(value['bytes'])is int and 0<value['bytes']<=(SEQUENCE_QHD_FRAME if qhd else SEQUENCE_MAX_FRAME),'sequence frame metadata')
  return value
 
 def seq_manifest(m):
@@ -422,8 +427,13 @@ def seq_manifest(m):
  compact='group' in m and playback['durationFrames']==84 and len(playback['speedCurve'])==1 and playback['speedCurve'][0]['rate']==1/6
  count=8 if compact else SEQUENCE_FRAME_COUNT
  require(m['frameCount']==count and len(m['frames'])==count and (not compact or 'upscale' in m),'sequence frame count')
+ qhd=False
  if 'upscale' in m:
   u=m['upscale']
+  if type(u)is dict and 'finalGeometry' in u:
+   require(compact and u['finalGeometry']==QHD_PROOF and (u.get('sourceWidth'),u.get('sourceHeight'))==(512,288),'sequence QHD proof')
+   qhd=True
+   u={k:v for k,v in u.items() if k!='finalGeometry'}
   base={'model','scale','sourceWidth','sourceHeight'}
   derived='group' not in m
   require(not derived or type(u)is dict and set(u)==base|{'sourceSequenceId'} and
@@ -440,9 +450,9 @@ def seq_manifest(m):
     (not reduced or type(c['downscale'])is int and c['downscale']==2),'sequence pixel correction proof')
   else:require(not reduced,'sequence pixel correction proof')
   scale=1 if reduced else 2
-  require((m['width'],m['height'])==(u['sourceWidth']*scale,u['sourceHeight']*scale),'sequence final geometry')
+  require((m['width'],m['height'])==(BACKGROUND_QHD if qhd else (u['sourceWidth']*scale,u['sourceHeight']*scale)),'sequence final geometry')
  else:require(all(128<=m[k]<=512 and m[k]%32==0 for k in ('width','height')),'sequence legacy geometry')
- require(sum(seq_frame_meta(row,i)['bytes'] for i,row in enumerate(m['frames']))<=SEQUENCE_MAX_TOTAL*(2 if 'upscale' in m else 1),'sequence byte budget')
+ require(sum(seq_frame_meta(row,i,qhd=qhd)['bytes'] for i,row in enumerate(m['frames']))<=SEQUENCE_MAX_TOTAL*(2 if 'upscale' in m else 1),'sequence byte budget')
  if 'group' in m:
   group=m['group']
   require(type(group)is dict and set(group)=={'requestId','variant','backgroundSha256'} and
@@ -455,8 +465,9 @@ def seq_png(raw,line):
  require(len(raw)==line['bytes'] and sha(raw)==line['sha256'] and len(raw)>=57 and
   raw[:16]==b'\x89PNG\r\n\x1a\n\0\0\0\rIHDR' and raw[24:29]==b'\x08\x02\0\0\0','sequence RGB integrity')
  w,h=struct.unpack_from('>II',raw,16)
- require(all(128<=v<=512 and v%32==0 for v in (w,h)) or
+ require((w,h)==BACKGROUND_QHD or all(128<=v<=512 and v%32==0 for v in (w,h)) or
   all(256<=v<=1024 and v%64==0 for v in (w,h)),'sequence geometry')
+ require(len(raw)<=(SEQUENCE_QHD_FRAME if (w,h)==BACKGROUND_QHD else SEQUENCE_MAX_FRAME),'sequence frame geometry/byte binding')
  png(raw)
  at=8
  while at<len(raw):
@@ -497,7 +508,7 @@ class CinematicSequenceStore(CinematicStore):
   expected={f'{row["index"]:04}.png' for row in m['frames']}
   require({p.name for p in folder.iterdir()}==expected,'sequence files incomplete')
   for row in m['frames']:
-   raw=self._read(folder/f'{row["index"]:04}.png',SEQUENCE_MAX_FRAME)
+   raw=self._read(folder/f'{row["index"]:04}.png',SEQUENCE_QHD_FRAME if (m['width'],m['height'])==BACKGROUND_QHD else SEQUENCE_MAX_FRAME)
    require(seq_png(raw,row)==(m['width'],m['height']),'sequence frame geometry mismatch')
  def _seq_result(self,oid):
   require(cinematic_match(oid,CINEMATIC_ID),'sequence result id')
@@ -516,10 +527,13 @@ class CinematicSequenceStore(CinematicStore):
   require(type(p)is dict and set(p) in ({'officialRequestId','frame'},{'officialRequestId','frame','claimStamp'}) and cinematic_match(p['officialRequestId'],CINEMATIC_ID),'sequence frame request')
   oid=p['officialRequestId']; frame=p['frame']; attempt=self._upscale_stage_suffix(p)
   require(type(frame)is dict and set(frame)=={'index','sha256','bytes','base64'} and type(frame['base64'])is str and
-   len(frame['base64'])<=4*((SEQUENCE_MAX_FRAME+2)//3),'sequence frame packet')
-  meta=seq_frame_meta({k:v for k,v in frame.items() if k!='base64'})
+   len(frame['base64'])<=4*((SEQUENCE_QHD_FRAME+2)//3),'sequence frame packet')
+  meta=seq_frame_meta({k:v for k,v in frame.items() if k!='base64'},qhd=True)
   data=base64.b64decode(frame['base64'],validate=True)
   geometry=seq_png(data,meta)
+  qhd=geometry==BACKGROUND_QHD
+  require(not qhd or attempt=='' and meta['index']<8,'sequence QHD compact stage only')
+  frame_limit=SEQUENCE_QHD_FRAME if qhd else SEQUENCE_MAX_FRAME
   index=meta['index']; name=f'{index:04}.png'
   with self.lock():
    catalog=self.folder_catalog()
@@ -530,24 +544,24 @@ class CinematicSequenceStore(CinematicStore):
     raw=self._read(final/'manifest.json',64*1024)
     m=seq_manifest(json.loads(raw))
     require(wire(m)==raw and m['officialRequestId']==oid,'sequence receipt integrity')
-    if m['frames'][index]!=meta or self._read(self._seq_frames(final)/name,SEQUENCE_MAX_FRAME)!=data:
+    if m['frames'][index]!=meta or self._read(self._seq_frames(final)/name,frame_limit)!=data:
      raise Conflict('immutable sequence frame')
    else:
     stage=self._seq_dir('.staged-'+oid+attempt)
     folder=self._seq_frames(stage); dest=folder/name
     if dest.exists() or dest.is_symlink():
-     if self._read(dest,SEQUENCE_MAX_FRAME)!=data:raise Conflict('sequence staged frame changed')
+     if self._read(dest,frame_limit)!=data:raise Conflict('sequence staged frame changed')
     else:
      saved=0
      if folder.exists():
       for f in folder.iterdir():
        n=f.lstat()
        require(re.fullmatch(r'00(?:[0-3][0-9]|4[0-4])\.png',f.name) and stat.S_ISREG(n.st_mode) and n.st_nlink==1 and
-        0<n.st_size<=SEQUENCE_MAX_FRAME,'sequence stage integrity')
+        0<n.st_size<=frame_limit,'sequence stage integrity')
        saved+=n.st_size
      require(saved+len(data)<=SEQUENCE_MAX_TOTAL*(2 if max(geometry)>512 else 1),'sequence stage byte budget')
      self.write(dest,data)
-     require(self._read(dest,SEQUENCE_MAX_FRAME)==data,'sequence stage readback')
+     require(self._read(dest,frame_limit)==data,'sequence stage readback')
    return {'ok':True,'index':index,'sha256':meta['sha256']}
  def _upscale_stage_suffix(self,p):
   if 'claimStamp' not in p:return ''
@@ -713,9 +727,9 @@ MAX_ARCHIVED=4096
 def source_entry(m,background=False):
  require(type(m)is dict and set(m)=={'schemaVersion','projectId','officialRequestId','title','sha256','bytes','width','height'} and
   m['schemaVersion']==(BACKGROUND_SCHEMA if background else SOURCE_SCHEMA) and m['projectId']=='binari' and cinematic_match(m['officialRequestId'],CINEMATIC_ID) and
-  cinematic_match(m['sha256'],CINEMATIC_DIGEST) and type(m['bytes'])is int and 0<m['bytes']<=CINEMATIC_MAX and
+  cinematic_match(m['sha256'],CINEMATIC_DIGEST) and type(m['bytes'])is int and 0<m['bytes']<=(BACKGROUND_MAX if background and (m['width'],m['height'])==BACKGROUND_QHD else CINEMATIC_MAX) and
   type(m['title'])is str and 1<=len(m['title'])<=120 and m['title']==m['title'].strip() and
-  type(m['width'])is int and type(m['height'])is int and ((m['width'],m['height'])==(1536,1024) if background else
+  type(m['width'])is int and type(m['height'])is int and ((m['width'],m['height']) in ((1536,1024),BACKGROUND_QHD) if background else
    1<=m['width']<=4096 and 1<=m['height']<=4096 and m['width']*m['height']<=8388608),'source metadata')
  return m
 
@@ -863,7 +877,7 @@ class CinematicProjectStore(CinematicPlaybackStore):
     if leaf.suffix!='.json':continue
     h=leaf.stem;raw=self._read(leaf,8192);m=source_entry(json.loads(raw),True)
     require(raw==wire(m) and m['sha256']==h and not self.layout_path('backgrounds/'+h).exists(),'background migration binding')
-    source_image(self._read(leaf.with_suffix('.png'),CINEMATIC_MAX),m)
+    source_image(self._read(leaf.with_suffix('.png'),BACKGROUND_MAX),m)
     entries[h]={'sha256':sha(raw)}
     moves.extend([('backgrounds/'+h+'.png','backgrounds/'+h+'/source.png'),
                   ('backgrounds/'+h+'.json','backgrounds/'+h+'/source.json')])
@@ -887,7 +901,7 @@ class CinematicProjectStore(CinematicPlaybackStore):
     if h in catalog['entries']:
      canonical=source_entry(json.loads(self._read(self._path('backgrounds',h+'.json'),8192)),True)
      require(all(canonical[k]==m[k] for k in ('sha256','bytes','width','height'))
-             and self._read(self._path('backgrounds',h+'.png'),CINEMATIC_MAX)==raw,'background source collision')
+             and self._read(self._path('backgrounds',h+'.png'),BACKGROUND_MAX)==raw,'background source collision')
      self.write(receipt,encoded)
      return self._result_source(oid,True)
    staged=self.layout_path(stage)
@@ -939,7 +953,7 @@ class CinematicProjectStore(CinematicPlaybackStore):
      require(wire(current)==frozen and current['sha256']==digest and current['officialRequestId']==oid,
              'background removal pin')
     leaf=self._path('backgrounds',target['path'])
-    try: raw=self._read(leaf,CINEMATIC_MAX if target['path'].endswith('.png') else 8192)
+    try: raw=self._read(leaf,BACKGROUND_MAX if target['path'].endswith('.png') else 8192)
     except FileNotFoundError:
      if not marker.exists():raise
     else:
@@ -974,7 +988,7 @@ class CinematicProjectStore(CinematicPlaybackStore):
    manifest=self._read(self.layout_path(backup+'/source.json'),8192)
    m=source_entry(json.loads(manifest),True)
    require(sha(manifest)==prior['manifestSha256'] and m['sha256']==h,'background archive binding')
-   source_image(self._read(self.layout_path(backup+'/source.png'),CINEMATIC_MAX),m)
+   source_image(self._read(self.layout_path(backup+'/source.png'),BACKGROUND_MAX),m)
   else:
    m=self._result_source(oid,True)
    raw=self._read(self.layout_path(canonical+'/source.json'),8192)
@@ -1004,7 +1018,7 @@ class CinematicProjectStore(CinematicPlaybackStore):
   raw=self._read(receipt,8192);m=source_entry(json.loads(raw),background)
   require(wire(m)==raw and m['officialRequestId']==oid,'source receipt integrity')
   p=self._path('backgrounds',m['sha256']+'.png') if background else self._source_path(m['sha256'],'png')
-  source_image(self._read(p,CINEMATIC_MAX),m)
+  source_image(self._read(p,BACKGROUND_MAX if background else CINEMATIC_MAX),m)
   public=self._read(self._path('backgrounds',m['sha256']+'.json') if background else self._source_path(m['sha256'],'json'),8192)
   alias=source_entry(json.loads(public),background)
   require(wire(alias)==public and all(alias[k]==m[k] for k in ('sha256','bytes','width','height')),'source alias integrity')
@@ -1036,7 +1050,7 @@ class CinematicProjectStore(CinematicPlaybackStore):
    return {'state':'absent_fenced'}
  def cinematic_source_generate(self,p,*,background=False):
   require(type(p)is dict and set(p)=={'manifest','base64','claimStamp'} and self._source_stamp(p['claimStamp']) and type(p['base64'])is str and
-   len(p['base64'])<=4*((CINEMATIC_MAX+2)//3),'source generation packet')
+   len(p['base64'])<=4*(((BACKGROUND_MAX if background else CINEMATIC_MAX)+2)//3),'source generation packet')
   m=source_entry(p['manifest'],background); raw=base64.b64decode(p['base64'],validate=True);source_image(raw,m)
   oid=m['officialRequestId'];s=m['sha256'];frozen=wire(m)
   if background and self.background_catalog() is not None:
@@ -1057,9 +1071,9 @@ class CinematicProjectStore(CinematicPlaybackStore):
    image=self._path('backgrounds',s+'.png') if background else self._source_path(s,'png',write=True)
    meta=self._path('backgrounds',s+'.json') if background else self._source_path(s,'json',write=True)
    if image.exists():
-    require(self._read(image,CINEMATIC_MAX)==raw,'source bytes collision')
+    require(self._read(image,BACKGROUND_MAX if background else CINEMATIC_MAX)==raw,'source bytes collision')
    else:self.write(image,raw)
-   require(self._read(image,CINEMATIC_MAX)==raw,'source bytes readback')
+   require(self._read(image,BACKGROUND_MAX if background else CINEMATIC_MAX)==raw,'source bytes readback')
    if not meta.exists():self.write(meta,frozen)
    return self._result_source(oid,background)
  def background_pixel_source(self,p,*,status=False,identity=False):
@@ -1071,11 +1085,11 @@ class CinematicProjectStore(CinematicPlaybackStore):
    require(wire(m)==raw and m['sha256']==sha,'background pixel source proof')
    result={'sourceSha256':sha,'title':m['title']}
    if identity:
-    image=self._read(self._path('backgrounds',sha+'.png'),CINEMATIC_MAX)
+    image=self._read(self._path('backgrounds',sha+'.png'),BACKGROUND_MAX)
     source_image(image,m)
     return m
    if not status:
-    image=self._read(self._path('backgrounds',sha+'.png'),CINEMATIC_MAX)
+    image=self._read(self._path('backgrounds',sha+'.png'),BACKGROUND_MAX)
     source_image(image,m)
     result['base64']=base64.b64encode(image).decode('ascii')
    return result

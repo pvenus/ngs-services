@@ -488,7 +488,7 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                     if len(body)!=int(n):raise ValueError('ui asset body incomplete')
                     return self.reply(200,action(json.loads(body,object_pairs_hook=distinct)))
                 if hasattr(store,'cinematic_publish'):
-                    from media_store import CINEMATIC_ROUTE,CINEMATIC_BODY,SEQUENCE_ROUTE,PLAYBACK_ROUTE,SOURCE_ROUTE,BACKGROUND_ROUTE,ARCHIVE_ROUTE
+                    from media_store import CINEMATIC_ROUTE,CINEMATIC_BODY,BACKGROUND_BODY,SEQUENCE_ROUTE,PLAYBACK_ROUTE,SOURCE_ROUTE,BACKGROUND_ROUTE,ARCHIVE_ROUTE
                     routes={CINEMATIC_ROUTE:store.cinematic_publish,
                             CINEMATIC_ROUTE+'/asset':store.cinematic_source,
                             CINEMATIC_ROUTE+'/source-status':lambda v:store.cinematic_source(v,status=True),
@@ -528,7 +528,7 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                     n=self.headers.get('Content-Length','')
                     if (url.query or self.headers.get('Origin') is not None or self.headers.get('Transfer-Encoding') is not None or
                         self.headers.get('Content-Type')!='application/json' or not n.isascii() or not n.isdecimal() or
-                        len(n)>9 or not 0<int(n)<=(CINEMATIC_BODY if url.path in (CINEMATIC_ROUTE,SOURCE_ROUTE,BACKGROUND_ROUTE) else 6*1024*1024 if url.path==SEQUENCE_ROUTE+'/frame' else 64*1024 if url.path in (SEQUENCE_ROUTE,PLAYBACK_ROUTE,PLAYBACK_ROUTE+'/result',MAP_ROUTE,MAP_ROUTE+'/metadata-update',ASSEMBLY,ASSEMBLY+'/metadata-update') else 4096)):
+                        len(n)>9 or not 0<int(n)<=(BACKGROUND_BODY if url.path==BACKGROUND_ROUTE else CINEMATIC_BODY if url.path in (CINEMATIC_ROUTE,SOURCE_ROUTE) else BACKGROUND_BODY if url.path==SEQUENCE_ROUTE+'/frame' else 64*1024 if url.path in (SEQUENCE_ROUTE,PLAYBACK_ROUTE,PLAYBACK_ROUTE+'/result',MAP_ROUTE,MAP_ROUTE+'/metadata-update',ASSEMBLY,ASSEMBLY+'/metadata-update') else 4096)):
                         raise ValueError('cinematic transport')
                     def distinct(values):
                         out=dict(values)

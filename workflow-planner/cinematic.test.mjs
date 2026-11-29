@@ -157,7 +157,7 @@ test('staged background is a graph of shared operations: independent lanes with 
  }finally{store.close();}
 });
 
-test('cinematic still readback supports 2:1 and legacy; background remains 3:2',async()=>{
+test('cinematic still readback remains flexible; map-background permits legacy 3:2 and exact QHD',async()=>{
  const {verifyExtraCinematicReadback}=await import('./cinematic-readback.mjs');
  for(const background of [false,true]){
   const prefix=background?'background':'cinematic';
@@ -167,6 +167,8 @@ test('cinematic still readback supports 2:1 and legacy; background remains 3:2',
    title:candidate.title,sha256:sourceSha256,bytes:12000,width:1536,height:1024};
   assert.equal(verifyExtraCinematicReadback(candidate,{ok:true,resultRef,manifest}),true);
   assert.equal(verifyExtraCinematicReadback(candidate,{ok:true,resultRef,manifest:{...manifest,height:768}}),!background);
+  assert.equal(verifyExtraCinematicReadback(candidate,{ok:true,resultRef,manifest:{...manifest,width:2560,height:1440,bytes:9*1024*1024}}),background);
+  assert.equal(verifyExtraCinematicReadback(candidate,{ok:true,resultRef,manifest:{...manifest,width:2560,height:1450}}),!background);
  }
 });
 
@@ -176,4 +178,23 @@ test('Planner rejects retired UI PNG import while accepting official ImageGen',(
  assert.throws(()=>plan('ui.asset.import',{...input,schemaVersion:'ngs.ui-asset-import.v1',sha256:'a'.repeat(64)}),/WORKFLOW_ROW_INVALID/);
  const result=plan('ui.asset.generate',{...input,schemaVersion:'ngs.ui-asset-generate.v1',prompt:'Translucent ink'});
  assert.deepEqual(result.tasks.map(({type,workerType})=>[type,workerType]),[['ui.asset.generate','image']]);
+});
+
+
+test('Planner reads exact QHD only for the grouped compact background frame proof',async()=>{
+ const {verifyCinematicSequenceReadback}=await import('./cinematic-readback.mjs');
+ const playback={durationFrames:84,speedCurve:[{frame:0,rate:1/6}],cameraCurve:[{frame:0,zoom:1,x:.5,y:.5}]};
+ const group={requestId:'request.official.'+'b'.repeat(64),variant:'cinematic',backgroundSha256:'a'.repeat(64)};
+ const resultRef='binari/cinematics/sequences/'+oid+'/manifest.json';
+ const candidate={officialRequestId:oid,resultRef,sourceSha256,playback,group};
+ const upscale={model:'seedvr2-7b-fp16',scale:2,sourceWidth:512,sourceHeight:288,
+  finalGeometry:{method:'uniform-resize-v1',width:2560,height:1440}};
+ const manifest={schemaVersion:'ngs.cinematic-sequence-result.v1',projectId:'binari',officialRequestId:oid,
+  sourceSha256,playback,group,upscale,masterFps:24,frameCount:8,width:2560,height:1440,
+  frames:Array.from({length:8},(_,index)=>({index,sha256:'e'.repeat(64),bytes:10*1024*1024}))};
+ const answer={ok:true,resultRef,manifest};
+ assert.equal(verifyCinematicSequenceReadback(candidate,answer),true);
+ assert.equal(verifyCinematicSequenceReadback({...candidate,group:undefined},answer),false);
+ assert.equal(verifyCinematicSequenceReadback(candidate,{...answer,manifest:{...manifest,width:2559}}),false);
+ assert.equal(verifyCinematicSequenceReadback(candidate,{...answer,manifest:{...manifest,upscale:{...upscale,sourceHeight:320}}}),false);
 });

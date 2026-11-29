@@ -44,6 +44,9 @@ UPSCALE_READY_SCHEMA='workflow.cinematic-sequence-upscale-renderer-ready.v1'
 UPSCALE_PROVIDER='seedvr2-7b-fp16'
 READY_SCHEMA='workflow.cinematic-sequence-animation-renderer-ready.v1'
 MAX_FRAME=4*1024*1024
+QHD_FRAME=16*1024*1024
+QHD=(2560,1440)
+QHD_PROOF={'method':'uniform-resize-v1','width':2560,'height':1440}
 MAX_TOTAL=64*1024*1024
 COUNT=45
 MANIFEST={'schemaVersion','projectId','officialRequestId','sourceSha256','width','height',
@@ -70,10 +73,10 @@ def playback(v):
     return v
 
 
-def frame_meta(row,index=None):
+def frame_meta(row,index=None,*,qhd=False):
     need(keys(row,('index','sha256','bytes')) and type(row['index'])is int and 0<=row['index']<COUNT and
          (index is None or row['index']==index) and match(row['sha256'],HASH) and
-         type(row['bytes'])is int and 0<row['bytes']<=MAX_FRAME)
+         type(row['bytes'])is int and 0<row['bytes']<=(QHD_FRAME if qhd else MAX_FRAME))
     return row
 
 
@@ -83,6 +86,11 @@ def short_background(p):
 
 def upscale_proof(m,compact):
     u=m.get('upscale')
+    qhd=type(u)is dict and 'finalGeometry' in u
+    if qhd:
+        if not (compact and u['finalGeometry']==QHD_PROOF and (u.get('sourceWidth'),u.get('sourceHeight'))==(512,288)):
+            return False
+        u={k:v for k,v in u.items() if k!='finalGeometry'}
     base=('model','scale','sourceWidth','sourceHeight')+(() if 'group' in m else ('sourceSequenceId',))
     reduced=False
     if keys(u,(*base,'pixelCorrection')):
@@ -97,7 +105,7 @@ def upscale_proof(m,compact):
     scale=1 if reduced else 2
     return (u['model']=='seedvr2-7b-fp16' and type(u['scale'])is int and u['scale']==2 and
             all(type(u[k])is int and 128<=u[k]<=512 and u[k]%32==0 for k in ('sourceWidth','sourceHeight')) and
-            (m['width'],m['height'])==(u['sourceWidth']*scale,u['sourceHeight']*scale))
+            (m['width'],m['height'])==(QHD if qhd else (u['sourceWidth']*scale,u['sourceHeight']*scale)))
 
 
 def upscale_title_matches(title,original):
@@ -143,7 +151,7 @@ def verify_manifest(m,oid,inp,group=None,original=None,stored_derivative=False):
          all(type(m[k])is int for k in ('width','height')) and
          (upscale_proof(m,compact) if upscale else all(128<=m[k]<=512 and m[k]%32==0 for k in ('width','height'))) and
          type(m['frames'])is list and len(m['frames'])==count and playback(m['playback'])==inp['playback'])
-    need(sum(frame_meta(row,i)['bytes'] for i,row in enumerate(m['frames']))<=MAX_TOTAL*(2 if upscale else 1))
+    need(sum(frame_meta(row,i,qhd=(m['width'],m['height'])==QHD)['bytes'] for i,row in enumerate(m['frames']))<=MAX_TOTAL*(2 if upscale else 1))
 
 
 def upscale_graph(db,oid):
@@ -392,16 +400,16 @@ class WorkflowCinematicSequence(WorkflowCinematic):
                 if group is None:return self.asset_bytes(inp['sourceSha256'])
                 row=self.background_call('/asset',{'sourceSha256':inp['sourceSha256']})
                 need(row['sourceSha256']==inp['sourceSha256'] and type(row['base64'])is str and
-                     len(row['base64'])<=4*((8*1024*1024+2)//3))
+                     len(row['base64'])<=4*((QHD_FRAME+2)//3))
                 raw=base64.b64decode(row['base64'],validate=True)
-                need(raw.startswith(b'\x89PNG\r\n\x1a\n') and len(raw)<=8*1024*1024 and
+                need(raw.startswith(b'\x89PNG\r\n\x1a\n') and len(raw)<=QHD_FRAME and
                      sha256(raw).hexdigest()==inp['sourceSha256'])
                 return raw
             if op=='frame':
-                f=packet['frame']
+                f=packet['frame'];qhd=group is not None and short_background(inp['playback'])
                 need(keys(f,('index','sha256','bytes','base64')) and type(f['base64'])is str and
-                     0<len(f['base64'])<=4*((MAX_FRAME+2)//3))
-                frame_meta({k:v for k,v in f.items() if k!='base64'})
+                     0<len(f['base64'])<=4*(((QHD_FRAME if qhd else MAX_FRAME)+2)//3))
+                frame_meta({k:v for k,v in f.items() if k!='base64'},qhd=qhd)
                 out=self.seq_call('/frame',{'officialRequestId':oid,'frame':f})
                 need(out=={'ok':True,'index':f['index'],'sha256':f['sha256']})
                 return out
@@ -446,5 +454,5 @@ class WorkflowCinematicSequence(WorkflowCinematic):
 def serve(handler):
     ready=(PATH+'/upscale','workflow.cinematic-sequence-upscale.v1','upscale_ready') if urlsplit(handler.path).path==PATH+'/upscale' else (PATH+'/background-status','workflow.background-animation-write.v1')
     return serve_cinematic(handler,attribute='workflow_cinematic_sequence',path=PATH,capability=CAPABILITY,
-                           body_limits={PATH:64*1024,PATH+'/frame':6*1024*1024},
+                           body_limits={PATH:64*1024,PATH+'/frame':24*1024*1024},
                            additional_ready=ready)

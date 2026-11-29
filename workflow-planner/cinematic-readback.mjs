@@ -40,15 +40,19 @@ export function verifyCinematicSequenceReadback(candidate,value){
  const upscale=Object.hasOwn(m??{},'upscale');
  const compact=!!candidate.group&&candidate.playback?.durationFrames===84&&candidate.playback?.speedCurve?.[0]?.rate===1/6;
  const count=compact?8:45,reduced=compact&&candidate.group.variant==='pixel';
+ const final=m?.upscale?.finalGeometry,qhd=final!==undefined;
+ if(qhd&&(!compact||candidate.sequenceId||Object.keys(final??{}).sort().join(',')!=='height,method,width'||
+    final.method!=='uniform-resize-v1'||final.width!==2560||final.height!==1440||
+    m.width!==2560||m.height!==1440||m.upscale.sourceWidth!==512||m.upscale.sourceHeight!==288))return false;
  if((compact||candidate.sequenceId)&&!upscale)return false;
  if(upscale){
   const u=m.upscale;
   if(!(candidate.group||candidate.sequenceId)||!u||
-   Object.keys(u).filter(k=>k!=='pixelCorrection').sort().join(',')!==(candidate.sequenceId?'model,scale,sourceHeight,sourceSequenceId,sourceWidth':'model,scale,sourceHeight,sourceWidth')||
+   Object.keys(u).filter(k=>k!=='pixelCorrection'&&k!=='finalGeometry').sort().join(',')!==(candidate.sequenceId?'model,scale,sourceHeight,sourceSequenceId,sourceWidth':'model,scale,sourceHeight,sourceWidth')||
    (candidate.sequenceId&&u.sourceSequenceId!==candidate.sequenceId)||
    u.model!=='seedvr2-7b-fp16'||u.scale!==2||
    ![u.sourceWidth,u.sourceHeight].every(n=>Number.isInteger(n)&&n>=128&&n<=512&&n%32===0)||
-   m.width!==u.sourceWidth*(reduced?1:2)||m.height!==u.sourceHeight*(reduced?1:2))return false;
+   (!qhd&&(m.width!==u.sourceWidth*(reduced?1:2)||m.height!==u.sourceHeight*(reduced?1:2))))return false;
   if(Object.hasOwn(u,'pixelCorrection')){
    const c=u.pixelCorrection,h=c?.upscaledFramesSha256;
    if(candidate.group?.variant!=='pixel'||!c||Object.keys(c).sort().join(',')!==(reduced?'downscale,method,upscaledFramesSha256':'method,upscaledFramesSha256')||
@@ -65,7 +69,7 @@ export function verifyCinematicSequenceReadback(candidate,value){
   (upscale||[m.width,m.height].every(n=>Number.isSafeInteger(n)&&n>=128&&n<=512&&n%32===0))&&
   validCinematicPlayback(m.playback)&&canonical(m.playback)===canonical(candidate.playback)&&
   Array.isArray(m.frames)&&m.frames.length===count&&m.frames.every((f,i)=>f&&Object.keys(f).sort().join(',')==='bytes,index,sha256'&&
-    f.index===i&&Number.isInteger(f.bytes)&&f.bytes>0&&f.bytes<=4*1024*1024&&typeof f.sha256==='string'&&
+    f.index===i&&Number.isInteger(f.bytes)&&f.bytes>0&&f.bytes<=(qhd?16:4)*1024*1024&&typeof f.sha256==='string'&&
     f.sha256.length===64&&/^[a-f0-9]{64}$/u.test(f.sha256))&&m.frames.reduce((n,f)=>n+f.bytes,0)<=(upscale?128:64)*1024*1024;
 }
 
@@ -96,7 +100,7 @@ export function verifyExtraCinematicReadback(candidate,value){
   return keys==='manifest,ok,resultRef'&&m&&
    Object.keys(m).sort().join(',')==='bytes,height,officialRequestId,projectId,schemaVersion,sha256,title,width'&&
    m.schemaVersion===(background?'ngs.background-source-result.v1':'ngs.cinematic-source-result.v1')&&m.projectId==='binari'&&m.officialRequestId===candidate.officialRequestId&&
-   (pixel?m.title===candidate.title+' · 픽셀 보정':m.title===candidate.title)&&(background?m.width===1536&&m.height===1024:[m.width,m.height].every(x=>Number.isInteger(x)&&x>=1&&x<=4096)&&m.width*m.height<=8388608)&&Number.isInteger(m.bytes)&&m.bytes>0&&m.bytes<=8*1024*1024&&
+   (pixel?m.title===candidate.title+' · 픽셀 보정':m.title===candidate.title)&&(background?(m.width===1536&&m.height===1024||m.width===2560&&m.height===1440):[m.width,m.height].every(x=>Number.isInteger(x)&&x>=1&&x<=4096)&&m.width*m.height<=8388608)&&Number.isInteger(m.bytes)&&m.bytes>0&&m.bytes<=(background&&m.width===2560&&m.height===1440?16:8)*1024*1024&&
    (candidate.family!=='cinematic.source.crop'||(m.width===candidate.right-candidate.left&&m.height===candidate.bottom-candidate.top&&m.sha256!==candidate.sourceSha256))&&
    typeof m.sha256==='string'&&m.sha256.length===64&&/^[a-f0-9]{64}$/u.test(m.sha256)&&
    candidate.resultRef==='binari/cinematics/'+(background?'backgrounds':'sources')+'/'+m.sha256+'.json';

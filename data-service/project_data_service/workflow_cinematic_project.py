@@ -14,6 +14,9 @@ SOURCE='source'
 CROP='source-crop'
 CROP_FIELDS=('title','sourceSha256','width','height','left','top','right','bottom')
 BACKGROUND='background'
+BACKGROUND_QHD=(2560,1440)
+BACKGROUND_PNG_BYTES=16*1024*1024
+BACKGROUND_BODY=24*1024*1024
 PIXEL='background-pixel'
 CINE_BG='background-cinematic-source'
 DRAFT='background-pixel-draft'
@@ -94,11 +97,13 @@ def graph(mode,db,oid):
 
 
 def source_result(m,oid,title,mode=SOURCE):
+    background=mode==BACKGROUND or mode in PIXEL_MODES
+    limit=BACKGROUND_PNG_BYTES if background and type(m)is dict and (m.get('width'),m.get('height'))==BACKGROUND_QHD else 8*1024*1024
     need(keys(m,('schemaVersion','projectId','officialRequestId','title','sha256','bytes','width','height')) and
          m['schemaVersion']==('ngs.background-source-result.v1' if (mode==BACKGROUND or mode in PIXEL_MODES) else 'ngs.cinematic-source-result.v1') and m['projectId']=='binari' and m['officialRequestId']==oid and
-         m['title']==title and match(m['sha256'],HASH) and type(m['bytes'])is int and 0<m['bytes']<=8*1024*1024 and
+         m['title']==title and match(m['sha256'],HASH) and type(m['bytes'])is int and 0<m['bytes']<=limit and
          type(m['width'])is int and type(m['height'])is int and
-         ((m['width'],m['height'])==(1536,1024) if mode==BACKGROUND or mode in PIXEL_MODES else
+         ((m['width'],m['height']) in ((1536,1024),BACKGROUND_QHD) if background else
           1<=m['width']<=4096 and 1<=m['height']<=4096 and m['width']*m['height']<=8388608))
     return 'binari/cinematics/'+('backgrounds' if (mode==BACKGROUND or mode in PIXEL_MODES) else 'sources')+'/'+m['sha256']+'.json'
 
@@ -143,7 +148,7 @@ class WorkflowCinematicProject(WorkflowCinematic):
              and clean(row['title'],120,480))
         if include_bytes:
             raw=base64.b64decode(row['base64'],validate=True)
-            need(len(raw)<=8*1024*1024 and sha256(raw).hexdigest()==digest)
+            need(len(raw)<=BACKGROUND_PNG_BYTES and sha256(raw).hexdigest()==digest)
             return raw
         return row['title']
 
@@ -199,7 +204,7 @@ class WorkflowCinematicProject(WorkflowCinematic):
                 return {'state':'published','resultRef':source_result(m,save_id,title,self.mode)}
             if self.mode in SOURCE_MODES:
                 a=p['artifact'];need(keys(a,('sha256','bytes','width','height','base64')) and type(a['base64'])is str and
-                                    0<len(a['base64'])<=4*((8*1024*1024+2)//3))
+                                    0<len(a['base64'])<=4*(((BACKGROUND_PNG_BYTES if self.mode==BACKGROUND or self.mode in PIXEL_MODES else 8*1024*1024)+2)//3))
                 m={**{k:v for k,v in a.items() if k!='base64'},'schemaVersion':('ngs.background-source-result.v1' if (self.mode==BACKGROUND or self.mode in PIXEL_MODES) else 'ngs.cinematic-source-result.v1'),
                    'projectId':'binari','officialRequestId':save_id,'title':title}
                 if source is not None:need(m['sha256']!=source)
@@ -221,4 +226,5 @@ def serve(handler):
     pathname=handler.path.split('?',1)[0]
     mode=next((x for x in SOURCE_MODES if pathname in tuple(ORIGIN+x+y for y in ('','/read','/result','/reconcile','/asset'))),ARCHIVE)
     return serve_cinematic(handler,attribute='workflow_cinematic_'+mode.replace('-','_'),path=ORIGIN+mode,
-                           capability=CONFIG[mode]['capability'])
+                           capability=CONFIG[mode]['capability'],
+                           body_limits={ORIGIN+mode:BACKGROUND_BODY} if mode==BACKGROUND or mode in PIXEL_MODES else None)
