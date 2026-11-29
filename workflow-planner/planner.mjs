@@ -25,7 +25,7 @@ import {createWorkflowTasksSql,PORTRAIT_READ_OWNER_COLUMN,RETRY_COUNT_COLUMN,WOR
 import {motion2DRequestType,validateMotion2D} from './motion-preset-convert-2d-envelope.mjs';
 import {buildMotion2DTasks,hasCompleteMotion2DGraph,motion2DCompletionReadLimit} from './motion-preset-convert-2d-plan.mjs';
 
-import {npcAnimationRegenerateType,validateNpcAnimationRegenerate} from './npc-animation-regenerate-envelope.mjs';
+import {npcAnimationRegenerateType,validateNpcAnimationRegenerate,npcAnimationGenerateType,validateNpcAnimationGenerate,animationForPreset} from './npc-animation-regenerate-envelope.mjs';
 
 import {propGenerateType,propGenerateInvalid,propGenerateUnavailable,propGenerateMotionUnavailable,propMutationUnavailable,propRegenerateType,propRegenerateRetired,propAnimationType,propTypes,propValidator} from './prop-generate-envelope.mjs';
 import {buildPropGeneratePlan,exactPropTask,isPropRef,isPropScaleKey,propKeys,propScaleReplacePublish,propCompletionLimit} from './prop-generate-plan.mjs';
@@ -47,7 +47,7 @@ export function checkRow(row){
  const site=exact(row,[...rowKeys,'sourceId','sourceKey'])&&row.sourceId==='space'&&
   typeof row.sourceKey==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(row.sourceKey)&&
   row.officialRequestId==='request.official.'+sha(canonical(['request.official.v1','space',row.projectId,row.sourceKey]));
- ensure((exact(row,rowKeys)||site)&&typeof row.officialRequestId==='string'&&identity.test(row.officialRequestId)&&['npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,eightType,audioRequestType,audioEffectType,audioDeleteType,fileDeleteType,fileUpdateType,audioSeparateType,motion2DRequestType,npcAnimationRegenerateType,propImageType,...allCinematicTypes,...uiAssetTypes,...propTypes,...mapTypes,...assemblyTypes,titleType].includes(row.requestType)&&row.projectId==='binari'&&
+ ensure((exact(row,rowKeys)||site)&&typeof row.officialRequestId==='string'&&identity.test(row.officialRequestId)&&['npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,eightType,audioRequestType,audioEffectType,audioDeleteType,fileDeleteType,fileUpdateType,audioSeparateType,motion2DRequestType,npcAnimationRegenerateType,npcAnimationGenerateType,propImageType,...allCinematicTypes,...uiAssetTypes,...propTypes,...mapTypes,...assemblyTypes,titleType].includes(row.requestType)&&row.projectId==='binari'&&
    row.status==='registered'&&Number.isSafeInteger(row.registeredAt)&&row.registeredAt>=0&&
    typeof row.payloadSha256==='string'&&/^[a-f0-9]{64}$/.test(row.payloadSha256),'WORKFLOW_ROW_INVALID');
  if(assemblyTypes.includes(row.requestType)){
@@ -65,6 +65,7 @@ export function checkRow(row){
   row.requestType===cinematicSequenceType?validateCinematicSequence:
   row.requestType===cinematicPlaybackType?validateCinematicPlaybackUpdate:
   extraCinematicTypes.includes(row.requestType)?((p,project)=>validateExtraCinematic(p,project,row.requestType)):
+  row.requestType===npcAnimationGenerateType?validateNpcAnimationGenerate:
   row.requestType===npcAnimationRegenerateType?validateNpcAnimationRegenerate:
   row.requestType===motion2DRequestType?validateMotion2D:
   row.requestType===fileDeleteType?validateFileDelete:
@@ -177,16 +178,17 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
   id:'workflow.task.'+sha(canonical([row.officialRequestId,propImageKey])),key:propImageKey,type:propImageType,
   workerType:'image',dependsOn:null,input:JSON.parse(payload),
  }]};
- if(row.requestType===npcAnimationRegenerateType){
+ if([npcAnimationRegenerateType,npcAnimationGenerateType].includes(row.requestType)){
   const {npcId,motionSelection}=row.payload,tasks=[];
   const id=key=>'workflow.task.'+sha(canonical([row.officialRequestId,key]));
   for(const {presetId,posePreset,assetSetSha256} of motionSelection)for(const direction of directions){
    const suffix='motion_'+motionSelectionSlot(presetId)+'_'+direction;
    const animation='animation_'+suffix,frames='frames_'+suffix;
-   const input={npcId,direction,motion:presetId,posePreset,assetSetSha256};
+   const item=animationForPreset(row.payload,presetId);
+   const input={npcId,direction,motion:presetId,posePreset,assetSetSha256,...(item?{animation:item}:{})};
    tasks.push({id:id(animation),key:animation,type:'npc.animation-native-png',workerType:'animation',dependsOn:null,
-    input:{...input,output:'native-png'}},
-    {id:id(frames),key:frames,type:'npc.frames-postprocess',workerType:'postprocess',dependsOn:id(animation),
+    input:{...input,output:'native-png'}});
+   if(!item)tasks.push({id:id(frames),key:frames,type:'npc.frames-postprocess',workerType:'postprocess',dependsOn:id(animation),
      input:{...input,input:'native-png'}});
   }
   return {payload,tasks};
@@ -432,6 +434,7 @@ const failurePolicies=new Map([
  [eightType,hasExhaustedPortraitGraph],
  [namedPortraitType,hasExhaustedPortraitGraph],
  [npcAnimationRegenerateType,hasExhaustedRegenerationGraph],
+ [npcAnimationGenerateType,hasExhaustedRegenerationGraph],
  [audioSeparateType,hasExhaustedSingleTask],
  [audioEffectType,(run,readTasks)=>hasExhaustedRegenerationGraph(run,readTasks)||hasExhaustedSingleTask(run,readTasks)],
  [propImageType,hasExhaustedSingleTask],

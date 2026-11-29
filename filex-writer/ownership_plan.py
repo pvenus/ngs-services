@@ -1,6 +1,7 @@
 """Read-only PDS ownership planner. Never treats trace references as current slots."""
 import hashlib,json,re
 import native_pixel_direction as directional
+from named_animation_item import ITEM_ROOT,owned_slots
 ASSET=re.compile(r'^[0-9a-f]{64}\.(png|jpg|webp|mp4)$')
 SAFE=re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$')
 def digest(x):return hashlib.sha256(json.dumps(x,sort_keys=True,separators=(',',':')).encode()).hexdigest()
@@ -62,7 +63,9 @@ def plan(character_id,documents):
         row['sourceSha256']!=expected or not re.fullmatch(r'[0-9a-f]{64}\.png',row['assetId']) or
         not all(type(row[a])is int and 0<row[a]<=4096 for a in ('width','height'))):raise ValueError('portrait expansion stage')
     add('portraits/expansions/'+source+'/'+d+'/'+stage,row['assetId']);expected=row['assetId'][:-4]
+ slots.update(owned_slots(character_id,meta,documents))
  for path,obj in documents.items():
+  if path.startswith(ITEM_ROOT):continue
   stem=path.removesuffix('.json')
   if isinstance(obj,dict) and obj.get('schemaVersion') in (directional.SCHEMA,directional.WORKFLOW_SCHEMA) and not path.startswith(directional.NAMESPACE):
    raise ValueError('direction pixel scope')

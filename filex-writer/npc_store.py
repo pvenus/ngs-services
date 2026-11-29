@@ -17,6 +17,7 @@ def digest(obj): return hashlib.sha256(encoded(obj)).hexdigest()
 
 from npc_assets import NPCAssets
 from native_pixel_direction import PATH as PIXEL_DIRECTION_PATH, SCHEMA as PIXEL_DIRECTION_SCHEMA
+from named_animation_item import PATH as NAMED_ANIMATION_PATH
 
 class NPCStore(NPCAssets, Store):
     catalog_path='metadata.json'
@@ -31,6 +32,7 @@ class NPCStore(NPCAssets, Store):
         relative=key[len(NPC_PREFIX):]
         if relative!='metadata.json' and not (
             re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}/' + PIXEL_DIRECTION_PATH.pattern, relative)
+            or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}/' + NAMED_ANIMATION_PATH.pattern, relative)
             or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}/(?:metadata\.json|planning/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json|animation-experiments/eight-up-run-4x2(?:-matched-reference)?\.json|pose-views/(?:representative|combat|idle)/(?:pixel|portrait)/(?:n|ne|e|se|s|sw|w|nw)\.json|animation-frames/(?:representative|combat|idle)/[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?:/half)?\.json|animation-processed/(?:representative|combat|idle)/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json|animation-alpha/(?:representative|combat|idle)/[A-Za-z0-9][A-Za-z0-9._-]{0,127}/(?:n|ne|e|se|s|sw|w|nw)\.json|animation-sequences/(?:representative|combat|idle)/[A-Za-z0-9][A-Za-z0-9._-]{0,127}/(?:n|ne|e|se|s|sw|w|nw)\.json|animations/(?:representative|combat|idle)/[A-Za-z0-9][A-Za-z0-9._-]{0,127}/(?:n|ne|e|se|s|sw|w|nw)\.json)',relative)):
             raise ValueError('path')
         path=self.root

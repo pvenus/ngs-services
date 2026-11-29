@@ -1,4 +1,5 @@
 /** Immutable intent for selected motion regeneration on a pre-existing NPC. */
+import {createHash} from 'node:crypto';
 import {canonical,maxPayloadBytes,validateMotionSelection} from './envelope.mjs';
 
 export const npcAnimationRegenerateType='npc.animation.regenerate';
@@ -24,4 +25,25 @@ export function validateNpcAnimationRegenerate(value,projectId){
  const payload=canonical(value);
  if(Buffer.byteLength(payload)>maxPayloadBytes)throw bad();
  return payload;
+}
+export const npcAnimationGenerateType='npc.animation.generate-named';
+export const npcAnimationGenerateSchema='ngs.npc-animation.generate.v1';
+const validName=name=>typeof name==='string'&&name.length>0&&name.length<=100&&name===name.trim().normalize('NFC')&&
+ !/[\x00-\x1f\x7f-\x9f\u2028\u2029\\/\uD800-\uDFFF]/u.test(name);
+export function validateNpcAnimationGenerate(value,projectId){
+ const bad=()=>Error('NGS_NPC_ANIMATION_GENERATE_PAYLOAD_INVALID');
+ if(value?.schemaVersion!==npcAnimationGenerateSchema)throw bad();
+ const {animationNames,...base}=value;
+ validateNpcAnimationRegenerate({...base,schemaVersion:npcAnimationRegenerateExpansionSchema},projectId);
+ if(!Array.isArray(animationNames)||animationNames.length!==value.motionSelection.length||
+    animationNames.some((a,i)=>!a||Array.isArray(a)||Object.keys(a).length!==2||a.presetId!==value.motionSelection[i].presetId||!validName(a.name))||
+    new Set(animationNames.map(x=>x.name.toLowerCase())).size!==animationNames.length)throw bad();
+ const body=canonical(value);
+ if(Buffer.byteLength(body)>maxPayloadBytes)throw bad();
+ return body;
+}
+export function animationForPreset(payload,presetId){
+ if(payload.schemaVersion!==npcAnimationGenerateSchema)return undefined;
+ const name=payload.animationNames.find(x=>x.presetId===presetId).name;
+ return {id:'animation.'+createHash('sha256').update(name.toLowerCase()).digest('hex'),name};
 }

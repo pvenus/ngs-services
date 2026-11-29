@@ -1,11 +1,13 @@
 """Shape-only admission for supported aggregate envelopes; selection uses the workflow registry."""
 import re
+import unicodedata
 
 def validate_aggregate(request,request_type):
  schema=request.get('schemaVersion')
- if request_type=='npc.animation.regenerate':
+ if request_type in ('npc.animation.regenerate','npc.animation.generate-named'):
+  named=request_type=='npc.animation.generate-named'
   pin=request.get('portrait');motions=request.get('motionSelection')
-  if (schema!='ngs.npc-animation.regenerate.v3' or set(request)!={'schemaVersion','projectId','npcId','motionSelection','portrait'} or
+  if (schema!=('ngs.npc-animation.generate.v1' if named else 'ngs.npc-animation.regenerate.v3') or set(request)!=({'schemaVersion','projectId','npcId','motionSelection','portrait'}|({'animationNames'} if named else set())) or
       request.get('projectId')!='binari' or not isinstance(request.get('npcId'),str) or
       not re.fullmatch(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}',request['npcId']) or
       type(pin)is not dict or set(pin)!={'sourceId','sourceSha256','officialRequestId'} or
@@ -17,6 +19,17 @@ def validate_aggregate(request,request_type):
        or x['posePreset'] not in ('idle','combat') or not isinstance(x['assetSetSha256'],str) or not re.fullmatch(r'[a-f0-9]{64}',x['assetSetSha256']) for x in motions)
       or len({x['presetId'].lower() for x in motions})!=len(motions)):
    raise ValueError('NPC_EXPANSION_ANIMATION_REQUEST_INVALID')
+  if named:
+   names=request['animationNames'];seen=set()
+   if type(names)is not list or len(names)!=len(motions):raise ValueError('NPC_NAMED_ANIMATION_REQUEST_INVALID')
+   for motion,item in zip(motions,names):
+    if type(item)is not dict or set(item)!={'name','presetId'} or item['presetId']!=motion['presetId']:
+     raise ValueError('NPC_NAMED_ANIMATION_REQUEST_INVALID')
+    name=item['name']
+    if (type(name)is not str or not name or re.search(r'[\x00-\x1f\x7f-\x9f\u2028\u2029\\/\ud800-\udfff]',name)
+        or len(name.encode('utf-16-le'))>200 or name!=unicodedata.normalize('NFC',name.strip()) or name.lower() in seen):
+     raise ValueError('NPC_NAMED_ANIMATION_REQUEST_INVALID')
+    seen.add(name.lower())
   return
  if request_type=='npc.workflow':
   char=request.get('character'); refs=request.get('sourceRefs')

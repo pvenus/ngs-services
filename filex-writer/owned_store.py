@@ -210,6 +210,8 @@ class OwnedNPCStore(NPCStore):
                 if key in keys or key not in read_set or item['expectedHash']!=read_set[key] or not isinstance(item['body'],dict):raise ValueError('batch contract')
                 rel=key.removeprefix(NPC_PREFIX);owner,_,target=rel.partition('/')
                 body=item['body']
+                if target.startswith('animation-items/') or rel.endswith('/metadata.json') and body.get('animationItems')!=before['documents'].get(rel,{}).get('animationItems'):
+                    raise ValueError('named animations require the exact workflow route')
                 if PLANNING.fullmatch(rel) and (self.safe(markdown_path(rel)).exists() or
                    'contentFormat' in body or 'contentSha256' in body):
                     raise Conflict('NPC_PLANNING_MARKDOWN_WORKFLOW_REQUIRED')

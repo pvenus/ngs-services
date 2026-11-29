@@ -109,7 +109,7 @@ def active_portrait_expansion_animation(db,owner,source,other_than=None):
         SELECT 1 FROM workflow_runs q JOIN workflow_tasks t USING(official_request_id)
         WHERE q.state IN ('planned','awaiting_rs') AND q.project_id='binari' AND q.reason IS NULL
           AND (t.status IN ('pending','running','saving') OR t.status='failed' AND t.retry_count<t.retry_limit)
-          AND q.request_type='npc.animation.regenerate'
+          AND q.request_type IN ('npc.animation.regenerate','npc.animation.generate-named')
           AND json_extract(q.payload,'$.npcId')=? AND json_extract(q.payload,'$.portrait.sourceId')=?
           AND (? IS NULL OR json_extract(q.payload,'$.portrait.officialRequestId')<>?)
         LIMIT 1
@@ -125,13 +125,13 @@ def active_portrait_group_dependency(db,owner,source):
           AND (t.status IN ('pending','running','saving') OR t.status='failed' AND t.retry_count<t.retry_limit)
           AND (
              json_extract(q.payload,'$.npcId')=? AND (
-               q.request_type='npc.animation.regenerate' AND q.schema_version='ngs.npc-animation.regenerate.v3'
+               q.request_type IN ('npc.animation.regenerate','npc.animation.generate-named') AND q.schema_version IN ('ngs.npc-animation.regenerate.v3','ngs.npc-animation.generate.v1')
                  AND json_extract(q.payload,'$.portrait.sourceId')=?
                OR q.request_type='npc.portrait.eight-way' AND coalesce(json_extract(t.task_input,'$.source.id'),json_extract(t.task_input,'$.sourceId'))=?
                OR ?='named' AND q.request_type='npc.portrait.add' AND json_extract(q.payload,'$.key')=?
                OR ?='standard' AND (
                  q.request_type LIKE 'npc.%' AND json_extract(q.payload,'$.posePreset')=?
-                 OR q.request_type='npc.animation.regenerate' AND t.task_type='npc.animation-native-png'
+                 OR q.request_type IN ('npc.animation.regenerate','npc.animation.generate-named') AND t.task_type='npc.animation-native-png'
                    AND json_extract(t.task_input,'$.posePreset')=?
                )
              )

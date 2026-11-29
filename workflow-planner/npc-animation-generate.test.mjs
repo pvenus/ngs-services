@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {mkdtempSync,readFileSync,realpathSync,rmSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {buildPlan,directions,PlannerStore,pollOnce} from './planner.mjs';
+import {openOfficialInbox} from '../request-service/official-inbox.mjs';
+import {canonical,sha} from './envelope.mjs';
+import {npcAnimationGenerateType,npcAnimationGenerateSchema} from './npc-animation-regenerate-envelope.mjs';
+const legacy=JSON.parse(readFileSync(new URL('../contracts/npc-animation-regenerate.v1.fixture.json',import.meta.url))).row.payload;
+const make=(name='한옥 걷기')=>({...legacy,schemaVersion:npcAnimationGenerateSchema,motionSelection:[legacy.motionSelection[0]],
+ portrait:{sourceId:'named-idle-new',sourceSha256:'a'.repeat(64),officialRequestId:'request.official.'+'b'.repeat(64)},
+ animationNames:[{presetId:legacy.motionSelection[0].presetId,name}]});
+test('formal intake and planner allocate eight fresh original renders and no postprocess per new name',async t=>{
+ const temp=mkdtempSync(join(realpathSync(tmpdir()),'npc-named-animation-'));
+ const store=new PlannerStore(join(temp,'workflow.sqlite')),inbox=openOfficialInbox(join(temp,'request-service'));
+ t.after(()=>{store.close();inbox.close();rmSync(temp,{recursive:true,force:true});});
+ const submit=(key,payload)=>inbox.register({sourceId:'local',requestType:npcAnimationGenerateType,idempotencyKey:key,payload});
+ const first=submit('first',make()), second=submit('second',make('한옥 걷기 2'));
+ assert.notEqual(first.officialRequestId,second.officialRequestId);
+ assert.throws(()=>submit('bad',make('bad/path')),/ANIMATION_GENERATE_PAYLOAD_INVALID/);
+ const planFor=(request,payload)=>buildPlan({officialRequestId:request.officialRequestId,projectId:'binari',requestType:npcAnimationGenerateType,
+  schemaVersion:npcAnimationGenerateSchema,payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:1});
+ const plan=planFor(first,make()), another=planFor(second,make('한옥 걷기 2'));
+ assert.equal(plan.tasks.length,8);
+ assert.deepEqual(plan.tasks.map(task=>task.input.direction),[...directions]);
+ for(const [i,raw] of plan.tasks.entries()){
+  assert.equal(raw.workerType,'animation');assert.equal(raw.dependsOn,null);
+  assert.deepEqual(raw.input.animation,{id:'animation.'+sha('한옥 걷기'),name:'한옥 걷기'});
+  assert.notEqual(another.tasks[i].input.animation.id,raw.input.animation.id);
+  assert.notEqual(another.tasks[i].id,raw.id);
+ }
+ const rs={call:async(tool,args)=>tool==='request_workflow_list'?inbox.workflowList(args):inbox.updateStatus(args)};
+ assert.equal((await pollOnce(store,rs)).acknowledged,2);
+ assert.equal(store.db.prepare("SELECT count(*) n FROM workflow_tasks").get().n,16);
+});

@@ -13,7 +13,7 @@ import {npcPlanningAddType} from './npc-planning-add-envelope.mjs';
 import {audioEffectType} from './audio-effect-envelope.mjs';
 import {audioRequestType} from './audio-generate-envelope.mjs';
 import {motion2DRequestType} from './motion-preset-convert-2d-envelope.mjs';
-import {npcAnimationRegenerateType} from './npc-animation-regenerate-envelope.mjs';
+import {npcAnimationRegenerateType,npcAnimationGenerateType} from './npc-animation-regenerate-envelope.mjs';
 import {audioDeleteType} from './audio-delete-envelope.mjs';
 import {fileDeleteType} from './file-delete-envelope.mjs';
 import {audioSeparateType} from './audio-separate-envelope.mjs';
@@ -73,6 +73,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${propGenerateType}' THEN json_extract(payload_json,'$.propId')
    WHEN '${propImageType}' THEN json_extract(payload_json,'$.propId')
    WHEN '${motion2DRequestType}' THEN json_extract(payload_json,'$.variantPresetId')
+   WHEN '${npcAnimationGenerateType}' THEN json_extract(payload_json,'$.npcId')
    WHEN '${npcAnimationRegenerateType}' THEN json_extract(payload_json,'$.npcId')
    WHEN '${titleType}' THEN official_request_id
    WHEN '${assemblyTypes[0]}' THEN official_request_id
@@ -95,6 +96,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${fileDeleteType}' THEN CASE json_extract(payload_json,'$.target.kind') WHEN 'directory' THEN '폴더 삭제' ELSE '파일 삭제' END
    WHEN '${audioSeparateType}' THEN '음원 분리'
    WHEN '${motion2DRequestType}' THEN json_extract(payload_json,'$.label')
+   WHEN '${npcAnimationGenerateType}' THEN '애니메이션 신규 생성'
    WHEN '${npcAnimationRegenerateType}' THEN '애니메이션 생성'
    WHEN '${titleType}' THEN json_extract(payload_json,'$.title')
    WHEN '${assemblyTypes[0]}' THEN json_extract(payload_json,'$.title')

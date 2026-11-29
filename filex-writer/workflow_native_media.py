@@ -8,6 +8,7 @@ import re
 import struct
 
 import native_pixel_direction as pixel_contract
+import named_animation_item as named
 from media_validation import png
 from npc_document import decode
 from npc_store import encoded,digest
@@ -255,14 +256,16 @@ class WorkflowNativeMedia:
     @staticmethod
     def _regen_scope(kind,b):
         require(type(b) is dict and b.get('regeneration') is True and 'assetSetSha256' in b,'regeneration scope')
-        parsed=scope(kind,{k:v for k,v in b.items() if k not in ('regeneration','portraitExpansion')})
-        if 'portraitExpansion' not in b:return parsed
+        parsed=scope(kind,{k:v for k,v in b.items() if k not in ('regeneration','portraitExpansion','animation')})
+        item=b.get('animation')
+        if 'animation' in b:require(kind=='animation' and named.valid_identity(item) and 'portraitExpansion' in b,'named animation identity')
+        if 'portraitExpansion' not in b:return (*parsed,None)
         pin=b['portraitExpansion']
         from portrait_assets import EIGHT
         require(parsed[-1] is None and type(pin)is dict and set(pin)=={'sourceId','sourceSha256','officialRequestId'} and
                 txt(re.compile(EIGHT),pin['sourceId']) and txt(SHA,pin['sourceSha256']) and
                 txt(re.compile(r'request\.official\.[a-f0-9]{64}'),pin['officialRequestId']),'expansion pin')
-        return (*parsed[:-1],pin)
+        return (*parsed[:-1],pin,item)
 
     def _regen_expanded_portrait(self, owner, docs, meta, pin, direction):
         from portrait_assets import eight_basis
@@ -293,7 +296,7 @@ class WorkflowNativeMedia:
         return 'assets/portraits/'+slot_root+'/'+direction+'/pixel.png',rows[direction]['pixel']['assetId']
 
     def _regen_target(self,parsed,*,owner_only=False):
-        oid,owner,motion,direction,pose,assets,stem,appearance=parsed
+        oid,owner,motion,direction,pose,assets,stem,appearance,item=parsed
         self.require_no_migration()
         state=self.state(owner);self.require_no_cleanup(state)
         require(state.get('state')=='active' and state.get('npcId')==owner
@@ -321,7 +324,19 @@ class WorkflowNativeMedia:
         require(0<portrait.stat().st_size<=MAX_ASSET and hashlib.sha256(portrait.read_bytes()).hexdigest()==aid[:-4],
                 'regeneration portrait bytes')
         suffix=f'{pose}/{motion}/{direction}'
-        paths=tuple(k+'/'+suffix+'.json' for k in REGEN_MODES)
+        if item:
+            ident=named.root(item)+'metadata.json'
+            groups=meta.get('animationItems',{})
+            require(type(groups) is dict,'named animation index')
+            group=groups.get(item['id'])
+            require(group==docs.get(prefix+ident),'named animation index mismatch')
+            if group:
+                require({k:v for k,v in group.items() if k!='directions'}==
+                        named.group_key({'animation':item,'npcId':owner,'officialRequestId':oid,
+                         'motion':motion,'posePreset':pose,'assetSetSha256':assets,'portraitExpansion':appearance},state['generationId']),
+                        'named animation already exists')
+            paths=named.manifests(item,direction)
+        else:paths=tuple(k+'/'+suffix+'.json' for k in REGEN_MODES)
         old=tuple(docs.get(prefix+path) for path in paths)
         # Existing layers are either absent or from the same canonical
         # generation/slot. Never replace a legacy/non-native artifact.
@@ -345,7 +360,7 @@ class WorkflowNativeMedia:
         return '.workflow-motion-regeneration/'+digest([oid,stem])+'/'
 
     def _regen_read_stage(self,b,parsed,target):
-        oid,owner,motion,direction,pose,assets,stem,appearance=parsed
+        oid,owner,motion,direction,pose,assets,stem,appearance,item=parsed
         _,_,_,_,basis,_=target
         folder=self._regen_stage_path(oid,stem)
         state=self.safe(folder+'raw.json')
@@ -428,9 +443,11 @@ class WorkflowNativeMedia:
             if prepared is not None and target[4]!=prepared[0]:
                 raise Conflict('regeneration preparation basis changed')
             docs,state,suffix,paths,basis,previous=target
-            oid,owner,_,_,_,_,stem,_=parsed
+            oid,owner,_,_,_,_,stem,_,item=parsed
             if kind=='animation':
                 source=artifact['source']
+                if item:
+                    return self._named_raw_commit(b,artifact,docs,state,paths,basis,previous,suffix,prepared)
                 require(type(source) is dict and set(source)==REGEN_SOURCE and source==basis,'regeneration source changed')
                 folder=self._regen_stage_path(oid,stem)
                 raw,by_id=(prepared[2:] if prepared else self._workflow_raw(b,state,artifact,suffix))
@@ -452,7 +469,7 @@ class WorkflowNativeMedia:
                 observed={f'{owner}/{path}':digest(docs[f'{owner}/{path}']) for path in paths if f'{owner}/{path}' in docs}
                 require(type(receipt) is dict and receipt.get('schemaVersion')==REGEN_RECEIPT and receipt.get('status')=='committed'
                         and receipt.get('requestId')==tid and receipt.get('generationId')==basis['generationId']
-                        and receipt.get('inputHash')==input_hash and len(observed)==3
+                        and receipt.get('inputHash')==input_hash and len(observed)==len(paths)
                         and receipt.get('hashes')==observed,'regeneration committed replay drift')
                 return {'ok':True}
             folder,staged=self._regen_read_stage(b,parsed,target)
@@ -469,6 +486,59 @@ class WorkflowNativeMedia:
             changes={paths[0]:sequence,**changes}
             return self._regen_swap(b,docs,previous,changes,by_id,folder,staged,input_hash,suffix)
 
+    def _named_raw_commit(self,b,artifact,docs,state,paths,basis,previous,suffix,prepared):
+        owner=b['npcId'];prefix=owner+'/';item=b['animation'];folder=named.root(item)
+        direction=b['direction'];raw_path,=paths
+        tid=b['taskId'];hash_input=digest([b,artifact]);source=artifact['source']
+        require(type(source)is dict and set(source)==REGEN_SOURCE and
+                source['generationId']==basis['generationId'] and source['portraitAssetId']==basis['portraitAssetId'],
+                'named animation source changed')
+        before={k.removeprefix(prefix):v for k,v in docs.items() if k.startswith(prefix)}
+        require(previous==plan(owner,before),'named animation owner manifest inconsistent')
+        receipt=self.receipt_path(tid);scope=named.asset_root(item,'raw',direction)
+        if receipt.is_file():
+            record=json.loads(receipt.read_bytes());observed=before.get(raw_path)
+            require(record.get('schemaVersion')=='filex.workflow-named-animation-raw.v1' and
+                    record.get('requestId')==tid and record.get('inputHash')==hash_input and
+                    record.get('generationId')==state['generationId'] and type(observed)is dict and
+                    record.get('hashes')=={prefix+raw_path:digest(observed)},'named animation replay drift')
+            slots={k:v for k,v in previous['slots'].items() if k.startswith(scope)}
+            require(len(slots)==observed['frameCount'],'named animation replay slots')
+            for slot,value in slots.items():
+                png=self.safe(prefix+slot)
+                require(png.is_file() and 0<png.stat().st_size<=MAX_ASSET and
+                        hashlib.sha256(png.read_bytes()).hexdigest()==value['sha256'],'named animation replay bytes')
+            return {'ok':True}
+        require(source==basis and raw_path not in before,'named animation direction already exists')
+        changes,by_id=prepared[2:] if prepared else self._workflow_raw(b,state,artifact,suffix)
+        raw=changes[raw_path]
+        meta=before['metadata.json'];index=meta.get('animationItems',{})
+        prior=index.get(item['id'],{});identity=named.group_key(b,state['generationId'])
+        require(direction not in prior.get('directions',{}),'named animation direction already exists')
+        group={**identity,'directions':{**prior.get('directions',{}),direction:named.proofs(raw)}}
+        changes={**changes,folder+'metadata.json':group,'metadata.json':{**meta,'animationItems':{**index,item['id']:group}}}
+        following=plan(owner,{**before,**changes})
+        old=previous['slots'];new={k:v for k,v in following['slots'].items() if k not in old}
+        require({k:v for k,v in following['slots'].items() if k in old}==old and
+                previous['nonSlotReferences']==following['nonSlotReferences'] and
+                all(k.startswith(scope) and not self.safe(prefix+k).exists() for k in new) and
+                {v['assetId'] for v in new.values()}==set(by_id),'named animation write scope')
+        root=docs['metadata.json'];rev=root.get('_pdsCurrent',{}).get('revision')
+        require(type(rev)is int and rev>=0,'named animation current revision')
+        after={**docs,**{prefix+k:v for k,v in changes.items()}}
+        doc=decode(after);doc.pop('_pdsCurrent',None)
+        metadata={'revision':rev+1,'savedAt':datetime.now(timezone.utc).isoformat(),
+                  'note':'Workflow named animation original PNG','operationHash':hash_input,'documentHash':digest(doc)}
+        after_root={**root,'_pdsCurrent':metadata}
+        self.check_document_hash({**after,'metadata.json':after_root})
+        writes={prefix+k:by_id[v['assetId']] for k,v in new.items()}
+        writes.update({prefix+k:encoded(v) for k,v in changes.items()})
+        writes.update({'metadata.json':encoded(after_root),prefix+'.owned-assets.json':encoded(following)})
+        self.commit_owned(tid,{'schemaVersion':'filex.workflow-named-animation-raw.v1','status':'committed',
+            'requestId':tid,'generationId':state['generationId'],'inputHash':hash_input,
+            'hashes':{prefix+raw_path:digest(raw)},'resultMetadata':metadata},writes)
+        return {'ok':True}
+
     def _regen_swap(self,b,docs,previous,changes,by_id,folder,staged,input_hash,suffix):
         owner=b['npcId'];prefix=owner+'/'
         before={k.removeprefix(prefix):v for k,v in docs.items() if k.startswith(prefix)}
@@ -482,9 +552,9 @@ class WorkflowNativeMedia:
         require({k:v for k,v in old.items() if not in_scope(k)}=={k:v for k,v in new.items() if not in_scope(k)}
                 and previous['nonSlotReferences']==following['nonSlotReferences']
                 and {v['assetId'] for v in new_slots.values()}==set(by_id),'regeneration write scope')
-        for slot,item in old_slots.items():
+        for slot,old_slot in old_slots.items():
             file=self.safe(prefix+slot)
-            require(0<file.stat().st_size<=MAX_ASSET and hashlib.sha256(file.read_bytes()).hexdigest()==item['sha256'],
+            require(0<file.stat().st_size<=MAX_ASSET and hashlib.sha256(file.read_bytes()).hexdigest()==old_slot['sha256'],
                     'regeneration prior bytes')
         require(all(not self.safe(prefix+slot).exists() for slot in new_slots if slot not in old_slots),
                 'regeneration unexpected existing slot file')
@@ -597,7 +667,8 @@ class WorkflowNativeMedia:
                   'direction':b['direction'],'sourceBindingHash':source_binding(b['officialRequestId'],
                       b['direction'],b['motion'],b.get('posePreset','idle'),b.get('assetSetSha256'),b.get('portraitExpansion',b.get('portraitPose'))),
                   'frameCount':len(rows),'fps':fps,'width':w,'height':h,'frames':rows}
-        return {'animation-sequences/'+suffix+'.json':manifest},by_id
+        path=named.manifests(b['animation'],b['direction'])[0] if 'animation' in b else 'animation-sequences/'+suffix+'.json'
+        return {path:manifest},by_id
 
     @staticmethod
     def _workflow_corrected(b,raw,a,suffix):

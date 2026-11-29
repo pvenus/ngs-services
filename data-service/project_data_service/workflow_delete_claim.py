@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import sqlite3
 import stat
+import unicodedata
 
 from .filex_read import canonical,digest
 from .workflow_pose_recipes import POSE_RECIPES
@@ -21,6 +22,8 @@ REGENERATE_TYPE='npc.animation.regenerate'
 REGENERATE_SCHEMA='ngs.npc-animation.regenerate.v1'
 REGENERATE_V2='ngs.npc-animation.regenerate.v2'
 REGENERATE_V3='ngs.npc-animation.regenerate.v3'
+GENERATE_TYPE='npc.animation.generate-named'
+GENERATE_SCHEMA='ngs.npc-animation.generate.v1'
 SELECTION_V2_NEW='ngs.npc-one-stop.selection.v2'
 SELECTION_V2_REPLACE='ngs.npc-one-stop.selection.replace.v2'
 SELECTION_V2=(SELECTION_V2_NEW,SELECTION_V2_REPLACE)
@@ -240,7 +243,8 @@ class PrivatePlannerClaim:
                 AND t.task_type=? AND t.worker_type=? AND t.task_key=?
                 AND t.result_ref IS NULL AND (? OR t.depends_on_task_id IS NULL) AND r.state='planned'""",
                 (task,oid,task_type,worker,key,is_npc_task)).fetchone()
-            regeneration=(row is not None and selected_media and row['request_type']==REGENERATE_TYPE
+            named=row is not None and selected_media and task_type=='npc.animation-native-png' and (row['request_type'],row['schema_version'])==(GENERATE_TYPE,GENERATE_SCHEMA)
+            regeneration=named or (row is not None and selected_media and row['request_type']==REGENERATE_TYPE
                           and row['schema_version'] in (REGENERATE_SCHEMA,REGENERATE_V2,REGENERATE_V3))
             require(row is not None and row['project_id']=='binari'
                     and (regeneration or row['request_type']=='npc.workflow'
@@ -258,8 +262,8 @@ class PrivatePlannerClaim:
                 require(key in ('preset','planning_overview','planning_portrait_art','planning_representative','portrait_representative'))
             if basic:require(direction is None and not media and not pixel and key!='delete')
             if regeneration:
-                expanded=row['schema_version']==REGENERATE_V3
-                fields={'schemaVersion','projectId','npcId','motionSelection'}|({'portrait'} if expanded else set())
+                expanded=named or row['schema_version']==REGENERATE_V3
+                fields={'schemaVersion','projectId','npcId','motionSelection'}|({'portrait'} if expanded else set())|({'animationNames'} if named else set())
                 require(type(payload) is dict and set(payload)==fields
                         and payload['schemaVersion']==row['schema_version'] and payload['projectId']=='binari'
                         and payload['npcId']==owner)
@@ -270,6 +274,18 @@ class PrivatePlannerClaim:
                         matches(pin['sourceSha256'],r'[a-f0-9]{64}') and
                         matches(pin['officialRequestId'],r'request\.official\.[a-f0-9]{64}'))
                 slots=selection_rows(payload)
+                animation_names={}
+                if named:
+                    names=payload['animationNames']
+                    require(type(names)is list and len(names)==len(slots))
+                    for chosen,item in zip(payload['motionSelection'],names):
+                        require(type(item)is dict and set(item)=={'presetId','name'} and item['presetId']==chosen['presetId'])
+                        name=item['name']
+                        require(type(name)is str and not re.search(r'[\x00-\x1f\x7f-\x9f\u2028\u2029\\/\ud800-\udfff]',name)
+                                and 0<len(name.encode('utf-16-le'))<=200 and name==unicodedata.normalize('NFC',name.strip()))
+                        item_id='animation.'+hashlib.sha256(name.lower().encode('utf-8')).hexdigest()
+                        require(all(x['id']!=item_id for x in animation_names.values()))
+                        animation_names[item['presetId']]={'id':item_id,'name':name}
                 c={'npcId':owner}
             else:
                 fields={'schemaVersion','projectId','intent','character','sourceRefs'}
@@ -359,6 +375,7 @@ class PrivatePlannerClaim:
                     motion_fields={'motion':motion}
                     stem=f'{motion}_{d}'
                 media_binding={**motion_fields,'direction':d}
+                if named:media_binding['animation']=animation_names[motion]
                 v2_media=(selected_poses is not None or row['schema_version']==REGENERATE_V2)
                 media_pose=motion_fields.get('posePreset')
                 expected.update(media_binding)
@@ -396,7 +413,7 @@ class PrivatePlannerClaim:
                     media_binding['regeneration']=True
                 if v2_media:
                     media_binding['portraitPose']=media_pose
-                if regeneration and row['schema_version']==REGENERATE_V3:
+                if regeneration and row['schema_version'] in (REGENERATE_V3,GENERATE_SCHEMA):
                     media_binding['portraitExpansion']=payload['portrait']
             if pixel is not None:
                 pose,d=pixel
