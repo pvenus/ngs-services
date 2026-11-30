@@ -13,7 +13,7 @@ def identity(name):return {'id':'animation.'+hashlib.sha256(name.lower().encode(
 def asset(b):return hashlib.sha256(b).hexdigest()+'.png'
 
 class NamedItem(old.RegenerationTests):
-    def prepare_source(self, distinct=False):
+    def prepare_source(self, distinct=False, six=False):
         owner=self.owner;p=owner+'/';s=self.writer
         with s.lock():
             docs=s.documents_unlocked();meta=docs[p+'metadata.json'];root=docs['metadata.json']
@@ -24,6 +24,8 @@ class NamedItem(old.RegenerationTests):
             data={asset(ref):ref,asset(quarter):quarter}
             groups={}
             for i,d in enumerate(('center','n','ne','e','se','s','sw','w','nw')):
+                if six and d in ("e","w"):continue
+
                 if distinct:
                     ref,quarter=image(36,24,40+i),image(36,24,60+i)
                     data.update({asset(ref):ref,asset(quarter):quarter})
@@ -128,7 +130,7 @@ class NamedItem(old.RegenerationTests):
     def test_final_only_real_pds_filex_handoff(self):
         import sqlite3
         from test_workflow_native_media_http import ANIM
-        self.seed_original();pin=self.prepare_source(distinct=True)
+        self.seed_original();pin=self.prepare_source(distinct=True,six=True)
         p=self.owner+'/';presentation='pixel';direction='e'
         name='최종 걷기'
         item={**identity(name+' · 픽셀'),'sourcePresentation':presentation}

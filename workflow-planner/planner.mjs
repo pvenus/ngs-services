@@ -1,6 +1,6 @@
 import {npcScaleTypes,npcScaleDirections,canonicalNpcScale} from './npc-animation-scale-envelope.mjs';
 import {productionSchema,productionType,productionGraph,productionRef} from './portrait-production-contract.mjs';
-import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,eightExpansionSchema,expansionGraph,directionRepairType,validateDirectionRepair,directionRepairGraph} from './portrait-eight-contract.mjs';
+import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,eightExpansionSchema,sixExpansionSchema,expansionGraph,directionRepairType,validateDirectionRepair,directionRepairGraph} from './portrait-eight-contract.mjs';
 import {namedPortraitCategory} from './named-portrait-plan.mjs';
 import {namedPortraitType,namedPortraitSchema,namedPortraitDirectSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
 import {titleType,titleTask,titleRef,validateTitleGenerate} from './title-contract.mjs';
@@ -103,7 +103,7 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
   })};
  }
 
- if(row.requestType===directionRepairType||row.requestType===eightType&&row.schemaVersion===eightExpansionSchema){
+ if(row.requestType===directionRepairType||row.requestType===eightType&&[eightExpansionSchema,sixExpansionSchema].includes(row.schemaVersion)){
   const id=key=>'workflow.task.'+sha(canonical([row.officialRequestId,key]));
   return {payload,tasks:(row.requestType===directionRepairType?directionRepairGraph:expansionGraph)(row.payload).map(stage=>({id:id(stage.key),key:stage.key,type:productionType,workerType:stage.workerType,dependsOn:stage.depends===null?null:id(stage.depends),input:stage.input}))};
  }

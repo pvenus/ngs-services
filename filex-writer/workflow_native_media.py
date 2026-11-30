@@ -280,7 +280,7 @@ class WorkflowNativeMedia:
                 txt(re.compile(r'request\.official\.[a-f0-9]{64}'),pin['officialRequestId']),'expansion pin')
         return (*parsed[:-1],pin,item)
 
-    def _regen_expanded_portrait(self, owner, docs, meta, pin, direction, presentation="pixel"):
+    def _regen_expanded_portrait(self, owner, docs, meta, pin, direction, presentation="pixel", *, diagonal=False):
         from portrait_assets import eight_basis
         sid,stamp,source=(pin[k] for k in ('sourceId','officialRequestId','sourceSha256'))
         group=meta.get('portraitExpansions',{}).get(sid,{})
@@ -294,7 +294,8 @@ class WorkflowNativeMedia:
                 slot_root='production/'+key
         rows=group.get('directions',{})
         require(group.get('sourceSha256')==source and group.get('officialRequestId')==stamp and
-                type(rows)is dict and set(rows)=={'center',*DIRECTIONS},'complete current portrait expansion required')
+                type(rows)is dict and (set(rows)=={'center',*DIRECTIONS} or diagonal and set(rows)=={'center',*DIRECTIONS}-{'e','w'}),
+                'complete current portrait expansion required')
         def verified(row):
             return type(row)is dict and row.get('officialRequestId')==stamp and txt(PNG,row.get('assetId')) and txt(SHA,row.get('sourceSha256'))
         for d,track in rows.items():
@@ -308,7 +309,7 @@ class WorkflowNativeMedia:
         require(hashlib.sha256(center.read_bytes()).hexdigest()==source,'portrait expansion center bytes')
         return 'assets/portraits/'+slot_root+'/'+direction+'/'+presentation+'.png',rows[direction][presentation]['assetId']
 
-    def _regen_target(self,parsed,*,owner_only=False,portrait_source_direction=None):
+    def _regen_target(self,parsed,*,owner_only=False,portrait_source_direction=None,final_only=False):
         oid,owner,motion,direction,pose,assets,stem,appearance,item=parsed
         self.require_no_migration()
         state=self.state(owner);self.require_no_cleanup(state)
@@ -320,7 +321,7 @@ class WorkflowNativeMedia:
         require(type(root['characterOrder']) is list and root['characterOrder'].count(owner)==1
                 and meta.get('id')==owner,'regeneration current NPC')
         if type(appearance)is dict:
-            portrait_slot,aid=self._regen_expanded_portrait(owner,docs,meta,appearance,portrait_source_direction or direction,item.get('sourcePresentation','pixel') if item else 'pixel')
+            portrait_slot,aid=self._regen_expanded_portrait(owner,docs,meta,appearance,portrait_source_direction or direction,item.get('sourcePresentation','pixel') if item else 'pixel',diagonal=final_only or portrait_source_direction is not None)
         else:
             input_pose=appearance or 'idle'
             key=f'{input_pose}/portrait/{direction}'
@@ -410,7 +411,7 @@ class WorkflowNativeMedia:
                 and txt(PNG,artifact['assetId']),'regeneration asset input')
         parsed=self._regen_scope(kind,b)
         with self.lock():
-            folder,staged=self._regen_read_stage(b,parsed,self._regen_target(parsed,portrait_source_direction=b.get('portraitSourceDirection')))
+            folder,staged=self._regen_read_stage(b,parsed,self._regen_target(parsed,portrait_source_direction=b.get('portraitSourceDirection'),final_only=b.get('finalOnly') is True))
             row=next((row for row in staged['sequence']['frames'] if row['assetId']==artifact['assetId']),None)
             require(row is not None,'regeneration asset scope')
             raw=self._regen_bytes(folder,row)
@@ -419,7 +420,7 @@ class WorkflowNativeMedia:
     def _regen_read(self,kind,b):
         parsed=self._regen_scope(kind,b)
         with self.lock():
-            target=self._regen_target(parsed,portrait_source_direction=b.get('portraitSourceDirection'))
+            target=self._regen_target(parsed,portrait_source_direction=b.get('portraitSourceDirection'),final_only=b.get('finalOnly') is True)
             result={k:b[k] for k in ('motion','direction','posePreset','assetSetSha256')}
             if kind=='animation':return {**result,**target[4]}
             _,staged=self._regen_read_stage(b,parsed,target)
@@ -433,7 +434,7 @@ class WorkflowNativeMedia:
         if prepare is None:return self._regen_publish_locked(kind,b,artifact,parsed)
         with prepare(parsed[1]):
             with self.lock():
-                target=self._regen_target(parsed,owner_only=True,portrait_source_direction=b.get('portraitSourceDirection'))
+                target=self._regen_target(parsed,owner_only=True,portrait_source_direction=b.get('portraitSourceDirection'),final_only=b.get('finalOnly') is True)
                 replay=kind=='frames' and self.receipt_path(b['taskId']).exists()
                 if kind=='frames' and not replay:
                     folder,staged=self._regen_read_stage(b,parsed,target)
@@ -453,7 +454,7 @@ class WorkflowNativeMedia:
 
     def _regen_publish_locked(self,kind,b,artifact,parsed,*,prepared=None):
         with self.lock():
-            target=self._regen_target(parsed,portrait_source_direction=b.get('portraitSourceDirection'))
+            target=self._regen_target(parsed,portrait_source_direction=b.get('portraitSourceDirection'),final_only=b.get('finalOnly') is True)
             if prepared is not None and target[4]!=prepared[0]:
                 raise Conflict('regeneration preparation basis changed')
             docs,state,suffix,paths,basis,previous=target

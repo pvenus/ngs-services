@@ -151,3 +151,16 @@ test('one direction repair is local-only, demand driven and a four-task chain fo
  assert.deepEqual(plan.tasks.map(t=>t.dependsOn),[null,...plan.tasks.slice(0,-1).map(t=>t.id)]);
  assert.ok(plan.tasks.every(t=>t.input.repair.requirements===payload.requirements&&t.input.repair.reference.direction==='w'));
 });
+
+test('six-way expansion never schedules east or west at any stage',async()=>{
+ const {eightType,sixExpansionSchema}=await import('./portrait-eight-contract.mjs');
+ const payload={schemaVersion:sixExpansionSchema,projectId:'binari',npcId:'npc.fixture',
+  portraits:[{id:'standard-idle',sha256:'a'.repeat(64)}]};
+ const {tasks}=buildPlan({officialRequestId:'request.official.'+'b'.repeat(64),projectId:'binari',requestType:eightType,
+  schemaVersion:sixExpansionSchema,payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:1});
+ assert.equal(tasks.length,27);
+ for(const stage of ['quarter','pixel-source','pixel'])
+  assert.deepEqual(tasks.filter(t=>t.input.stage===stage).map(t=>t.input.direction),['center','n','ne','se','s','sw','nw']);
+ assert.deepEqual(tasks.filter(t=>t.input.stage==='original').map(t=>t.input.direction),['n','ne','se','s','sw','nw']);
+ assert.equal(tasks.filter(t=>t.workerType==='image').length,13);
+});

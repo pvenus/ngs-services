@@ -14,3 +14,11 @@
   accepted by Request Service. Existing request records and workers for already
   registered legacy requests stay readable and can finish without data migration.
   Background and cinematic upscale are separate request families and unchanged.
+
+New Local portrait expansions use `ngs.npc-portrait-six-way.v1`:
+N, NE, SE, S, SW, NW plus the center's derived variants. The planner never
+schedules E/W image production or postprocessing, and direct new E/W repair is
+not admitted. Final-only animation keeps all eight motion/output slots; E uses
+the SE portrait and W the SW portrait. Legacy eight-direction groups are still
+readable. Only the explicitly approved B09 data migration removes existing E/W
+frames; other characters' historical assets are untouched.

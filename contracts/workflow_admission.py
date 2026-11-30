@@ -185,7 +185,7 @@ def validate_route_request(request, contract):
   if not valid_portrait_direction_repair(request):fail()
  elif kind=='eight-way-portrait':
   rows=request.get('portraits')
-  if (set(request)!={'schemaVersion','projectId','npcId','portraits'} or request.get('schemaVersion') not in ('ngs.npc-portrait-eight-way.v1','ngs.npc-portrait-eight-way.v2') or
+  if (set(request)!={'schemaVersion','projectId','npcId','portraits'} or request.get('schemaVersion') not in ('ngs.npc-portrait-eight-way.v1','ngs.npc-portrait-eight-way.v2','ngs.npc-portrait-six-way.v1') or
       not isinstance(request.get('npcId'),str) or not re.fullmatch(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}',request['npcId']) or
       not isinstance(rows,list) or not 1<=len(rows)<=32 or
       any(type(x)is not dict or set(x)!={'id','sha256'} or not isinstance(x['id'],str) or

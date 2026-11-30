@@ -1251,27 +1251,3 @@ test('new Local named NPC animation must select the final-only pipeline',async t
  assert.equal((await send('v4')).result.structuredContent.status,'registered');
  assert.deepEqual(read(path).map(x=>x.schema_version),['ngs.npc-animation.generate.v4']);
 });
-
-test('a private Local exact continuation admits just one old scale intent without reviving public intake',async t=>{
- const {directory,path}=folder(t);
- const {submit,rpc}=await listener(t,directory);
- const command={sourceId:'local',idempotencyKey:'ngs.local.00000000-0000-4000-8000-000000000001',
-  requestType:'npc.animation.downscale',payload:{schemaVersion:'ngs.npc-animation-scale.v1',projectId:'binari',npcId:'npc.fixture',
-  animationId:'animation.'+'a'.repeat(64),expected:{officialRequestId:'request.official.'+'b'.repeat(64),sha256:'c'.repeat(64)},pixelPostprocess:true}};
- const grantPath=join(directory,'npc-scale-continuation.private.json');
- const {canonicalNpcScale}=await import('./npc-animation-scale-envelope.mjs');
- const requestSha256=sha(JSON.stringify([command.idempotencyKey,command.requestType,canonicalNpcScale(command.payload,'binari',command.requestType)]));
- const writeGrant=(expiresAt)=>writeFileSync(grantPath,JSON.stringify({schemaVersion:'ngs.local-scale-continuation.v1',expiresAt,requestSha256}),{mode:0o600});
- assert.equal((await submit(command)).result.structuredContent.status,410);
- writeGrant(Date.now()-10_000);
- assert.equal((await submit(command)).result.structuredContent.status,410);
- writeGrant(Date.now()+300_000);
- assert.equal((await submit({...command,payload:{...command.payload,pixelPostprocess:false}})).result.structuredContent.status,410);
- assert.equal((await submit({...command,idempotencyKey:command.idempotencyKey.replace(/1$/,'2')})).result.structuredContent.status,410);
- const tools=(await rpc('tools/list',{})).result.tools[0].inputSchema.properties.requestType.enum;
- assert.ok(!tools.includes(command.requestType));
- const receipt=(await submit(command)).result.structuredContent;
- assert.equal(receipt.status,'registered');
- assert.deepEqual((await submit(command)).result.structuredContent,receipt);
- assert.equal(read(path).length,1);
-});

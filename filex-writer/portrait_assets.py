@@ -326,8 +326,8 @@ def _repair_basis(store,docs,b):
     group=meta.get('portraitExpansions',{}).get(key,{})
     directions=group.get('directions',{})
     if (group.get('officialRequestId')!=r['portraitRequestId'] or group.get('sourceSha256')!=b['sourceSha256'] or
-        set(directions)!=set(PROD_DIRECTIONS) or
-        any(set(directions[j])!=set(PROD_STAGES[1:] if j=='center' else PROD_STAGES) for j in PROD_DIRECTIONS)):
+        set(directions) not in (set(PROD_DIRECTIONS),set(PROD_DIRECTIONS)-{'e','w'}) or
+        any(set(directions[j])!=set(PROD_STAGES[1:] if j=='center' else PROD_STAGES) for j in directions) or d not in directions or ref['direction'] not in directions):
         raise Conflict('NPC_REPAIR_EXPANSION_CHANGED')
     def source(which,sha):
         if directions[which]['original']['assetId']!=sha+'.png':raise Conflict('NPC_REPAIR_PIN_CHANGED')

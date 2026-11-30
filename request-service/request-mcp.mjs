@@ -1,6 +1,6 @@
 import {npcScaleTypes} from './npc-animation-scale-envelope.mjs';
 import {productionSchema,productionType,productionGraph,productionRef} from './portrait-production-contract.mjs';
-import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,eightExpansionSchema,directionRepairType,directionRepairSchema,eightDirections} from './portrait-eight-contract.mjs';
+import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,sixExpansionSchema,directionRepairType,directionRepairSchema,eightDirections} from './portrait-eight-contract.mjs';
 import {namedPortraitType,namedPortraitSchema,namedPortraitDirectSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
 import {titleType,titleUpdateRoot,titleMetaPayloadSchema,titleGeneratePayloadSchema} from './title-contract.mjs';
 import {fileUpdateType,fileUpdateSchema,mapUpdateRoot,assemblyUpdateRoot} from './file-update-envelope.mjs';
@@ -39,7 +39,7 @@ const known={
  [propImageInvalid]:400,[propImageUnavailable]:503,
  REQUEST_UNSUPPORTED_RECREATE:422,REQUEST_SPACE_INVALID:400,REQUEST_SPACE_NOT_VERIFIED:403,REQUEST_SUBMIT_INVALID:400,NGS_ONE_STOP_PAYLOAD_INVALID:400,NGS_CONCEPT_CATEGORY_PAYLOAD_INVALID:400,
  NGS_NPC_PLANNING_UPDATE_PAYLOAD_INVALID:400,NGS_NPC_PLANNING_ADD_PAYLOAD_INVALID:400,NGS_AUDIO_GENERATE_PAYLOAD_INVALID:400,NGS_AUDIO_EFFECT_PAYLOAD_INVALID:400,NGS_AUDIO_DELETE_PAYLOAD_INVALID:400,
- NGS_NPC_ANIMATION_SCALE_RETIRED:410,NGS_NPC_ANIMATION_GENERATE_VERSION_RETIRED:410,NGS_NPC_ANIMATION_GENERATE_PAYLOAD_INVALID:400,
+ NGS_NPC_PORTRAIT_SIX_WAY_REQUIRED:410,NGS_NPC_ANIMATION_SCALE_RETIRED:410,NGS_NPC_ANIMATION_GENERATE_VERSION_RETIRED:410,NGS_NPC_ANIMATION_GENERATE_PAYLOAD_INVALID:400,
 
  NGS_NPC_ANIMATION_REGENERATE_PAYLOAD_INVALID:400,NGS_MOTION_PRESET_CONVERT_2D_PAYLOAD_INVALID:400,OFFICIAL_MOTION_2D_VARIANT_ALREADY_REGISTERED:409,
  OFFICIAL_AUDIO_DELETE_TARGET_NOT_COMPLETED:404,OFFICIAL_AUDIO_DELETE_ALREADY_REGISTERED:409,
@@ -212,7 +212,7 @@ const tool={
       ...Object.fromEntries(['target','reference'].map(k=>[k,{type:'object',additionalProperties:false,required:['direction','sha256'],properties:{direction:{enum:eightDirections},sha256:{type:'string',pattern:'^[a-f0-9]{64}$'}}}])),
       requirements:{type:'string',minLength:1,maxLength:1000}}}}},
   {properties:{requestType:{const:eightType},payload:{type:'object',additionalProperties:false,
-    required:['schemaVersion','projectId','npcId','portraits'],properties:{schemaVersion:{enum:[eightSchema,eightExpansionSchema]},projectId:{const:'binari'},
+    required:['schemaVersion','projectId','npcId','portraits'],properties:{schemaVersion:{const:sixExpansionSchema},projectId:{const:'binari'},
       npcId:{type:'string',pattern:eightNpcPattern},portraits:{type:'array',minItems:1,maxItems:32,items:{type:'object',additionalProperties:false,
        required:['id','sha256'],properties:{id:{type:'string',pattern:eightIdPattern},sha256:{type:'string',pattern:'^[a-f0-9]{64}$'}}}}}}}},
   {properties:{requestType:{const:namedPortraitType},payload:{type:'object',additionalProperties:false,
@@ -406,7 +406,12 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
  try{
   const args=site?await verifiedSpaceRequest(params.arguments,readSpaceRequest):params.arguments;
   if((site||params.name===submitTool)&&args?.requestType===propRegenerateType)throw Error(propRegenerateRetired);
-  if(site&&npcScaleTypes.includes(args?.requestType))throw Error('NGS_NPC_ANIMATION_SCALE_RETIRED');
+  if(npcScaleTypes.includes(args?.requestType))throw Error('NGS_NPC_ANIMATION_SCALE_RETIRED');
+  if(!site&&params.name===submitTool&&args?.requestType===eightType&&args.payload?.schemaVersion!==sixExpansionSchema)
+   throw Error('NGS_NPC_PORTRAIT_SIX_WAY_REQUIRED');
+  if(!site&&params.name===submitTool&&args?.requestType===directionRepairType&&
+     [args.payload?.target?.direction,args.payload?.reference?.direction].some(d=>d==='e'||d==='w'))
+   throw Error('NGS_NPC_PORTRAIT_SIX_WAY_REQUIRED');
   if(!site&&params.name===submitTool&&args?.requestType===npcAnimationGenerateType&&args.payload?.schemaVersion!==npcAnimationFinalSchema)
    throw Error('NGS_NPC_ANIMATION_GENERATE_VERSION_RETIRED');
   if((site||params.name===submitTool)&&args?.requestType===fileDeleteType){

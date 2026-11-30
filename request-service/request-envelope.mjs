@@ -1,6 +1,6 @@
 import {npcScaleTypes,npcScaleSchema,canonicalNpcScale} from './npc-animation-scale-envelope.mjs';
 import {productionSchema,productionType,productionGraph,productionRef} from './portrait-production-contract.mjs';
-import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,eightExpansionSchema,directionRepairType,directionRepairSchema,validateDirectionRepair} from './portrait-eight-contract.mjs';
+import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,eightExpansionSchema,sixExpansionSchema,directionRepairType,directionRepairSchema,validateDirectionRepair} from './portrait-eight-contract.mjs';
 import {namedPortraitType,namedPortraitSchema,namedPortraitDirectSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
 import {titleType,titleGenerateSchema,validateTitleGenerate} from './title-contract.mjs';
 import {fileUpdateType,fileUpdateSchema,validateFileUpdate} from './file-update-envelope.mjs';
@@ -32,7 +32,7 @@ const fields=['sourceId','requestType','idempotencyKey','payload'];
 const workflowFamilies=new Map([
  ...npcScaleTypes.map(type=>[type,{schemas:[npcScaleSchema],validate:(body,project)=>canonicalNpcScale(body,project,type)}]),
  [directionRepairType,{schemas:[directionRepairSchema],validate:validateDirectionRepair}],
- [eightType,{schemas:[eightSchema,eightExpansionSchema],validate:validateEight}],
+ [eightType,{schemas:[eightSchema,eightExpansionSchema,sixExpansionSchema],validate:validateEight}],
  [namedPortraitType,{schemas:[namedPortraitSchema,productionSchema,namedPortraitDirectSchema],validate:validateNamedPortrait}],
  [titleType,{schemas:[titleGenerateSchema],validate:validateTitleGenerate}],
  ...assemblyTypes.map((type,i)=>[type,{schemas:i===0?[assemblySchemas[0],...assemblySchemas.slice(2)]:[assemblySchemas[1]],validate:v=>validateAssembly(v,type)}]),
@@ -93,8 +93,8 @@ function validateSubmit(value,sourceId,allowedType){
    kind===conceptCategoryRequestType?{categoryId:value.payload.categoryId}:{})};
 }
 
-export const validateOfficialSubmit=(value,scaleContinuation)=>{
- if(npcScaleTypes.includes(value?.requestType)&&scaleContinuation?.(value)!==true)throw Error('NGS_NPC_ANIMATION_SCALE_RETIRED');
+export const validateOfficialSubmit=value=>{
+ if(npcScaleTypes.includes(value?.requestType))throw Error('NGS_NPC_ANIMATION_SCALE_RETIRED');
  return validateSubmit(value,'local',()=>true);
 };
 // This entry point receives only snapshots re-fetched by the configured Site reader.

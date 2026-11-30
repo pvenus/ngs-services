@@ -1,4 +1,3 @@
-import {localScaleContinuation} from './local-scale-continuation.mjs';
 /** Standalone Request Service registration ledger, never the workflow/Common database. */
 import {closeSync,constants,lstatSync,mkdirSync,openSync,realpathSync} from 'node:fs';
 import {dirname,isAbsolute,join,resolve} from 'node:path';
@@ -147,11 +146,10 @@ export function openOfficialInbox(directory,{now=Date.now,readSpaceRequest,propI
    }catch(error){db.exec('ROLLBACK');throw error;}
    return isSite?evidence:{officialRequestId,status:'registered'};
  }
- const continueScale=localScaleContinuation(directory,now);
  return {
   list:createRequestList(db),
   workflowList:createWorkflowList(db,{propImageEnabled,propGenerateEnabled,propGenerateMotionEnabled,propAnimationEnabled,propMutationsEnabled,cinematicEnabled}),
-  register:value=>register(validateOfficialSubmit(value,continueScale),false,value),
+  register:value=>register(validateOfficialSubmit(value),false,value),
   registerSpace:typeof readSpaceRequest==='function'?request=>register(request,true):undefined,
   cancel(value){
    const {officialRequestId}=validateCancel(value);

@@ -97,6 +97,7 @@ def serve(handler):
 EIGHT_TYPE='npc.portrait.eight-way'
 EIGHT_SCHEMA='ngs.npc-portrait-eight-way.v1'
 EXPANSION_SCHEMA='ngs.npc-portrait-eight-way.v2'
+SIX_EXPANSION_SCHEMA='ngs.npc-portrait-six-way.v1'
 EIGHT_BASE='/v1/npcs/ownership/workflow-portrait-eight-way'
 EIGHT_RPC='/v1/workflow/npc-portrait-eight-way'
 EIGHT_ROUTES=(EIGHT_BASE,EIGHT_BASE+'/read')
@@ -166,7 +167,7 @@ class WorkflowPortraitProduction(WorkflowNamedPortrait):
     def expansion_graph(self,db,r,oid,taskid):
         raw=r['payload'].encode();p=strict_json(raw)
         need(r['project_id']=='binari' and r['state']=='planned' and r['reason'] is None and keys(p,('schemaVersion','projectId','npcId','portraits')) and
-             p['schemaVersion']==EXPANSION_SCHEMA and p['projectId']=='binari' and canonical(p)==raw and hashlib.sha256(raw).hexdigest()==r['payload_sha256'] and
+             p['schemaVersion']==r['schema_version'] and r['schema_version'] in (EXPANSION_SCHEMA,SIX_EXPANSION_SCHEMA) and p['projectId']=='binari' and canonical(p)==raw and hashlib.sha256(raw).hexdigest()==r['payload_sha256'] and
              match(p['npcId'],r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}') and
              type(p['portraits'])is list and 1<=len(p['portraits'])<=32 and
              all(keys(s,('id','sha256')) and match(s['id'],EIGHT_IDS) and match(s['sha256'],r'[a-f0-9]{64}') for s in p['portraits']))
@@ -176,6 +177,7 @@ class WorkflowPortraitProduction(WorkflowNamedPortrait):
         pos=re.fullmatch(r'portrait8p_([0-9]{1,2})_(original|quarter|pixel_source|pixel)_(center|n|ne|e|se|s|sw|w|nw)',t['task_key'])
         need(pos is not None)
         i,stage,d=int(pos[1]),pos[2].replace('_','-'),pos[3];j=PROD_STAGES.index(stage)
+        need(p['schemaVersion']!=SIX_EXPANSION_SCHEMA or d not in ('e','w'))
         def key(s):return f'portrait8p_{i}_{s.replace("-", "_")}_{d}'
         need(i<len(p['portraits']) and (stage,d)!=('original','center') and t['task_key']==key(stage) and
              t['task_id']=='workflow.task.'+digest([oid,key(stage)]) and t['task_type']==PROD_TYPE and
@@ -229,7 +231,7 @@ class WorkflowPortraitProduction(WorkflowNamedPortrait):
         r=db.execute('SELECT * FROM workflow_runs WHERE official_request_id=?',(oid,)).fetchone()
         if r is not None and r['request_type']=='npc.portrait.regenerate-direction' and r['schema_version']=='ngs.npc-portrait-regenerate-direction.v1':
             return self.repair_graph(db,r,oid,taskid)
-        if r is not None and r['request_type']==EIGHT_TYPE and r['schema_version']==EXPANSION_SCHEMA:
+        if r is not None and r['request_type']==EIGHT_TYPE and r['schema_version'] in (EXPANSION_SCHEMA,SIX_EXPANSION_SCHEMA):
             return self.expansion_graph(db,r,oid,taskid)
         r,center,p=super().graph(db,oid)
         need(r['schema_version']==PROD_SCHEMA and center['status']=='completed' and
