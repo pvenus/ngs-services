@@ -100,4 +100,4 @@ export const validateOfficialSubmit=value=>{
  return validateSubmit(value,'local',()=>true);
 };
 // This entry point receives only snapshots re-fetched by the configured Site reader.
-export const validateVerifiedSpaceSubmit=value=>validateSubmit(value,'space',type=>![namedPortraitType,eightType,directionRepairType,...ttsTypes,...npcScaleTypes].includes(type));
+export const validateVerifiedSpaceSubmit=value=>validateSubmit(value,'space',type=>![namedPortraitType,eightType,directionRepairType,...ttsTypes.filter(kind=>kind!==ttsVoiceType),...npcScaleTypes].includes(type));

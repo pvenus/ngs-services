@@ -408,7 +408,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
   return rpcError(res,id,-32602,'Unknown tool or invalid tool call');
  try{
   const args=site?await verifiedSpaceRequest(params.arguments,readSpaceRequest):params.arguments;
-  if((site||params.name===submitTool)&&args?.requestType===ttsVoiceType&&(site||!await voiceReady()))throw Error('NGS_AUDIO_TTS_UNAVAILABLE');
+  if((site||params.name===submitTool)&&args?.requestType===ttsVoiceType&&!await voiceReady())throw Error('NGS_AUDIO_TTS_UNAVAILABLE');
   if((site||params.name===submitTool)&&args?.requestType===propRegenerateType)throw Error(propRegenerateRetired);
   if(npcScaleTypes.includes(args?.requestType))throw Error('NGS_NPC_ANIMATION_SCALE_RETIRED');
   if(!site&&params.name===submitTool&&args?.requestType===eightType&&args.payload?.schemaVersion!==sixExpansionSchema)

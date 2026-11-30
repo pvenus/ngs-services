@@ -1252,7 +1252,7 @@ test('new Local named NPC animation must select the final-only pipeline',async t
  assert.deepEqual(read(path).map(x=>x.schema_version),['ngs.npc-animation.generate.v4']);
 });
 
-test('TTS voice admission is Local and readiness-gated, with exact list and planner records',async t=>{
+test('Local TTS voice admission is readiness-gated, with exact list and planner records',async t=>{
  const {directory}=folder(t);let available=false;
  const {submit,list,workflow,rpc}=await listener(t,directory,{ttsVoiceReadiness:()=>available});
  const requestType='audio.tts.voice.generate',payload={schemaVersion:'ngs.audio-tts-voice.v1',projectId:'binari',

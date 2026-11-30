@@ -322,3 +322,21 @@ test('owner-refetched Space map and assembly tickets use exact Local contracts a
  assert.equal((await call('request_submit',{sourceId:'local',requestType:'file.delete',idempotencyKey:'local-prop-delete',
   payload:propDelete})).status,'registered');
 });
+
+test('a verified Viewer/Space TTS receipt enters the same planner only when the voice worker contract is ready',async t=>{
+ const queueId='space-tts-fixture',kind='audio.tts.voice.generate';
+ const payload={schemaVersion:'ngs.audio-tts-voice.v1',projectId:'binari',npcId:'npc.voice-fixture',label:'기준 목소리',voiceDirection:'침착한 중년.'};
+ let ready=false,source=spaceQueue(queueId,kind,payload);
+ const {call}=await fixture(t,async()=>source,{ttsVoiceReadiness:()=>ready});
+ assert.equal((await call(toolSubmit,{queueId})).error,'NGS_AUDIO_TTS_UNAVAILABLE');
+ assert.equal((await call('request_workflow_list',{})).requests.length,0);
+ ready=true;
+ assert.equal((await call(toolSubmit,{queueId,payload})).status,400);
+ const admitted=await call(toolSubmit,{queueId});assert.equal(admitted.status,'registered');
+ assert.deepEqual(await call(toolSubmit,{queueId}),admitted);
+ const [row]=(await call('request_workflow_list',{})).requests;
+ assert.equal(row.officialRequestId,admitted.officialRequestId);
+ assert.equal(row.sourceId,'space');assert.deepEqual(row.payload,payload);
+ source={...source,payload:{...payload,voiceDirection:'다른 요청'}};
+ assert.equal((await call(toolSubmit,{queueId})).status,409);
+});
