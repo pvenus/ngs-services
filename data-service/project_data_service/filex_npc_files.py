@@ -24,6 +24,7 @@ DETACHED_ANIMATION_PATH = re.compile(
     r'(?:animation-sequences|animation-alpha|animation-processed-directions)/(?:representative|combat|idle)/'
     r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}/(?:n|ne|e|se|s|sw|w|nw)|'
     r'animation-processed/(?:representative|combat|idle)/[A-Za-z0-9][A-Za-z0-9._-]{0,127}'
+    r'|animation-items/animation\.[a-f0-9]{64}/(?:metadata|raw/(?:n|ne|e|se|s|sw|w|nw))'
     r')\.json\Z'
 )
 

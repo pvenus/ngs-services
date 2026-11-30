@@ -17,6 +17,7 @@ RAW='npc/animation-sequences/idle/walk/n.json'
 ALPHA='npc/animation-alpha/idle/walk/n.json'
 PROCESSED='npc/animation-processed/idle/walk.json'
 DIRECTIONAL='npc/animation-processed-directions/idle/walk/'
+NAMED='npc/animation-items/animation.'+'a'*64+'/'
 LEGACY='npc/animation-frames/idle/walk.json'
 DIRECTIONS=('n','ne','e','se','s','sw','w','nw')
 
@@ -26,7 +27,9 @@ class Tests(unittest.TestCase):
   before=encode({'characters':[{'id':'npc','role':'old'}]})
   before.update({RAW:{'schemaVersion':'ngs.animation-native-png-sequence.v1'},ALPHA:{'schemaVersion':'ngs.animation-alpha-output.v1'},
                  PROCESSED:{'schemaVersion':'ngs.animation-pixel-set-candidate.v1'},
-                 DIRECTIONAL+'n.json':{'schemaVersion':'ngs.animation-pixel-direction-candidate.v1'}})
+                 DIRECTIONAL+'n.json':{'schemaVersion':'ngs.animation-pixel-direction-candidate.v1'},
+                 NAMED+'metadata.json':{'schemaVersion':'ngs.npc-animation-item.v1'},
+                 NAMED+'raw/ne.json':{'schemaVersion':'ngs.animation-native-png-sequence.v1'}})
   document=decode(before)
   self.assertEqual(document,{'characters':[{'id':'npc','role':'old'}]})
   document['characters'][0]['role']='new'
@@ -34,7 +37,7 @@ class Tests(unittest.TestCase):
   basis={k:digest(v)for k,v in before.items()}
   plan=changed_files(before,after,basis)
   self.assertEqual(plan['files'],[{'path':PREFIX+'npc/metadata.json','body':{'id':'npc','role':'new'},'expectedHash':basis['npc/metadata.json']}])
-  for key in (RAW,ALPHA,PROCESSED,DIRECTIONAL+'n.json'):
+  for key in (RAW,ALPHA,PROCESSED,DIRECTIONAL+'n.json',NAMED+'metadata.json',NAMED+'raw/ne.json'):
    self.assertNotIn(key,after)
    self.assertEqual(plan['readSet'][PREFIX+key],basis[key])
    with self.assertRaisesRegex(ValueError,'DETACHED_ANIMATION_OWNER_WRITE_REQUIRED'):
@@ -48,7 +51,9 @@ class Tests(unittest.TestCase):
                'npc/animation-alpha/custom/walk/n.json','npc/animation-alpha/idle/walk/n/extra.json',
                'npc/animation-alpha/idle/walk/n.bin','npc/animation-alpha-evil/idle/walk/n.json',
                'npc/animation-processed/idle/walk/half.json','npc/animation-processed/idle/../walk.json',
-               DIRECTIONAL+'north.json',DIRECTIONAL+'n/extra.json',DIRECTIONAL+'../n.json'):
+               DIRECTIONAL+'north.json',DIRECTIONAL+'n/extra.json',DIRECTIONAL+'../n.json',
+               NAMED+'raw/north.json',NAMED+'metadata/extra.json',NAMED+'assets/raw/n/raw-0.png',
+               NAMED+'raw/../n.json',NAMED.replace('animation.','sequence.')+'metadata.json'):
    all_docs=before|{path:{}}
    with self.subTest(path=path),self.assertRaisesRegex(ValueError,'NPC_FILE_PATH_INVALID'):
     changed_files(all_docs,all_docs,{k:digest(v)for k,v in all_docs.items()})
