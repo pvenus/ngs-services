@@ -26,7 +26,7 @@ import {createWorkflowTasksSql,PORTRAIT_READ_OWNER_COLUMN,RETRY_COUNT_COLUMN,WOR
 import {motion2DRequestType,validateMotion2D} from './motion-preset-convert-2d-envelope.mjs';
 import {buildMotion2DTasks,hasCompleteMotion2DGraph,motion2DCompletionReadLimit} from './motion-preset-convert-2d-plan.mjs';
 
-import {npcAnimationRegenerateType,validateNpcAnimationRegenerate,npcAnimationGenerateType,validateNpcAnimationGenerate,animationForPreset,animationSources,animationSourceSlot} from './npc-animation-regenerate-envelope.mjs';
+import {npcAnimationRegenerateType,validateNpcAnimationRegenerate,npcAnimationGenerateType,npcAnimationFinalSchema,validateNpcAnimationGenerate,animationForPreset,animationSources,animationSourceSlot} from './npc-animation-regenerate-envelope.mjs';
 
 import {propGenerateType,propGenerateInvalid,propGenerateUnavailable,propGenerateMotionUnavailable,propMutationUnavailable,propRegenerateType,propRegenerateRetired,propAnimationType,propTypes,propValidator} from './prop-generate-envelope.mjs';
 import {buildPropGeneratePlan,exactPropTask,isPropRef,isPropScaleKey,propKeys,propScaleReplacePublish,propCompletionLimit} from './prop-generate-plan.mjs';
@@ -206,7 +206,13 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
    const input={npcId,direction,motion:presetId,posePreset,assetSetSha256,...(item?{animation:item}:{})};
    tasks.push({id:id(animation),key:animation,type:'npc.animation-native-png',workerType:'animation',dependsOn:null,
     input:{...input,output:'native-png'}});
-   if(!item)tasks.push({id:id(frames),key:frames,type:'npc.frames-postprocess',workerType:'postprocess',dependsOn:id(animation),
+   if(row.payload.schemaVersion===npcAnimationFinalSchema){
+    const upscale='npc_upscale_'+suffix,finish='npc_finish_'+suffix;
+    tasks.push({id:id(upscale),key:upscale,type:'npc.animation-render-upscale',workerType:'postprocess',dependsOn:id(animation),
+     input:{...input,stage:'upscale'}});
+    tasks.push({id:id(finish),key:finish,type:'npc.animation-render-finish',workerType:'postprocess',dependsOn:id(upscale),
+     input:{...input,stage:'finish'}});
+   }else if(!item)tasks.push({id:id(frames),key:frames,type:'npc.frames-postprocess',workerType:'postprocess',dependsOn:id(animation),
      input:{...input,input:'native-png'}});
   }
   return {payload,tasks};
@@ -368,10 +374,14 @@ function hasExhaustedRegenerationGraph(run,readTasks){
  if(!plan)return false;
  const byId=new Map(rows.map(row=>[row.task_id,row]));
  if(!rows.some(exhausted))return false;
+ const blocked=new Set();
  return plan.tasks.every(task=>{
   const row=byId.get(task.id);
-  return exactStoredTask(row,task)&&(row.status==='completed'||exhausted(row)||
-   (row.status==='pending'&&[task.dependsOn,...(task.additionalDependencies??[])].some(id=>exhausted(byId.get(id)))));
+  if(!exactStoredTask(row,task))return false;
+  if(exhausted(row)||row.status==='pending'&&[task.dependsOn,...(task.additionalDependencies??[])].some(id=>blocked.has(id)||exhausted(byId.get(id)))){
+   blocked.add(task.id);return true;
+  }
+  return row.status==='completed';
  });
 }
 

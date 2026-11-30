@@ -55,15 +55,19 @@ class NativeMedia:
         return {'enabled':True,'schemaVersion':SCHEMAS[kind]}
 
     def run(self,kind,action,envelope):
-        keys={'read':{'claim'},'asset':{'claim','assetId'},'publish':{'claim','artifact'}}
+        keys={'read':{'claim'},'asset':{'claim','assetId'},'publish':{'claim','artifact'},'finish':{'claim','artifact'}}
         require(type(envelope) is dict and set(envelope)==keys[action],'WORKFLOW_MEDIA_ENVELOPE')
         # Pin only exact current claim in a short readonly transaction. Do not
         # block planner transitions across Filex HTTP, PNG decode, or disk writes.
+        finishing=kind=='animation' and action=='finish'
         def authority():
             return (self.verifier.authorized_static_pixel(envelope['claim']) if kind=='portrait-pixel' else
-                    self.verifier.authorized_media(envelope['claim'],kind))
+                    self.verifier.authorized_media(envelope['claim'],kind,**({'final_stage':True} if
+                        finishing else {})))
         with authority() as authorized:
             binding=dict(authorized)
+        if kind=='animation' and action=='publish':require(not binding.get('finalOnly'),'WORKFLOW_FINAL_REQUIRES_FINISH_TASK')
+        if action=='finish':action='publish'
         selected='assetSetSha256' in binding
         regeneration=binding.get('regeneration') is True
         reference=self._selected_source(binding) if selected and action!='asset' else None
@@ -130,7 +134,7 @@ def serve(handler,kind):
     if not isinstance(service,NativeMedia):
         return handler.respond(404,{'error':'WORKFLOW_MEDIA_DISABLED'})
     base=PREFIX+kind; method=handler.command
-    if (method not in ('GET','POST') or handler.path not in ((base,) if method=='GET' else (base,base+'/read',base+'/asset'))
+    if (method not in ('GET','POST') or handler.path not in ((base,) if method=='GET' else (base,base+'/read',base+'/asset',*((base+'/finish',) if kind=='animation' else ())))
         or handler.server.server_address[0]!='127.0.0.1' or handler.client_address[0]!='127.0.0.1'
         or handler.headers.get_all('Host')!=['127.0.0.1:'+str(handler.server.server_port)]
         or handler.headers.get('Origin') is not None or handler.headers.get('Transfer-Encoding') is not None
@@ -140,7 +144,7 @@ def serve(handler,kind):
         if method=='GET':return handler.respond(200,service.capability(kind))
         action='publish' if handler.path==base else handler.path.rsplit('/',1)[-1]
         handler.connection.settimeout(30)
-        result=service.run(kind,action,handler.read_json(MAX_BODY if action=='publish' else 32768))
+        result=service.run(kind,action,handler.read_json(MAX_BODY if action in ('publish','finish') else 32768))
         if action=='asset':
             handler.send_response(200);handler.send_header('Content-Type','image/png')
             handler.send_header('Content-Length',str(len(result)));handler.send_header('Cache-Control','no-store')

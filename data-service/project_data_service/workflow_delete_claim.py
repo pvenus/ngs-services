@@ -177,7 +177,7 @@ class PrivatePlannerClaim:
             yield {**identity,'direction':directions[0],**({'referenceStage':'portrait_pixel_'+pose+'_reference'} if pixel_direction else {})},character
 
     @contextmanager
-    def authorized_media(self,claim,kind):
+    def authorized_media(self,claim,kind,*,final_stage=False):
         require(kind in ('animation','frames') and type(claim) is dict
                 and matches(claim.get('officialRequestId'),r'request\.official\.[a-f0-9]{64}')
                 and matches(claim.get('taskId'),r'workflow\.task\.[a-f0-9]{64}'))
@@ -186,7 +186,7 @@ class PrivatePlannerClaim:
                 for motion in ('walk','run') for d in DIRECTIONS}
         motion,d=legacy.get(claim['taskId'],(None,None))
         key=f'{kind}_{motion}_{d}' if motion is not None else None
-        with self._selected(claim,key,media=(kind,motion,d)) as (identity,_,binding):
+        with self._selected(claim,key,media=(kind,motion,d),final_stage=final_stage) as (identity,_,binding):
             yield {**identity,**binding}
 
     @contextmanager
@@ -201,7 +201,8 @@ class PrivatePlannerClaim:
             yield {**identity,'posePreset':pose,'direction':direction}
 
     @contextmanager
-    def _selected(self,claim,key,*,media=None,direction=None,chain_result=False,pixel=None,pose='idle',read_save_support=False):
+    def _selected(self,claim,key,*,media=None,direction=None,chain_result=False,pixel=None,pose='idle',read_save_support=False,final_stage=False):
+        if final_stage:require(media is not None and media[0]=='animation' and key is None)
         is_npc_task=key!='delete'
         gated_pose=(pixel[0] if pixel else pose if direction is not None else
                     next((name for name,r in POSE_RECIPES.items() if key in (r.plan_key,r.reference_key)),None))
@@ -220,6 +221,7 @@ class PrivatePlannerClaim:
             'portrait_idle_reference':('npc.portrait-idle-reference','image'),
             'portrait_combat_reference':('npc.portrait-combat-reference','image'),
         }[key])
+        if final_stage:task_type,worker='npc.animation-render-finish','postprocess'
         require(type(claim) is dict and set(claim)==CLAIM_KEYS
                 and matches(claim['officialRequestId'],r'request\.official\.[a-f0-9]{64}')
                 and matches(claim['taskId'],r'workflow\.task\.[a-f0-9]{64}')
@@ -237,7 +239,8 @@ class PrivatePlannerClaim:
                                  (task,oid)).fetchone()
                 require(found is not None)
                 key=found['task_key']
-                match=re.fullmatch(rf'{media[0]}_motion_([a-f0-9]{{16}})_({"|".join(DIRECTIONS)})',key)
+                prefix='npc_finish' if final_stage else media[0]
+                match=re.fullmatch(rf'{prefix}_motion_([a-f0-9]{{16}})_({"|".join(DIRECTIONS)})',key)
                 require(match is not None)
                 slot,media_direction=match.groups()
             require(task=='workflow.task.'+digest([oid,key]))
@@ -247,7 +250,7 @@ class PrivatePlannerClaim:
                 AND t.task_type=? AND t.worker_type=? AND t.task_key=?
                 AND t.result_ref IS NULL AND (? OR t.depends_on_task_id IS NULL) AND r.state='planned'""",
                 (task,oid,task_type,worker,key,is_npc_task)).fetchone()
-            named=row is not None and selected_media and task_type=='npc.animation-native-png' and row['request_type']==GENERATE_TYPE and row['schema_version'] in (GENERATE_SCHEMA,GENERATE_DUAL_SCHEMA,GENERATE_DIAGONAL_SCHEMA,GENERATE_FINAL_SCHEMA)
+            named=row is not None and selected_media and task_type in ('npc.animation-native-png','npc.animation-render-finish') and row['request_type']==GENERATE_TYPE and row['schema_version'] in (GENERATE_SCHEMA,GENERATE_DUAL_SCHEMA,GENERATE_DIAGONAL_SCHEMA,GENERATE_FINAL_SCHEMA)
             dual=named and row['schema_version'] in (GENERATE_DUAL_SCHEMA,GENERATE_DIAGONAL_SCHEMA,GENERATE_FINAL_SCHEMA)
             regeneration=named or (row is not None and selected_media and row['request_type']==REGENERATE_TYPE
                           and row['schema_version'] in (REGENERATE_SCHEMA,REGENERATE_V2,REGENERATE_V3))
@@ -258,6 +261,7 @@ class PrivatePlannerClaim:
                     and type(row['registered_at']) is int and 0<=row['registered_at']<=SAFE_INT
                     and row['task_stamp']>=row['registered_at'] and row['reason'] is None
                     and row['payload_sha256']==claim['payloadSha256'])
+            if final_stage:require(named and row['schema_version']==GENERATE_FINAL_SCHEMA)
             payload=json.loads(row['payload'])
             selection=regeneration or row['schema_version'] in SELECTION_SCHEMAS
             replacement=row['schema_version'] in REPLACE_SCHEMAS
@@ -392,8 +396,23 @@ class PrivatePlannerClaim:
                 v2_media=(selected_poses is not None or row['schema_version']==REGENERATE_V2)
                 media_pose=motion_fields.get('posePreset')
                 expected.update(media_binding)
-                expected.update(output='native-png') if kind=='animation' else expected.update(input='native-png')
-                if regeneration and kind=='animation':
+                if final_stage:
+                    expected.update(stage='finish')
+                    raw_task,up_task=(('workflow.task.'+digest([oid,prefix+stem])) for prefix in ('animation_','npc_upscale_'))
+                    require(row['depends_on_task_id']==up_task)
+                    for ident,prefix,typ,lane,parent,extra in (
+                         (raw_task,'animation_','npc.animation-native-png','animation',None,{'output':'native-png'}),
+                         (up_task,'npc_upscale_','npc.animation-render-upscale','postprocess',raw_task,{'stage':'upscale'})):
+                        prior=db.execute('SELECT * FROM workflow_tasks WHERE task_id=? AND official_request_id=?',(ident,oid)).fetchone()
+                        require(prior is not None and prior['task_key']==prefix+stem and prior['task_type']==typ and
+                                prior['worker_type']==lane and prior['depends_on_task_id']==parent and
+                                prior['status']=='completed' and matches(prior['result_ref'],r'npc\.transient\.[a-f0-9]{64}') and
+                                prior['task_input']==canonical({'npcId':owner,**media_binding,**extra}).decode())
+                else:
+                    expected.update(output='native-png') if kind=='animation' else expected.update(input='native-png')
+                if final_stage:
+                    pass
+                elif regeneration and kind=='animation':
                     require(row['depends_on_task_id'] is None)
                 else:
                     if kind=='animation':
@@ -430,6 +449,7 @@ class PrivatePlannerClaim:
                     media_binding['portraitExpansion']=payload['portrait']
                 if named and row['schema_version']==GENERATE_FINAL_SCHEMA:
                     media_binding['finalOnly']=True
+                    if final_stage:media_binding['finalStage']=True
                 if named and row['schema_version'] in (GENERATE_DIAGONAL_SCHEMA,GENERATE_FINAL_SCHEMA) and media_direction in DIAGONAL_SIDE_PORTRAITS:
                     media_binding['portraitSourceDirection']=DIAGONAL_SIDE_PORTRAITS[media_direction]
             if pixel is not None:

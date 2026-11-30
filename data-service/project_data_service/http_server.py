@@ -121,7 +121,7 @@ class Handler(DomainHandler):
         if media_path in scale_routes:return npc_scale(self)
         for kind in native_media_kinds:
             base=native_media_prefix+kind
-            if media_path in (base,base+'/read',base+'/asset'):
+            if media_path in (base,base+'/read',base+'/asset') or kind=='animation' and media_path==base+'/finish':
                 return native_media(self,kind)
         for stage in ('overview','portrait-art','combat'):
             path='/v1/npcs/ownership/workflow-plan-'+stage

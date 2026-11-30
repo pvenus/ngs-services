@@ -40,11 +40,16 @@ for(const revision of ['v2','v3','v4'])test(revision+' takes one named motion an
  const row={officialRequestId:'request.official.'+'3'.repeat(64),projectId:'binari',requestType:npcAnimationGenerateType,
   schemaVersion:payload.schemaVersion,payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:1};
  const {tasks}=buildPlan(row);
- assert.equal(tasks.length,16);
- assert.equal(new Set(tasks.map(x=>x.id)).size,16);
+ assert.equal(tasks.length,revision==='v4'?48:16);
+ assert.equal(new Set(tasks.map(x=>x.id)).size,tasks.length);
  for(const [source,name] of [['quarter','한옥 걷기 · 축소'],['pixel','한옥 걷기 · 픽셀']]){
-  const selected=tasks.filter(x=>x.input.animation.sourcePresentation===source);
+  const selected=tasks.filter(x=>x.workerType==='animation'&&x.input.animation.sourcePresentation===source);
   assert.deepEqual(selected.map(x=>x.input.direction),[...directions]);
+  if(revision==='v4')for(const input of selected){
+   const up=tasks.find(t=>t.dependsOn===input.id),finish=tasks.find(t=>t.dependsOn===up.id);
+   assert.deepEqual([up.type,up.input.stage,finish.type,finish.input.stage],
+    ['npc.animation-render-upscale','upscale','npc.animation-render-finish','finish']);
+  }
   assert.ok(selected.every(x=>x.workerType==='animation'&&x.dependsOn===null&&x.input.output==='native-png'&&x.input.animation.name===name));
  }
  const bulk={...payload,motionSelection:legacy.motionSelection,animationNames:legacy.motionSelection.map((x,i)=>({presetId:x.presetId,name:'bulk'+i}))};

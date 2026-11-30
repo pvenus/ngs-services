@@ -139,6 +139,11 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
   elif action['id'] in ('npc.animation.named-original','npc.animation.named-dual-original','npc.animation.named-diagonal-original','npc.animation.named-final'):
    dual=action['id']!='npc.animation.named-original'
    schema=({'npc.animation.named-dual-original':'ngs.npc-animation.generate.v2','npc.animation.named-diagonal-original':'ngs.npc-animation.generate.v3','npc.animation.named-final':'ngs.npc-animation.generate.v4'}.get(action['id'],'ngs.npc-animation.generate.v1'))
+   if action['id']=='npc.animation.named-final' and action.get('executionStages')!=[
+      {'id':'wan','operation':'npc.animation-native-png','workerId':'animation','dependsOn':[]},
+      {'id':'upscale','operation':'npc.animation-render-upscale','workerId':'upscale','dependsOn':['wan']},
+      {'id':'finish','operation':'npc.animation-render-finish','workerId':'postprocess','dependsOn':['upscale']}]:
+    raise ValueError('LAYA_NPC_NAMED_FINAL_STAGE_CONTRACT')
    if (worker!='animation' or action.get('modelCalls')!=(64 if action['id']=='npc.animation.named-final' else 16 if dual else 8) or action['dependsOn']!=[] or
        registry['requestTypes'].get('npc.animation.generate-named',{}).get('stageSchemas',{}).get(schema)!=[action['id']] or
        action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','const':schema} or

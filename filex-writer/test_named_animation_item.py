@@ -158,11 +158,27 @@ class NamedItem(old.RegenerationTests):
             self.assertEqual(view['portraitAssetId'],asset(image(36,24,44)))
             packet,buffers=self.raw(claim,count=2,width=dims[0],height=dims[1])
             packet['artifact']['source']={k:view[k] for k in ('generationId','portraitAssetId','resultBasisSha256')}
-            status,ack=self.post(packet,path=ANIM)
+            self.assertNotEqual(self.post(packet,path=ANIM)[0],200)
+            stem=key.removeprefix('animation_')
+            up='workflow.task.'+digest([oid,'npc_upscale_'+stem])
+            finish='workflow.task.'+digest([oid,'npc_finish_'+stem])
+            with sqlite3.connect(self.db) as db:
+                db.execute("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE task_id=?",('npc.transient.'+'1'*64,tid))
+                shared={k:v for k,v in inp.items() if k!='output'}
+                db.execute("""INSERT INTO workflow_tasks (task_id,official_request_id,task_key,task_type,worker_type,task_input,
+                           updated_at,status,result_ref,depends_on_task_id) VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                           (up,oid,'npc_upscale_'+stem,'npc.animation-render-upscale','postprocess',
+                            encoded({**shared,'stage':'upscale'}).decode(),112,'completed','npc.transient.'+'2'*64,tid))
+                db.execute("""INSERT INTO workflow_tasks (task_id,official_request_id,task_key,task_type,worker_type,task_input,
+                           updated_at,status,depends_on_task_id) VALUES(?,?,?,?,?,?,?,?,?)""",
+                           (finish,oid,'npc_finish_'+stem,'npc.animation-render-finish','postprocess',
+                            encoded({**shared,'stage':'finish'}).decode(),113,'running',up))
+            packet['claim']={**claim,'taskId':finish,'claimStamp':113}
+            status,ack=self.post(packet,path=ANIM+'/finish')
             self.assertEqual(status,200 if salt=='3' else 409,ack)
             with sqlite3.connect(self.db) as db:
-                self.assertEqual(db.execute('SELECT status,result_ref,save_started_at FROM workflow_tasks WHERE task_id=?',(tid,)).fetchone(),
-                    ('completed',tid,None) if salt=='3' else ('failed',None,None))
+                self.assertEqual(db.execute('SELECT status,result_ref,save_started_at FROM workflow_tasks WHERE task_id=?',(finish,)).fetchone(),
+                    ('completed',finish,None) if salt=='3' else ('failed',None,None))
             path=p+canonical.root(item)
             files={k:v for k,v in self.writer.owner_files(self.owner).items() if k.startswith(path)}
             if salt=='2':self.assertEqual(files,{})

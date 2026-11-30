@@ -71,7 +71,7 @@ def frame_row(idx,aid,raw):
     return {'index':idx,'assetId':aid,'sha256':aid[:-4],'bytes':len(raw),'mimeType':'image/png'}
 
 
-def scope(kind,b,*,presentation=None):
+def scope(kind,b,*,presentation=None,final_stage=False):
     base={'officialRequestId','taskId','projectId','npcId','payloadSha256','motion','direction'}
     selected={'posePreset','assetSetSha256'}
     require(kind in ('animation','frames') and type(b) is dict and set(b) in (base,base|selected,base|selected|{'portraitPose'})
@@ -88,7 +88,7 @@ def scope(kind,b,*,presentation=None):
         require(motion in MOTIONS,'legacy motion')
         pose,assets='idle',None
         stem=f'{motion}_{direction}'
-    require(b['taskId']==task(oid,kind+'_'+stem),'task')
+    require(b['taskId']==task(oid,('npc_finish' if final_stage else kind)+'_'+stem),'task')
     appearance=b.get('portraitPose')
     require('portraitPose' not in b or (appearance in PORTRAIT_RECIPES and appearance==pose),'portrait pose')
     return oid,owner,motion,direction,pose,assets,stem,appearance
@@ -271,7 +271,10 @@ class WorkflowNativeMedia:
         if 'finalOnly' in b:
             require(b['finalOnly'] is True and kind=='animation' and item is not None
                     and presentation in ('quarter','pixel'),'named final animation scope')
-        parsed=scope(kind,{k:v for k,v in b.items() if k not in ('regeneration','portraitExpansion','animation','portraitSourceDirection','finalOnly')},presentation=presentation)
+        if 'finalStage' in b:
+            require(b['finalStage'] is True and b.get('finalOnly') is True,'named final stage scope')
+        parsed=scope(kind,{k:v for k,v in b.items() if k not in ('regeneration','portraitExpansion','animation','portraitSourceDirection','finalOnly','finalStage')},
+                     presentation=presentation,final_stage=b.get('finalStage') is True)
         if 'portraitExpansion' not in b:return (*parsed,None)
         pin=b['portraitExpansion']
         from portrait_assets import EIGHT

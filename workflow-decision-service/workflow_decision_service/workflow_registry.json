@@ -165,7 +165,12 @@
     {
       "id": "npc.animation.named-final",
       "workerId": "animation",
-      "description": "For every direction and appearance: render with the pinned motion and portrait (east uses southeast, west uses southwest), perform 2x SeedVR2 upscale and quarter resize, applying one clip-wide pixel palette for pixel appearance only. Publish only final PNG frames. Private temporary intermediates are removed.",
+      "description": "Render pinned Wan source frames (east uses southeast, west uses southwest) on the animation worker. Hand off privately to the singleton SeedVR2 upscale worker, then use the existing postprocess worker for quarter sizing and optional clip-wide pixel correction. PDS publishes only the final PNG frames; intermediate checkpoints are private and removed.",
+      "executionStages": [
+        {"id":"wan","operation":"npc.animation-native-png","workerId":"animation","dependsOn":[]},
+        {"id":"upscale","operation":"npc.animation-render-upscale","workerId":"upscale","dependsOn":["wan"]},
+        {"id":"finish","operation":"npc.animation-render-finish","workerId":"postprocess","dependsOn":["upscale"]}
+      ],
       "generationKind": "candidate",
       "inputs": [
         "verified complete portrait pin",
