@@ -33,6 +33,10 @@ class FilexCurrentNPC:
         return {**marker, "document": document, "sourceVersion": snapshot["sourceVersion"],
                 "authority": "filex"}
 
+    def current_planning_document(self):
+        _,_,document=self._read(documents_only=True)
+        return document
+
     def history(self):
         value = self.current()
         return [{k: value[k] for k in ("revision", "savedAt", "note")}]

@@ -1,3 +1,4 @@
+import {ttsTypes,ttsVoiceType,ttsSchema,validateTts} from './audio-tts-envelope.mjs';
 import {npcScaleTypes,npcScaleSchema,canonicalNpcScale} from './npc-animation-scale-envelope.mjs';
 import {productionSchema,productionType,productionGraph,productionRef} from './portrait-production-contract.mjs';
 import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,eightExpansionSchema,sixExpansionSchema,directionRepairType,directionRepairSchema,validateDirectionRepair} from './portrait-eight-contract.mjs';
@@ -30,6 +31,7 @@ import {cinematicType,cinematicSchema,validateCinematic,cinematicSequenceType,ci
 
 const fields=['sourceId','requestType','idempotencyKey','payload'];
 const workflowFamilies=new Map([
+  [ttsVoiceType,{schemas:[ttsSchema[ttsVoiceType]],validate:(p,project)=>validateTts(p,project,ttsVoiceType)}],
  ...npcScaleTypes.map(type=>[type,{schemas:[npcScaleSchema],validate:(body,project)=>canonicalNpcScale(body,project,type)}]),
  [directionRepairType,{schemas:[directionRepairSchema],validate:validateDirectionRepair}],
  [eightType,{schemas:[eightSchema,eightExpansionSchema,sixExpansionSchema],validate:validateEight}],
@@ -98,4 +100,4 @@ export const validateOfficialSubmit=value=>{
  return validateSubmit(value,'local',()=>true);
 };
 // This entry point receives only snapshots re-fetched by the configured Site reader.
-export const validateVerifiedSpaceSubmit=value=>validateSubmit(value,'space',type=>![namedPortraitType,eightType,directionRepairType,...npcScaleTypes].includes(type));
+export const validateVerifiedSpaceSubmit=value=>validateSubmit(value,'space',type=>![namedPortraitType,eightType,directionRepairType,...ttsTypes,...npcScaleTypes].includes(type));

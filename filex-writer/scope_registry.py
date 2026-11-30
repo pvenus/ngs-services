@@ -44,7 +44,7 @@ _NPC_POST={'/v1/storage/delete-target','/v1/asset','/v1/batch','/v1/cas','/v1/cr
  '/v1/workflow/plan-current','/v1/workflow/plan-idle','/v1/workflow/plan-representative',
  '/v1/workflow/portrait-representative','/v1/workflow/portrait-idle-reference','/v1/workflow/portrait-direction',
  '/v1/workflow/portrait-combat-direction','/v1/workflow/portrait-combat-reference'}
-_AUDIO_POST={'/v1/workflow/audio-effect','/v1/workflow/audio-import','/v1/workflow/audio','/v1/workflow/audio/read','/v1/workflow/audio-separate',
+_AUDIO_POST={'/v1/workflow/audio-effect','/v1/workflow/audio-tts/voice','/v1/workflow/audio-import','/v1/workflow/audio','/v1/workflow/audio/read','/v1/workflow/audio-separate',
  '/v1/workflow/audio-separate/read','/v1/workflow/audio-separate/asset','/v1/storage/delete-target'}
 _PROPS_POST={'/v1/workflow/props','/v1/workflow/props/read','/v1/workflow/props/head','/v1/workflow/props/asset','/v1/workflow/props/assembly-bindings','/v1/storage/delete-target'}
 _EXACT=frozenset()
@@ -216,6 +216,7 @@ def unified_handler(bindings):
                     caps['workflowPinnedTitleFolderDeleteV1']=ready('titles')
                     caps['workflowPinnedUiAssetFolderDeleteV1']=ready('assets') and ready('titles')
                 if spec.profile=='audio':
+                    caps['workflowAudioTtsVoiceV1']=getattr(domain,'tts_voice_ready',lambda:False)()
                     caps['workflowPinnedEffectFolderDeleteV1']=getattr(domain,'effect_folder_delete_ready',lambda:False)()
                 return self.reply(200,caps)
             original=self.path

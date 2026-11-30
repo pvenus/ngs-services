@@ -1,0 +1,42 @@
+import {canonical,sha} from './envelope.mjs';
+
+export const ttsVoiceType='audio.tts.voice.generate';
+export const ttsDialogueType='audio.tts.dialogue.generate';
+export const ttsInvalid='NGS_AUDIO_TTS_PAYLOAD_INVALID';
+export const ttsSchema=Object.freeze({
+ [ttsVoiceType]:'ngs.audio-tts-voice.v1',
+ [ttsDialogueType]:'ngs.audio-tts-dialogue.v1',
+});
+export const ttsTask=Object.freeze({[ttsVoiceType]:'tts_voice_generate',[ttsDialogueType]:'tts_dialogue_generate'});
+export const ttsTypes=Object.keys(ttsSchema);
+export const ttsRef=id=>'canonical-files/binari/tts/'+id+'/metadata.json';
+export const voiceSample='쉿, 잠깐. 저 문 너머에서 들었느냐? … 괜찮다. 내 손을 잡아라. 내가 먼저 가마.';
+const exact=(v,k)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===k.length&&k.every(x=>Object.hasOwn(v,x));
+const idPattern='^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$',shaPattern='^[a-f0-9]{64}$';
+const matches=(v,p)=>typeof v==='string'&&new RegExp(p,'u').test(v);
+const pin=v=>exact(v,['id','sha256'])&&matches(v.id,idPattern)&&matches(v.sha256,shaPattern);
+const text=(v,n)=>typeof v==='string'&&v.isWellFormed()&&v.length>0&&v.trim()===v&&v.normalize('NFC')===v&&
+ !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u.test(v)&&Buffer.byteLength(v)<=n;
+const ID={type:'string',pattern:idPattern},SHA={type:'string',pattern:shaPattern};
+const object=properties=>({type:'object',additionalProperties:false,required:Object.keys(properties),properties});
+const pinSchema=object({id:ID,sha256:SHA});
+const schema=(type,properties)=>object({schemaVersion:{const:ttsSchema[type]},projectId:{const:'binari'},...properties});
+export const ttsPayload={
+ [ttsVoiceType]:schema(ttsVoiceType,{npcId:ID,label:{type:'string',minLength:1,maxLength:160},voiceDirection:{type:'string',minLength:1,maxLength:3200}}),
+ [ttsDialogueType]:schema(ttsDialogueType,{actorId:ID,npcId:ID,story:pinSchema,lineId:ID,lineTextSha256:SHA,voice:pinSchema}),
+};
+export function validateTts(v,project,type){
+ if(!ttsTypes.includes(type)||!exact(v,ttsPayload[type].required)||v.projectId!==project||project!=='binari'||v.schemaVersion!==ttsSchema[type]||
+  !(type===ttsVoiceType?matches(v.npcId,idPattern)&&text(v.label,160)&&text(v.voiceDirection,3200):
+   [v.actorId,v.npcId,v.lineId].every(x=>matches(x,idPattern))&&pin(v.story)&&pin(v.voice)&&matches(v.lineTextSha256,shaPattern)))
+  throw Error(ttsInvalid);
+ return canonical(v);
+}
+
+export function buildTtsPlan(row,payload=validateTts(row.payload,row.projectId,row.requestType)){
+ if(!/^request\.official\.[a-f0-9]{64}$/u.test(row.officialRequestId)||ttsSchema[row.requestType]!==row.schemaVersion||sha(payload)!==row.payloadSha256)
+  throw Error(ttsInvalid);
+ const key=ttsTask[row.requestType];
+ return {payload,tasks:[{id:'workflow.task.'+sha(canonical([row.officialRequestId,key])),key,type:row.requestType,
+  workerType:'audio',dependsOn:null,input:{language:'ko'}}]};
+}

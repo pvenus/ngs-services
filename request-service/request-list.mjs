@@ -1,3 +1,4 @@
+import {ttsVoiceType} from './audio-tts-envelope.mjs';
 import {npcScaleTypes} from './npc-animation-scale-envelope.mjs';
 import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight} from './portrait-eight-contract.mjs';
 import {namedPortraitType,namedPortraitSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
@@ -53,6 +54,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${namedPortraitType}' THEN json_extract(payload_json,'$.npcId')
    WHEN '${npcPlanningAddType}' THEN json_extract(payload_json,'$.npcId')
    WHEN '${audioRequestType}' THEN json_extract(payload_json,'$.conceptId')
+   WHEN '${ttsVoiceType}' THEN official_request_id
    WHEN '${audioEffectType}' THEN official_request_id
    WHEN '${audioDeleteType}' THEN json_extract(payload_json,'$.officialRequestId')
    WHEN '${npcScaleTypes[0]}' THEN json_extract(payload_json,'$.npcId')
@@ -94,6 +96,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${eightType}' THEN '8방향 원본 포트레이트'
    WHEN '${namedPortraitType}' THEN json_extract(payload_json,'$.name')
    WHEN '${npcPlanningAddType}' THEN json_extract(payload_json,'$.title')
+   WHEN '${ttsVoiceType}' THEN json_extract(payload_json,'$.label')
    WHEN '${audioEffectType}' THEN json_extract(payload_json,'$.title')
    WHEN '${audioRequestType}' THEN json_extract(payload_json,'$.title')
    WHEN '${audioDeleteType}' THEN coalesce((SELECT json_extract(g.payload_json,'$.title') FROM official_requests g

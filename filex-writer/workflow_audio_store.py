@@ -16,6 +16,7 @@ DIRECT='direct'
 SEPARATE_PATH='/v1/workflow/audio-separate'
 IMPORT_PATH='/v1/workflow/audio-import'
 EFFECT_PATH='/v1/workflow/audio-effect'
+TTS_VOICE_PATH='/v1/workflow/audio-tts/voice'
 EFFECT_LIMIT=4*1024*1024
 IMPORT_SCHEMA='ngs.audio-import.v1'
 IMPORT_RESULT='ngs.audio-import-result.v1'
@@ -53,7 +54,7 @@ def bytes_of(path,maximum):
             raise Conflict('audio file changed')
         return raw
 
-def wav_artifact(artifact,duration,*,tolerance=0.101):
+def wav_artifact(artifact,duration,*,tolerance=0.101,tts=False):
     require(type(artifact) is dict and set(artifact) in ({'mimeType','sha256','bytes','base64'},{'mimeType','sha256','bytes','base64','bpm'})
             and (artifact.get('bpm') is None or type(artifact['bpm']) is int and 30<=artifact['bpm']<=300)
             and artifact['mimeType']=='audio/wav' and match(artifact['sha256'],SHA)
@@ -62,9 +63,9 @@ def wav_artifact(artifact,duration,*,tolerance=0.101):
     try:raw=base64.b64decode(artifact['base64'],validate=True)
     except (ValueError,TypeError) as exc:raise Rejected('audio workflow base64 invalid') from exc
     require(len(raw)==artifact['bytes'] and sha(raw)==artifact['sha256'])
-    return raw,wav_info(raw,duration,tolerance=tolerance)
+    return raw,wav_info(raw,duration,tolerance=tolerance,tts=tts)
 
-def wav_info(raw,duration,*,tolerance=0.101):
+def wav_info(raw,duration,*,tolerance=0.101,tts=False):
     try:
         require(raw[:4]==b'RIFF' and raw[8:12]==b'WAVE' and int.from_bytes(raw[4:8],'little')==len(raw)-8)
         offset=12;seen=[];data_size=None
@@ -88,7 +89,7 @@ def wav_info(raw,duration,*,tolerance=0.101):
             require(compression=='NONE' and channels in (1,2) and width==2 and 8000<=hz<=96000 and frames>0
                     and len(pcm.readframes(frames))==data_size==frames*channels*width)
         seconds=frames/hz
-        require(10<=seconds<=120 if duration is None else abs(seconds-duration)<=tolerance)
+        require((channels==1 and .25<=seconds<=60) if tts else (10<=seconds<=120 if duration is None else abs(seconds-duration)<=tolerance))
     except (ValueError,TypeError,wave.Error,struct.error,EOFError) as exc:
         raise Rejected('audio workflow WAV invalid') from exc
     return {'sha256':sha(raw),'bytes':len(raw),'mimeType':'audio/wav',
@@ -596,8 +597,36 @@ class AudioResult:
             raise Conflict('audio result identity reused')
         fsync_dir(path);fsync_dir(path.parent)
         # A resultRef is the stable workflow receipt identifier, not a live URL.
-        prefix=PREFIX+(path.parent.name+'/' if path.parent.name in ('bgm','effect') else '')
+        prefix=PROJECT+'tts/' if meta.get('kind')=='tts' else PREFIX+(path.parent.name+'/' if path.parent.name in ('bgm','effect') else '')
         return {'ok':True,'resultRef':prefix+(meta['id'] if time_key=='publishedAt' else meta['officialRequestId'])+'/metadata.json'}
+
+    def tts_ready(self):
+        with self.store.lock():
+            self.check_root()
+            return self.split_ready('tts')
+
+    def tts_voice_publish(self,value):
+        require(type(value) is dict and set(value)=={'binding','artifact'})
+        b,a=value['binding'],value['artifact']
+        require(type(b) is dict and set(b)=={'officialRequestId','taskId','projectId','payloadSha256','title','voiceDirection','referenceText','performanceText','language','npcId','planningSha256'}
+                and b['projectId']=='binari' and b['language']=='ko' and match(b['officialRequestId'],OFFICIAL)
+                and match(b['payloadSha256'],SHA) and match(b['planningSha256'],SHA) and match(b['npcId'],CID)
+                and b['taskId']=='workflow.task.'+digest([b['officialRequestId'],'tts_voice_generate'])
+                and all(type(b[k]) is str and 0<len(b[k].encode('utf-8'))<=n for k,n in (('title',160),('voiceDirection',3200),('referenceText',1100),('performanceText',1800))))
+        cue=re.compile(r"\[[A-Za-z][A-Za-z ,.'-]{0,94}[A-Za-z.]\] ")
+        require(cue.match(b['performanceText']) and 1<=len(cue.findall(b['performanceText']))<=6
+                and cue.sub('',b['performanceText'])==b['referenceText']
+                and re.fullmatch(r"[가-힣0-9 .,?!…·’'“”„「」]+",b['referenceText']) and re.search('[가-힣]',b['referenceText']))
+        require(type(a) is dict and set(a)=={'mimeType','sha256','bytes','base64'} and type(a['bytes']) is int and a['bytes']<=EFFECT_LIMIT)
+        raw,info=wav_artifact(a,None,tts=True)
+        meta={'schemaVersion':'ngs.audio-tts-voice-result.v1','kind':'tts','ttsKind':'voice',**b,'audio':{'path':'audio.wav',**info}}
+        with self.store.lock():
+            self.check_root()
+            require(self._split_catalog_enabled('tts'))
+            self._recover_split('tts')
+            path=self._split_root('tts')/b['officialRequestId']
+            if path.exists() or path.is_symlink():return self.existing(path,meta,raw)
+            return self.publish_locked(path,meta,raw)
 
     def effect_publish(self,value):
         require(type(value) is dict and set(value)=={'binding','artifact'})
