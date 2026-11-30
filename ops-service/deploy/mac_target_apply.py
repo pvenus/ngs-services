@@ -43,6 +43,7 @@ TARGETS = {
     'worker-image': worker('image', 'image/image-cli.mjs'),
     **{f'worker-image-{slot}':Target(f'com.vinus.workflow.image-worker-{slot}','Workers',f'workflows-image{slot}-github-','image/image-cli.mjs',f'image-worker-{slot}') for slot in (2,3,4)},
     'worker-animation': worker('animation', 'animation/animation-cli.mjs'),
+    'worker-upscale': worker('upscale', 'upscale/upscale-cli.mjs'),
     'worker-postprocess': worker('postprocess', 'postprocess/postprocess-cli.mjs'),
     'worker-audio': worker('audio', 'candidate-audio-resident/audio-cli.mjs'),
     'request-service': Target('com.vinus.ngs.request-service', 'BackendServices', 'ngs-services-github-',
@@ -55,6 +56,25 @@ TARGETS = {
 }
 PORTS = (8030, 8031, 8032, 8040, 8041, 8050, 8060)
 LABEL_PID = re.compile(r'^\s*pid = ([1-9][0-9]*)\s*$', re.MULTILINE)
+
+
+UPSCALE_TASK_TYPES=('media.frames.upscale','cinematic.sequence.upscale','background.animation.upscale',
+                    'npc.animation.scale-up','npc.animation-render-upscale')
+
+
+def upscale_running(db):
+    marks=','.join('?' for _ in UPSCALE_TASK_TYPES)
+    return db.execute(f"SELECT 1 FROM workflow_tasks WHERE status='running' AND task_type IN ({marks}) LIMIT 1",
+                      UPSCALE_TASK_TYPES).fetchone() is not None
+
+
+def upscale_selector(v, base):
+    args=v.get('ProgramArguments')
+    env=v.get('EnvironmentVariables',{})
+    allowed={'PATH','WORKFLOW_I2V_A14B_BINDING','WORKFLOW_SEEDVR2_MODELS_ROOT','WORKFLOW_CINEMATIC_SEQUENCE_UPSCALE_READY_FILE'}
+    return (type(args) is list and len(args)==5 and args[2:]==[
+            '--run','--db',str(base/'Workers/data/workflow-planner/workflow.sqlite')]
+            and type(env) is dict and set(env)<=allowed and all(isinstance(x,str) and x.startswith('/') for x in env.values()))
 
 
 def validate_and_rewrite(prior, release, catalog, base, *, audio_config=None):
@@ -92,6 +112,8 @@ def validate_and_rewrite(prior, release, catalog, base, *, audio_config=None):
              and next_wan.is_dir() and next_wan.resolve() == next_wan,
              'TARGET_ANIMATION_WAN_RELEASE')
         env['WORKFLOW_WAN_RELEASE'] = str(next_wan)
+    if catalog.heartbeat == 'upscale-worker':
+        need(upscale_selector(v, base), 'TARGET_UPSCALE_SELECTOR')
     if catalog.heartbeat == 'audio-worker':
         adapter = 'candidate-audio-resident/adapters/load.mjs'
         need(args.count('--adapter-module') == 1 and args.index('--adapter-module') + 1 < len(args)
@@ -302,6 +324,12 @@ def apply_target(target, sha, archive_sha, directory, home, host):
                 legacy_fence.execute('BEGIN IMMEDIATE')
                 running=legacy_fence.execute("SELECT 1 FROM workflow_tasks WHERE worker_type=? AND status='running' LIMIT 1",(role,)).fetchone()
                 need(running is None,'TARGET_IMAGE_DRAIN_PENDING')
+        if target == 'worker-upscale':
+            db=home/'Workspaces/Workers/data/workflow-planner/workflow.sqlite'
+            private_file(db,0o600)
+            legacy_fence=sqlite3.connect(db.as_uri()+'?mode=rw',uri=True,timeout=1,isolation_level=None)
+            legacy_fence.execute('BEGIN IMMEDIATE')
+            need(not upscale_running(legacy_fence),'TARGET_UPSCALE_DRAIN_PENDING')
         try:
             host.remove(catalog.label)
         except Exception as error:
@@ -340,7 +368,7 @@ def apply_target(target, sha, archive_sha, directory, home, host):
 
 
 DIAGNOSTIC_CODES = frozenset({
-    'TARGET_IMAGE_ADMISSION_UNSUPPORTED', 'TARGET_IMAGE_DRAIN_PENDING', 'TARGET_IMAGE_SLOT_IDENTITY',
+    'TARGET_UPSCALE_DRAIN_PENDING', 'TARGET_UPSCALE_SELECTOR', 'TARGET_IMAGE_ADMISSION_UNSUPPORTED', 'TARGET_IMAGE_DRAIN_PENDING', 'TARGET_IMAGE_SLOT_IDENTITY',
     'TARGET_INPUT_INVALID', 'TARGET_UNSUPPORTED', 'TARGET_CANDIDATE_MISMATCH',
     'TARGET_RELEASE_TREE_MISMATCH', 'TARGET_SELECTOR_CHANGED', 'TARGET_PRIOR_NOT_RUNNING',
     'TARGET_SELECTOR_LABEL', 'TARGET_SELECTOR_ARGUMENTS', 'TARGET_SELECTOR_ENTRY',

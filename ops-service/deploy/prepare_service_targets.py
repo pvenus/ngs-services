@@ -40,6 +40,10 @@ for name, main, native in (
     key = "worker-" + name
     SPECS[WORKERS][key] = (tuple("workflow-production/" + x for x in (main, native) if x),
                            ("workflow-production/" + TARGETS[key].entry,))
+SPECS[WORKERS]['worker-upscale']=(('workflow-production/upscale','workflow-production/animation'),
+                                  ('workflow-production/upscale/upscale-cli.mjs',))
+base_postprocess, postprocess_entries=SPECS[WORKERS]['worker-postprocess']
+SPECS[WORKERS]['worker-postprocess']=((*base_postprocess,'workflow-production/animation'),postprocess_entries)
 LIMIT = 64 * 1024
 SOURCE = {".py": "python", ".mjs": "js", ".cjs": "js", ".js": "js", ".json": "json"}
 NAME = re.compile(r"[A-Za-z0-9_][A-Za-z0-9._-]*")

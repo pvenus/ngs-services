@@ -508,3 +508,11 @@ references. They skip a family if a necessary reference cannot be
 verified. They do not touch Filex volumes or Docker images, live data,
 or standalone model runtime trees. Generic file cleanup does not enroll
 an executable release tree.
+
+### Dedicated upscale worker
+
+Worker target `worker-upscale` starts only the fixed `upscale/upscale-cli.mjs` entrypoint, with the local workflow database, after exact signed Worker Actions proof. OPS verifies a fresh `upscale-worker` heartbeat from the selected launchd service, reports the service under 워커, and blocks subsequent worker cutovers while an upscale task is running. The Worker singleton independently rejects a second local process.
+
+The first installation has no prior worker, so first deploy is not a normal replacement: activate the approved OPS release/helper pins, then use OPS to activate **both** animation and postprocess from the same verified Worker revision. When there are no active animation/upscale jobs, run the installed OPS release helper `deploy/bootstrap_upscale_worker.py --commit <exact-worker-main-sha>` once. It re-fetches and verifies Actions evidence, checks the exact live selection of both peers, creates a single launchd selector, and records an observation only after fresh verified heartbeat. If startup/health fails it removes only the newly installed exact selector. Future updates use the normal OPS deployment tab.
+
+When repinning the installed candidate-preparer bundle, the changed pinned helpers are `mac_target_apply.py`, `prepare_service_targets.py` and `prepare_worker_candidates.py`; its entry script `prepare_ops_candidates_once.py` is also updated. Repin the common runner copies for all existing Mac targets whose exact current bytes equal the previous common runner, preserving specifically provisioned target-specific runners untouched. Do not change local credentials, model bindings, or signed release roots.

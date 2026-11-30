@@ -165,6 +165,8 @@ def verify_worker_runtime(target, proposed):
         _accessible(env.get('WORKFLOW_WAN_RELEASE'), directory=True)
         _accessible(env.get('WORKFLOW_WAN_PYTHON'), executable=True)
         read_private(_abs(env.get('WORKFLOW_WAN_BINDING')), MAX_CONTROL, mode=0o600)
+    elif target=='worker-upscale':
+        need(len(args)==5 and args[2]=='--run' and args[3]=='--db','WORKER_SELECTOR_INVALID')
     elif target == 'worker-postprocess':
         for flag, directory in (('--worker-source', True), ('--sam-source', True),
                                 ('--config', False), ('--model-pins', False)):
@@ -211,17 +213,21 @@ def _observation(directory,target,old):
 
 def _history(repo, revision, target):
     declared, entries=SPECS[WORKERS][source_target(target)]
+    if target=='worker-postprocess' and not git(repo,'ls-tree',revision,'workflow-production/upscale').strip():
+        declared=tuple(r for r in declared if r!='workflow-production/animation')
     root={r:git(repo,'rev-parse',revision+':'+r).decode().strip() for r in declared}
     files,_=tracked_tree(repo,revision,WORKERS,root)
     need(all(x in files for x in entries),'WORKER_ACTIVE_PROOF_UNAVAILABLE')
     return files
 
 
-def _active_paths(target, selector, old):
+def _active_paths(target, selector, old, expected=None):
     args=selector['ProgramArguments']
     env=selector.get('EnvironmentVariables',{})
     names={p.removeprefix('workflow-production/'):old/p.removeprefix('workflow-production/')
            for p in SPECS[WORKERS][source_target(target)][0]}
+    if target=='worker-postprocess' and expected is not None and not any(k.startswith('workflow-production/animation/') for k in expected):
+        names.pop('animation',None)
     if target=='worker-animation':
         need(env.get('WORKFLOW_WAN_RELEASE')==str(names['native-wan']),'WORKER_ACTIVE_PROOF_UNAVAILABLE')
     if target=='worker-postprocess':
@@ -295,7 +301,7 @@ def _comparison(previous_repo, target, selector, old, current, directory, head, 
         adopted=p
     source=adopted['from'] if adopted else observed
     previous=current if source==head else _history(previous_repo(source),source,target)
-    active_digest=_active_tree(_active_paths(target,selector,old),previous)
+    active_digest=_active_tree(_active_paths(target,selector,old,previous),previous)
     candidate_digest=digest(json_bytes(sorted(current.items())))
     if adopted:
         # Capture a real known active tree; the external decision's observedSha
@@ -549,7 +555,7 @@ SAFE_CODES = frozenset(('WORKER_RUNNER_UNVERIFIED WORKER_RUNNER_DEPENDENCY_UNVER
     'TARGET_UNHANDLED_RELEASE_ARG TARGET_UNHANDLED_RELEASE_REFERENCE TARGET_RELEASE_ENTRY_MISSING '
     'TARGET_AUDIO_ADAPTER TARGET_AUDIO_BINDING_INVALID TARGET_AUDIO_BINDING_RELEASE '
     'TARGET_AUDIO_BINDING_RUNTIME TARGET_AUDIO_BINDING_TREE TARGET_AUDIO_BINDING_PINS '
-    'TARGET_AUDIO_BINDING_ALREADY_STAGED TARGET_ANIMATION_WAN_RELEASE TARGET_POSTPROCESS_ADAPTER').split())
+    'TARGET_AUDIO_BINDING_ALREADY_STAGED TARGET_ANIMATION_WAN_RELEASE TARGET_POSTPROCESS_ADAPTER TARGET_UPSCALE_SELECTOR').split())
 
 
 def _safe_reason(exc):

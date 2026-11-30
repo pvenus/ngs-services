@@ -24,7 +24,7 @@ TARGETS=(
     ('filex-writer','Filex 저장기','services'),('backend-stack','백엔드 스택','services'),
     ('worker-document','문서 워커 1','workers'),('worker-document-2','문서 워커 2','workers'),('worker-image','이미지 워커 1','workers'), ('worker-image-2','이미지 워커 2','workers'),
     ('worker-image-3','이미지 워커 3','workers'), ('worker-image-4','이미지 워커 4','workers'),
-    ('worker-animation','애니메이션 워커','workers'),('worker-postprocess','후처리 워커','workers'),
+    ('worker-animation','애니메이션 워커','workers'),('worker-upscale','업스케일 워커','workers'),('worker-postprocess','후처리 워커','workers'),
     ('worker-audio','오디오 워커','workers'),('worker-file','파일 워커','workers'),
 )
 GROUPS=(('ngs','NGS'),('services','서비스'),('workers','워커'))
@@ -47,7 +47,7 @@ ERROR_CODES=frozenset((
   'TARGET_RELEASE_ENTRY_MISSING TARGET_AUDIO_ADAPTER TARGET_POSTPROCESS_ADAPTER '
   'TARGET_LAUNCH_STATUS_FAILED TARGET_UNLOAD_FAILED TARGET_UNLOAD_TIMEOUT TARGET_BOOTSTRAP_FAILED '
   'TARGET_START_FAILED TARGET_HEALTH_TIMEOUT TARGET_HEALTH_HTTP TARGET_OPERATION_TIMEOUT '
-  'TARGET_PRIVATE_INPUT_INVALID TARGET_APPLY_REFUSED'
+  'TARGET_PRIVATE_INPUT_INVALID TARGET_APPLY_REFUSED TARGET_UPSCALE_DRAIN_PENDING TARGET_UPSCALE_SELECTOR'
 ).split())
 # The fixed Local adapter is standalone and carries the same finite protocol.
 NGS_LOCAL_PHASES = frozenset((

@@ -40,7 +40,7 @@ FILEX_UNIFIED_HELPER = 'filex_unified_runtime'
 SERVICES = 'pvenus/ngs-services'
 WORKERS = 'pvenus/ngs-workers'
 SERVICE_TARGETS = ('request-service', 'workflow-planner', 'backend-stack')
-WORKER_TARGETS = tuple('worker-' + key for key in ('document','image','animation','postprocess','audio','file'))+tuple(f'worker-image-{slot}' for slot in (2,3,4))+('worker-document-2',)
+WORKER_TARGETS = tuple('worker-' + key for key in ('document','image','animation','upscale','postprocess','audio','file'))+tuple(f'worker-image-{slot}' for slot in (2,3,4))+('worker-document-2',)
 RELAY = 'rs-mcp'
 FILEX = 'filex-writer'
 TARGETS = (*SERVICE_TARGETS, *WORKER_TARGETS, RELAY, FILEX)
@@ -296,8 +296,12 @@ def running_count(path, worker):
     with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=.5,isolation_level=None)) as db:
         db.execute('PRAGMA query_only=ON')
         db.execute('PRAGMA trusted_schema=OFF')
-        row = db.execute("SELECT EXISTS(SELECT 1 FROM workflow_tasks WHERE worker_type=? AND status='running')",
-                         (worker,)).fetchone()
+        if worker=='upscale':
+            from mac_target_apply import upscale_running
+            row=(int(upscale_running(db)),)
+        else:
+            row = db.execute("SELECT EXISTS(SELECT 1 FROM workflow_tasks WHERE worker_type=? AND status='running')",
+                             (worker,)).fetchone()
     require(same_inode(st,stat_db(path)) and row in ((0,),(1,)), 'WORKER_IDLE_UNPROVEN')
     return row[0]
 

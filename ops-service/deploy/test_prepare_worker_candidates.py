@@ -187,6 +187,8 @@ class WorkerCandidates(unittest.TestCase):
                 config=write(self.runtime/'image-config.json',b'{}')
                 env={'WORKFLOW_IMAGE_HOST_CONFIG':str(config),'WORKFLOW_IMAGE_HOST_CONFIG_SHA256':digest(config.read_bytes())}
                 if target in workers.IMAGE_COMPANIONS:env['WORKFLOW_IMAGE_WORKER_SLOT']=target[-1]
+            if target=='worker-upscale':
+                args[-1]=str(write(root/'data/workflow-planner/workflow.sqlite',b'fixture ledger'))
             if target=='worker-document-2':env['WORKFLOW_DOCUMENT_WORKER_SLOT']='2'
             if target=='worker-postprocess':
                 sam=self.runtime/'sam'

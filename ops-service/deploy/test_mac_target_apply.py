@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import plistlib
+import sqlite3
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -78,6 +79,14 @@ class TargetTests(unittest.TestCase):
             (release / 'native-wan').mkdir(mode=0o700)
             env.update(WORKFLOW_WAN_RELEASE=str(old/'native-wan'), WORKFLOW_WAN_PYTHON='/test/private/python',
                        WORKFLOW_WAN_BINDING='/test/private/wan-binding.json')
+        if target=='worker-upscale':
+            db=home/'Workspaces/Workers/data/workflow-planner/workflow.sqlite'
+            db.parent.mkdir(mode=0o700,parents=True)
+            with sqlite3.connect(db) as cx:
+                cx.execute('CREATE TABLE workflow_tasks(task_type,status)')
+            db.chmod(0o600)
+            args[2:]=['--run','--db',str(db)]
+            env={}
         if target == 'workflow-planner':
             old_entry = old / item.entry
             old_entry.parent.mkdir(parents=True)
@@ -117,6 +126,8 @@ class TargetTests(unittest.TestCase):
                 if name == 'rs-mcp':
                     self.assertEqual(selected['ProgramArguments'][2:], ['--watch'])
                     self.assertEqual(selected['WorkingDirectory'], str(entry.parents[3]))
+                elif name=='worker-upscale':
+                    self.assertEqual(selected['ProgramArguments'][2:],original['ProgramArguments'][2:])
                 else:
                     self.assertEqual(selected['ProgramArguments'][3], '/test/same-ledger')
                 expected_env=original['EnvironmentVariables'].copy()
