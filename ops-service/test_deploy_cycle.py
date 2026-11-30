@@ -70,6 +70,25 @@ class Cycle(unittest.TestCase):
         self.fail('worker did not finish')
     def target(self,cycle,id):
         return next(r for r in cycle.status()['targets'] if r['id']==id)
+    def test_upscale_first_install_observation_is_current_not_deployable(self):
+        worker='worker-upscale'
+        folder=self.stage(worker,A,worker_proof=False)
+        (folder/'ready.json').unlink()
+        cycle=self.cycle()
+        self.assertEqual(self.target(cycle,worker)['state'],'pending')
+        C.persist(folder/'observed.json',{'sha':A,'deployedAt':STAMP})
+        row=self.target(cycle,worker)
+        self.assertEqual(row['state'],'current')
+        self.assertFalse(row['canDeploy'])
+        self.assertEqual(row['observed']['sha'],A)
+        C.persist(self.root/'ops-candidate-preparation-status.json',
+                  {'schemaVersion':C.PREPARATION,'checkedAt':C.now(),
+                   'targets':{worker:{'state':'pending','sha':B}}})
+        row=self.target(cycle,worker)
+        self.assertEqual(row['state'],'pending')
+        self.assertFalse(row['canDeploy'])
+        self.assertEqual(row['observed']['sha'],A)
+
     def test_bulk_uses_only_ready_rows_and_does_not_include_space(self):
         c=self.cycle(runner=self.receipt)
         self.assertEqual({r['id'] for r in c.status()['targets']},C.IDS)

@@ -474,6 +474,14 @@ class DeploymentCycle:
             # Distinguish a provisioned runner waiting for artifacts from a missing runner.
             try: verified_runner(path/'run-once')
             except (OSError,ValueError):return (None,initial,'not_configured')
+            if target=='worker-upscale' and initial:
+                # First activation proves health before writing an observation.
+                # It deliberately creates no prior/ready candidate. Reflect the
+                # installed release, without declaring a new release actionable.
+                status=preparation_status(self.root)
+                candidate=status['targets'].get(target,{}) if status else {}
+                if candidate.get('sha',initial['sha'])==initial['sha']:
+                    return (None,initial,'current')
             return (None,initial,self._service_preparation(target,None,initial,'pending'))
         failed=state and state['attemptedSha']==record['sha'] and state['state']=='failed'
         if target in WORKER_IDS:
