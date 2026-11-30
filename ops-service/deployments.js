@@ -119,6 +119,7 @@ function publicationStatus(cell,publication){
 const ngsFailurePhases=Object.freeze({
  validate_candidate:'배포 후보 확인',check_current:'기존 버전 상태 확인',stop_current:'기존 실행 종료',
  wait_ports:'기존 포트 해제 확인',switch_selector:'코드 교체',start_candidate:'새 버전 시작',
+ pause_lan_proxy:'LAN 프록시 중지',restore_lan_proxy:'LAN 프록시 복구',
  check_candidate:'새 버전 상태 확인',check_storage:'저장소 확인',record_result:'결과 기록',
 });
 const ngsRollbackPhases=Object.freeze({

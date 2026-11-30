@@ -1,9 +1,13 @@
 """Use a disposable runner; never change the Mac service."""
+from contextlib import nullcontext
 from importlib.machinery import SourceFileLoader
 from pathlib import Path
 import json
+import plistlib
+import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 M = SourceFileLoader('ngs_local_adapter', str(Path(__file__).with_name('ngs-local-run-once'))).load_module()
 SHA='a'*40
@@ -13,6 +17,9 @@ WHEN='2026-11-22T04:00:00Z'
 
 class LocalBridgeTest(unittest.TestCase):
     def setUp(self):
+        fake=patch.object(M, "pause_ngs_lan_proxy", nullcontext)
+        self.addCleanup(fake.stop)
+        fake.start()
         self.temp=tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.root=Path(self.temp.name).resolve()
@@ -97,3 +104,70 @@ class LocalBridgeTest(unittest.TestCase):
         self.assertEqual(error.exception.value['code'],'RELEASE_ALREADY_ATTEMPTED_RECONCILE')
         self.assertEqual(error.exception.value['rollback'],'unknown')
         self.assertFalse((self.root/'invocation').exists())
+
+
+class LanProxyDeployTest(unittest.TestCase):
+    def setUp(self):
+        directory=tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.home=Path(directory.name).resolve()
+        self.plist=self.home/'Library/LaunchAgents'/f'{M.PROXY_LABEL}.plist'
+        self.proxy=self.home/'Library/Application Support/VINUS/NGS Home LAN/lan-proxy.mjs'
+        self.proxy.parent.mkdir(parents=True)
+        self.proxy.write_text('// fixture')
+        self.plist.parent.mkdir(parents=True)
+        self.plist.write_bytes(plistlib.dumps({
+            'Label':M.PROXY_LABEL,'ProgramArguments':['/fake/path/node',str(self.proxy)]
+        }))
+        self.calls=[]
+        self.loaded=True
+        self.bootout_code=0
+        self.boots=True
+
+    def launch(self, action, *args):
+        self.calls.append(action)
+        if action=='print':
+            return subprocess.CompletedProcess([],0,f'    path = {self.plist}\n    pid = 12\n') if self.loaded else subprocess.CompletedProcess([],113,'')
+        if action=='bootout':
+            if not self.bootout_code:self.loaded=False
+            return subprocess.CompletedProcess([],self.bootout_code,'')
+        if action=='bootstrap':
+            self.loaded=self.boots
+            return subprocess.CompletedProcess([],0 if self.boots else 5,'')
+        raise AssertionError(action)
+
+    def test_update_runs_with_proxy_down_and_restores(self):
+        with patch.object(M,'launchctl',self.launch):
+            with M.pause_ngs_lan_proxy(self.home):
+                self.assertFalse(self.loaded)
+                self.calls.append('run native')
+        self.assertTrue(self.loaded)
+        self.assertEqual(self.calls,['print','bootout','run native','print','bootstrap','print'])
+
+    def test_native_failure_restores(self):
+        with patch.object(M,'launchctl',self.launch):
+            with self.assertRaisesRegex(ValueError,'native error'):
+                with M.pause_ngs_lan_proxy(self.home):
+                    raise ValueError('native error')
+        self.assertTrue(self.loaded)
+
+    def test_missing_proxy_not_started(self):
+        self.loaded=False
+        with patch.object(M,'launchctl',self.launch), M.pause_ngs_lan_proxy(self.home):
+            self.calls.append('native')
+        self.assertEqual(self.calls,['print','native'])
+
+    def test_failed_pause_does_not_start_native(self):
+        self.bootout_code=1
+        with patch.object(M,'launchctl',self.launch):
+            with self.assertRaisesRegex(M.Failure,'NGS_LAN_PROXY_STOP_FAILED'):
+                with M.pause_ngs_lan_proxy(self.home):
+                    self.fail('unexpectedly ran native')
+        self.assertTrue(self.loaded)
+
+    def test_restore_failure_has_its_own_code(self):
+        self.boots=False
+        with patch.object(M,'launchctl',self.launch), patch.object(M.time,'sleep'):
+            with self.assertRaisesRegex(M.Failure,'NGS_LAN_PROXY_RESTORE_FAILED'):
+                with M.pause_ngs_lan_proxy(self.home):
+                    self.assertFalse(self.loaded)

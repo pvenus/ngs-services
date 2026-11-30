@@ -52,7 +52,8 @@ ERROR_CODES=frozenset((
 # The fixed Local adapter is standalone and carries the same finite protocol.
 NGS_LOCAL_PHASES = frozenset((
     "validate_candidate", "check_current", "stop_current", "wait_ports", "switch_selector",
-    "start_candidate", "check_candidate", "check_storage", "preflight_audio_schema", "record_result", "unknown",
+    "start_candidate", "check_candidate", "check_storage", "preflight_audio_schema", "record_result",
+    "pause_lan_proxy", "restore_lan_proxy", "unknown",
 ))
 NGS_LOCAL_ROLLBACK_PHASES = frozenset(("rollback_stop", "rollback_restore", "rollback_audio_schema", "rollback_start", "rollback_check"))
 NGS_LOCAL_ERRORS = frozenset((
@@ -70,6 +71,8 @@ NGS_LOCAL_ERRORS = frozenset((
     'MAC_CURRENT_CHECK_FAILED',
     'MAC_DEPLOY_LOCK_BUSY',
     'MAC_PORT_CHECK_FAILED',
+    'NGS_LAN_PROXY_STOP_FAILED',
+    'NGS_LAN_PROXY_RESTORE_FAILED',
     'MAC_RESULT_WRITE_FAILED',
     'MAC_RETRY_ID_INVALID',
     'MAC_RETRY_HISTORY_INVALID',
@@ -317,6 +320,10 @@ def fixed_runner(directory,record,*,retry=None):
     check(verified_runner(path)==immutable,'OPS_TARGET_EXECUTABLE_CHANGED')
     env={'HOME':str(Path.home()),'PATH':'/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin',
          'OPS_DEPLOY_CANDIDATE_SHA':record['sha'],'OPS_DEPLOY_ARTIFACT_SHA256':record['artifactSha256']}
+    if retry is not None and retry.get('preflight'):
+        check(directory.name=='ngs-local','OPS_NGS_RETRY_PROOF_INVALID')
+        env['OPS_DEPLOY_PREFLIGHT_NATIVE_SHA256']=retry['nativeSha256']
+        retry=None
     if retry is not None:
         check(directory.name=='ngs-local','OPS_NGS_RETRY_PROOF_INVALID')
         env.update(OPS_DEPLOY_RETRY_ATTEMPT_ID=retry['attemptId'],
@@ -576,6 +583,21 @@ class DeploymentCycle:
             secure_directory(folder)
             latest,attempt=latest_local_attempt(folder)
             check(prior.get('attemptId','initial')==latest,'OPS_NGS_RETRY_PROOF_INVALID')
+            if latest=='initial' and not any(os.path.lexists(folder/name)
+                                               for name in ('prior.plist','result.json','attempts')):
+                # Check-current/validation failed before the native cutover was armed.
+                # The next explicit retry is the first real native attempt.
+                failure=safe_failure(prior['failure'],'ngs-local')
+                check(failure['rollback']=='not_attempted' and failure['phase'] in
+                      ('validate_candidate','pause_lan_proxy','check_current'),
+                      'OPS_NGS_RETRY_PROOF_INVALID')
+                manifest=retry_read(folder/'manifest.json')
+                check(manifest['schemaVersion']=='ops.ngs-mac-release.v1' and manifest['sha']==sha and
+                      manifest['archiveSha256']==record['artifactSha256'] and
+                      manifest['expectedPriorPlistSha256']==actual_selector_sha('ngs-local',home=self.home),
+                      'OPS_NGS_RETRY_PROOF_INVALID')
+                return ({**record,'runnerSha256':config['adapterSha256']},initial,
+                        {'previousAttemptId':latest,'nativeSha256':config['nativeSha256'],'preflight':True},prior)
             result=retry_read(attempt/'result.json')
             check(exact(result,'state') or exact(result,'state','failure'),'OPS_NGS_RETRY_PROOF_INVALID')
             if 'failure' in result:
@@ -784,13 +806,14 @@ class DeploymentCycle:
                 # Leave the admitted request visible for explicit reconciliation.
                 return
             record,prior,options,_=plan
+            native_attempt=None if options.get('preflight') else attempt
             try:
                 after=proof(self.runner(self.root/'targets/ngs-local',record,
                                         retry={**options,'attemptId':attempt}),'ngs-local',record['sha'])
             except TargetFailure as error:
-                self._terminal('ngs-local',record,'failed',prior,error.diagnostic,attempt_id=attempt)
+                self._terminal('ngs-local',record,'failed',prior,error.diagnostic,attempt_id=native_attempt)
             except Exception:
-                self._terminal('ngs-local',record,'failed',prior,attempt_id=attempt)
+                self._terminal('ngs-local',record,'failed',prior,attempt_id=native_attempt)
             else:
                 self._terminal('ngs-local',record,'deployed',after,attempt_id=attempt)
             sync_dir(self.root/'targets/ngs-local')

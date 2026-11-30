@@ -1,14 +1,17 @@
 #!/opt/homebrew/bin/python3.12
 """Fixed NGS Local adapter for the OPS cycle. No CLI options or provider selection."""
+from contextlib import contextmanager
 import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 CONTROL = Path.home() / 'Workspaces/OPS/runtime/deploy-control'
 SHA = re.compile(r"[0-9a-f]{40}")
@@ -17,7 +20,8 @@ ATTEMPT = re.compile(r"(?!0{32})[0-9a-f]{32}")
 
 NGS_LOCAL_PHASES = frozenset((
     "validate_candidate", "check_current", "stop_current", "wait_ports", "switch_selector",
-    "start_candidate", "check_candidate", "check_storage", "preflight_audio_schema", "record_result", "unknown",
+    "start_candidate", "check_candidate", "check_storage", "preflight_audio_schema", "record_result",
+    "pause_lan_proxy", "restore_lan_proxy", "unknown",
 ))
 NGS_LOCAL_ROLLBACK_PHASES = frozenset(("rollback_stop", "rollback_restore", "rollback_audio_schema", "rollback_start", "rollback_check"))
 NGS_LOCAL_ERRORS = frozenset((
@@ -35,6 +39,8 @@ NGS_LOCAL_ERRORS = frozenset((
     'MAC_CURRENT_CHECK_FAILED',
     'MAC_DEPLOY_LOCK_BUSY',
     'MAC_PORT_CHECK_FAILED',
+    'NGS_LAN_PROXY_STOP_FAILED',
+    'NGS_LAN_PROXY_RESTORE_FAILED',
     'MAC_RESULT_WRITE_FAILED',
     'MAC_RETRY_ID_INVALID',
     'MAC_RETRY_HISTORY_INVALID',
@@ -184,7 +190,74 @@ def executable_digest(path):
     return hashlib.sha256(raw).hexdigest()
 
 
-def run(control, sha, archive, *, retry=None):
+PROXY_LABEL = 'com.vinus.ngs.home-lan'
+
+
+def launchctl(*args):
+    return subprocess.run(['/bin/launchctl', *args], capture_output=True, text=True, timeout=5, check=False)
+
+
+@contextmanager
+def pause_ngs_lan_proxy(home=None):
+    """Stop just the configured NGS LAN LaunchAgent; restore its prior state."""
+    home = Path.home() if home is None else home
+    plist = home / 'Library/LaunchAgents' / (PROXY_LABEL + '.plist')
+    proxy_script = home / 'Library/Application Support/VINUS/NGS Home LAN/lan-proxy.mjs'
+    gui = f'gui/{os.getuid()}'
+    service = gui + '/' + PROXY_LABEL
+    if not os.path.lexists(plist):
+        yield
+        return
+    try:
+        private_file(plist, {0o600, 0o644})
+        private_file(proxy_script, {0o600, 0o644, 0o700, 0o755})
+        saved = plist.read_bytes()
+        spec = plistlib.loads(saved)
+        args = spec.get('ProgramArguments')
+        if (spec.get('Label') != PROXY_LABEL or type(args) is not list or len(args) != 2
+                or Path(args[0]).name != 'node' or not Path(args[0]).is_absolute()
+                or args[1] != str(proxy_script)):
+            raise ValueError('unexpected LAN proxy configuration')
+        running = launchctl('print', service)
+        if running.returncode == 0:
+            if f'path = {plist}' not in running.stdout.splitlines() and not any(
+                line.strip() == f'path = {plist}' for line in running.stdout.splitlines()
+            ):
+                raise ValueError('unexpected LAN proxy service')
+        elif running.returncode != 113:
+            raise ValueError('LAN proxy status unavailable')
+    except (OSError, ValueError, TypeError, AttributeError, subprocess.SubprocessError):
+        raise Failure('pause_lan_proxy', 'NGS_LAN_PROXY_STOP_FAILED', 'not_attempted') from None
+    if running.returncode:
+        yield
+        return
+    try:
+        try:
+            if launchctl('bootout', service).returncode:
+                raise OSError('bootout failed')
+        except (OSError, subprocess.SubprocessError):
+            raise Failure('pause_lan_proxy', 'NGS_LAN_PROXY_STOP_FAILED', 'not_attempted') from None
+        yield
+    finally:
+        try:
+            private_file(plist, {0o600, 0o644})
+            if plist.read_bytes() != saved:
+                raise ValueError('LAN proxy config changed')
+            for delay in (0, .25, .5, 1, 2):
+                if delay:
+                    time.sleep(delay)
+                status = launchctl('print', service)
+                if not status.returncode and re.search(r'^\s*pid = [1-9][0-9]*\s*$', status.stdout, re.M):
+                    break
+                if status.returncode == 113:
+                    launchctl('bootstrap', gui, str(plist))
+            else:
+                raise OSError('LAN proxy did not restart')
+        except (OSError, ValueError, subprocess.SubprocessError):
+            raise Failure('restore_lan_proxy', 'NGS_LAN_PROXY_RESTORE_FAILED', 'unknown') from None
+
+
+def run(control, sha, archive, *, retry=None, preflight_pin=None):
     if not SHA.fullmatch(sha or '') or not DIGEST.fullmatch(archive or ''):
         raise ValueError('INVALID_LOCAL_DEPLOY_PROOF')
     try:
@@ -222,19 +295,22 @@ def run(control, sha, archive, *, retry=None):
         raise Failure('validate_candidate','RELEASE_ALREADY_ATTEMPTED_RECONCILE')
     try:
         executable = private_file(control / 'bin/ngs-mac-apply', {0o500, 0o700})
-        if retry is not None:
+        if retry is not None or preflight_pin is not None:
+            pin = runner_sha if retry is not None else preflight_pin
             private_directory(executable.parent)
-            if executable_digest(executable)!=runner_sha:
+            if (retry is not None and preflight_pin is not None) or not DIGEST.fullmatch(pin or '') or executable_digest(executable)!=pin:
                 raise ValueError('INVALID_LOCAL_DEPLOY_FILE')
     except (OSError, ValueError):
         raise Failure('validate_candidate','LOCAL_DEPLOY_RUNNER_UNAVAILABLE','not_attempted') from None
     try:
-        with tempfile.TemporaryFile(dir=control) as error:
+        with pause_ngs_lan_proxy(), tempfile.TemporaryFile(dir=control) as error:
             completed = subprocess.run([str(executable), *native_args], cwd=control, env={
                 'HOME': str(Path.home()), 'PATH': '/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin',
             }, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=error, check=False)
             error.seek(0)
             stderr = error.read(4097)
+    except Failure:
+        raise
     except (OSError, ValueError, subprocess.SubprocessError):
         raise failure_result(optional_result(receipt), armed=os.path.lexists(armed)) from None
     if retry is not None and os.path.lexists(folder):
@@ -266,7 +342,7 @@ if __name__ == '__main__':
     try:
         if len(sys.argv) != 1:
             raise ValueError('NO_LOCAL_DEPLOY_ARGS')
-        print(json.dumps(run(CONTROL, sha, archive, retry=retry), separators=(',', ':')), flush=True)
+        print(json.dumps(run(CONTROL, sha, archive, retry=retry, preflight_pin=os.environ.get('OPS_DEPLOY_PREFLIGHT_NATIVE_SHA256')), separators=(',', ':')), flush=True)
     except Failure as failure:
         if SHA.fullmatch(sha or ''):
             print(json.dumps({'schemaVersion': 'ops.deploy-target-error.v1', 'target': 'ngs-local', 'sha': sha,

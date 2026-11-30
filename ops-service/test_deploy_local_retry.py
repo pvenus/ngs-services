@@ -28,6 +28,7 @@ class RetryTests(unittest.TestCase):
         src=(Path(__file__).parent/'deploy/ngs-local-run-once').read_text()
         src=src.replace("CONTROL = Path.home() / 'Workspaces/OPS/runtime/deploy-control'",
                         f"CONTROL = Path({str(self.root)!r})")
+        src=src.replace('home = Path.home() if home is None else home','home = CONTROL if home is None else home')
         src=src.replace('#!/opt/homebrew/bin/python3.12',f'#!{os.sys.executable}')
         path=self.stage('ngs-local',source=src.encode())
         self.path=path
@@ -101,6 +102,39 @@ sys.exit(mode!='deployed')
 
     def row(self, cycle):
         return self.target(cycle,'ngs-local')
+
+    def test_preflight_failure_retries_without_rollback_receipt(self):
+        cycle=self.fixture()
+        self.fake_native('deployed')
+        (self.folder/'prior.plist').unlink()
+        (self.folder/'result.json').unlink()
+        cycle.home=self.root
+        selectors=self.root/'Library/LaunchAgents'
+        selectors.mkdir(parents=True)
+        private(selectors/'com.vinus.ngs.local-mcp.plist',self.prior)
+        C.persist(self.path/'last-result.json',{**self.original_result,'failure':{
+            'phase':'check_current','code':'NATIVE_PORT_OWNER_DRIFT','rollback':'not_attempted'}})
+        receipt={'sha':A,'target':'mac','state':'deployed','health':'verified','deployedAt':STAMP}
+        self.executable.write_text(f"#!{os.sys.executable}\n"
+            "import pathlib,sys,os\nassert len(sys.argv)==2\nos.umask(0o077)\n"
+            f"pathlib.Path('mac-releases/{A}/result.json').write_text({json.dumps(receipt)!r})\n")
+        C.persist(self.path/'retry-runner.json',{'schemaVersion':C.RETRY_RUNNER,
+           'nativeSha256':C.verified_runner(self.executable),'adapterSha256':C.verified_runner(self.path/'run-once')})
+        self.assertEqual(self.row(cycle)['retry'],{'sha':A,'previousAttemptId':'initial'})
+        self.assertFalse(self.row(cycle)['canDeploy'])
+        self.assertIsNone(cycle.sweep()['active'])
+        (self.folder/'attempts').mkdir(mode=0o700)
+        self.assertNotIn('retry',self.row(cycle))
+        (self.folder/'attempts').rmdir()
+        d=D.DeployControl(self.root,cycle=cycle)
+        with started(S.server(0,deploy_control=d)) as port:
+            sid,body=self.auth(port)
+            auth={**sid,'X-OPS-Deploy-CSRF':body['csrf']}
+            code,retry=self.post(port,self.payload(),auth)
+            self.assertEqual(code,202)
+            self.drain(cycle)
+        self.assertEqual(C.optional(self.folder/'result.json'),receipt)
+        self.assertEqual(self.row(cycle)['state'],'current')
 
     def test_real_owner_http_explicit_retry_rollback_stale_then_success_and_no_auto(self):
         cycle=self.fixture()

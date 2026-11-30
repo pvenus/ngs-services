@@ -181,12 +181,21 @@ provisioning. Do not edit or remove an old failed result to retry it.
 ## Explicit Local NGS same-candidate retry
 
 Only the owner-authenticated Local row can submit a retry after a durable,
-verified rollback. Its command pins the current registered SHA and the latest
+verified rollback or a proven preflight failure that never armed cutover. For
+a preflight failure, the staged archive and current selector must still match
+and no native result, saved selector, or attempts ledger may exist. The next
+explicit retry runs the normal first native attempt. Its command pins the current registered SHA and the latest
 failed native attempt (`initial` for the old first attempt). The OPS cycle
 creates a new unique attempt ID and keeps a private copy of the preceding OPS
 result before launching. The native runner re-verifies the unchanged prepared
 release, previous attempt, archived selector, and live health under its
-deployment lock. Results stay under their own native attempt directories.
+deployment lock. Rollback retry results stay under their own native attempt directories.
+
+The Local OPS adapter pauses only the recognized, running NGS Home LAN proxy
+before invoking the native deployer. It restores that same LaunchAgent after
+the native process returns, including on native failure or rollback. If the
+job was not loaded, it stays unloaded. Failed proxy stop/restore is displayed
+separately. The Viewer and OPS LAN proxy are not targets of this operation.
 Ordinary deploy, Deploy All, and scheduled preparation cannot retry. An
 unconfirmed result, failed rollback, stale click, or newer candidate does not
 authorize another launch. Do not remove or rename any attempt files.
