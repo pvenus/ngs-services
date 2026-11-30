@@ -293,15 +293,151 @@ def _production_basis(store, docs, b):
     if expanding:identity.extend((b['sourceId'],b['registeredAt']))
     return source_raw,aid,character,canvas,digest(identity)
 
+def _repair_address(b):
+    r=b.get('repair');ref=r.get('reference') if type(r)is dict else None
+    return (type(r)is dict and set(r)=={'portraitRequestId','targetSha256','reference','requirements'} and
+            matches(r['portraitRequestId'],OID) and matches(r['targetSha256'],HASH) and
+            type(ref)is dict and set(ref)=={'direction','sha256'} and ref['direction'] in DIRECTIONS and
+            ref['direction']!=b['direction'] and matches(ref['sha256'],HASH) and b['direction'] in DIRECTIONS and
+            type(r['requirements']) is str and len(r['requirements'])<=1000 and
+            bool(r['requirements']) and r['requirements']==r['requirements'].strip())
+
+def _repair_stage(store,scratch,stage):
+    path=store.safe(scratch+'/'+stage+'.json')
+    a=json.loads(path.read_bytes())
+    raw=base64.b64decode(a['base64'],validate=True)
+    if not 0<len(raw)<=MAX or hashlib.sha256(raw).hexdigest()!=a['sha256']:
+        raise Conflict('NPC_REPAIR_STAGED_HASH_CHANGED')
+    return a,raw
+
+def _repair_basis(store,docs,b):
+    owner,key,d,stage,oid=(b[k] for k in ('npcId','sourceId','direction','stage','officialRequestId'))
+    r=b['repair']; ref=r['reference']; prefix=owner+'/'
+    target='assets/portraits/expansions/'+key
+    scratch='.locks/portrait-direction-'+digest([owner,key,d,oid])
+    root,meta=docs['metadata.json'],docs[prefix+'metadata.json']
+    state=store.state(owner);store.require_no_cleanup(state)
+    if state['state']!='active' or state['npcId']!=owner or meta['id']!=owner:
+        raise Conflict('NPC_REPAIR_NOT_ACTIVE')
+    center,aid,*_=eight_basis(store,docs,b)
+    center_bytes=center.read_bytes()
+    if hashlib.sha256(center_bytes).hexdigest()!=b['sourceSha256'] or aid!=b['sourceSha256']+'.png':
+        raise Conflict('NPC_REPAIR_CENTER_CHANGED')
+    group=meta.get('portraitExpansions',{}).get(key,{})
+    directions=group.get('directions',{})
+    if (group.get('officialRequestId')!=r['portraitRequestId'] or group.get('sourceSha256')!=b['sourceSha256'] or
+        set(directions)!=set(PROD_DIRECTIONS) or
+        any(set(directions[j])!=set(PROD_STAGES[1:] if j=='center' else PROD_STAGES) for j in PROD_DIRECTIONS)):
+        raise Conflict('NPC_REPAIR_EXPANSION_CHANGED')
+    def source(which,sha):
+        if directions[which]['original']['assetId']!=sha+'.png':raise Conflict('NPC_REPAIR_PIN_CHANGED')
+        path=store.safe(prefix+target+'/'+which+'/original.png')
+        if not path.is_file() or path.stat().st_size>MAX:raise Conflict('NPC_REPAIR_ORIGINAL_REQUIRED')
+        v=path.read_bytes()
+        if hashlib.sha256(v).hexdigest()!=sha:raise Conflict('NPC_REPAIR_ORIGINAL_CHANGED')
+        return v
+    old=source(d,r['targetSha256'])
+    pose=source(ref['direction'],ref['sha256'])
+    mw,mh=_portrait_dimensions(old); idx=PROD_STAGES.index(stage)
+    if (mw,mh)!=_portrait_dimensions(center_bytes) or (mw,mh)!=_portrait_dimensions(pose) or min(mw,mh)<4:
+        raise Conflict('NPC_REPAIR_ORIGINAL_GEOMETRY')
+    canvas=(mw,mh) if not idx else ((mw+2)//4,(mh+2)//4)
+    carried=[];data=pose;source_sha=ref['sha256']
+    for j,prior in enumerate(PROD_STAGES[:idx]):
+        a,data=_repair_stage(store,scratch,prior)
+        if (a['sourceSha256']!=source_sha or _portrait_dimensions(data)!=((mw,mh) if j==0 else canvas)):
+            raise Conflict('NPC_REPAIR_STAGED_LINEAGE_CHANGED')
+        source_sha=a['sha256'];carried.append((prior,a,data))
+    character={k:str(meta.get(k) or owner) for k in ('name','role','slug')}
+    character.update(npcId=owner,actId=str(meta.get('actId') or root.get('actId') or 'unspecified'),
+                     chapterId=str((meta.get('chapters') or ['unspecified'])[0]))
+    basis=digest([state['generationId'],b,source_sha,list(canvas),character])
+    return target,scratch,group,carried,data,source_sha,character,canvas,basis
+
+def _portrait_direction_repair(store,b,a):
+    owner,key,d,stage,oid=(b[k] for k in ('npcId','sourceId','direction','stage','officialRequestId'))
+    prefix=owner+'/'
+    receipt_id='portrait-direction-repair.'+digest([oid,owner,key,d])
+    result={'ok':True,'resultRef':'binari/npcs/'+prefix+'assets/portraits/expansions/'+key+'/'+d+'/'+stage+'.png'}
+    if not (a is None or type(a)is dict and set(a)=={'basis','base64','sha256'} and matches(a['basis'],HASH) and
+            matches(a['sha256'],HASH) and type(a['base64']) is str and 0<len(a['base64'])<=4*((MAX+2)//3)):
+        raise ValueError('NPC_REPAIR_ARTIFACT')
+    raw=None
+    if a is not None:
+        raw=base64.b64decode(a['base64'],validate=True)
+        if not 0<len(raw)<=MAX or hashlib.sha256(raw).hexdigest()!=a['sha256']:raise ValueError('NPC_REPAIR_HASH')
+        from media_validation import png
+        png(raw)
+    with store.lock():
+        store.require_no_migration()
+        receipt_path=store.receipt_path(receipt_id)
+        if stage=='pixel' and a is not None and receipt_path.exists():
+            receipt=json.loads(receipt_path.read_bytes())
+            if receipt.get('operationHash')!=digest([b,a['basis'],a['sha256']]):
+                raise Conflict('NPC_REPAIR_RECEIPT_CHANGED')
+            return result
+        docs=store.documents_unlocked(owner) if a is None or stage!='pixel' else store.documents_unlocked()
+        target,scratch,group,carried,data,sha,char,canvas,basis=_repair_basis(store,docs,b)
+        w,h=canvas
+        if a is None:
+            return {'basis':basis,'character':char,'width':w,'height':h,
+                    'reference':{'assetId':sha+'.png','sha256':sha,'base64':base64.b64encode(data).decode()}}
+        if a['basis']!=basis or _portrait_dimensions(raw)!=canvas:
+            raise Conflict('NPC_REPAIR_WRONG_BASIS_OR_GEOMETRY')
+        staged={**a,'sourceSha256':sha}
+        if stage!='pixel':
+            path=store.safe(scratch+'/'+stage+'.json')
+            if path.exists():
+                if path.read_bytes()!=encoded(staged):raise Conflict('NPC_REPAIR_STAGE_ALREADY_WRITTEN')
+                return result
+            store.write(path,encoded(staged))
+            return result
+        tracks=group['directions']
+        writes={};replacement={}
+        for name,body,blob in [*carried,(stage,staged,raw)]:
+            width,height=_portrait_dimensions(blob)
+            writes[prefix+target+'/'+d+'/'+name+'.png']=blob
+            # Whole expansion keeps its original identity; the per-repair receipt records this separate operation.
+            replacement[name]={'assetId':body['sha256']+'.png','officialRequestId':group['officialRequestId'],
+                               'sourceSha256':b['sourceSha256'] if name=='original' else body['sourceSha256'],
+                               'width':width,'height':height}
+        from ownership_plan import plan
+        from npc_document import decode
+        from owned_store import OwnedNPCStore
+        root=docs['metadata.json'];meta=docs[prefix+'metadata.json']
+        owner_docs={p.removeprefix(prefix):v for p,v in docs.items() if p.startswith(prefix)}
+        if store.manifests().get(owner)!=plan(owner,owner_docs):raise Conflict('NPC_REPAIR_OWNER_CHANGED')
+        updated={**meta,'portraitExpansions':{**meta['portraitExpansions'],key:{**group,'directions':{**tracks,d:replacement}}}}
+        changes={**docs,prefix+'metadata.json':updated}
+        doc=decode(changes);doc.pop('_pdsCurrent',None)
+        op=digest([b,a['basis'],a['sha256']])
+        next_root={**root,'_pdsCurrent':{'revision':root['_pdsCurrent']['revision']+1,
+           'savedAt':datetime.now(timezone.utc).isoformat(),'note':'Workflow portrait direction regeneration',
+           'operationHash':op,'documentHash':digest(doc)}}
+        store.check_document_hash({**changes,'metadata.json':next_root})
+        writes.update({prefix+'metadata.json':encoded(updated),'metadata.json':encoded(next_root),
+                       prefix+'.owned-assets.json':encoded(plan(owner,{**owner_docs,'metadata.json':updated}))})
+        receipt={'requestId':receipt_id,'officialRequestId':oid,'direction':d,'operationHash':op,'result':result}
+        OwnedNPCStore.commit_owned(store,receipt_id,receipt,writes)
+        for name,_,_ in carried:
+            try:store.safe(scratch+'/'+name+'.json').unlink()
+            except OSError:pass
+        try:store.safe(scratch).rmdir()
+        except OSError:pass
+        return result
+
 def portrait_production(store,b,a=None):
     expanding=type(b)is dict and 'sourceId' in b
     binding={'npcId','direction','stage','officialRequestId'}|({'sourceId','sourceSha256','registeredAt'} if expanding else {'key'})
+    if expanding and 'repair' in b:binding.add('repair')
     if not(type(b)is dict and set(b)==binding and matches(b['npcId'],NPC) and
            (matches(b['sourceId'],EIGHT) and matches(b['sourceSha256'],HASH) and type(b['registeredAt']) is int and
             0<=b['registeredAt']<2**53 if expanding else matches(b['key'],KEY) and not matches(b['key'],DEVICE)) and
+           ('repair' not in b or expanding and _repair_address(b)) and
            b['direction'] in PROD_DIRECTIONS and b['stage'] in PROD_STAGES and
            (b['stage'],b['direction'])!=('original','center') and matches(b['officialRequestId'],OID)):
         raise ValueError('NPC_PRODUCTION_BINDING')
+    if 'repair' in b:return _portrait_direction_repair(store,b,a)
     owner=b['npcId'];prefix=owner+'/';key=b.get('sourceId',b.get('key'));d=b['direction'];stage=b['stage']
     target='assets/portraits/'+('expansions/' if expanding else 'production/')+key
     slot=target+'/'+d+'/'+stage+'.png'

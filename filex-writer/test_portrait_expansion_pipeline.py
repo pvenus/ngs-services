@@ -31,7 +31,7 @@ class Expansion(UnifiedFixture):
         db=sqlite3.connect(path);self.addCleanup(db.close);path.chmod(0o600)
         db.executescript("""
         CREATE TABLE workflow_runs(official_request_id,project_id,request_type,schema_version,state,reason,payload,payload_sha256,registered_at);
-        CREATE TABLE workflow_tasks(official_request_id,task_id,task_key,task_type,worker_type,depends_on_task_id,task_input,status,result_ref,updated_at,retry_count DEFAULT 0,retry_limit DEFAULT 3,save_started_at);
+        CREATE TABLE workflow_tasks(official_request_id,task_id,task_key,task_type,worker_type,depends_on_task_id,task_input,status,result_ref,updated_at,retry_count DEFAULT 0,retry_limit DEFAULT 3,save_started_at,depends_on_task_id_2,depends_on_task_id_3,depends_on_task_id_4,depends_on_task_id_5);
         """)
         planner=PrivatePlannerClaim(str(path),path.stat().st_dev,path.stat().st_ino)
         def factory():
@@ -49,7 +49,7 @@ class Expansion(UnifiedFixture):
                 (oid,'binari','npc.portrait.eight-way',EXPANSION_SCHEMA,'planned',None,encoded(body).decode(),digest(body),n,oid))
             lane='postprocess' if stage in ('quarter','pixel') else 'image'
             inp={'npcId':owner,'sourceId':source,'sourceSha256':pin,'stage':stage,'direction':d}
-            db.execute('INSERT INTO workflow_tasks VALUES(?,?,?,?,?,?,?,?,?,?,0,3,NULL)',(oid,tid,key,PROD_TYPE,lane,dep,encoded(inp).decode(),'running',None,stamp));db.commit()
+            db.execute('INSERT INTO workflow_tasks VALUES(?,?,?,?,?,?,?,?,?,?,0,3,NULL,NULL,NULL,NULL,NULL)',(oid,tid,key,PROD_TYPE,lane,dep,encoded(inp).decode(),'running',None,stamp));db.commit()
             return {'officialRequestId':oid,'taskId':tid,'projectId':'binari','payloadSha256':digest(body),'claimStamp':stamp}
         def build(c,color):
             b=svc.operate('read',{'claim':c})
@@ -95,7 +95,7 @@ class Expansion(UnifiedFixture):
         db.execute('INSERT INTO workflow_runs VALUES(?,?,?,?,?,?,?,?,?)',
                    (anim_oid,'binari','npc.animation.regenerate',req['schemaVersion'],'planned',None,encoded(req).decode(),ph,10))
         motion_input={'npcId':owner,'direction':'e','motion':'walk','posePreset':'idle','assetSetSha256':'8'*64,'output':'native-png'}
-        db.execute('INSERT INTO workflow_tasks VALUES(?,?,?,?,?,?,?,?,?,?,0,3,NULL)',
+        db.execute('INSERT INTO workflow_tasks VALUES(?,?,?,?,?,?,?,?,?,?,0,3,NULL,NULL,NULL,NULL,NULL)',
                    (anim_oid,binding['taskId'],'animation_'+stage,'npc.animation-native-png','animation',None,
                     encoded(motion_input).decode(),'running',None,11));db.commit()
         def owned():
@@ -114,7 +114,7 @@ class Expansion(UnifiedFixture):
         frame_claim={**anim_claim,'taskId':'workflow.task.'+digest([anim_oid,'frames_'+stage]),'claimStamp':12}
         db.execute("UPDATE workflow_tasks SET status='completed',result_ref=task_id WHERE task_id=?",(anim_claim['taskId'],))
         frame_input={**motion_input,'input':motion_input['output']};del frame_input['output']
-        db.execute('INSERT INTO workflow_tasks VALUES(?,?,?,?,?,?,?,?,?,?,0,3,NULL)',
+        db.execute('INSERT INTO workflow_tasks VALUES(?,?,?,?,?,?,?,?,?,?,0,3,NULL,NULL,NULL,NULL,NULL)',
                    (anim_oid,frame_claim['taskId'],'frames_'+stage,'npc.frames-postprocess','postprocess',anim_claim['taskId'],
                     encoded(frame_input).decode(),'running',None,12));db.commit()
         with patch.object(media,'_selected_source',return_value={'referenceSha256':'a'*64,'referencePresetHash':'b'*64}):
@@ -127,6 +127,50 @@ class Expansion(UnifiedFixture):
                             source_binding(anim_oid,'e','walk','idle','8'*64,'idle'))
         with self.assertRaises(ValueError):
             s.workflow_media_read('animation',{**binding,'portraitExpansion':{**pin_done,'officialRequestId':anim_oid}})
+        # The one-direction request takes the left original as the sole pose reference,
+        # stages three predecessors privately, and atomically swaps just the right chain.
+        repair_oid='request.official.'+'f'*64
+        schema='ngs.npc-portrait-regenerate-direction.v1'
+        req={'schemaVersion':schema,'projectId':'binari','npcId':owner,'portrait':pin_done,
+             'target':{'direction':'e','sha256':sha256(completed[('e','original')]).hexdigest()},
+             'reference':{'direction':'w','sha256':sha256(completed[('w','original')]).hexdigest()},
+             'requirements':'좌측과 같이 두 다리를 분리하고 우측을 바라봅니다.'}
+        db.execute('INSERT INTO workflow_runs VALUES(?,?,?,?,?,?,?,?,?)',
+            (repair_oid,'binari','npc.portrait.regenerate-direction',schema,'planned',None,encoded(req).decode(),digest(req),20))
+        original_group=group()
+        parent=None;expected=req['reference']['sha256'];new={}
+        for i,step in enumerate(('original','quarter','pixel-source','pixel')):
+            key='portrait8p_0_'+step.replace('-','_')+'_e';tid='workflow.task.'+digest([repair_oid,key])
+            stamp=21+i;lane='postprocess' if step in ('quarter','pixel') else 'image'
+            inp={'npcId':owner,'sourceId':source,'sourceSha256':pin,'stage':step,'direction':'e',
+                 'repair':{'portraitRequestId':pin_done['officialRequestId'],'targetSha256':req['target']['sha256'],
+                           'reference':req['reference'],'requirements':req['requirements']}}
+            db.execute('INSERT INTO workflow_tasks VALUES(?,?,?,?,?,?,?,?,?,?,0,3,NULL,NULL,NULL,NULL,NULL)',
+                        (repair_oid,tid,key,PROD_TYPE,lane,parent,encoded(inp).decode(),'running',None,stamp));db.commit()
+            c={'officialRequestId':repair_oid,'taskId':tid,'projectId':'binari','payloadSha256':digest(req),'claimStamp':stamp}
+            out,a,scope=build(c,210+i)
+            self.assertEqual(scope['reference']['sha256'],expected)
+            self.assertEqual(scope['repair']['requirements'],req['requirements'])
+            if i==3:
+                from portrait_assets import portrait_production
+                from server import Conflict
+                with self.assertRaises(Conflict):portrait_production(s,{**inp,'registeredAt':20,'officialRequestId':repair_oid},{**a,'basis':'0'*64})
+                self.assertEqual(group(),original_group)
+            self.assertTrue(publish(c,a)['ok'])
+            expected=a['sha256'];new[step]=out;parent=tid
+            if i<3:
+                self.assertEqual(group(),original_group)
+                self.assertEqual(s.safe(folder+'assets/portraits/expansions/'+source+'/e/'+step+'.png').read_bytes(),completed[('e',step)])
+        for d in dirs:
+            if d!='e':self.assertEqual(group()['directions'][d],original_group['directions'][d])
+        for step,out in new.items():
+            self.assertEqual(s.safe(folder+'assets/portraits/expansions/'+source+'/e/'+step+'.png').read_bytes(),out)
+        self.assertEqual(group()['officialRequestId'],original_group['officialRequestId'])
+        self.assertEqual(s.safe(folder+'assets/portraits/idle/portrait.png').read_bytes(),center)
+        # Existing broad expansion digest remains usable and resolves the new target bytes only.
+        with s.lock():
+            d=s.documents_unlocked(owner)
+            self.assertTrue(d[folder+'metadata.json']['portraitExpansions'][source]['directions']['e'])
         delayed=task('b',2,'original','s');_,stale,_=build(delayed,91)
         fresh=task('c',3,'quarter','center');out,good,_=build(fresh,92);publish(fresh,good)
         self.assertEqual(set(group()['directions']),{'center'})

@@ -196,8 +196,39 @@ class WorkflowPortraitProduction(WorkflowNamedPortrait):
         need(not active_portrait_expansion_animation(db,p['npcId'],pin['id'],other_than=oid))
         return r,t,{**inp,'registeredAt':r['registered_at']}
 
+    def repair_graph(self,db,r,oid,taskid):
+        from .registry_contract import valid_portrait_direction_repair
+        raw=r['payload'].encode();p=strict_json(raw)
+        need(r['state']=='planned' and r['reason'] is None and r['project_id']=='binari' and
+             valid_portrait_direction_repair(p) and canonical(p)==raw and hashlib.sha256(raw).hexdigest()==r['payload_sha256'])
+        t=db.execute('SELECT * FROM workflow_tasks WHERE task_id=? AND official_request_id=?',(taskid,oid)).fetchone()
+        need(t is not None)
+        d=p['target']['direction'];pin=p['portrait']
+        def key(stage):return 'portrait8p_0_'+stage.replace('-','_')+'_'+d
+        stages=[x for x in PROD_STAGES if key(x)==t['task_key']]
+        need(len(stages)==1)
+        stage=stages[0];idx=PROD_STAGES.index(stage)
+        inp={'npcId':p['npcId'],'sourceId':pin['sourceId'],'sourceSha256':pin['sourceSha256'],'stage':stage,'direction':d,
+             'repair':{'portraitRequestId':pin['officialRequestId'],'targetSha256':p['target']['sha256'],
+                       'reference':p['reference'],'requirements':p['requirements']}}
+        task=lambda k:'workflow.task.'+digest([oid,k])
+        need(t['task_id']==task(key(stage)) and t['task_type']==PROD_TYPE and
+             t['worker_type']==('postprocess' if stage in ('quarter','pixel') else 'image') and strict_json(t['task_input'].encode())==inp)
+        pred=PROD_STAGES[idx-1] if idx else None
+        parent=task(key(pred)) if pred else None
+        need(t['depends_on_task_id']==parent and all(t['depends_on_task_id_'+str(i)] is None for i in range(2,6)))
+        if pred:
+            row=db.execute('SELECT status,result_ref FROM workflow_tasks WHERE task_id=? AND official_request_id=?',(parent,oid)).fetchone()
+            ref=f"binari/npcs/{p['npcId']}/assets/portraits/expansions/{pin['sourceId']}/{d}/{pred}.png"
+            need(row is not None and row['status']=='completed' and row['result_ref']==ref)
+        from .workflow_file_delete import active_portrait_expansion_animation
+        need(not active_portrait_expansion_animation(db,p['npcId'],pin['sourceId'],other_than=oid))
+        return r,t,{**inp,'registeredAt':r['registered_at']}
+
     def graph(self,db,oid,taskid):
         r=db.execute('SELECT * FROM workflow_runs WHERE official_request_id=?',(oid,)).fetchone()
+        if r is not None and r['request_type']=='npc.portrait.regenerate-direction' and r['schema_version']=='ngs.npc-portrait-regenerate-direction.v1':
+            return self.repair_graph(db,r,oid,taskid)
         if r is not None and r['request_type']==EIGHT_TYPE and r['schema_version']==EXPANSION_SCHEMA:
             return self.expansion_graph(db,r,oid,taskid)
         r,center,p=super().graph(db,oid)

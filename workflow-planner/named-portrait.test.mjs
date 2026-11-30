@@ -133,3 +133,21 @@ test('direct named portrait stages one image, and restarting does not add the re
  s=new PlannerStore(path);t.after(()=>s.db.close());
  assert.deepEqual(s.db.prepare('SELECT task_key,depends_on_task_id FROM workflow_tasks').all().map(x=>[x.task_key,x.depends_on_task_id]),[['npc_portrait_add',null]]);
 });
+
+test('one direction repair is local-only, demand driven and a four-task chain for exactly the requested direction',async()=>{
+ const {directionRepairType:requestType,directionRepairSchema:schemaVersion}=await import('./portrait-eight-contract.mjs');
+ const payload={schemaVersion,projectId:'binari',npcId:'npc.fixture',
+  portrait:{sourceId:'standard-idle',sourceSha256:'b'.repeat(64),officialRequestId:'request.official.'+'a'.repeat(64)},
+  target:{direction:'e',sha256:'c'.repeat(64)},reference:{direction:'w',sha256:'d'.repeat(64)},requirements:'두 다리를 분리합니다.'};
+ const command={sourceId:'local',requestType,idempotencyKey:'fixture-repair',payload};
+ assert.equal(validateOfficialSubmit(command).payload,canonical(payload));
+ assert.throws(()=>validateVerifiedSpaceSubmit({...command,sourceId:'space'}));
+ for(const invalid of [{requirements:' '},{reference:payload.target},{target:{...payload.target,direction:'center'}},{preset:'ignored'}])
+   assert.throws(()=>validateOfficialSubmit({...command,payload:{...payload,...invalid}}));
+ const plan=buildPlan({officialRequestId:'request.official.'+'f'.repeat(64),projectId:'binari',schemaVersion,
+  payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:1,requestType});
+ assert.deepEqual(plan.tasks.map(t=>[t.input.direction,t.input.stage,t.workerType]),[
+   ['e','original','image'],['e','quarter','postprocess'],['e','pixel-source','image'],['e','pixel','postprocess']]);
+ assert.deepEqual(plan.tasks.map(t=>t.dependsOn),[null,...plan.tasks.slice(0,-1).map(t=>t.id)]);
+ assert.ok(plan.tasks.every(t=>t.input.repair.requirements===payload.requirements&&t.input.repair.reference.direction==='w'));
+});

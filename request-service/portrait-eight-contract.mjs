@@ -19,3 +19,20 @@ export function validateEight(v,project='binari'){
 export const eightKey=(i,d)=>'portrait8_'+i+'_'+d;
 export const eightInputs=v=>v.portraits.flatMap((source,i)=>eightDirections.map(direction=>({key:eightKey(i,direction),input:{npcId:v.npcId,source,direction}})));
 export const eightRef=({npcId,source,direction})=>'binari/npcs/'+npcId+'/assets/portraits/eight-way/'+source.id+'/'+direction+'.png';
+
+export const directionRepairType='npc.portrait.regenerate-direction';
+export const directionRepairSchema='ngs.npc-portrait-regenerate-direction.v1';
+const repairHash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/u.test(v);
+const repairDirection=v=>owned(v,['direction','sha256'])&&eightDirections.includes(v.direction)&&repairHash(v.sha256);
+export function validateDirectionRepair(v,project='binari'){
+ const p=v?.portrait;
+ if(!owned(v,['schemaVersion','projectId','npcId','portrait','target','reference','requirements'])||
+   v.schemaVersion!==directionRepairSchema||project!=='binari'||v.projectId!==project||
+   typeof v.npcId!=='string'||!new RegExp(eightNpcPattern).test(v.npcId)||
+   !owned(p,['sourceId','sourceSha256','officialRequestId'])||typeof p.sourceId!=='string'||!new RegExp(eightIdPattern).test(p.sourceId)||
+   !repairHash(p.sourceSha256)||typeof p.officialRequestId!=='string'||!/^request\.official\.[a-f0-9]{64}$/u.test(p.officialRequestId)||
+   !repairDirection(v.target)||!repairDirection(v.reference)||v.target.direction===v.reference.direction||
+   typeof v.requirements!=='string'||v.requirements!==v.requirements.trim()||!v.requirements||v.requirements.length>1000||
+   /[\x00-\x1f\x7f-\x9f\u2028\u2029]/u.test(v.requirements)||/\p{Surrogate}/u.test(v.requirements))throw Error('NGS_NPC_PORTRAIT_DIRECTION_REPAIR_INVALID');
+ return eightCanonical(v);
+}

@@ -99,6 +99,16 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_EIGHT_WAY_STAGE_ADAPTER_CONTRACT')
+  elif action['id'].startswith('npc.portrait.regenerate-direction.'):
+   root='npc.portrait.regenerate-direction';schema='ngs.npc-portrait-regenerate-direction.v1'
+   stages=[root+'.'+x for x in ('original','quarter','pixel-source','pixel')]
+   if action['id'] not in stages:raise ValueError('LAYA_PORTRAIT_DIRECTION_STAGE_UNREGISTERED')
+   i=stages.index(action['id'])
+   if (worker!=('image' if i in (0,2) else 'postprocess') or action.get('modelCalls')!=(1 if i in (0,2) else 0) or
+       action.get('dependsOn')!=(stages[i-1:i] if i else []) or registry['requestTypes'].get(root,{}).get('stageIds')!=stages or
+       action.get('requestRequirements',{}).get('schemaVersion',{}).get('const')!=schema or
+       policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or policy.get('apply')!='authorized-mutation'):
+    raise ValueError('LAYA_PORTRAIT_DIRECTION_ADAPTER_CONTRACT')
   elif action['id']=='npc.portrait.eight-way':
    mode=action['id']
    if (worker!='image' or action.get('modelCalls')!=8 or action['dependsOn']!=[] or

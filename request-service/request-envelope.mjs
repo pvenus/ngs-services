@@ -1,6 +1,6 @@
 import {npcScaleTypes,npcScaleSchema,canonicalNpcScale} from './npc-animation-scale-envelope.mjs';
 import {productionSchema,productionType,productionGraph,productionRef} from './portrait-production-contract.mjs';
-import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,eightExpansionSchema} from './portrait-eight-contract.mjs';
+import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,eightExpansionSchema,directionRepairType,directionRepairSchema,validateDirectionRepair} from './portrait-eight-contract.mjs';
 import {namedPortraitType,namedPortraitSchema,namedPortraitDirectSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
 import {titleType,titleGenerateSchema,validateTitleGenerate} from './title-contract.mjs';
 import {fileUpdateType,fileUpdateSchema,validateFileUpdate} from './file-update-envelope.mjs';
@@ -31,6 +31,7 @@ import {cinematicType,cinematicSchema,validateCinematic,cinematicSequenceType,ci
 const fields=['sourceId','requestType','idempotencyKey','payload'];
 const workflowFamilies=new Map([
  ...npcScaleTypes.map(type=>[type,{schemas:[npcScaleSchema],validate:(body,project)=>canonicalNpcScale(body,project,type)}]),
+ [directionRepairType,{schemas:[directionRepairSchema],validate:validateDirectionRepair}],
  [eightType,{schemas:[eightSchema,eightExpansionSchema],validate:validateEight}],
  [namedPortraitType,{schemas:[namedPortraitSchema,productionSchema,namedPortraitDirectSchema],validate:validateNamedPortrait}],
  [titleType,{schemas:[titleGenerateSchema],validate:validateTitleGenerate}],
@@ -94,4 +95,4 @@ function validateSubmit(value,sourceId,allowedType){
 
 export const validateOfficialSubmit=value=>validateSubmit(value,'local',()=>true);
 // This entry point receives only snapshots re-fetched by the configured Site reader.
-export const validateVerifiedSpaceSubmit=value=>validateSubmit(value,'space',type=>![namedPortraitType,eightType,...npcScaleTypes].includes(type));
+export const validateVerifiedSpaceSubmit=value=>validateSubmit(value,'space',type=>![namedPortraitType,eightType,directionRepairType,...npcScaleTypes].includes(type));

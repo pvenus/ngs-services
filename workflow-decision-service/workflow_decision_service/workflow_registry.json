@@ -888,6 +888,191 @@
       }
     },
     {
+      "id": "npc.portrait.regenerate-direction.original",
+      "workerId": "image",
+      "description": "Generate one new original for the pinned target direction, from the written requirements and the pinned pose reference only.",
+      "generationKind": "candidate",
+      "inputs": [
+        "pinned direction repair envelope"
+      ],
+      "outputs": [
+        "npc.portrait.regenerate-direction.original.result"
+      ],
+      "preconditions": [
+        "active NPC",
+        "published exact reference portrait"
+      ],
+      "provides": [
+        "npc.portrait.regenerate-direction.original.result"
+      ],
+      "requires": [],
+      "dependsOn": [],
+      "variations": [],
+      "candidateCount": 1,
+      "modelCalls": 1,
+      "outputPolicy": {
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail",
+        "count": 1,
+        "kind": "single-result",
+        "selection": "none"
+      },
+      "requiredUserFields": [
+        "npcId"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.npc-portrait-regenerate-direction.v1"
+        },
+        "projectId": {
+          "type": "string",
+          "const": "binari"
+        }
+      }
+    },
+    {
+      "id": "npc.portrait.regenerate-direction.quarter",
+      "workerId": "postprocess",
+      "description": "Resize the new original to one-quarter dimensions in the private directional staging area.",
+      "generationKind": "candidate",
+      "inputs": [
+        "npc.portrait.regenerate-direction.original.result"
+      ],
+      "outputs": [
+        "npc.portrait.regenerate-direction.quarter.result"
+      ],
+      "preconditions": [
+        "same request, NPC, source and direction"
+      ],
+      "provides": [
+        "npc.portrait.regenerate-direction.quarter.result"
+      ],
+      "requires": [
+        "npc.portrait.regenerate-direction.original.result"
+      ],
+      "dependsOn": [
+        "npc.portrait.regenerate-direction.original"
+      ],
+      "variations": [],
+      "candidateCount": 1,
+      "modelCalls": 0,
+      "outputPolicy": {
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail",
+        "count": 1,
+        "kind": "single-result",
+        "selection": "none"
+      },
+      "requiredUserFields": [
+        "npcId"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.npc-portrait-regenerate-direction.v1"
+        },
+        "projectId": {
+          "type": "string",
+          "const": "binari"
+        }
+      }
+    },
+    {
+      "id": "npc.portrait.regenerate-direction.pixel-source",
+      "workerId": "image",
+      "description": "Generate one pixel-art source following the new quarter-size image silhouette, with feet and legs separated as requested.",
+      "generationKind": "candidate",
+      "inputs": [
+        "npc.portrait.regenerate-direction.quarter.result"
+      ],
+      "outputs": [
+        "npc.portrait.regenerate-direction.pixel-source.result"
+      ],
+      "preconditions": [
+        "same request, NPC, source and direction"
+      ],
+      "provides": [
+        "npc.portrait.regenerate-direction.pixel-source.result"
+      ],
+      "requires": [
+        "npc.portrait.regenerate-direction.quarter.result"
+      ],
+      "dependsOn": [
+        "npc.portrait.regenerate-direction.quarter"
+      ],
+      "variations": [],
+      "candidateCount": 1,
+      "modelCalls": 1,
+      "outputPolicy": {
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail",
+        "count": 1,
+        "kind": "single-result",
+        "selection": "none"
+      },
+      "requiredUserFields": [
+        "npcId"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.npc-portrait-regenerate-direction.v1"
+        },
+        "projectId": {
+          "type": "string",
+          "const": "binari"
+        }
+      }
+    },
+    {
+      "id": "npc.portrait.regenerate-direction.pixel",
+      "workerId": "postprocess",
+      "description": "Run pixel cleanup and publish the entire single-direction chain together.",
+      "generationKind": "candidate",
+      "inputs": [
+        "npc.portrait.regenerate-direction.pixel-source.result"
+      ],
+      "outputs": [
+        "npc.portrait.regenerate-direction.pixel.result"
+      ],
+      "preconditions": [
+        "same request, NPC, source and direction"
+      ],
+      "provides": [
+        "npc.portrait.regenerate-direction.pixel.result"
+      ],
+      "requires": [
+        "npc.portrait.regenerate-direction.pixel-source.result"
+      ],
+      "dependsOn": [
+        "npc.portrait.regenerate-direction.pixel-source"
+      ],
+      "variations": [],
+      "candidateCount": 1,
+      "modelCalls": 0,
+      "outputPolicy": {
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail",
+        "count": 1,
+        "kind": "single-result",
+        "selection": "none"
+      },
+      "requiredUserFields": [
+        "npcId"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.npc-portrait-regenerate-direction.v1"
+        },
+        "projectId": {
+          "type": "string",
+          "const": "binari"
+        }
+      }
+    },
+    {
       "id": "npc.portrait.plan",
       "workerId": "document",
       "description": "Write and publish one additional NPC portrait planning document. The image stage waits for the exact planned document.",
@@ -3830,6 +4015,7 @@
     "npc.animation.generate-named": {"stageIds": ["npc.animation.named-original"], "eligibleStageIds": ["npc.animation.named-original"], "stageSchemas": {"ngs.npc-animation.generate.v1": ["npc.animation.named-original"], "ngs.npc-animation.generate.v2": ["npc.animation.named-dual-original"]}},
     "npc.animation.regenerate": {"stageIds": ["npc.animation.expansion-render", "npc.animation.expansion-postprocess"]},
     "npc.workflow": {"stageIds": ["npc.basic.preset", "npc.basic.overview", "npc.basic.art", "npc.basic.plan-representative", "npc.basic.portrait-representative"]},
+    "npc.portrait.regenerate-direction": {"requestContract":{"kind":"portrait-direction-repair"},"stageIds":["npc.portrait.regenerate-direction.original","npc.portrait.regenerate-direction.quarter","npc.portrait.regenerate-direction.pixel-source","npc.portrait.regenerate-direction.pixel"]},
     "npc.portrait.eight-way": {"requestContract": {"kind":"eight-way-portrait"}, "eligibleStageIds": ["npc.portrait.eight-way"], "stageIds": ["npc.portrait.eight-way"], "plannerStages": {"ngs.npc-portrait-eight-way.v2": ["npc.portrait.eight-way", "npc.portrait.eight-way.quarter", "npc.portrait.eight-way.pixel-source", "npc.portrait.eight-way.pixel"]}},
     "npc.portrait.add": {"eligibleStageIds": ["npc.portrait.plan", "npc.portrait.add"], "stageIds": ["npc.portrait.plan", "npc.portrait.add"], "stageSchemas": {"ngs.npc-portrait-add.v1": ["npc.portrait.plan", "npc.portrait.add"], "ngs.npc-portrait-add.v2": ["npc.portrait.plan", "npc.portrait.add", "npc.portrait.production.original", "npc.portrait.production.quarter", "npc.portrait.production.pixel-source", "npc.portrait.production.pixel"], "ngs.npc-portrait-add.v3": ["npc.portrait.direct-center"]}},
     "audio.effect.generate":{"stageIds":["audio.effect.generate","audio.effect.trim"],"eligibleStageIds":["audio.effect.generate","audio.effect.trim"]},

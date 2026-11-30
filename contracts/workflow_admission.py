@@ -2,8 +2,23 @@
 import re
 import unicodedata
 
+def valid_portrait_direction_repair(request):
+ def m(pattern,value):return type(value) is str and re.fullmatch(pattern,value) is not None
+ if type(request) is not dict or set(request)!={'schemaVersion','projectId','npcId','portrait','target','reference','requirements'}:return False
+ if request['projectId']!='binari' or request['schemaVersion']!='ngs.npc-portrait-regenerate-direction.v1' or not m(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}',request['npcId']):return False
+ pin=request['portrait']
+ if type(pin)is not dict or set(pin)!={'sourceId','sourceSha256','officialRequestId'} or not m(r'(?:standard-(?:representative|idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})',pin['sourceId']) or not m(r'[0-9a-f]{64}',pin['sourceSha256']) or not m(r'request\.official\.[0-9a-f]{64}',pin['officialRequestId']):return False
+ a,b=request['target'],request['reference']
+ for x in (a,b):
+  if type(x)is not dict or set(x)!={'direction','sha256'} or x['direction'] not in ('n','ne','e','se','s','sw','w','nw') or not m(r'[0-9a-f]{64}',x['sha256']):return False
+ t=request['requirements']
+ return a['direction']!=b['direction'] and type(t)is str and bool(t) and t==t.strip() and not re.search(r'[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]',t) and len(t.encode('utf-16-le'))<=2000
+
 def validate_aggregate(request,request_type):
  schema=request.get('schemaVersion')
+ if request_type=='npc.portrait.regenerate-direction':
+  if not valid_portrait_direction_repair(request):raise ValueError('NPC_PORTRAIT_DIRECTION_REPAIR_INVALID')
+  return
  if request_type in ('npc.animation.regenerate','npc.animation.generate-named'):
   named=request_type=='npc.animation.generate-named'
   pin=request.get('portrait');motions=request.get('motionSelection')
@@ -166,6 +181,8 @@ def validate_route_request(request, contract):
       not scale_match(r'request\.official\.[a-f0-9]{64}',pins['officialRequestId']) or
       not scale_match(r'[a-f0-9]{64}',pins['sha256']) or type(request.get('pixelPostprocess')) is not bool or
       kind=='npc-animation-scale-up' and request['pixelPostprocess']):fail()
+ elif kind=='portrait-direction-repair':
+  if not valid_portrait_direction_repair(request):fail()
  elif kind=='eight-way-portrait':
   rows=request.get('portraits')
   if (set(request)!={'schemaVersion','projectId','npcId','portraits'} or request.get('schemaVersion') not in ('ngs.npc-portrait-eight-way.v1','ngs.npc-portrait-eight-way.v2') or

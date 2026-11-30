@@ -1,6 +1,6 @@
 import {npcScaleTypes,npcScalePayloadSchema,canonicalNpcScale} from './npc-animation-scale-envelope.mjs';
 import {productionSchema,productionType,productionGraph,productionRef} from './portrait-production-contract.mjs';
-import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,eightExpansionSchema} from './portrait-eight-contract.mjs';
+import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,eightExpansionSchema,directionRepairType,directionRepairSchema,eightDirections} from './portrait-eight-contract.mjs';
 import {namedPortraitType,namedPortraitSchema,namedPortraitDirectSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
 import {titleType,titleUpdateRoot,titleMetaPayloadSchema,titleGeneratePayloadSchema} from './title-contract.mjs';
 import {fileUpdateType,fileUpdateSchema,mapUpdateRoot,assemblyUpdateRoot} from './file-update-envelope.mjs';
@@ -197,12 +197,18 @@ const typedFileUpdatePayload=(root,content)=>exactObject({
 const tool={
  name:submitTool,description:'Register an exact typed NPC, NPC document add/update, concept category, BGM generation, sound-effect generation, BGM removal, BGM separation, 2D motion-preset conversion, selected NPC animation, or local map/assembly workflow without executing it.',
  inputSchema:{type:'object',properties:{
-  sourceId:{const:'local'},requestType:{enum:['npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,eightType,audioRequestType,audioEffectType,audioDeleteType,audioSeparateType,motion2DRequestType,npcAnimationRegenerateType,npcAnimationGenerateType,...mapTypes,...assemblyTypes,fileUpdateType,titleType]},
+  sourceId:{const:'local'},requestType:{enum:['npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,eightType,directionRepairType,audioRequestType,audioEffectType,audioDeleteType,audioSeparateType,motion2DRequestType,npcAnimationRegenerateType,npcAnimationGenerateType,...mapTypes,...assemblyTypes,fileUpdateType,titleType]},
   idempotencyKey:{type:'string',minLength:1,maxLength:200},payload:{type:'object'},
  },required:['sourceId','requestType','idempotencyKey','payload'],additionalProperties:false,
  oneOf:[{properties:{requestType:{const:'npc.workflow'},payload:{oneOf:[npcLegacyPayload,npcSelectionPayload,npcBasicPayload,npcRepresentativeOnlyPayload]}}},
   {properties:{requestType:{const:conceptCategoryRequestType},payload:conceptPayload}},
   {properties:{requestType:{const:npcPlanningUpdateType},payload:npcPlanningUpdatePayload}},
+  {properties:{requestType:{const:directionRepairType},payload:{type:'object',additionalProperties:false,
+    required:['schemaVersion','projectId','npcId','portrait','target','reference','requirements'],properties:{schemaVersion:{const:directionRepairSchema},projectId:{const:'binari'},
+      npcId:{type:'string',pattern:eightNpcPattern},portrait:{type:'object',additionalProperties:false,required:['sourceId','sourceSha256','officialRequestId'],
+       properties:{sourceId:{type:'string',pattern:eightIdPattern},sourceSha256:{type:'string',pattern:'^[a-f0-9]{64}$'},officialRequestId:{type:'string',pattern:'^request\\.official\\.[a-f0-9]{64}$'}}},
+      ...Object.fromEntries(['target','reference'].map(k=>[k,{type:'object',additionalProperties:false,required:['direction','sha256'],properties:{direction:{enum:eightDirections},sha256:{type:'string',pattern:'^[a-f0-9]{64}$'}}}])),
+      requirements:{type:'string',minLength:1,maxLength:1000}}}}},
   {properties:{requestType:{const:eightType},payload:{type:'object',additionalProperties:false,
     required:['schemaVersion','projectId','npcId','portraits'],properties:{schemaVersion:{enum:[eightSchema,eightExpansionSchema]},projectId:{const:'binari'},
       npcId:{type:'string',pattern:eightNpcPattern},portraits:{type:'array',minItems:1,maxItems:32,items:{type:'object',additionalProperties:false,

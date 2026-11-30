@@ -48,6 +48,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
   CASE WHEN ${terminalReason}='${unsupportedReason}' THEN official_request_id
   ELSE CASE request_type WHEN '${conceptCategoryRequestType}' THEN json_extract(payload_json,'$.categoryId')
    WHEN '${npcPlanningUpdateType}' THEN json_extract(payload_json,'$.npcId')
+   WHEN 'npc.portrait.regenerate-direction' THEN json_extract(payload_json,'$.npcId')
    WHEN '${eightType}' THEN json_extract(payload_json,'$.npcId')
    WHEN '${namedPortraitType}' THEN json_extract(payload_json,'$.npcId')
    WHEN '${npcPlanningAddType}' THEN json_extract(payload_json,'$.npcId')
@@ -89,6 +90,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
   CASE WHEN ${terminalReason}='${unsupportedReason}' THEN '지원 종료 요청'
   ELSE CASE request_type WHEN '${conceptCategoryRequestType}' THEN json_extract(payload_json,'$.title')
    WHEN '${npcPlanningUpdateType}' THEN json_extract(payload_json,'$.role')
+   WHEN 'npc.portrait.regenerate-direction' THEN '포트레이트 방향 재생성'
    WHEN '${eightType}' THEN '8방향 원본 포트레이트'
    WHEN '${namedPortraitType}' THEN json_extract(payload_json,'$.name')
    WHEN '${npcPlanningAddType}' THEN json_extract(payload_json,'$.title')
