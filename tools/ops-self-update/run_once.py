@@ -31,6 +31,9 @@ LABEL='com.vinus.npcgen.ops'
 PLIST=Path.home()/'Library/LaunchAgents'/(LABEL+'.plist')
 DOMAIN='gui/'+str(os.getuid())
 PORT=8090
+PROXY_LABEL='com.vinus.ops.home-lan'
+PROXY_PLIST=PLIST.with_name(PROXY_LABEL+'.plist')
+PROXY_SCRIPT=Path.home()/'Library/Application Support/VINUS/NGS Home LAN/lan-proxy.mjs'
 PYTHON='/opt/homebrew/bin/python3.12'
 SHA=r'[a-f0-9]{40}'
 HEX=r'[a-f0-9]{64}'
@@ -217,8 +220,9 @@ def live(path):
     return int(match[1]) if (not out.returncode and match and b'state = running' in out.stdout and os.fsencode(path) in out.stdout) else None
 
 
-def port_listening():
-    result=command(['/usr/sbin/lsof','-nP','-iTCP:'+str(PORT),'-sTCP:LISTEN','-Fp'],check=False)
+def port_listening(*,loopback=False):
+    bind='@127.0.0.1' if loopback else ''
+    result=command(['/usr/sbin/lsof','-nP',f'-iTCP{bind}:{PORT}','-sTCP:LISTEN','-Fp'],check=False)
     return result.stdout.strip()
 
 
@@ -252,7 +256,7 @@ def listener_pid(fields):
 
 def health(path, *, new_ui):
     pid=live(path)
-    if not pid or listener_pid(port_listening())!=pid:return None
+    if not pid or listener_pid(port_listening(loopback=True))!=pid:return None
     for route in ('/requests','/services','/alarms','/api/official-requests?limit=1','/api/service-status','/api/alarms')+(
         ('/deployments',) if new_ui else ()):
         conn=http.client.HTTPConnection('127.0.0.1',PORT,timeout=3)
@@ -261,6 +265,71 @@ def health(path, *, new_ui):
             if r.status!=200 or not r.read(1024):return None
         finally:conn.close()
     return pid
+
+
+def proxy_config():
+    require(PROXY_PLIST.resolve()==PROXY_PLIST and stat.S_IMODE(PROXY_PLIST.lstat().st_mode) in (0o600,0o644),
+            'OPS_LAN_PROXY_CONFIG_DRIFT')
+    raw=read(PROXY_PLIST)
+    spec=plistlib.loads(raw)
+    args=spec.get('ProgramArguments')
+    require(spec.get('Label')==PROXY_LABEL and type(args) is list and len(args)==3 and
+            all(type(a) is str for a in args) and Path(args[0]).is_absolute() and
+            Path(args[0]).name=='node' and args[1:]==[str(PROXY_SCRIPT),str(PORT)],
+            'OPS_LAN_PROXY_CONFIG_DRIFT')
+    return digest(raw)
+
+
+def proxy_job():
+    out=launch('print',DOMAIN+'/'+PROXY_LABEL,check=False)
+    if out.returncode==113:return None
+    require(out.returncode==0 and any(x.strip()==b'path = '+os.fsencode(PROXY_PLIST)
+                  for x in out.stdout.splitlines()),'OPS_LAN_PROXY_STATUS_UNVERIFIED')
+    match=re.search(rb'^\s*pid = ([1-9][0-9]*)$',out.stdout,re.M)
+    return int(match[1]) if match else 0
+
+
+def restore_proxy(marker):
+    saved=read_json(marker)
+    require(type(saved) is dict and set(saved)=={'plistSha256'} and
+            proxy_config()==saved['plistSha256'],'OPS_LAN_PROXY_CONFIG_DRIFT')
+    def ready():
+        pid=proxy_job()
+        if pid is None:
+            launch('bootstrap',DOMAIN,str(PROXY_PLIST),check=False)
+            return False
+        return pid and os.fsencode('p'+str(pid)) in port_listening().splitlines()
+    await_(ready,12,'OPS_LAN_PROXY_RESTORE_FAILED')
+    marker.unlink()
+
+
+@contextmanager
+def pause_proxy(root):
+    marker=root/'lan-proxy-paused.json'
+    if not os.path.lexists(PROXY_PLIST) and not os.path.lexists(marker):
+        yield
+        return
+    try:
+        pin=proxy_config()
+        prior=proxy_job()
+        if os.path.lexists(marker):
+            require(read_json(marker)=={'plistSha256':pin},'OPS_LAN_PROXY_CONFIG_DRIFT')
+        elif prior is None:
+            yield
+            return
+        else:
+            write_json(marker,{'plistSha256':pin})
+        try:
+            if prior is not None:
+                require(launch('bootout',DOMAIN+'/'+PROXY_LABEL,check=False).returncode==0,
+                        'OPS_LAN_PROXY_STOP_FAILED')
+                await_(lambda:proxy_job() is None and (not prior or not alive(prior)),
+                       8,'OPS_LAN_PROXY_STOP_FAILED')
+            yield
+        finally:
+            restore_proxy(marker)
+    except FileNotFoundError as e:
+        raise RuntimeError('OPS_LAN_PROXY_CONFIG_DRIFT') from e
 
 
 def stop(pid):
@@ -377,7 +446,13 @@ def apply_cycle(root):
         # A crashed cycle does not launch a second deployment before reconciliation.
         with cycle_fence() as acquired:
             if not acquired:return result('busy',prior_attempt['old']['sha'])
-            return settle_transaction(root,prior_attempt)
+            with pause_proxy(root):
+                return settle_transaction(root,prior_attempt)
+    marker=root/'lan-proxy-paused.json'
+    if os.path.lexists(marker):
+        with cycle_fence() as acquired:
+            if not acquired:return result('busy')
+            restore_proxy(marker)
     previous_state=state(read_json(root/'installed.json'))
     previous=read(PLIST)
     mode=stat.S_IMODE(PLIST.lstat().st_mode)
@@ -411,16 +486,17 @@ def apply_cycle(root):
         with cycle_fence() as acquired:
             if not acquired:return result('busy',previous_state['sha'])
             require(read(PLIST)==previous and health(old_dir/'server.py',new_ui=False)==pid,'OPS_BASELINE_MOVED')
-            durable(root/'prior.plist',previous);durable(root/'candidate.plist',selected)
-            txn={'old':previous_state,'new':selected_state,'mode':mode,'phase':'switching','provenance':candidate}
-            write_json(root/'transaction.json',txn)
-            try:
-                stop(pid);durable(PLIST,selected,mode)
-                start(dst/'ops-service/server.py',True)
-                require(read(PLIST)==selected,'OPS_POST_APPLY_BYTES_DRIFT')
-                return settle_transaction(root,txn)
-            except Exception:
-                return settle_transaction(root,txn,prefer_previous=True)
+            with pause_proxy(root):
+                durable(root/'prior.plist',previous);durable(root/'candidate.plist',selected)
+                txn={'old':previous_state,'new':selected_state,'mode':mode,'phase':'switching','provenance':candidate}
+                write_json(root/'transaction.json',txn)
+                try:
+                    stop(pid);durable(PLIST,selected,mode)
+                    start(dst/'ops-service/server.py',True)
+                    require(read(PLIST)==selected,'OPS_POST_APPLY_BYTES_DRIFT')
+                    return settle_transaction(root,txn)
+                except Exception:
+                    return settle_transaction(root,txn,prefer_previous=True)
 
 
 def cycle(root=SUPPORT):

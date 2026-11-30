@@ -167,7 +167,7 @@ class Cycle(unittest.TestCase):
             self.effects.append(('stop',pid));self.running=None
         def fake_launch(*args,**kwargs):
             return subprocess.CompletedProcess(args,0 if self.running is not None else 1,b'',b'')
-        for key,value in {'PLIST':self.plist,'RELEASES':self.releases,
+        for key,value in {'PLIST':self.plist,'PROXY_PLIST':self.path/'missing-proxy.plist','RELEASES':self.releases,
                 'prepare':lambda work,installed:(self.prepare,self.body),'launch':fake_launch,
                 'command':lambda *args,**kwargs:subprocess.CompletedProcess(args,0,os.fsencode(N+'\trefs/heads/main\n'),b''),
                 'start':start,'stop':stop,'port_listening':lambda:b'p22' if self.running else b'',
@@ -218,3 +218,56 @@ class Cycle(unittest.TestCase):
             self.assertEqual(R.listener_pid(records),7795)
         for records in (b'', b'f3', b'p7795\nf3\np123\nf7', b'p0', b'p7795\nxprivate'):
             self.assertIsNone(R.listener_pid(records))
+
+
+class ProxyCycle(Cycle):
+    def setUp(self):
+        super().setUp()
+        self.proxy_live=True
+        self.proxy_plist=self.path/'phone.plist'
+        R.durable(self.proxy_plist,plistlib.dumps({'Label':R.PROXY_LABEL,
+          'ProgramArguments':['/mock/node',str(R.PROXY_SCRIPT),str(R.PORT)]}))
+        launch=R.launch
+        def proxied_launch(action, *args, **kw):
+            if not any(R.PROXY_LABEL in a or a==str(self.proxy_plist) for a in args):
+                return launch(action,*args,**kw)
+            if action=='print':
+                return subprocess.CompletedProcess([],0,os.fsencode(f'path = {self.proxy_plist}\npid = 91\n'),b'') if self.proxy_live else subprocess.CompletedProcess([],113,b'',b'')
+            if action=='bootout':
+                self.proxy_live=False;self.effects.append(('proxy stop',91))
+            if action=='bootstrap':
+                self.proxy_live=True;self.effects.append(('proxy start',91))
+            return subprocess.CompletedProcess([],0,b'',b'')
+        def listening(*,loopback=False):
+            listeners=(b'p22\nf3' if self.running else b'')
+            if self.proxy_live and not loopback:listeners+=b'\np91\nf4'
+            return listeners
+        for key,value in {'PROXY_PLIST':self.proxy_plist,'launch':proxied_launch,
+                          'port_listening':listening,'alive':lambda pid: self.proxy_live if pid==91 else bool(self.running)}.items():
+            h=patch.object(R,key,value);h.start();self.addCleanup(h.stop)
+    # Override the scenarios whose expected chronological effects include the proxy.
+    def test_one_label_new_verified_and_change_preserves_environment(self):
+        result=R.cycle(self.control)
+        self.assertEqual((result['state'],result['sha']),('deployed',N))
+        self.assertEqual(self.effects,[('proxy stop',91),('stop',22),('start',self.directory/'server.py'),('proxy start',91)])
+        self.assertTrue(self.proxy_live)
+        self.assertFalse((self.control/'lan-proxy-paused.json').exists())
+    def test_health_failure_rolls_back_exact_and_does_not_retry_same_sha(self):
+        self.break_health=True
+        self.assertEqual(R.cycle(self.control)['state'],'rolled_back')
+        self.assertEqual(self.effects,[('proxy stop',91),('stop',22),('start',self.directory/'server.py'),
+            ('stop',22),('start',self.prior/'server.py'),('proxy start',91)])
+        self.assertTrue(self.proxy_live)
+        self.assertEqual(R.cycle(self.control)['state'],'previous_attempt_rolled_back')
+        self.assertEqual(len(self.effects),6)
+    def test_restores_interrupted_proxy_pause_even_when_tree_unchanged(self):
+        self.proxy_live=False
+        self.prepare['tree']=TREE
+        R.write_json(self.control/'lan-proxy-paused.json',{'plistSha256':R.proxy_config()})
+        self.assertEqual(R.cycle(self.control)['state'],'unchanged')
+        self.assertEqual(self.effects,[('proxy start',91)])
+    def test_does_not_start_proxy_that_was_initially_unloaded(self):
+        self.proxy_live=False
+        self.assertEqual(R.cycle(self.control)['state'],'deployed')
+        self.assertFalse(self.proxy_live)
+        self.assertEqual(self.effects,[('stop',22),('start',self.directory/'server.py')])

@@ -50,6 +50,11 @@ No bootstrap value is guessed or written by the updater. Later installs use
 `code/releases/ops-only-github-<full SHA>/ops-service`. A different repository
 commit with the same OPS tree never restarts OPS. Only the fixed
 `com.vinus.npcgen.ops` plist launch script and working directory may change.
+The updater health check tests the loopback listener only. At an actual
+cutover it pauses only the running `com.vinus.ops.home-lan` job and restores
+it after success or rollback. It does not stop the proxy on an unchanged
+check, and it does not start one that was already unloaded. A private
+pause marker lets the next tick restore it after an interrupted cutover.
 Other launch jobs, NGS/Space, Request/Workflow/PDS/RS/workers, and data are
 never restart/copy/provision targets. One private lock prevents overlapping OPS updates. A second lock shared
 with the OPS deploy cycle defers an OPS restart while a target is applying.
