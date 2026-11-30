@@ -50,7 +50,11 @@ def bootstrap(home, control, head, *, acquire=acquire_target_candidate, read_mai
             private_directory(worker_dir)
             for name in ('observed.json','last-result.json','ready.json','candidate.json','worker-source-decision.json'):
                 need(not os.path.lexists(worker_dir/name),'UPSCALE_BOOTSTRAP_ALREADY_CONFIGURED')
-            release=assemble_source(proof['verified'],repo,releases)
+            release=releases/('workflows-github-'+head)
+            # Both peers must already use this signed release. Reuse only that exact,
+            # byte-verified tree; never overwrite an active installed package.
+            if not os.path.lexists(release):
+                need(assemble_source(proof['verified'],repo,releases)==release,'UPSCALE_BOOTSTRAP_RELEASE_PATH')
             _exact_source(release,tracked)
             for name in PEERS:
                 cat=TARGETS[name]
