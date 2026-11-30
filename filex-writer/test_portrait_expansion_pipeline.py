@@ -51,9 +51,9 @@ class Expansion(UnifiedFixture):
             inp={'npcId':owner,'sourceId':source,'sourceSha256':pin,'stage':stage,'direction':d}
             db.execute('INSERT INTO workflow_tasks VALUES(?,?,?,?,?,?,?,?,?,?,0,3,NULL,NULL,NULL,NULL,NULL)',(oid,tid,key,PROD_TYPE,lane,dep,encoded(inp).decode(),'running',None,stamp));db.commit()
             return {'officialRequestId':oid,'taskId':tid,'projectId':'binari','payloadSha256':digest(body),'claimStamp':stamp}
-        def build(c,color):
+        def build(c,color,raw_draft=False):
             b=svc.operate('read',{'claim':c})
-            out=png(b['width'],b['height'],color)
+            out=png(12,8,color) if raw_draft else png(b['width'],b['height'],color)
             return out,{'basis':b['basis'],'base64':b64encode(out).decode(),'sha256':sha256(out).hexdigest()},b
         def publish(c,a):return svc.operate('publish',{'claim':c,'artifact':a})
         ordinal=0
@@ -63,7 +63,7 @@ class Expansion(UnifiedFixture):
             last=None;upstream=pin
             for stage in (('quarter','pixel-source','pixel') if d=='center' else ('original','quarter','pixel-source','pixel')):
                 c=task('a',1,stage,d,last)
-                out,a,b=build(c,2+ordinal);ordinal+=1
+                out,a,b=build(c,2+ordinal,raw_draft=stage=='pixel-source');ordinal+=1
                 self.assertEqual((b['width'],b['height']),(12,8) if stage=='original' else (3,2))
                 self.assertEqual(b['reference']['sha256'],upstream)
                 self.assertEqual(publish(c,a)['resultRef'],f'binari/npcs/{owner}/assets/portraits/expansions/{source}/{d}/{stage}.png')

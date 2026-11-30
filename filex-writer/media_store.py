@@ -759,12 +759,14 @@ def source_entry(m,background=False):
   expected=('request.official.'+sha(wire([m['parentRequestId'],keys[m['variant']]]))
            if m['variant'] in keys else m['parentRequestId'])
   require(m['officialRequestId']==expected,'background variant result identity')
+ draft=variant and m['variant']=='pixel-draft'
  require(type(m)is dict and set(m)==fields and
   m['schemaVersion']==(BACKGROUND_VARIANT_SCHEMA if variant else BACKGROUND_SCHEMA if background else SOURCE_SCHEMA) and m['projectId']=='binari' and cinematic_match(m['officialRequestId'],CINEMATIC_ID) and
-  cinematic_match(m['sha256'],CINEMATIC_DIGEST) and type(m['bytes'])is int and 0<m['bytes']<=(BACKGROUND_MAX if background and (m['width'],m['height'])==BACKGROUND_QHD else CINEMATIC_MAX) and
+  cinematic_match(m['sha256'],CINEMATIC_DIGEST) and type(m['bytes'])is int and 0<m['bytes']<=(BACKGROUND_MAX if background and (draft or (m['width'],m['height'])==BACKGROUND_QHD) else CINEMATIC_MAX) and
   type(m['title'])is str and 1<=len(m['title'])<=120 and m['title']==m['title'].strip() and
-  type(m['width'])is int and type(m['height'])is int and ((m['width'],m['height']) in ((1536,1024),BACKGROUND_QHD) if background else
-   1<=m['width']<=4096 and 1<=m['height']<=4096 and m['width']*m['height']<=8388608),'source metadata')
+  type(m['width'])is int and type(m['height'])is int and ((m['width'],m['height']) in ((1536,1024),BACKGROUND_QHD) if background and not draft else
+   1<=m['width']<=4096 and 1<=m['height']<=4096 and m['width']*m['height']<=8388608 and
+   (not draft or abs(m['width']*9-m['height']*16)<=8 or (m['width'],m['height'])==(1536,1024))),'source metadata')
  return m
 
 def source_image(raw,m):

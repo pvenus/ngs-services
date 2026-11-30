@@ -242,6 +242,10 @@ def _portrait_dimensions(raw):
         raise ValueError('NPC_PRODUCTION_PNG')
     return (int.from_bytes(raw[16:20],'big'),int.from_bytes(raw[20:24],'big'))
 
+def _portrait_stage_geometry(stage, actual, canvas):
+    w,h=actual
+    return (0<w<=4096 and 0<h<=4096 and w*h<=8_388_608) if stage=='pixel-source' else actual==canvas
+
 def _production_basis(store, docs, b):
     owner=b['npcId'];prefix=owner+'/';key=b.get('sourceId',b.get('key'));d=b['direction'];stage=b['stage'];oid=b['officialRequestId']
     state=store.state(owner);store.require_no_cleanup(state)
@@ -284,7 +288,7 @@ def _production_basis(store, docs, b):
         if pin.get('officialRequestId')!=oid:raise Conflict('NPC_PRODUCTION_PREDECESSOR_CHANGED')
         aid=pin.get('assetId')
         source_raw=asset(store.safe(prefix+target+'/'+d+'/'+predecessor+'.png'),aid)
-    if _portrait_dimensions(source_raw)!=((mw,mh) if idx<2 else canvas):
+    if not _portrait_stage_geometry('pixel-source' if stage=='pixel' else '',_portrait_dimensions(source_raw),(mw,mh) if idx<2 else canvas):
         raise Conflict('NPC_PRODUCTION_PREDECESSOR_SIZE')
     character={k:str(meta.get(k) or owner) for k in ('name','role','slug')}
     character.update(npcId=owner,actId=str(meta.get('actId') or docs['metadata.json'].get('actId') or 'unspecified'),
@@ -345,7 +349,7 @@ def _repair_basis(store,docs,b):
     carried=[];data=pose;source_sha=ref['sha256']
     for j,prior in enumerate(PROD_STAGES[:idx]):
         a,data=_repair_stage(store,scratch,prior)
-        if (a['sourceSha256']!=source_sha or _portrait_dimensions(data)!=((mw,mh) if j==0 else canvas)):
+        if (a['sourceSha256']!=source_sha or not _portrait_stage_geometry(prior,_portrait_dimensions(data),(mw,mh) if j==0 else canvas)):
             raise Conflict('NPC_REPAIR_STAGED_LINEAGE_CHANGED')
         source_sha=a['sha256'];carried.append((prior,a,data))
     character={k:str(meta.get(k) or owner) for k in ('name','role','slug')}
@@ -382,7 +386,7 @@ def _portrait_direction_repair(store,b,a):
         if a is None:
             return {'basis':basis,'character':char,'width':w,'height':h,
                     'reference':{'assetId':sha+'.png','sha256':sha,'base64':base64.b64encode(data).decode()}}
-        if a['basis']!=basis or _portrait_dimensions(raw)!=canvas:
+        if a['basis']!=basis or not _portrait_stage_geometry(stage,_portrait_dimensions(raw),canvas):
             raise Conflict('NPC_REPAIR_WRONG_BASIS_OR_GEOMETRY')
         staged={**a,'sourceSha256':sha}
         if stage!='pixel':
@@ -458,7 +462,7 @@ def portrait_production(store,b,a=None):
         store.require_no_migration()
         docs=store.documents_unlocked();root=docs['metadata.json'];meta=docs[prefix+'metadata.json']
         _,source_aid,_,canvas,basis=_production_basis(store,docs,b)
-        if basis!=a['basis'] or canvas!=(w,h):raise Conflict('NPC_PRODUCTION_WRONG_BASIS_OR_GEOMETRY')
+        if basis!=a['basis'] or not _portrait_stage_geometry(stage,(w,h),canvas):raise Conflict('NPC_PRODUCTION_WRONG_BASIS_OR_GEOMETRY')
         field='portraitExpansions' if expanding else 'portraitProduction'
         groups=meta.get(field,{});prior=groups.get(key,{})
         if expanding:

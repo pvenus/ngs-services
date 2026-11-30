@@ -117,7 +117,8 @@ def graph(mode,db,oid):
 
 def source_result(m,oid,title,mode=SOURCE,*,parent=None,source=None):
     background=mode==BACKGROUND or mode in ALL_PIXEL_MODES
-    limit=BACKGROUND_PNG_BYTES if background and type(m)is dict and (m.get('width'),m.get('height'))==BACKGROUND_QHD else 8*1024*1024
+    raw_draft=parent is not None and mode==DRAFT
+    limit=BACKGROUND_PNG_BYTES if background and type(m)is dict and (raw_draft or (m.get('width'),m.get('height'))==BACKGROUND_QHD) else 8*1024*1024
     base=('schemaVersion','projectId','officialRequestId','title','sha256','bytes','width','height')
     if parent is not None:
         need(keys(m,(*base,'variant','parentRequestId','sourceSha256')) and m['variant']==V2_VARIANT[mode] and
@@ -127,8 +128,9 @@ def source_result(m,oid,title,mode=SOURCE,*,parent=None,source=None):
          'ngs.background-source-result.v1' if background else 'ngs.cinematic-source-result.v1') and m['projectId']=='binari' and m['officialRequestId']==oid and
          m['title']==title and match(m['sha256'],HASH) and type(m['bytes'])is int and 0<m['bytes']<=limit and
          type(m['width'])is int and type(m['height'])is int and
-         ((m['width'],m['height']) in ((1536,1024),BACKGROUND_QHD) if background else
-          1<=m['width']<=4096 and 1<=m['height']<=4096 and m['width']*m['height']<=8388608))
+         ((m['width'],m['height']) in ((1536,1024),BACKGROUND_QHD) if background and not raw_draft else
+          1<=m['width']<=4096 and 1<=m['height']<=4096 and m['width']*m['height']<=8388608 and
+          (not raw_draft or abs(m['width']*9-m['height']*16)<=8 or (m['width'],m['height'])==(1536,1024))))
     return 'binari/cinematics/'+('backgrounds' if (mode==BACKGROUND or mode in ALL_PIXEL_MODES) else 'sources')+'/'+m['sha256']+'.json'
 
 
