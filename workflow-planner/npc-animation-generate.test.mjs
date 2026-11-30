@@ -35,7 +35,7 @@ test('formal intake and planner allocate eight fresh original renders and no pos
  assert.equal(store.db.prepare("SELECT count(*) n FROM workflow_tasks").get().n,16);
 });
 
-for(const revision of ['v2','v3'])test(revision+' takes one named motion and independently renders both input presentations',()=>{
+for(const revision of ['v2','v3','v4'])test(revision+' takes one named motion and independently renders both input presentations',()=>{
  const payload={...make(),schemaVersion:'ngs.npc-animation.generate.'+revision};
  const row={officialRequestId:'request.official.'+'3'.repeat(64),projectId:'binari',requestType:npcAnimationGenerateType,
   schemaVersion:payload.schemaVersion,payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:1};

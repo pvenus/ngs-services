@@ -126,10 +126,10 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_NPC_EXPANSION_ANIMATION_ADAPTER_CONTRACT')
-  elif action['id'] in ('npc.animation.named-original','npc.animation.named-dual-original','npc.animation.named-diagonal-original'):
+  elif action['id'] in ('npc.animation.named-original','npc.animation.named-dual-original','npc.animation.named-diagonal-original','npc.animation.named-final'):
    dual=action['id']!='npc.animation.named-original'
-   schema=({'npc.animation.named-dual-original':'ngs.npc-animation.generate.v2','npc.animation.named-diagonal-original':'ngs.npc-animation.generate.v3'}.get(action['id'],'ngs.npc-animation.generate.v1'))
-   if (worker!='animation' or action.get('modelCalls')!=(16 if dual else 8) or action['dependsOn']!=[] or
+   schema=({'npc.animation.named-dual-original':'ngs.npc-animation.generate.v2','npc.animation.named-diagonal-original':'ngs.npc-animation.generate.v3','npc.animation.named-final':'ngs.npc-animation.generate.v4'}.get(action['id'],'ngs.npc-animation.generate.v1'))
+   if (worker!='animation' or action.get('modelCalls')!=(64 if action['id']=='npc.animation.named-final' else 16 if dual else 8) or action['dependsOn']!=[] or
        registry['requestTypes'].get('npc.animation.generate-named',{}).get('stageSchemas',{}).get(schema)!=[action['id']] or
        action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','const':schema} or
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or

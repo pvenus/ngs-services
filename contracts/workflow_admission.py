@@ -22,7 +22,7 @@ def validate_aggregate(request,request_type):
  if request_type in ('npc.animation.regenerate','npc.animation.generate-named'):
   named=request_type=='npc.animation.generate-named'
   pin=request.get('portrait');motions=request.get('motionSelection')
-  if (schema not in (('ngs.npc-animation.generate.v1','ngs.npc-animation.generate.v2','ngs.npc-animation.generate.v3') if named else ('ngs.npc-animation.regenerate.v3',)) or set(request)!=({'schemaVersion','projectId','npcId','motionSelection','portrait'}|({'animationNames'} if named else set())) or
+  if (schema not in (('ngs.npc-animation.generate.v1','ngs.npc-animation.generate.v2','ngs.npc-animation.generate.v3','ngs.npc-animation.generate.v4') if named else ('ngs.npc-animation.regenerate.v3',)) or set(request)!=({'schemaVersion','projectId','npcId','motionSelection','portrait'}|({'animationNames'} if named else set())) or
       request.get('projectId')!='binari' or not isinstance(request.get('npcId'),str) or
       not re.fullmatch(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}',request['npcId']) or
       type(pin)is not dict or set(pin)!={'sourceId','sourceSha256','officialRequestId'} or
@@ -36,7 +36,7 @@ def validate_aggregate(request,request_type):
    raise ValueError('NPC_EXPANSION_ANIMATION_REQUEST_INVALID')
   if named:
    names=request['animationNames'];seen=set()
-   dual=schema in ('ngs.npc-animation.generate.v2','ngs.npc-animation.generate.v3')
+   dual=schema in ('ngs.npc-animation.generate.v2','ngs.npc-animation.generate.v3','ngs.npc-animation.generate.v4')
    if dual and len(motions)!=1:raise ValueError('NPC_NAMED_ANIMATION_REQUEST_INVALID')
    if type(names)is not list or len(names)!=len(motions):raise ValueError('NPC_NAMED_ANIMATION_REQUEST_INVALID')
    for motion,item in zip(motions,names):

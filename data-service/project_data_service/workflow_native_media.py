@@ -67,7 +67,7 @@ class NativeMedia:
         selected='assetSetSha256' in binding
         regeneration=binding.get('regeneration') is True
         reference=self._selected_source(binding) if selected and action!='asset' else None
-        with optionally_save(self.verifier,envelope['claim'],action=='publish'), self.source.store.factory() as tx:
+        with optionally_save(self.verifier,envelope['claim'],action=='publish') as save, self.source.store.factory() as tx:
             self._check(tx,kind,selected,regeneration,'portraitPose' in binding or
                         kind=='portrait-pixel' and binding['posePreset']=='combat')
             if action=='asset':
@@ -111,8 +111,17 @@ class NativeMedia:
                 # without holding SQLite over the native-media transfer.
                 with authority() as fresh:
                     require(fresh==binding,'WORKFLOW_MEDIA_CLAIM_CHANGED')
+            if binding.get('finalOnly'):
+                require(save is not None and save.started is not None,'WORKFLOW_FINAL_SAVE_REQUIRED')
+                preset=self.motion.get(binding['motion'],binding['direction'],
+                                       expected_preset_hash=reference['referencePresetHash'],max_asset_bytes=64*1024*1024)
+                artifact=envelope['artifact']
+                require((artifact['width'],artifact['height'])==(384,216) and artifact['fps']==preset['fps']
+                        and len(artifact['frames'])==preset['frameCount'],'WORKFLOW_FINAL_GEOMETRY')
             ack=tx.workflow_media(kind,action,binding,envelope['artifact'])
             require(ack=={'ok':True},'WORKFLOW_MEDIA_ACK')
+            if binding.get('finalOnly'):
+                save.complete(binding['taskId'])
             return ack
 
 

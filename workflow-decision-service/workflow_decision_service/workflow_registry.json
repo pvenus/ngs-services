@@ -163,6 +163,46 @@
       }
     },
     {
+      "id": "npc.animation.named-final",
+      "workerId": "animation",
+      "description": "For every direction and appearance: render with the pinned motion and portrait (east uses southeast, west uses southwest), perform 2x SeedVR2 upscale and quarter resize, applying one clip-wide pixel palette for pixel appearance only. Publish only final PNG frames. Private temporary intermediates are removed.",
+      "generationKind": "candidate",
+      "inputs": [
+        "verified complete portrait pin",
+        "named motion selections"
+      ],
+      "outputs": [
+        "published final resized drawing frames in eight directions in each of two appearances"
+      ],
+      "preconditions": [
+        "operator selected this exact expansion before requesting animation"
+      ],
+      "provides": [
+        "npc.animation.named-final.published"
+      ],
+      "requires": [],
+      "dependsOn": [],
+      "variations": [],
+      "candidateCount": 1,
+      "modelCalls": 64,
+      "outputPolicy": {
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail",
+        "count": 1,
+        "kind": "single-result",
+        "selection": "none"
+      },
+      "requiredUserFields": [
+        "npcId"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.npc-animation.generate.v4"
+        }
+      }
+    },
+    {
       "id": "npc.animation.named-original",
       "workerId": "animation",
       "description": "Create one named 8-direction animation per selected preset from the pinned complete portrait. Publish original directional frames only; no animation postprocessing.",
@@ -4052,7 +4092,7 @@
   "requestTypes": {
     "npc.animation.upscale": {"stageIds": ["npc.animation.scale-up"], "eligibleStageIds": ["npc.animation.scale-up"], "requestContract": {"kind": "npc-animation-scale-up"}},
     "npc.animation.downscale": {"stageIds": ["npc.animation.scale-down"], "eligibleStageIds": ["npc.animation.scale-down"], "requestContract": {"kind": "npc-animation-scale-down"}},
-    "npc.animation.generate-named": {"stageIds": ["npc.animation.named-original"], "eligibleStageIds": ["npc.animation.named-original"], "stageSchemas": {"ngs.npc-animation.generate.v1": ["npc.animation.named-original"], "ngs.npc-animation.generate.v2": ["npc.animation.named-dual-original"], "ngs.npc-animation.generate.v3": ["npc.animation.named-diagonal-original"]}},
+    "npc.animation.generate-named": {"stageIds": ["npc.animation.named-original"], "eligibleStageIds": ["npc.animation.named-original"], "stageSchemas": {"ngs.npc-animation.generate.v1": ["npc.animation.named-original"], "ngs.npc-animation.generate.v2": ["npc.animation.named-dual-original"], "ngs.npc-animation.generate.v3": ["npc.animation.named-diagonal-original"], "ngs.npc-animation.generate.v4": ["npc.animation.named-final"]}},
     "npc.animation.regenerate": {"stageIds": ["npc.animation.expansion-render", "npc.animation.expansion-postprocess"]},
     "npc.workflow": {"stageIds": ["npc.basic.preset", "npc.basic.overview", "npc.basic.art", "npc.basic.plan-representative", "npc.basic.portrait-representative"]},
     "npc.portrait.regenerate-direction": {"requestContract":{"kind":"portrait-direction-repair"},"stageIds":["npc.portrait.regenerate-direction.original","npc.portrait.regenerate-direction.quarter","npc.portrait.regenerate-direction.pixel-source","npc.portrait.regenerate-direction.pixel"]},

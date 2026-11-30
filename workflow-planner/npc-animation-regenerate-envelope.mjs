@@ -30,8 +30,9 @@ export const npcAnimationGenerateType='npc.animation.generate-named';
 export const npcAnimationGenerateSchema='ngs.npc-animation.generate.v1';
 export const npcAnimationDualSchema='ngs.npc-animation.generate.v2';
 export const npcAnimationDiagonalSchema='ngs.npc-animation.generate.v3';
-const dualSchema=s=>[npcAnimationDualSchema,npcAnimationDiagonalSchema].includes(s);
-export const npcAnimationGenerateSchemas=[npcAnimationGenerateSchema,npcAnimationDualSchema,npcAnimationDiagonalSchema];
+export const npcAnimationFinalSchema='ngs.npc-animation.generate.v4';
+const dualSchema=s=>[npcAnimationDualSchema,npcAnimationDiagonalSchema,npcAnimationFinalSchema].includes(s);
+export const npcAnimationGenerateSchemas=[npcAnimationGenerateSchema,npcAnimationDualSchema,npcAnimationDiagonalSchema,npcAnimationFinalSchema];
 export const animationSources=payload=>dualSchema(payload.schemaVersion)?['quarter','pixel']:[undefined];
 export const animationSourceSlot=(presetId,source)=>source===undefined?presetId:source+':'+presetId;
 const validName=name=>typeof name==='string'&&name.length>0&&name.length<=100&&name===name.trim().normalize('NFC')&&

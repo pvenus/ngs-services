@@ -268,7 +268,10 @@ class WorkflowNativeMedia:
                     and b.get('direction') in ('e','w') and source=={'e':'se','w':'sw'}[b['direction']],
                     'named animation portrait source direction')
         presentation=item.get('sourcePresentation') if item else None
-        parsed=scope(kind,{k:v for k,v in b.items() if k not in ('regeneration','portraitExpansion','animation','portraitSourceDirection')},presentation=presentation)
+        if 'finalOnly' in b:
+            require(b['finalOnly'] is True and kind=='animation' and item is not None
+                    and presentation in ('quarter','pixel'),'named final animation scope')
+        parsed=scope(kind,{k:v for k,v in b.items() if k not in ('regeneration','portraitExpansion','animation','portraitSourceDirection','finalOnly')},presentation=presentation)
         if 'portraitExpansion' not in b:return (*parsed,None)
         pin=b['portraitExpansion']
         from portrait_assets import EIGHT
@@ -668,6 +671,7 @@ class WorkflowNativeMedia:
         require(type(fps) in (int,float) and math.isfinite(fps) and 0<fps<=120
                 and dimensions(w,h) and type(frames) is list and 2<=len(frames)<=1000,'raw geometry')
         require(all(type(x) is str for x in frames) and sum(len(x) for x in frames)<=MAX_BODY,'raw aggregate transfer')
+        require(not b.get('finalOnly') or (w,h)==(384,216),'named final geometry')
         by_id={};rows=[];total=0
         for idx,value in enumerate(frames):
             sha,raw=frame_bytes(value,w,h);aid=sha+'.png';total+=len(raw)

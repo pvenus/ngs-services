@@ -125,6 +125,52 @@ class NamedItem(old.RegenerationTests):
             group=self.writer.snapshot()['documents'][self.owner+'/'+canonical.root(item)+'metadata.json']
             self.assertEqual(set(group['directions']),{'e','w','n'})
 
+    def test_final_only_real_pds_filex_handoff(self):
+        import sqlite3
+        from test_workflow_native_media_http import ANIM
+        self.seed_original();pin=self.prepare_source(distinct=True)
+        p=self.owner+'/';presentation='pixel';direction='e'
+        name='최종 걷기'
+        item={**identity(name+' · 픽셀'),'sourcePresentation':presentation}
+        preset=self.pick['presetId']
+        self.pds.workflow_native_media.verifier.file_save_handoff=True
+        with sqlite3.connect(self.db) as db:
+            db.execute('ALTER TABLE workflow_tasks ADD COLUMN save_started_at INTEGER')
+        for salt,dims in [('2',(768,432)),('3',(384,216))]:
+            oid='request.official.'+salt*64
+            req={'schemaVersion':'ngs.npc-animation.generate.v4','projectId':'binari','npcId':self.owner,
+                 'motionSelection':[self.pick],'portrait':pin,'animationNames':[{'presetId':preset,'name':name}]}
+            key='animation_motion_'+hashlib.sha256((presentation+':'+preset).encode()).hexdigest()[:16]+'_'+direction
+            tid='workflow.task.'+digest([oid,key])
+            inp={'npcId':self.owner,'direction':direction,'motion':preset,'posePreset':self.pick['posePreset'],
+                 'assetSetSha256':self.pick['assetSetSha256'],'output':'native-png','animation':item}
+            with sqlite3.connect(self.db) as db:
+                db.execute("""INSERT INTO workflow_runs (official_request_id,payload_sha256,project_id,payload,request_type,schema_version,registered_at,state,reason)
+                              VALUES(?,?,'binari',?,'npc.animation.generate-named',?,1,'planned',NULL)""",
+                           (oid,digest(req),encoded(req).decode(),req['schemaVersion']))
+                db.execute("""INSERT INTO workflow_tasks (task_id,official_request_id,task_key,task_type,worker_type,task_input,updated_at,status)
+                              VALUES(?,?,?,'npc.animation-native-png','animation',?,111,'running')""",(tid,oid,key,encoded(inp).decode()))
+            claim={'taskId':tid,'officialRequestId':oid,'projectId':'binari','npcId':self.owner,'payloadSha256':digest(req),'claimStamp':111}
+            code,view=self.post({'claim':claim},path=ANIM+'/read')
+            self.assertEqual(code,200,view)
+            self.assertEqual(view['portraitAssetId'],asset(image(36,24,44)))
+            packet,buffers=self.raw(claim,count=2,width=dims[0],height=dims[1])
+            packet['artifact']['source']={k:view[k] for k in ('generationId','portraitAssetId','resultBasisSha256')}
+            status,ack=self.post(packet,path=ANIM)
+            self.assertEqual(status,200 if salt=='3' else 409,ack)
+            with sqlite3.connect(self.db) as db:
+                self.assertEqual(db.execute('SELECT status,result_ref,save_started_at FROM workflow_tasks WHERE task_id=?',(tid,)).fetchone(),
+                    ('completed',tid,None) if salt=='3' else ('failed',None,None))
+            path=p+canonical.root(item)
+            files={k:v for k,v in self.writer.owner_files(self.owner).items() if k.startswith(path)}
+            if salt=='2':self.assertEqual(files,{})
+            else:
+                self.assertEqual(set(files),{path+'metadata.json',p+canonical.manifests(item,'e')[0],path+'assets/raw/e/raw-0.png',path+'assets/raw/e/raw-1.png'})
+                self.assertEqual(files[path+'assets/raw/e/raw-0.png'],buffers[0])
+                docs=self.writer.snapshot()['documents']
+                media=docs[p+canonical.manifests(item,'e')[0]]
+                self.assertEqual((media['width'],media['height'],media['frameCount']), (384,216,2))
+
     def test_partial_named_item_moves_as_one_folder_and_cannot_be_republished(self):
         from workflow_native_media import ANIMATION_DELETE_ROOT
         self.seed_original();pin=self.prepare_source()

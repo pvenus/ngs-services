@@ -1221,21 +1221,33 @@ test('successfully retired UI PNG import stays in historical operator view',t=>{
  }finally{inbox.close();}
 });
 
-test('NPC scaling admission is local capability scoped, pins the source and permits pixels only on quarter',async t=>{
+test('standalone NPC scaling cannot be advertised or registered',async t=>{
  const {directory,path}=folder(t);
- let ready=false;
- const {submit,rpc}=await listener(t,directory,{npcScaleReadiness:async()=>ready});
+ const {submit,rpc}=await listener(t,directory);
  const types=['npc.animation.upscale','npc.animation.downscale'];
- const choices=async()=>((await rpc('tools/list',{})).result.tools[0].inputSchema.properties.requestType.enum);
- const unavailable=await choices();assert.ok(types.every(type=>!unavailable.includes(type)));
+ const choices=(await rpc('tools/list',{})).result.tools[0].inputSchema.properties.requestType.enum;
+ assert.ok(types.every(type=>!choices.includes(type)));
  const common={schemaVersion:'ngs.npc-animation-scale.v1',projectId:'binari',npcId:'npc.test',
   animationId:'animation.'+'a'.repeat(64),expected:{officialRequestId:'request.official.'+'b'.repeat(64),sha256:'c'.repeat(64)}};
  const send=(type,key,pixelPostprocess)=>submit({sourceId:'local',requestType:type,idempotencyKey:key,payload:{...common,pixelPostprocess}});
- assert.equal((await send(types[0],'before',false)).result.isError,true);
- ready=true;
- const available=await choices();assert.ok(types.every(type=>available.includes(type)));
- assert.equal((await send(types[0],'bad',true)).result.isError,true);
- assert.equal((await send(types[0],'up',false)).result.structuredContent.status,'registered');
- assert.equal((await send(types[1],'down',true)).result.structuredContent.status,'registered');
- assert.deepEqual(read(path).map(r=>[r.request_type,JSON.parse(r.payload_json).pixelPostprocess]),[[types[0],false],[types[1],true]]);
+ for(const [i,type] of types.entries()){
+  assert.equal((await send(type,'retired-'+i,Boolean(i))).result.isError,true);
+ }
+ assert.equal(read(path).length,0);
+});
+
+test('new Local named NPC animation must select the final-only pipeline',async t=>{
+ const {directory,path}=folder(t);
+ const {submit}=await listener(t,directory);
+ const fixture=JSON.parse(readFileSync(new URL('../contracts/npc-animation-regenerate.v1.fixture.json',import.meta.url))).row.payload;
+ const [{presetId}]=fixture.motionSelection;
+ const payload={...fixture,projectId:'binari',motionSelection:fixture.motionSelection.slice(0,1),
+  portrait:{sourceId:'named-idle',sourceSha256:'a'.repeat(64),officialRequestId:'request.official.'+'b'.repeat(64)},
+  animationNames:[{presetId,name:'최종 걷기'}]};
+ const send=(version)=>submit({sourceId:'local',requestType:'npc.animation.generate-named',idempotencyKey:version,
+  payload:{...payload,schemaVersion:'ngs.npc-animation.generate.'+version}});
+ const legacy=await send('v3');
+ assert.deepEqual(legacy.result.structuredContent,{error:'NGS_NPC_ANIMATION_GENERATE_VERSION_RETIRED',status:410});
+ assert.equal((await send('v4')).result.structuredContent.status,'registered');
+ assert.deepEqual(read(path).map(x=>x.schema_version),['ngs.npc-animation.generate.v4']);
 });

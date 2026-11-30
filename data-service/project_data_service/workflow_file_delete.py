@@ -126,7 +126,7 @@ def active_portrait_group_dependency(db,owner,source):
           AND (t.status IN ('pending','running','saving') OR t.status='failed' AND t.retry_count<t.retry_limit)
           AND (
              json_extract(q.payload,'$.npcId')=? AND (
-               q.request_type IN ('npc.animation.regenerate','npc.animation.generate-named') AND q.schema_version IN ('ngs.npc-animation.regenerate.v3','ngs.npc-animation.generate.v1','ngs.npc-animation.generate.v2','ngs.npc-animation.generate.v3')
+               q.request_type IN ('npc.animation.regenerate','npc.animation.generate-named') AND q.schema_version IN ('ngs.npc-animation.regenerate.v3','ngs.npc-animation.generate.v1','ngs.npc-animation.generate.v2','ngs.npc-animation.generate.v3','ngs.npc-animation.generate.v4')
                  AND json_extract(q.payload,'$.portrait.sourceId')=?
                OR q.request_type='npc.portrait.eight-way' AND coalesce(json_extract(t.task_input,'$.source.id'),json_extract(t.task_input,'$.sourceId'))=?
                OR ?='named' AND q.request_type='npc.portrait.add' AND json_extract(q.payload,'$.key')=?

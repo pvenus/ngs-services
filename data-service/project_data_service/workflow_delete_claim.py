@@ -26,6 +26,7 @@ GENERATE_TYPE='npc.animation.generate-named'
 GENERATE_SCHEMA='ngs.npc-animation.generate.v1'
 GENERATE_DUAL_SCHEMA='ngs.npc-animation.generate.v2'
 GENERATE_DIAGONAL_SCHEMA='ngs.npc-animation.generate.v3'
+GENERATE_FINAL_SCHEMA='ngs.npc-animation.generate.v4'
 DIAGONAL_SIDE_PORTRAITS={'e':'se','w':'sw'}
 SELECTION_V2_NEW='ngs.npc-one-stop.selection.v2'
 SELECTION_V2_REPLACE='ngs.npc-one-stop.selection.replace.v2'
@@ -246,8 +247,8 @@ class PrivatePlannerClaim:
                 AND t.task_type=? AND t.worker_type=? AND t.task_key=?
                 AND t.result_ref IS NULL AND (? OR t.depends_on_task_id IS NULL) AND r.state='planned'""",
                 (task,oid,task_type,worker,key,is_npc_task)).fetchone()
-            named=row is not None and selected_media and task_type=='npc.animation-native-png' and row['request_type']==GENERATE_TYPE and row['schema_version'] in (GENERATE_SCHEMA,GENERATE_DUAL_SCHEMA,GENERATE_DIAGONAL_SCHEMA)
-            dual=named and row['schema_version'] in (GENERATE_DUAL_SCHEMA,GENERATE_DIAGONAL_SCHEMA)
+            named=row is not None and selected_media and task_type=='npc.animation-native-png' and row['request_type']==GENERATE_TYPE and row['schema_version'] in (GENERATE_SCHEMA,GENERATE_DUAL_SCHEMA,GENERATE_DIAGONAL_SCHEMA,GENERATE_FINAL_SCHEMA)
+            dual=named and row['schema_version'] in (GENERATE_DUAL_SCHEMA,GENERATE_DIAGONAL_SCHEMA,GENERATE_FINAL_SCHEMA)
             regeneration=named or (row is not None and selected_media and row['request_type']==REGENERATE_TYPE
                           and row['schema_version'] in (REGENERATE_SCHEMA,REGENERATE_V2,REGENERATE_V3))
             require(row is not None and row['project_id']=='binari'
@@ -425,9 +426,11 @@ class PrivatePlannerClaim:
                     media_binding['regeneration']=True
                 if v2_media:
                     media_binding['portraitPose']=media_pose
-                if regeneration and row['schema_version'] in (REGENERATE_V3,GENERATE_SCHEMA,GENERATE_DUAL_SCHEMA,GENERATE_DIAGONAL_SCHEMA):
+                if regeneration and row['schema_version'] in (REGENERATE_V3,GENERATE_SCHEMA,GENERATE_DUAL_SCHEMA,GENERATE_DIAGONAL_SCHEMA,GENERATE_FINAL_SCHEMA):
                     media_binding['portraitExpansion']=payload['portrait']
-                if named and row['schema_version']==GENERATE_DIAGONAL_SCHEMA and media_direction in DIAGONAL_SIDE_PORTRAITS:
+                if named and row['schema_version']==GENERATE_FINAL_SCHEMA:
+                    media_binding['finalOnly']=True
+                if named and row['schema_version'] in (GENERATE_DIAGONAL_SCHEMA,GENERATE_FINAL_SCHEMA) and media_direction in DIAGONAL_SIDE_PORTRAITS:
                     media_binding['portraitSourceDirection']=DIAGONAL_SIDE_PORTRAITS[media_direction]
             if pixel is not None:
                 pose,d=pixel

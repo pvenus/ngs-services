@@ -93,6 +93,9 @@ function validateSubmit(value,sourceId,allowedType){
    kind===conceptCategoryRequestType?{categoryId:value.payload.categoryId}:{})};
 }
 
-export const validateOfficialSubmit=value=>validateSubmit(value,'local',()=>true);
+export const validateOfficialSubmit=value=>{
+ if(npcScaleTypes.includes(value?.requestType))throw Error('NGS_NPC_ANIMATION_SCALE_RETIRED');
+ return validateSubmit(value,'local',()=>true);
+};
 // This entry point receives only snapshots re-fetched by the configured Site reader.
 export const validateVerifiedSpaceSubmit=value=>validateSubmit(value,'space',type=>![namedPortraitType,eightType,directionRepairType,...npcScaleTypes].includes(type));
