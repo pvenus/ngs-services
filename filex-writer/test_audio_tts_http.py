@@ -20,6 +20,13 @@ REPO=Path(__file__).resolve().parents[1]
 class TtsVoiceFixture(UnifiedFixture):
     @skipUnless(os.environ.get("NGS_TTS_E2E_WORKERS"),"set NGS_TTS_E2E_WORKERS to the exact Workers checkout")
     def test_formal_voice_request_claim_output_and_exact_lifecycle(self):
+        self._formal_voice_lifecycle(False)
+
+    @skipUnless(os.environ.get("NGS_TTS_E2E_WORKERS"),"set NGS_TTS_E2E_WORKERS to the exact Workers checkout")
+    def test_model_oom_records_actual_failure_without_publishing(self):
+        self._formal_voice_lifecycle(True)
+
+    def _formal_voice_lifecycle(self, oom):
         store=AudioResult(ConceptStore(self.data/'concept'),self.data/'audio',
                          split={n:self.data/n for n in ('bgm','effect','tts')})
         store.migrate_layout()
@@ -65,7 +72,7 @@ store.close();"""
         worker="""import {readFileSync} from 'node:fs';
 import {nextAudioFromPath,runAudioFromPath} from './workflow-production/candidate-audio-resident/audio-worker.mjs';
 import {audioPorts,requestLocalJson} from './workflow-production/candidate-audio-resident/audio-ports.mjs';
-const [dbPath,port,fixture]=process.argv.slice(1);
+const [dbPath,port,fixture,mode]=process.argv.slice(1);
 if(nextAudioFromPath(dbPath,{generate:false})!==null)throw Error('ordinary audio claimed TTS');
 const target=nextAudioFromPath(dbPath,{generate:false,ttsVoice:true});
 const pds=audioPorts({transport:options=>requestLocalJson({...options,port:Number(port)})});
@@ -76,12 +83,21 @@ const result=await runAudioFromPath({dbPath,...target,pds,composeTts:({voiceDire
  return cues;
 },adapters:{ttsVoice:({taggedText,language})=>{
  if(language!=='ko'||taggedText!=='[low calm Korean voice] 쉿, 숨을 죽여라. [quiet reassurance] 내 손을 놓지 마라.')throw Error('wrong script');
+ if(mode==='oom')throw Error('AUDIO_TTS_MEMORY_EXHAUSTED');
  return {wav:readFileSync(fixture)};
 }}});
 console.log(JSON.stringify(result));"""
-        result=json.loads(subprocess.check_output(['node','--input-type=module','-e',worker,str(db),str(app.server_port),str(fixture)],cwd=workers))
+        result=json.loads(subprocess.check_output(['node','--input-type=module','-e',worker,str(db),str(app.server_port),str(fixture),"oom" if oom else "success"],cwd=workers))
         root=self.data/'tts'/target['officialRequestId']
         expected='canonical-files/binari/tts/'+target['officialRequestId']+'/metadata.json'
+        if oom:
+            self.assertEqual(result,{'state':'failed','taskId':target['taskId'],'code':'AUDIO_TTS_RENDER_FAILED',
+                                     'providerPhase':'render','providerCode':'AUDIO_TTS_MEMORY_EXHAUSTED'})
+            self.assertFalse(root.exists())
+            with sqlite3.connect(db) as conn:
+                status, ref=conn.execute('select status,result_ref from workflow_tasks').fetchone()
+                self.assertEqual((status,ref),('failed',None))
+            return
         self.assertEqual(result,{'state':'handed_off','taskId':target['taskId'],'resultRef':expected})
         with sqlite3.connect(db) as conn:
             self.assertEqual(conn.execute('select status,result_ref,save_started_at from workflow_tasks').fetchone(),('completed',expected,None))
