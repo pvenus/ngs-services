@@ -406,7 +406,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
  try{
   const args=site?await verifiedSpaceRequest(params.arguments,readSpaceRequest):params.arguments;
   if((site||params.name===submitTool)&&args?.requestType===propRegenerateType)throw Error(propRegenerateRetired);
-  if(npcScaleTypes.includes(args?.requestType))throw Error('NGS_NPC_ANIMATION_SCALE_RETIRED');
+  if(site&&npcScaleTypes.includes(args?.requestType))throw Error('NGS_NPC_ANIMATION_SCALE_RETIRED');
   if(!site&&params.name===submitTool&&args?.requestType===npcAnimationGenerateType&&args.payload?.schemaVersion!==npcAnimationFinalSchema)
    throw Error('NGS_NPC_ANIMATION_GENERATE_VERSION_RETIRED');
   if((site||params.name===submitTool)&&args?.requestType===fileDeleteType){

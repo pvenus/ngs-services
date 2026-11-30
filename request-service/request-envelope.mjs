@@ -93,8 +93,8 @@ function validateSubmit(value,sourceId,allowedType){
    kind===conceptCategoryRequestType?{categoryId:value.payload.categoryId}:{})};
 }
 
-export const validateOfficialSubmit=value=>{
- if(npcScaleTypes.includes(value?.requestType))throw Error('NGS_NPC_ANIMATION_SCALE_RETIRED');
+export const validateOfficialSubmit=(value,scaleContinuation)=>{
+ if(npcScaleTypes.includes(value?.requestType)&&scaleContinuation?.(value)!==true)throw Error('NGS_NPC_ANIMATION_SCALE_RETIRED');
  return validateSubmit(value,'local',()=>true);
 };
 // This entry point receives only snapshots re-fetched by the configured Site reader.
