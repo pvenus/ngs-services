@@ -279,6 +279,13 @@ def stat_db(path):
     return s
 
 
+# The standalone candidate-preparer process pins and loads its helpers,
+# but the OPS HTTP server's status probe runs without that helper loader.
+# Keep this lane allowlist paired with mac_target_apply.UPSCALE_TASK_TYPES.
+UPSCALE_TASK_TYPES=('media.frames.upscale','cinematic.sequence.upscale','background.animation.upscale',
+                    'npc.animation.scale-up','npc.animation-render-upscale')
+
+
 def running_count(path, worker):
     st = stat_db(path)
     require(stat.S_IMODE(st.st_mode)==0o600, 'WORKER_IDLE_UNPROVEN')
@@ -297,8 +304,9 @@ def running_count(path, worker):
         db.execute('PRAGMA query_only=ON')
         db.execute('PRAGMA trusted_schema=OFF')
         if worker=='upscale':
-            from mac_target_apply import upscale_running
-            row=(int(upscale_running(db)),)
+            marks=','.join('?' for _ in UPSCALE_TASK_TYPES)
+            row=db.execute(f"SELECT EXISTS(SELECT 1 FROM workflow_tasks WHERE status='running' AND task_type IN ({marks}))",
+                           UPSCALE_TASK_TYPES).fetchone()
         else:
             row = db.execute("SELECT EXISTS(SELECT 1 FROM workflow_tasks WHERE worker_type=? AND status='running')",
                              (worker,)).fetchone()

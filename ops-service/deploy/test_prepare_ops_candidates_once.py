@@ -214,6 +214,32 @@ class CoordinatorTest(unittest.TestCase):
             db.execute("INSERT INTO workflow_tasks VALUES ('audio','running')")
         self.assertFalse(p.worker_idle(deps,self.home,SimpleNamespace(launch_report=lambda label:(42,'exact')),target,pin))
 
+    def test_upscale_http_idle_probe_runs_without_the_signed_helper_loader(self):
+        from mac_target_apply import UPSCALE_TASK_TYPES
+        self.assertEqual(p.UPSCALE_TASK_TYPES,UPSCALE_TASK_TYPES)
+        dbpath=self.home/'upscale.sqlite'
+        with sqlite3.connect(dbpath) as db:
+            db.execute('CREATE TABLE workflow_tasks(worker_type TEXT,task_type TEXT,status TEXT)')
+            db.executemany('INSERT INTO workflow_tasks VALUES (?,?,?)',[
+                ('postprocess','npc.animation-render-finish','running'),
+                ('postprocess','npc.animation-render-upscale','pending'),
+                ('animation','npc.animation-native-png','running')])
+        dbpath.chmod(0o600)
+        import builtins
+        original=builtins.__import__
+        def without_helper(name,*args,**kwargs):
+            if name=='mac_target_apply':raise ModuleNotFoundError(name)
+            return original(name,*args,**kwargs)
+        with patch('builtins.__import__',side_effect=without_helper):
+            self.assertEqual(p.running_count(dbpath,'upscale'),0)
+            for kind in UPSCALE_TASK_TYPES:
+                with sqlite3.connect(dbpath) as db:
+                    db.execute("INSERT INTO workflow_tasks VALUES ('postprocess',?,'running')",(kind,))
+                self.assertEqual(p.running_count(dbpath,'upscale'),1)
+                with sqlite3.connect(dbpath) as db:
+                    db.execute("UPDATE workflow_tasks SET status='completed' WHERE task_type=?",(kind,))
+                self.assertEqual(p.running_count(dbpath,'upscale'),0)
+
     def test_private_helper_pin_refuses_drift_and_template_never_applies(self):
         bin=self.control/'bin'
         bin.mkdir(mode=0o700)
