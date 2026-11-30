@@ -30,8 +30,10 @@ export function validateNpcAnimationRegenerate(value,projectId){
 export const npcAnimationGenerateType='npc.animation.generate-named';
 export const npcAnimationGenerateSchema='ngs.npc-animation.generate.v1';
 export const npcAnimationDualSchema='ngs.npc-animation.generate.v2';
-export const npcAnimationGenerateSchemas=[npcAnimationGenerateSchema,npcAnimationDualSchema];
-export const animationSources=payload=>payload.schemaVersion===npcAnimationDualSchema?['quarter','pixel']:[undefined];
+export const npcAnimationDiagonalSchema='ngs.npc-animation.generate.v3';
+const dualSchema=s=>[npcAnimationDualSchema,npcAnimationDiagonalSchema].includes(s);
+export const npcAnimationGenerateSchemas=[npcAnimationGenerateSchema,npcAnimationDualSchema,npcAnimationDiagonalSchema];
+export const animationSources=payload=>dualSchema(payload.schemaVersion)?['quarter','pixel']:[undefined];
 export const animationSourceSlot=(presetId,source)=>source===undefined?presetId:source+':'+presetId;
 const validName=name=>typeof name==='string'&&name.length>0&&name.length<=100&&name===name.trim().normalize('NFC')&&
  !/[\x00-\x1f\x7f-\x9f\u2028\u2029\\/\uD800-\uDFFF]/u.test(name);
@@ -40,7 +42,7 @@ export function validateNpcAnimationGenerate(value,projectId){
  if(!npcAnimationGenerateSchemas.includes(value?.schemaVersion))throw bad();
  const {animationNames,...base}=value;
  validateNpcAnimationRegenerate({...base,schemaVersion:npcAnimationRegenerateExpansionSchema},projectId);
- if(value.schemaVersion===npcAnimationDualSchema&&(value.motionSelection.length!==1||typeof animationNames?.[0]?.name!=='string'||animationNames[0].name.length>90))throw bad();
+ if(dualSchema(value.schemaVersion)&&(value.motionSelection.length!==1||typeof animationNames?.[0]?.name!=='string'||animationNames[0].name.length>90))throw bad();
  if(!Array.isArray(animationNames)||animationNames.length!==value.motionSelection.length||
     animationNames.some((a,i)=>!a||Array.isArray(a)||Object.keys(a).length!==2||a.presetId!==value.motionSelection[i].presetId||!validName(a.name))||
     new Set(animationNames.map(x=>x.name.toLowerCase())).size!==animationNames.length)throw bad();

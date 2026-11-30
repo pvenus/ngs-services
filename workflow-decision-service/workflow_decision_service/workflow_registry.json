@@ -123,6 +123,46 @@
       }
     },
     {
+      "id": "npc.animation.named-diagonal-original",
+      "workerId": "animation",
+      "description": "Render and save eight output directions in each of two appearances. East reads the verified southeast source portrait; west reads the verified southwest source portrait. Keep east and west motion presets and output slots. All other portrait sources retain their own direction.",
+      "generationKind": "candidate",
+      "inputs": [
+        "verified complete portrait pin",
+        "named motion selections"
+      ],
+      "outputs": [
+        "published original drawing frames in eight directions per named animation"
+      ],
+      "preconditions": [
+        "operator selected this exact expansion before requesting animation"
+      ],
+      "provides": [
+        "npc.animation.named-diagonal-original.published"
+      ],
+      "requires": [],
+      "dependsOn": [],
+      "variations": [],
+      "candidateCount": 1,
+      "modelCalls": 16,
+      "outputPolicy": {
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail",
+        "count": 1,
+        "kind": "single-result",
+        "selection": "none"
+      },
+      "requiredUserFields": [
+        "npcId"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.npc-animation.generate.v3"
+        }
+      }
+    },
+    {
       "id": "npc.animation.named-original",
       "workerId": "animation",
       "description": "Create one named 8-direction animation per selected preset from the pinned complete portrait. Publish original directional frames only; no animation postprocessing.",
@@ -4012,7 +4052,7 @@
   "requestTypes": {
     "npc.animation.upscale": {"stageIds": ["npc.animation.scale-up"], "eligibleStageIds": ["npc.animation.scale-up"], "requestContract": {"kind": "npc-animation-scale-up"}},
     "npc.animation.downscale": {"stageIds": ["npc.animation.scale-down"], "eligibleStageIds": ["npc.animation.scale-down"], "requestContract": {"kind": "npc-animation-scale-down"}},
-    "npc.animation.generate-named": {"stageIds": ["npc.animation.named-original"], "eligibleStageIds": ["npc.animation.named-original"], "stageSchemas": {"ngs.npc-animation.generate.v1": ["npc.animation.named-original"], "ngs.npc-animation.generate.v2": ["npc.animation.named-dual-original"]}},
+    "npc.animation.generate-named": {"stageIds": ["npc.animation.named-original"], "eligibleStageIds": ["npc.animation.named-original"], "stageSchemas": {"ngs.npc-animation.generate.v1": ["npc.animation.named-original"], "ngs.npc-animation.generate.v2": ["npc.animation.named-dual-original"], "ngs.npc-animation.generate.v3": ["npc.animation.named-diagonal-original"]}},
     "npc.animation.regenerate": {"stageIds": ["npc.animation.expansion-render", "npc.animation.expansion-postprocess"]},
     "npc.workflow": {"stageIds": ["npc.basic.preset", "npc.basic.overview", "npc.basic.art", "npc.basic.plan-representative", "npc.basic.portrait-representative"]},
     "npc.portrait.regenerate-direction": {"requestContract":{"kind":"portrait-direction-repair"},"stageIds":["npc.portrait.regenerate-direction.original","npc.portrait.regenerate-direction.quarter","npc.portrait.regenerate-direction.pixel-source","npc.portrait.regenerate-direction.pixel"]},

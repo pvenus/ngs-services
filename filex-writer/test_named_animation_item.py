@@ -13,7 +13,7 @@ def identity(name):return {'id':'animation.'+hashlib.sha256(name.lower().encode(
 def asset(b):return hashlib.sha256(b).hexdigest()+'.png'
 
 class NamedItem(old.RegenerationTests):
-    def prepare_source(self):
+    def prepare_source(self, distinct=False):
         owner=self.owner;p=owner+'/';s=self.writer
         with s.lock():
             docs=s.documents_unlocked();meta=docs[p+'metadata.json'];root=docs['metadata.json']
@@ -23,7 +23,10 @@ class NamedItem(old.RegenerationTests):
             ref=image(36,24,10);quarter=image(36,24,11)
             data={asset(ref):ref,asset(quarter):quarter}
             groups={}
-            for d in ('center','n','ne','e','se','s','sw','w','nw'):
+            for i,d in enumerate(('center','n','ne','e','se','s','sw','w','nw')):
+                if distinct:
+                    ref,quarter=image(36,24,40+i),image(36,24,60+i)
+                    data.update({asset(ref):ref,asset(quarter):quarter})
                 stages={};prev=center_aid
                 for k in (('quarter','pixel-source','pixel') if d=='center' else ('original','quarter','pixel-source','pixel')):
                     ref_aid=asset(quarter if k=='quarter' else ref)
@@ -42,8 +45,9 @@ class NamedItem(old.RegenerationTests):
             s.write(s.safe(p+'.owned-assets.json'),encoded(manifest))
         return pin
 
-    def packet_named(self,label,source,salt='1',direction='e'):
+    def packet_named(self,label,source,salt='1',direction='e',source_direction=None):
         a=self.bind('animation',salt,animation=label,portraitExpansion=source,direction=direction)
+        if source_direction:a['portraitSourceDirection']=source_direction
         if 'sourcePresentation' in label:
             variant=hashlib.sha256((label['sourcePresentation']+':'+a['motion']).encode()).hexdigest()[:16]
             a['taskId']='workflow.task.'+digest([a['officialRequestId'],'animation_motion_'+variant+'_'+direction])
@@ -103,6 +107,23 @@ class NamedItem(old.RegenerationTests):
             self.assertEqual(handles[source],asset(image(36,24,11 if source=='quarter' else 10)))
             self.assertEqual(self.writer_call(old.ANIMATION,a,raw),{'ok':True})
         self.assertNotEqual(*handles.values())
+
+    def test_diagonal_portrait_sources_keep_east_west_motion_and_slots(self):
+        self.seed_original();pin=self.prepare_source(distinct=True)
+        for presentation,base in [('quarter',60),('pixel',40)]:
+            item={**identity('대각선 걷기 '+presentation),'sourcePresentation':presentation}
+            for direction,source_direction,index in [('e','se',4),('w','sw',6),('n',None,1)]:
+                a,raw,_=self.packet_named(item,pin,'1',direction,source_direction)
+                self.assertEqual(raw['source']['portraitAssetId'],asset(image(36,24,base+index)))
+                if source_direction:
+                    with self.assertRaisesRegex(ValueError,'HTTP_400'):
+                        self.writer_call(old.ANIMATION+'/read',{**a,'portraitSourceDirection':'n'})
+                    legacy={k:v for k,v in a.items() if k!='portraitSourceDirection'}
+                    old_ref=self.writer_call(old.ANIMATION+'/read',legacy)
+                    self.assertNotEqual(old_ref['portraitAssetId'],raw['source']['portraitAssetId'])
+                self.assertEqual(self.writer_call(old.ANIMATION,a,raw),{'ok':True})
+            group=self.writer.snapshot()['documents'][self.owner+'/'+canonical.root(item)+'metadata.json']
+            self.assertEqual(set(group['directions']),{'e','w','n'})
 
     def test_partial_named_item_moves_as_one_folder_and_cannot_be_republished(self):
         from workflow_native_media import ANIMATION_DELETE_ROOT
