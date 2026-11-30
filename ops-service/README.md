@@ -119,3 +119,12 @@ designated authenticated Site thread. No uncertain publication may be
 re-sent automatically. A native success receipt is paired with the live
 NGS-MCP serving commit before the last publish time is shown. A click or
 the last observed response time never counts as an actual publication.
+
+### 이 Mac의 Viewer 업데이트
+
+OPS의 **배포 → NGS → Viewer (Mac)** 행에 실행 중인 Viewer 커밋과 GitHub의
+검증된 `team-viewer-stable` 커밋이 표시됩니다. **Viewer 업데이트**를 누르면
+표시한 안정 버전만 이 Mac에 반영합니다. 공식 Viewer 업데이트 스크립트가 폴더
+동기화 경계에서 대기하고, 실행본을 교체한 뒤 R2/D1과 실행 버전을 검증합니다.
+다른 팀원의 로컬 Viewer는 바뀌지 않으며, 자동 배포와 전체 배포에는 포함되지 않습니다.
+업데이트 실패 시에도 운영 데이터나 인증 설정을 삭제하지 않습니다.

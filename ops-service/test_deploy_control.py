@@ -139,3 +139,62 @@ class DeployTests(unittest.TestCase):
         cycle=Cycle()
         S.run_deploy_schedule(cycle,stop,interval=0)
         self.assertEqual(cycle.count,1)
+
+class ViewerDeployTests(unittest.TestCase):
+    def test_owner_viewer_uses_pinned_candidate_and_verifies_result_without_bulk(self):
+        import fcntl
+        from viewer_deploy import ViewerDeploy
+        entered=threading.Event(); finish=threading.Event()
+        events=[]
+        class Host:
+            release=OTHER
+            def configured(self):return True
+            def current(self):return self.release
+            def candidate(self):return SHA
+            def update(self,sha,_fd):
+                events.append(sha);entered.set()
+                if not finish.wait(2):raise OSError('simulated timeout')
+                self.release=sha
+        class Cycle:
+            def status(self):
+                return {'targets':[],'groups':[{'id':'ngs','targets':['ngs-local','ngs-space']}],
+                        'allReady':False,'canDeployAll':False}
+            def trigger(self,target):D.reject(503,'NOT_READY')
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp).resolve(); private(root/'owner-key',(KEY+'\n').encode())
+            control=D.DeployControl(root,cycle=Cycle(),viewer=ViewerDeploy(root,Host()))
+            request=DeployTests().req
+            with started(S.server(0,deploy_control=control)) as port:
+                headers,result=DeployTests().auth(port)
+                self.assertIn('ngs-viewer',result['cycle']['groups'][0]['targets'])
+                def status():
+                    return json.loads(request(port,'/api/deployments',headers=headers)[2])['cycle']['targets'][0]
+                def wait(s):
+                    for _ in range(60):
+                        row=status()
+                        if row['state']==s:return row
+                        threading.Event().wait(.01)
+                    self.fail(f'Viewer did not reach {s}: {row}')
+                before=wait('ready')
+                self.assertEqual((before['currentSha'],before['candidateSha'],before['manualOnly']),(OTHER,SHA,True))
+                command={'action':'deploy-viewer','target':'ngs-viewer','sha':SHA}
+                mod={**headers,'X-OPS-Deploy-CSRF':result['csrf']}
+                self.assertEqual(request(port,'/api/deployments',command,headers)[0],403)
+                self.assertEqual(request(port,'/api/deployments',{**command,'sha':OTHER},mod)[0],409)
+                self.assertEqual(request(port,'/api/deployments',{**command,'argv':['bad']},mod)[0],400)
+                self.assertEqual(request(port,'/api/deployments',{'action':'wake','target':'all'},mod)[0],503)
+                self.assertEqual(events,[])
+                lock=root/'cycle.lock';private(lock,b'')
+                with lock.open('rb') as held:
+                    fcntl.flock(held,fcntl.LOCK_EX)
+                    self.assertEqual(request(port,'/api/deployments',command,mod)[0],409)
+                self.assertEqual(request(port,'/api/deployments',command,mod)[0],202)
+                try:
+                    self.assertTrue(entered.wait(2))
+                    self.assertEqual(wait('running')['currentSha'],OTHER)
+                    self.assertEqual(request(port,'/api/deployments',command,mod)[0],409)
+                finally:finish.set()
+                after=wait('current')
+                self.assertEqual(after['currentSha'],SHA)
+                self.assertEqual(after['observed']['sha'],SHA)
+                self.assertEqual(events,[SHA])

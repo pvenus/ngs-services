@@ -294,6 +294,11 @@ class Handler(BaseHTTPRequestHandler):
             if action=='session' and set(value)=={'ownerKey'}:
                 session=control.begin(value['ownerKey'])
                 return self.send(200,{'ok':True},cookie=f'{COOKIE}={session}; HttpOnly; SameSite=Strict; Path=/api/deployments; Max-Age={TTL}')
+            if action=='wake' and set(value)=={'action','target','sha'} and value['action']=='deploy-viewer' and value['target']=='ngs-viewer':
+                token=self.headers.get_all('X-OPS-Deploy-CSRF',[])
+                if len(token)!=1 or not KEY.fullmatch(token[0]):
+                    return self.send(403,{'error':'OPS_DEPLOY_CSRF_DENIED'})
+                return self.send(202,control.deploy_viewer(sid,token[0],value['sha']))
             if action=='wake' and set(value)=={'action','target','sha'} and value['action']=='queue-space' and value['target']=='ngs-space':
                 token=self.headers.get_all('X-OPS-Deploy-CSRF',[])
                 if len(token)!=1 or not KEY.fullmatch(token[0]):

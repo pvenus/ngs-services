@@ -287,3 +287,33 @@ test('re-proven failed image keeps its failure badge and submits exact single-ro
  assert.equal(requests.length,1);
  assert.deepEqual(JSON.parse(requests[0][1].body),{action:'retry-worker',target:'worker-image',sha:a,offerSha256:'c'.repeat(64)});
 });
+
+test('Viewer shows live and verified commits and enables one exact Mac update, separate from bulk',async()=>{
+ const model=data({all:false});
+ model.cycle.groups.find(x=>x.id==='ngs').targets.push('ngs-viewer');
+ const item={id:'ngs-viewer',group:'ngs',state:'ready',candidateSha:b,currentSha:a,canDeploy:true,manualOnly:true};
+ model.cycle.targets.push(item);
+ const app=fixtures(async(_url,{method})=>method==='POST'?Response.json({}, {status:202}):Response.json(model));
+ await flush();
+ const row=app.row('ngs-viewer');
+ assert.ok(app.find(row,n=>n.textContent==='설치 버전: '+a.slice(0,12)));
+ assert.ok(app.find(row,n=>n.textContent==='검증된 버전: '+b.slice(0,12)));
+ assert.equal(app.of('deploy-all').disabled,true);
+ const button=app.find(row,n=>n.tag==='button');
+ assert.equal(button.textContent,'Viewer 업데이트');
+ button.fire('click');await flush();
+ assert.equal(app.hits.filter(([,o])=>o.method==='POST').length,1);
+ assert.deepEqual(JSON.parse(app.hits.find(([,o])=>o.method==='POST')[1].body),
+  {action:'deploy-viewer',target:'ngs-viewer',sha:b});
+});
+
+test('failed Viewer update explains the recovery requirement without displaying raw logs',async()=>{
+ const model=data({all:false});
+ model.cycle.groups[0].targets.push('ngs-viewer');
+ model.cycle.targets.push({id:'ngs-viewer',group:'ngs',state:'failed',candidateSha:b,currentSha:a,canDeploy:true,
+  viewerError:'VIEWER_RESTORE_REQUIRED',failure:{code:'private raw output'}});
+ const app=fixtures(async()=>Response.json(model));await flush();
+ const row=app.row('ngs-viewer');
+ assert.ok(app.find(row,n=>n.textContent==='이전 실행본의 재시작을 확인해야 합니다.'));
+ assert.equal(app.find(row,n=>n.textContent==='private raw output'),undefined);
+});

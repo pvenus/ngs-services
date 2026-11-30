@@ -8,7 +8,7 @@ const stateLabels={
  failed:'실패 · 확인 필요',unknown:'상태 확인 필요',
 };
 const groupLayout={
- ngs:{label:'NGS',targets:[['ngs-local','로컬'],['ngs-space','스페이스']]},
+ ngs:{label:'NGS',targets:[['ngs-local','로컬'],['ngs-space','스페이스'],['ngs-viewer','Viewer (Mac)']]},
  services:{label:'서비스',targets:[['request-service','RS'],['rs-mcp','RS-MCP'],['workflow-planner','Workflow Planner'],['filex-writer','Filex 저장기'],['backend-stack','백엔드 스택 · PDS 포함']]},
  workers:{label:'워커',targets:[['worker-document','문서 1'],['worker-document-2','문서 2'],['worker-file','파일'],['worker-image','이미지 1'],['worker-image-2','이미지 2'],['worker-image-3','이미지 3'],['worker-image-4','이미지 4'],
   ['worker-animation','애니메이션'],['worker-upscale','업스케일'],['worker-postprocess','후처리'],['worker-audio','음악']]},
@@ -162,9 +162,15 @@ function groupSection(id,layout,value,targets){
  }
  head.append(columns);table.append(head,body);scroll.append(table);section.append(scroll);
  for(const [target,label] of layout.targets){
+  if(target==='ngs-viewer'&&!targets.has(target))continue;
   const item=targets.get(target),state=Object.hasOwn(stateLabels,item?.state)?item.state:'unknown';
   const row=node('tr');row.dataset.deployTarget=target;row.dataset.deployState=state;
   const name=node('th',label);name.scope='row';if(target==='backend-stack')name.append(node('small','PDS와 연결된 백엔드 서비스가 함께 교체됩니다.'));
+  if(target==='ngs-viewer'){
+   name.append(node('small','이 Mac만 업데이트 · team-viewer-stable'));
+   if(isSha(item.currentSha))name.append(node('small','설치 버전: '+item.currentSha.slice(0,12)));
+   if(isSha(item.candidateSha))name.append(node('small','검증된 버전: '+item.candidateSha.slice(0,12)));
+  }
   const spaceUnlinked=target==='ngs-space'&&spacePublicationUnlinked(item);
   if(target==='ngs-space'){
    const host=item?.publication?.provider==='chatgpt-sites'&&item.publication.hostname===spacePublicationHost?
@@ -182,6 +188,18 @@ function groupSection(id,layout,value,targets){
   const stateCell=node('td'),badge=node('span',spaceUnlinked?'자동 게시 미연결':stateLabels[state],'deploy-state');stateCell.append(badge);
   const prepare=preparationText(value.preparation?.targets?.[target]);
   if(prepare)stateCell.append(node('small',prepare));
+  if(target==='ngs-viewer'){
+   const codes={
+    VIEWER_STABLE_CHANGED:'배포 중 검증된 버전이 변경됐습니다. 최신 버전을 다시 확인해 주세요.',
+    VIEWER_STABLE_UNAVAILABLE:'GitHub의 검증된 Viewer 버전을 확인하지 못했습니다.',
+    VIEWER_VERSION_UNVERIFIED:'실행 중인 Viewer 버전을 확인하지 못했습니다.',
+    VIEWER_UPDATE_BUSY:'동기화를 안전하게 멈추지 못했습니다. 완료 후 다시 시도하세요.',
+    VIEWER_UPDATE_FAILED:'Viewer 업데이트 스크립트가 실패했습니다.',
+    VIEWER_PRIOR_RESTORED:'업데이트 실패 · 이전 Viewer 버전 복구를 확인했습니다.',
+    VIEWER_RESTORE_REQUIRED:'이전 실행본의 재시작을 확인해야 합니다.',
+   };
+   if(Object.hasOwn(codes,item.viewerError))stateCell.append(node('small',codes[item.viewerError]));
+  }
   const failure=item?.failure;
   if(state==='failed'&&target==='ngs-local')localFailureStatus(stateCell,failure);
   else if(state==='failed'&&typeof failure?.code==='string'&&/^TARGET_[A-Z_]+$/u.test(failure.code)&&failure.code.length<60){
@@ -196,7 +214,7 @@ function groupSection(id,layout,value,targets){
   const handoff=spaceUnlinked&&!queue?spaceHandoff(item):null;
   const retry=target==='ngs-local'?localRetry(item):null;
   const retryImage=imageRetry(target,item);
-  const action=node('td'),button=node('button',retry||retryImage?'같은 버전 다시 배포':queue?'스페이스 게시 요청':handoff?(handoff.url?'배포 스레드에 전달':'배포 요청 복사'):'배포','deploy-row-action');button.type='button';
+  const action=node('td'),button=node('button',retry||retryImage?'같은 버전 다시 배포':queue?'스페이스 게시 요청':handoff?(handoff.url?'배포 스레드에 전달':'배포 요청 복사'):target==='ngs-viewer'?'Viewer 업데이트':'배포','deploy-row-action');button.type='button';
   button.setAttribute('aria-label',retry?'로컬 같은 버전 다시 배포':queue?'스페이스 게시 요청':handoff?'배포 스레드에 전달 (직접 전송)':label+' 배포');
   button.disabled=active||(!retry&&(queue?(!publication.canRequest||!publication.candidate||publication.busy||publication.blocked):(!handoff&&(item?.canDeploy!==true||state==='running'||spaceUnlinked))));
   rowButtons.set(target,button);action.append(button);
@@ -208,7 +226,8 @@ function groupSection(id,layout,value,targets){
    const fallback=node('textarea');fallback.readOnly=true;fallback.hidden=true;
    fallback.setAttribute('aria-label','복사할 배포 요청 문구');action.append(fallback);
    button.addEventListener('click',()=>{if(!button.disabled)void openSpaceHandoff(handoff,fallback)});
-  }else button.addEventListener('click',()=>void deploy(target,button));
+  }else if(target==='ngs-viewer')button.addEventListener('click',()=>void deployViewer(button));
+  else button.addEventListener('click',()=>void deploy(target,button));
   row.append(name,stateCell,evidenceCell(item?.observed),action);body.append(row);
  }
  return section;
@@ -281,6 +300,13 @@ async function retryWorker(target,button,shown){
  if(!exact||exact.sha!==shown.sha||exact.offerSha256!==shown.offerSha256)return;
  await submitDeployment({action:'retry-worker',target,sha:exact.sha,offerSha256:exact.offerSha256},
   '이미지 워커의 같은 버전 재배포를 요청하는 중입니다.');
+}
+async function deployViewer(button){
+ if(active||!current||button.disabled)return;
+ const item=current.targets.get('ngs-viewer');
+ if(!item?.canDeploy||!isSha(item.candidateSha))return;
+ await submitDeployment({action:'deploy-viewer',target:'ngs-viewer',sha:item.candidateSha},
+  '이 Mac의 Viewer를 업데이트하는 중입니다.');
 }
 async function deploy(target,button){
  if(active||!current||button.disabled)return;

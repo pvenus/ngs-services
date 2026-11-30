@@ -60,7 +60,7 @@ def bounded_private(path, limit):
 
 
 class DeployControl:
-    def __init__(self, root, *, cycle=None, clock=time.monotonic):
+    def __init__(self, root, *, cycle=None, clock=time.monotonic, viewer=None):
         if cycle is None:
             from deploy_cycle import DeploymentCycle
             cycle = DeploymentCycle(root)
@@ -68,6 +68,7 @@ class DeployControl:
         self.cycle, self.clock = cycle, clock
         self.lock = threading.Lock()
         self.sessions = {}
+        self.viewer = viewer
 
     def _proof(self):
         secure_directory(self.root)
@@ -126,6 +127,11 @@ class DeployControl:
             try:
                 csrf=self._session(sid)
                 cycle=self.cycle.status()
+                if self.viewer:
+                    row=self.viewer.status()
+                    groups=[{**group,'targets':[*group['targets'],row['id']]} if group['id']=='ngs' else group
+                            for group in cycle['groups']]
+                    cycle={**cycle,'groups':groups,'targets':[*cycle['targets'],row]}
                 return {'csrf':csrf,'cycle':cycle,'observed':self._baseline()}
             except (OSError,ValueError):
                 reject(503,'OPS_DEPLOY_NOT_CONFIGURED')
@@ -135,6 +141,15 @@ class DeployControl:
             try:
                 self._session(sid,csrf)
                 return self.cycle.trigger(selection)
+            except (OSError,ValueError):
+                reject(503,'OPS_DEPLOY_NOT_CONFIGURED')
+
+    def deploy_viewer(self, sid, csrf, sha):
+        with self.lock:
+            try:
+                self._session(sid,csrf)
+                if self.viewer is None:reject(503,'VIEWER_NOT_CONFIGURED')
+                return self.viewer.trigger(sha)
             except (OSError,ValueError):
                 reject(503,'OPS_DEPLOY_NOT_CONFIGURED')
 
@@ -166,4 +181,5 @@ def from_environment(env=os.environ, *, root=None):
                 return None
         except (OSError,ValueError):
             return None
-    return DeployControl(root)
+    from viewer_deploy import ViewerDeploy
+    return DeployControl(root,viewer=ViewerDeploy(root))
