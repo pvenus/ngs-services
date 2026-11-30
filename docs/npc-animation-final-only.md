@@ -2,8 +2,12 @@
 
 * New Local named-animation requests use `ngs.npc-animation.generate.v4`. One
   request selects one name, one motion preset and one verified portrait expansion.
-  The workflow keeps separate quarter-portrait and pixel-portrait tracks, each
-  with the eight recognized direction keys and its original timing.
+  A request may select `presentations: ["quarter"]`, `["pixel"]`, or both.
+  The UI selects both by default, and an omitted field from older clients also
+  means both. Each chosen track renders independently from its respective
+  portrait variant, with eight motion direction keys and original timing.
+  Unselected tracks are never scheduled. The Wan seed is task-derived: retries
+  reuse a task's seed, but creating a fresh request changes its task identities.
 * In each directional task, animation rendering → 2× SeedVR2 → 1/4 resize is
   mandatory. Only the pixel track adds palette processing. Once storage verifies
   the exact reserved claim, PDS alone marks the directional task complete.

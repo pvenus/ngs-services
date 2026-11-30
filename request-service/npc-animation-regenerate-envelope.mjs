@@ -34,14 +34,18 @@ export const npcAnimationDiagonalSchema='ngs.npc-animation.generate.v3';
 export const npcAnimationFinalSchema='ngs.npc-animation.generate.v4';
 const dualSchema=s=>[npcAnimationDualSchema,npcAnimationDiagonalSchema,npcAnimationFinalSchema].includes(s);
 export const npcAnimationGenerateSchemas=[npcAnimationGenerateSchema,npcAnimationDualSchema,npcAnimationDiagonalSchema,npcAnimationFinalSchema];
-export const animationSources=payload=>dualSchema(payload.schemaVersion)?['quarter','pixel']:[undefined];
+export const animationSources=payload=>dualSchema(payload.schemaVersion)?(payload.presentations??['quarter','pixel']):[undefined];
 export const animationSourceSlot=(presetId,source)=>source===undefined?presetId:source+':'+presetId;
 const validName=name=>typeof name==='string'&&name.length>0&&name.length<=100&&name===name.trim().normalize('NFC')&&
  !/[\x00-\x1f\x7f-\x9f\u2028\u2029\\/\uD800-\uDFFF]/u.test(name);
 export function validateNpcAnimationGenerate(value,projectId){
  const bad=()=>Error('NGS_NPC_ANIMATION_GENERATE_PAYLOAD_INVALID');
  if(!npcAnimationGenerateSchemas.includes(value?.schemaVersion))throw bad();
- const {animationNames,...base}=value;
+ const {animationNames,presentations,...base}=value;
+ if(Object.hasOwn(value,'presentations')&&(value.schemaVersion!==npcAnimationFinalSchema||
+    !Array.isArray(presentations)||presentations.length<1||presentations.length>2||
+    ![...presentations].every(x=>x==='quarter'||x==='pixel')||
+    new Set(presentations).size!==presentations.length))throw bad();
  validateNpcAnimationRegenerate({...base,schemaVersion:npcAnimationRegenerateExpansionSchema},projectId);
  if(dualSchema(value.schemaVersion)&&(value.motionSelection.length!==1||typeof animationNames?.[0]?.name!=='string'||animationNames[0].name.length>90))throw bad();
  if(!Array.isArray(animationNames)||animationNames.length!==value.motionSelection.length||

@@ -55,3 +55,27 @@ for(const revision of ['v2','v3','v4'])test(revision+' takes one named motion an
  const bulk={...payload,motionSelection:legacy.motionSelection,animationNames:legacy.motionSelection.map((x,i)=>({presetId:x.presetId,name:'bulk'+i}))};
  assert.throws(()=>buildPlan({...row,payload:bulk,payloadSha256:sha(canonical(bulk))}),/ANIMATION_GENERATE_PAYLOAD_INVALID/);
 });
+
+test('v4 accepts zero legacy field, one chosen output, or both, never plans unchecked outputs',t=>{
+ const root=mkdtempSync(join(realpathSync(tmpdir()),'npc-variant-intake-'));
+ const inbox=openOfficialInbox(join(root,'request-service'));
+ t.after(()=>{inbox.close();rmSync(root,{recursive:true,force:true});});
+ const v4={...make(),schemaVersion:'ngs.npc-animation.generate.v4'};
+ const register=(id,payload)=>inbox.register({sourceId:'local',idempotencyKey:id,requestType:npcAnimationGenerateType,payload});
+ const plan=payload=>{
+  const official=register('accepted-'+(payload.presentations?.join('-')??'legacy'),payload);
+  return buildPlan({officialRequestId:official.officialRequestId,projectId:'binari',requestType:npcAnimationGenerateType,
+   schemaVersion:payload.schemaVersion,payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:1}).tasks;
+ };
+ for(const styles of [undefined,['quarter'],['pixel'],['quarter','pixel']]){
+  const tasks=plan(styles?{...v4,presentations:styles}:v4);
+  const variants=styles??['quarter','pixel'];
+  assert.equal(tasks.length,variants.length*24);
+  assert.deepEqual([...new Set(tasks.map(x=>x.input.animation.sourcePresentation))],variants);
+  for(const variant of variants)assert.equal(tasks.filter(x=>x.input.animation.sourcePresentation===variant&&x.workerType==='animation').length,8);
+ }
+ for(const [i,presentations] of [[],null,['bogus'],['pixel','pixel'],'pixel',[{}]].entries()){
+  assert.throws(()=>register('rejected-'+i,{...v4,presentations}),/ANIMATION_GENERATE_PAYLOAD_INVALID/);
+ }
+ assert.throws(()=>register('old-choice',{...v4,schemaVersion:'ngs.npc-animation.generate.v3',presentations:['quarter']}),/ANIMATION_GENERATE_PAYLOAD_INVALID/);
+});

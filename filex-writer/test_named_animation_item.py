@@ -141,7 +141,8 @@ class NamedItem(old.RegenerationTests):
         for salt,dims in [('2',(768,432)),('3',(384,216))]:
             oid='request.official.'+salt*64
             req={'schemaVersion':'ngs.npc-animation.generate.v4','projectId':'binari','npcId':self.owner,
-                 'motionSelection':[self.pick],'portrait':pin,'animationNames':[{'presetId':preset,'name':name}]}
+                 'motionSelection':[self.pick],'portrait':pin,'animationNames':[{'presetId':preset,'name':name}],
+                 'presentations':[presentation]}
             key='animation_motion_'+hashlib.sha256((presentation+':'+preset).encode()).hexdigest()[:16]+'_'+direction
             tid='workflow.task.'+digest([oid,key])
             inp={'npcId':self.owner,'direction':direction,'motion':preset,'posePreset':self.pick['posePreset'],

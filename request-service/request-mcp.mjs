@@ -79,7 +79,7 @@ const npcAnimationRegeneratePayload={type:'object',properties:{schemaVersion:{en
   required:['sourceId','sourceSha256','officialRequestId'],additionalProperties:false}},
  required:['schemaVersion','projectId','npcId','motionSelection'],additionalProperties:false};
 const npcAnimationGeneratePayload={...npcAnimationRegeneratePayload,properties:{...npcAnimationRegeneratePayload.properties,
- schemaVersion:{const:npcAnimationFinalSchema},animationNames:{type:'array',minItems:1,items:{type:'object',
+ schemaVersion:{const:npcAnimationFinalSchema},presentations:{type:'array',description:'Selected outputs. Omit only for older clients (both outputs).',minItems:1,maxItems:2,uniqueItems:true,items:{enum:['quarter','pixel']}},animationNames:{type:'array',minItems:1,items:{type:'object',
  properties:{presetId:{type:'string',pattern:selectedMotionIdPattern},name:{type:'string',minLength:1,maxLength:100}},
  required:['presetId','name'],additionalProperties:false}}},
  required:[...npcAnimationRegeneratePayload.required,'portrait','animationNames']};

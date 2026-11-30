@@ -177,7 +177,7 @@
         "named motion selections"
       ],
       "outputs": [
-        "published final resized drawing frames in eight directions in each of two appearances"
+        "published final resized drawing frames in eight directions for each requested appearance (quarter, pixel, or both; older requests default to both)"
       ],
       "preconditions": [
         "operator selected this exact expansion before requesting animation"

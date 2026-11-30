@@ -22,7 +22,13 @@ def validate_aggregate(request,request_type):
  if request_type in ('npc.animation.regenerate','npc.animation.generate-named'):
   named=request_type=='npc.animation.generate-named'
   pin=request.get('portrait');motions=request.get('motionSelection')
-  if (schema not in (('ngs.npc-animation.generate.v1','ngs.npc-animation.generate.v2','ngs.npc-animation.generate.v3','ngs.npc-animation.generate.v4') if named else ('ngs.npc-animation.regenerate.v3',)) or set(request)!=({'schemaVersion','projectId','npcId','motionSelection','portrait'}|({'animationNames'} if named else set())) or
+  has_presentations='presentations' in request
+  if has_presentations:
+   sources=request['presentations']
+   if not (named and schema=='ngs.npc-animation.generate.v4' and type(sources)is list and 1<=len(sources)<=2
+       and all(x in ('quarter','pixel') for x in sources) and len(set(sources))==len(sources)):
+    raise ValueError('NPC_NAMED_ANIMATION_REQUEST_INVALID')
+  if (schema not in (('ngs.npc-animation.generate.v1','ngs.npc-animation.generate.v2','ngs.npc-animation.generate.v3','ngs.npc-animation.generate.v4') if named else ('ngs.npc-animation.regenerate.v3',)) or set(request)!=({'schemaVersion','projectId','npcId','motionSelection','portrait'}|({'animationNames'} if named else set())|({'presentations'} if has_presentations else set())) or
       request.get('projectId')!='binari' or not isinstance(request.get('npcId'),str) or
       not re.fullmatch(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}',request['npcId']) or
       type(pin)is not dict or set(pin)!={'sourceId','sourceSha256','officialRequestId'} or

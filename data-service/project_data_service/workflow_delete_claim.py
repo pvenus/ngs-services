@@ -273,6 +273,13 @@ class PrivatePlannerClaim:
             if regeneration:
                 expanded=named or row['schema_version']==REGENERATE_V3
                 fields={'schemaVersion','projectId','npcId','motionSelection'}|({'portrait'} if expanded else set())|({'animationNames'} if named else set())
+                sources=('quarter','pixel') if dual else (None,)
+                if named and row['schema_version']==GENERATE_FINAL_SCHEMA and isinstance(payload,dict) and 'presentations' in payload:
+                    choices=payload['presentations']
+                    require(type(choices)is list and 1<=len(choices)<=2 and all(x in sources for x in choices)
+                            and len(set(choices))==len(choices))
+                    sources=choices
+                    fields.add('presentations')
                 require(type(payload) is dict and set(payload)==fields
                         and payload['schemaVersion']==row['schema_version'] and payload['projectId']=='binari'
                         and payload['npcId']==owner)
@@ -294,7 +301,7 @@ class PrivatePlannerClaim:
                         require(type(name)is str and not re.search(r'[\x00-\x1f\x7f-\x9f\u2028\u2029\\/\ud800-\udfff]',name)
                                 and 0<len(name.encode('utf-16-le'))<=200 and name==unicodedata.normalize('NFC',name.strip()))
                         if dual:require(len(name.encode('utf-16-le'))<=180)
-                        for source in (('quarter','pixel') if dual else (None,)):
+                        for source in sources:
                             label=name+(' · '+('축소' if source=='quarter' else '픽셀') if source else '')
                             item_id='animation.'+hashlib.sha256(label.lower().encode('utf-8')).hexdigest()
                             require(all(x['id']!=item_id for x in animation_names.values()))
