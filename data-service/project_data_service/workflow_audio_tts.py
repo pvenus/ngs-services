@@ -1,5 +1,9 @@
 """Local voice design publication. Only PDS can complete the exact audio task."""
 import json
+import os
+import platform
+from pathlib import Path
+import stat
 import re
 import sqlite3
 import unicodedata
@@ -21,6 +25,29 @@ KEY='tts_voice_generate'
 SCHEMA='ngs.audio-tts-voice.v1'
 CAP='workflow.audio-tts-voice-write.v1'
 SAMPLE='쉿, 잠깐. 저 문 너머에서 들었느냐? … 괜찮다. 내 손을 잡아라. 내가 먼저 가마.'
+
+DRAMA_REVISION='2b0c8028998533972e77359cce56b8bf1c5d6d4a'
+def voice_enabled(mode, audio_enabled, *, home=None, system=None, machine=None):
+    if mode not in ('0','1','auto'):
+        raise ValueError('WORKFLOW_TTS_OPT_IN')
+    if mode!='auto':
+        return mode=='1'
+    if not audio_enabled or (system or platform.system())!='Darwin' or (machine or platform.machine())!='arm64':
+        return False
+    # Owner-prepared offline runtime marker, not a GPU or task availability check.
+    root=(home or Path.home())/'Workspaces/Workers/runtime/drama3-tts-voice-design'
+    marker=root/'verified.offline'
+    try:
+        parent=root.lstat()
+        st=marker.lstat()
+        if (root.resolve()!=root or not stat.S_ISDIR(parent.st_mode) or parent.st_uid!=os.getuid() or
+            parent.st_mode&0o077 or not stat.S_ISREG(st.st_mode) or st.st_size!=41 or
+            st.st_uid!=os.getuid() or st.st_mode&0o022):
+            return False
+        with os.fdopen(os.open(marker,os.O_RDONLY|os.O_NOFOLLOW)) as src:
+            return src.read(42)==DRAMA_REVISION+'\n'
+    except (OSError,UnicodeError):
+        return False
 
 def valid_text(v,limit):
     return (type(v) is str and 0<len(v.encode('utf-8'))<=limit and v==v.strip()

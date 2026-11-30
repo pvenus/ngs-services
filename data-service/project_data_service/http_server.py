@@ -692,9 +692,8 @@ def serve(storage_root: Path, host: str, port: int):
         server.workflow_audio_separate=WorkflowAudioSeparate(app.concept,planner,writer_factory=lambda:writer('audio'))
         from .workflow_audio_effect import AudioEffect
         server.workflow_audio_effect=AudioEffect(planner,lambda:writer('audio'))
-    tts=os.environ.get('PDS_WORKFLOW_TTS_VOICE','0')
-    if tts not in ('0','1'):raise ValueError('WORKFLOW_TTS_OPT_IN')
-    if tts=='1':
+    from .workflow_audio_tts import voice_enabled
+    if voice_enabled(os.environ.get('PDS_WORKFLOW_TTS_VOICE','auto'),bgm=='1'):
         if not hasattr(server,'workflow_delete'):raise ValueError('WORKFLOW_TTS_PLANNER_PIN_REQUIRED')
         from .filex_writer_binding import writer
         from .workflow_audio_tts import AudioTtsVoice

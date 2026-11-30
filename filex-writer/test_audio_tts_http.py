@@ -9,7 +9,7 @@ from urllib.error import HTTPError
 from concept_store import ConceptStore
 from project_data_service.filex_cas_transport import FilexCASTransport
 from project_data_service.http_server import Handler
-from project_data_service.workflow_audio_tts import AudioTtsVoice,PATH,CAP,SAMPLE
+from project_data_service.workflow_audio_tts import AudioTtsVoice,PATH,CAP,SAMPLE,DRAMA_REVISION,voice_enabled
 from project_data_service.workflow_delete_claim import PrivatePlannerClaim
 from test_scope_registry import UnifiedFixture
 from test_workflow_audio_http import wav
@@ -18,6 +18,23 @@ from workflow_audio_store import AudioResult,sha
 REPO=Path(__file__).resolve().parents[1]
 
 class TtsVoiceFixture(UnifiedFixture):
+    def test_macos_auto_activation_requires_verified_local_runtime(self):
+        root=self.root/'Workspaces/Workers/runtime/drama3-tts-voice-design'
+        root.mkdir(parents=True,mode=0o700)
+        options=dict(home=self.root,system='Darwin',machine='arm64')
+        self.assertFalse(voice_enabled('auto',True,**options))
+        marker=root/'verified.offline'
+        marker.write_text(DRAMA_REVISION+'\n')
+        marker.chmod(0o600)
+        self.assertTrue(voice_enabled('auto',True,**options))
+        self.assertFalse(voice_enabled('0',True,**options))
+        self.assertFalse(voice_enabled('auto',False,**options))
+        self.assertFalse(voice_enabled('auto',True,**{**options,'system':'Linux'}))
+        untrusted=self.root/'untrusted'
+        marker.rename(untrusted)
+        marker.symlink_to(untrusted)
+        self.assertFalse(voice_enabled('auto',True,**options))
+
     @skipUnless(os.environ.get("NGS_TTS_E2E_WORKERS"),"set NGS_TTS_E2E_WORKERS to the exact Workers checkout")
     def test_formal_voice_request_claim_output_and_exact_lifecycle(self):
         self._formal_voice_lifecycle(False)
