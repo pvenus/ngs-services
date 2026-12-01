@@ -6,7 +6,7 @@ import {validateOfficialSubmit} from '../request-service/request-envelope.mjs';
 import {npcI2vType,npcI2vSchema,npcI2vKey,npcI2vResultRef,validateNpcI2v} from './npc-i2v-contract.mjs';
 
 const payload={schemaVersion:npcI2vSchema,projectId:'binari',npcId:'character.seojin',name:'검술 시안',
- portrait:{sourceId:'named-combat',direction:'ne',sha256:'a'.repeat(64)},seed:281474976710655,motionPrompt:'One forward sweep.\nKeep the camera fixed.'};
+ portrait:{sourceId:'named-combat',direction:'ne',stage:'quarter',sha256:'a'.repeat(64)},seed:281474976710655,motionPrompt:'One forward sweep.\nKeep the camera fixed.'};
 test('formal I2V request keeps the exact prompt and pins one original directional portrait',()=>{
  const registered=validateOfficialSubmit({sourceId:'local',requestType:npcI2vType,idempotencyKey:'i2v-fixture-one',payload});
  assert.equal(registered.payload,canonical(payload));assert.equal(registered.payloadSha256,sha(canonical(payload)));
@@ -17,7 +17,7 @@ test('formal I2V request keeps the exact prompt and pins one original directiona
  assert.equal(npcI2vResultRef(payload.npcId,officialRequestId),
   'binari/npcs/character.seojin/i2v-animations/'+officialRequestId+'/metadata.json');
  for(const portrait of [{...payload.portrait,direction:'e'},{...payload.portrait,sourceId:'../representative'},
-  {...payload.portrait,sha256:'abc'}, {...payload.portrait,url:'file:///fixture'}])
+  {...payload.portrait,sha256:'abc'}, {...payload.portrait,url:'file:///fixture'}, {...payload.portrait,stage:'pixel-source'}, {...payload.portrait,sourceId:'standard-representative'}])
   assert.throws(()=>validateNpcI2v({...payload,portrait}),/INVALID/);
  for(const seed of [-1,0.25,2**48,'1',true])assert.throws(()=>validateNpcI2v({...payload,seed}),/INVALID/);
  assert.throws(()=>validateNpcI2v({...payload,motionPrompt:'embedding:local'}),/INVALID/);

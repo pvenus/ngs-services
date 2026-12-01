@@ -11,11 +11,11 @@ class NpcI2vHttp(UnifiedFixture):
  def test_claim_selects_single_pinned_portrait_and_publishes_only_video_and_metadata(self):
   who='character.fixture'; oid='request.official.'+'c'*64
   root=self.data/'npcs'/who
-  src=root/'assets/portraits/expansions/named-combat/ne/original.png'
+  src=root/'assets/portraits/production/combat/ne/quarter.png'
   src.parent.mkdir(parents=True); still=png(0); src.write_bytes(still)
-  pin={'sourceId':'named-combat','direction':'ne','sha256':sha(still)}
-  meta={'id':who,'portraitExpansions':{'named-combat':{'officialRequestId':oid,
-         'directions':{'ne':{'original':{'officialRequestId':oid,'assetId':sha(still)+'.png'}}}}}}
+  pin={'sourceId':'named-combat','direction':'ne','stage':'quarter','sha256':sha(still)}
+  meta={'id':who,'namedPortraits':{'combat':{'officialRequestId':oid}},
+        'portraitProduction':{'combat':{'ne':{'quarter':{'officialRequestId':oid,'assetId':sha(still)+'.png'}}}}}
   (root/'metadata.json').write_text(json.dumps(meta))
   request={'schemaVersion':'ngs.npc-animation-i2v.v1','projectId':'binari','npcId':who,'portrait':pin,'name':'서진 시안','seed':0,'motionPrompt':'One test.\nSecond line.'}
   db=self.root/'planner.sqlite'

@@ -16,11 +16,15 @@ def sha(b):return hashlib.sha256(b).hexdigest()
 def keys(v,k):return type(v) is dict and set(v)==set(k.split())
 def canonical(v):return json.dumps(v,sort_keys=True,separators=(',',':'),ensure_ascii=False,allow_nan=False).encode()
 def ref(npc,oid):return f'binari/npcs/{npc}/i2v-animations/{oid}/metadata.json'
+def valid_pin(r):
+ return ((keys(r,'sourceId direction sha256') or keys(r,'sourceId direction sha256 stage') and
+          r['stage'] in ('original','quarter','pixel') and r['sourceId']!='standard-representative')
+         and match(SOURCE,r['sourceId']) and r['direction'] in DIRECTIONS and match(HASH,r['sha256']))
 def validate(p):
  fields='schemaVersion projectId npcId name portrait motionPrompt'
  need((keys(p,fields) or keys(p,fields+' seed') and type(p['seed']) is int and 0<=p['seed']<2**48) and p['schemaVersion']==SCHEMA and p['projectId']=='binari' and match(ID,p['npcId']))
  r=p['portrait']; name=p['name']; prompt=p['motionPrompt']
- need(keys(r,'sourceId direction sha256') and match(SOURCE,r['sourceId']) and r['direction'] in DIRECTIONS and match(HASH,r['sha256']))
+ need(valid_pin(r))
  need(type(name)is str and 0<len(name.encode('utf-16-le'))<=180 and name.strip()==name and not re.search(r'[\x00-\x1f\x7f-\x9f]',name))
  need(type(prompt)is str and 0<len(prompt.encode('utf-16-le'))<=2000 and len(prompt.encode())<=2000 and prompt.strip()==prompt and
      not re.search(r'\bembedding:|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]',prompt,re.I))
@@ -28,10 +32,20 @@ def validate(p):
 def source(store,npc,pin):
  # A hash alone cannot select an asset: require the exact live NPC / portrait / direction.
  meta=json.loads(store.safe(npc+'/metadata.json').read_bytes())
- group=meta.get('portraitExpansions',{}).get(pin['sourceId'],{})
- original=group.get('directions',{}).get(pin['direction'],{}).get('original',{})
- need(meta.get('id')==npc and original.get('assetId')==pin['sha256']+'.png' and original.get('officialRequestId')==group.get('officialRequestId'))
- item=store.safe(f'{npc}/assets/portraits/expansions/{pin["sourceId"]}/{pin["direction"]}/original.png')
+ source_id,d,stage=pin['sourceId'],pin['direction'],pin.get('stage','original')
+ group=meta.get('portraitExpansions',{}).get(source_id)
+ if group:
+  selected=group.get('directions',{}).get(d,{}).get(stage,{})
+  parent=group.get('officialRequestId')
+  family='expansions/'+source_id
+ else:
+  need(source_id.startswith('named-'))
+  key=source_id[6:]
+  parent=meta.get('namedPortraits',{}).get(key,{}).get('officialRequestId')
+  selected=meta.get('portraitProduction',{}).get(key,{}).get(d,{}).get(stage,{})
+  family='production/'+key
+ need(meta.get('id')==npc and match(OID,parent) and selected.get('assetId')==pin['sha256']+'.png' and selected.get('officialRequestId')==parent)
+ item=store.safe(f'{npc}/assets/portraits/{family}/{d}/{stage}.png')
  need(item.is_file() and item.stat().st_size<=8*1024*1024)
  b=item.read_bytes()
  need(b.startswith(b'\x89PNG\r\n\x1a\n') and sha(b)==pin['sha256'])
@@ -41,7 +55,7 @@ def call(store,op,p):
  npc=p['npcId']
  if op=='source':
   need(keys(p,'npcId portrait'))
-  pin=p['portrait'];need(keys(pin,'sourceId direction sha256') and match(SOURCE,pin['sourceId']) and pin['direction'] in DIRECTIONS and match(HASH,pin['sha256']))
+  pin=p['portrait'];need(valid_pin(pin))
   with store.owner_lock(npc):b=source(store,npc,pin)
   return {'sha256':sha(b),'base64':base64.b64encode(b).decode('ascii')}
  oid=p.get('officialRequestId');need(match(OID,oid))

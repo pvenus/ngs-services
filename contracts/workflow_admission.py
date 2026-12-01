@@ -23,7 +23,8 @@ def validate_aggregate(request,request_type):
   if (schema!='ngs.npc-animation-i2v.v1' or (set(request)-{'seed'})!={'schemaVersion','projectId','npcId','name','portrait','motionPrompt'} or
       ('seed' in request and (type(request['seed']) is not int or not 0<=request['seed']<2**48)) or
       request.get('projectId')!='binari' or not match(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}',request.get('npcId')) or
-      type(pin)is not dict or set(pin)!={'sourceId','direction','sha256'} or not match(r'(?:standard-(?:representative|idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})',pin['sourceId']) or
+      type(pin)is not dict or (set(pin)-{'stage'})!={'sourceId','direction','sha256'} or
+      ('stage' in pin and (pin['stage'] not in ('original','quarter','pixel') or pin['sourceId']=='standard-representative')) or not match(r'(?:standard-(?:representative|idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})',pin['sourceId']) or
       pin['direction'] not in ('n','ne','se','s','sw','nw') or not match(r'[0-9a-f]{64}',pin['sha256']) or
       type(name)is not str or not name or name.strip()!=name or re.search(r'[\x00-\x1f\x7f-\x9f\ud800-\udfff]',name) or len(name.encode('utf-16-le'))>180 or
       type(prompt)is not str or not prompt or prompt.strip()!=prompt or re.search(r'\bembedding:|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]',prompt,re.I) or

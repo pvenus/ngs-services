@@ -2,6 +2,7 @@ export const npcI2vType='npc.animation.i2v',npcI2vSchema='ngs.npc-animation-i2v.
 export const npcI2vKey='npc_i2v_render',npcI2vTask='npc.animation.i2v.render';
 export const npcI2vSeedMax=2**48-1;
 export const validNpcI2vSeed=v=>Number.isSafeInteger(v)&&v>=0&&v<=npcI2vSeedMax;
+export const npcI2vStages=['original','quarter','pixel'];
 export const npcI2vDirections=['n','ne','se','s','sw','nw'];
 export const npcI2vId=/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 export const npcI2vSource=/^(?:standard-(?:representative|idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})$/u;
@@ -14,7 +15,7 @@ export function validateNpcI2v(p,project='binari'){
  const fields=['schemaVersion','projectId','npcId','name','portrait','motionPrompt'];
  if(!(keys(p,fields)||keys(p,[...fields,'seed'])&&validNpcI2vSeed(p.seed))||project!=='binari'||p.projectId!==project||
   p.schemaVersion!==npcI2vSchema||!matches(p.npcId,npcI2vId)||!text(p.name,90)||/[\r\n\t]/u.test(p.name)||
-  !keys(p.portrait,['sourceId','direction','sha256'])||!matches(p.portrait.sourceId,npcI2vSource)||
+  !(keys(p.portrait,['sourceId','direction','sha256'])||keys(p.portrait,['sourceId','direction','sha256','stage'])&&npcI2vStages.includes(p.portrait.stage)&&p.portrait.sourceId!=='standard-representative')||!matches(p.portrait.sourceId,npcI2vSource)||
   !npcI2vDirections.includes(p.portrait.direction)||!matches(p.portrait.sha256,hash)||
   !text(p.motionPrompt,1000)||new TextEncoder().encode(p.motionPrompt).length>2000||/\bembedding:/iu.test(p.motionPrompt))
    throw Error('NGS_NPC_I2V_PAYLOAD_INVALID');
@@ -25,5 +26,5 @@ export const npcI2vPayloadSchema={type:'object',additionalProperties:false,
  properties:{seed:{type:'integer',minimum:0,maximum:npcI2vSeedMax},schemaVersion:{const:npcI2vSchema},projectId:{const:'binari'},npcId:{type:'string',pattern:npcI2vId.source},
  name:{type:'string',minLength:1,maxLength:90},motionPrompt:{type:'string',minLength:1,maxLength:1000},
  portrait:{type:'object',additionalProperties:false,required:['sourceId','direction','sha256'],
- properties:{sourceId:{type:'string',pattern:npcI2vSource.source},direction:{enum:npcI2vDirections},sha256:{type:'string',pattern:hash.source}}}}};
+ properties:{stage:{enum:npcI2vStages},sourceId:{type:'string',pattern:npcI2vSource.source},direction:{enum:npcI2vDirections},sha256:{type:'string',pattern:hash.source}}}}};
 export const npcI2vResultRef=(npcId,oid)=>'binari/npcs/'+npcId+'/i2v-animations/'+oid+'/metadata.json';
