@@ -648,7 +648,12 @@ export class PlannerStore{
      if(!plan)continue;
      const rows=evidence.all(row.official_request_id,plan.tasks.length+1);
      const keyed=new Map(rows.map(r=>[r.task_id,r]));
-     if(rows.length===plan.tasks.length&&plan.tasks.every(t=>exactStoredTask(keyed.get(t.id),t)&&keyed.get(t.id).result_ref===(t.type===productionType?productionRef(t.input):eightRef(t.input))))
+     // Existing six-way runs were persisted before the sibling derivatives.
+     // An exact legacy graph is valid; a partially recorded new graph is not.
+     let expected=plan.tasks;
+     if(row.schema_version===sixExpansionSchema && !rows.some(t=>/[_]sprite_(?:quarter|pixel)_/u.test(t.task_key)))
+      expected=expected.filter(t=>!['sprite-quarter','sprite-pixel'].includes(t.input.stage));
+     if(rows.length===expected.length&&expected.every(t=>exactStoredTask(keyed.get(t.id),t)&&keyed.get(t.id).result_ref===(t.type===productionType?productionRef(t.input):eightRef(t.input))))
       result.push({official_request_id:row.official_request_id});
      continue;
     }

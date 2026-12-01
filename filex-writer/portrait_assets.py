@@ -236,6 +236,8 @@ def portrait_eight_way(store,b,a=None):
 
 PROD_STAGES=('original','quarter','pixel-source','pixel')
 PROD_DIRECTIONS=('center',*DIRECTIONS)
+SPRITE_STAGES=('sprite-quarter','sprite-pixel')
+SPRITE_CANVAS=(448,352)
 
 def _portrait_dimensions(raw):
     if len(raw)<57 or raw[:16]!=b'\x89PNG\r\n\x1a\n\0\0\0\rIHDR':
@@ -279,8 +281,17 @@ def _production_basis(store, docs, b):
     mw,mh=_portrait_dimensions(center_raw)
     if min(mw,mh)<4 or max(mw,mh)>4096 or mw*mh>8388608:raise Conflict('NPC_PRODUCTION_MASTER_SIZE')
     canvas=(mw,mh) if stage=='original' else ((mw+2)//4,(mh+2)//4)
-    idx=PROD_STAGES.index(stage)
-    if stage=='original' or (stage,d)==('quarter','center'):
+    idx=(PROD_STAGES+SPRITE_STAGES).index(stage)
+    if stage in SPRITE_STAGES:
+        pin=track.get('original',{})
+        aid=pin.get('assetId')
+        if pin.get('officialRequestId')!=oid:
+            raise Conflict('NPC_SPRITE_PORTRAIT_PREDECESSOR_CHANGED')
+        source_raw=asset(store.safe(prefix+target+'/'+d+'/original.png'),aid)
+        if _portrait_dimensions(source_raw)!=(mw,mh):
+            raise Conflict('NPC_SPRITE_PORTRAIT_PREDECESSOR_SIZE')
+        canvas=SPRITE_CANVAS
+    elif stage=='original' or (stage,d)==('quarter','center'):
         source_raw=center_raw;aid=entry['assetId']
     else:
         predecessor=PROD_STAGES[idx-1]
@@ -288,7 +299,7 @@ def _production_basis(store, docs, b):
         if pin.get('officialRequestId')!=oid:raise Conflict('NPC_PRODUCTION_PREDECESSOR_CHANGED')
         aid=pin.get('assetId')
         source_raw=asset(store.safe(prefix+target+'/'+d+'/'+predecessor+'.png'),aid)
-    if not _portrait_stage_geometry('pixel-source' if stage=='pixel' else '',_portrait_dimensions(source_raw),(mw,mh) if idx<2 else canvas):
+    if stage not in SPRITE_STAGES and not _portrait_stage_geometry('pixel-source' if stage=='pixel' else '',_portrait_dimensions(source_raw),(mw,mh) if idx<2 else canvas):
         raise Conflict('NPC_PRODUCTION_PREDECESSOR_SIZE')
     character={k:str(meta.get(k) or owner) for k in ('name','role','slug')}
     character.update(npcId=owner,actId=str(meta.get('actId') or docs['metadata.json'].get('actId') or 'unspecified'),
@@ -422,7 +433,8 @@ def _portrait_direction_repair(store,b,a):
         writes.update({prefix+'metadata.json':encoded(updated),'metadata.json':encoded(next_root),
                        prefix+'.owned-assets.json':encoded(plan(owner,{**owner_docs,'metadata.json':updated}))})
         receipt={'requestId':receipt_id,'officialRequestId':oid,'direction':d,'operationHash':op,'result':result}
-        OwnedNPCStore.commit_owned(store,receipt_id,receipt,writes)
+        stale=[prefix+target+'/'+d+'/'+name+'.png' for name in SPRITE_STAGES if name in tracks.get(d,{})]
+        OwnedNPCStore.commit_owned(store,receipt_id,receipt,writes,removes=stale)
         for name,_,_ in carried:
             try:store.safe(scratch+'/'+name+'.json').unlink()
             except OSError:pass
@@ -438,7 +450,8 @@ def portrait_production(store,b,a=None):
            (matches(b['sourceId'],EIGHT) and matches(b['sourceSha256'],HASH) and type(b['registeredAt']) is int and
             0<=b['registeredAt']<2**53 if expanding else matches(b['key'],KEY) and not matches(b['key'],DEVICE)) and
            ('repair' not in b or expanding and _repair_address(b)) and
-           b['direction'] in PROD_DIRECTIONS and b['stage'] in PROD_STAGES and
+           b['direction'] in PROD_DIRECTIONS and b['stage'] in PROD_STAGES+SPRITE_STAGES and
+           (b['stage'] not in SPRITE_STAGES or ('repair' not in b and expanding and b['direction']!='center')) and
            (b['stage'],b['direction'])!=('original','center') and matches(b['officialRequestId'],OID)):
         raise ValueError('NPC_PRODUCTION_BINDING')
     if 'repair' in b:return _portrait_direction_repair(store,b,a)

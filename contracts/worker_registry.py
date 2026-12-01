@@ -88,11 +88,11 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        action.get('selectable') is not False or policy.get('kind')!='single-result' or policy.get('count')!=1 or
        policy.get('selection')!='none' or policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_AUDIO_EFFECT_TRIM_ADAPTER_CONTRACT')
-  elif action['id'] in ('npc.portrait.six-way','npc.portrait.six-way.quarter','npc.portrait.six-way.pixel-source','npc.portrait.six-way.pixel'):
-   root='npc.portrait.six-way';stages=[root,root+'.quarter',root+'.pixel-source',root+'.pixel']
+  elif action['id'] in ('npc.portrait.six-way','npc.portrait.six-way.quarter','npc.portrait.six-way.pixel-source','npc.portrait.six-way.pixel','npc.portrait.six-way.sprite-quarter','npc.portrait.six-way.sprite-pixel'):
+   root='npc.portrait.six-way';stages=[root,root+'.quarter',root+'.pixel-source',root+'.pixel',root+'.sprite-quarter',root+'.sprite-pixel']
    schema='ngs.npc-portrait-six-way.v1';i=stages.index(action['id'])
-   if (worker!=('image' if i in (0,2) else 'postprocess') or action.get('modelCalls')!=[6,0,7,0][i] or
-       action['dependsOn']!=stages[max(0,i-1):i] or
+   if (worker!=('image' if i in (0,2) else 'postprocess') or action.get('modelCalls')!=[6,0,7,0,0,0][i] or
+       action['dependsOn']!=(stages[max(0,i-1):i] if i<4 else [root]) or
        registry['requestTypes'].get('npc.portrait.eight-way',{}).get('plannerStages',{}).get(schema)!=stages or
        action.get('requestRequirements',{}).get('schemaVersion',{}).get('const')!=schema or
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or

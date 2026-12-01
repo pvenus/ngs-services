@@ -6,7 +6,7 @@ export const npcI2vFrameCounts=Array.from({length:17},(_,i)=>npcI2vFrameMin+i*np
 export const npcI2vSettings=({fps=16,steps=4,frameCount=fps+1}={})=>({fps,steps,frameCount});
 export const npcI2vSeedMax=2**48-1;
 export const validNpcI2vSeed=v=>Number.isSafeInteger(v)&&v>=0&&v<=npcI2vSeedMax;
-export const npcI2vStages=['original','quarter','pixel'];
+export const npcI2vStages=['original','quarter','pixel','sprite-quarter','sprite-pixel'];
 export const npcI2vDirections=['n','ne','se','s','sw','nw'];
 export const npcI2vId=/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 export const npcI2vSource=/^(?:standard-(?:representative|idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})$/u;
@@ -15,7 +15,7 @@ const hash=/^[a-f0-9]{64}$/u;
 const keys=(o,a)=>!!o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===a.length&&a.every(k=>Object.hasOwn(o,k));
 const matches=(v,p)=>typeof v==='string'&&p.test(v)&&!/[\r\n]/u.test(v);
 const text=(s,max)=>typeof s==='string'&&s.isWellFormed()&&s===s.trim()&&s.length>0&&s.length<=max&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/u.test(s);
-export const npcI2vReferencePath=/^npcs\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/assets\/portraits\/(?:(expansions)\/((?:standard-(?:idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47}))|(production)\/([a-z0-9][a-z0-9_-]{0,47}))\/(n|ne|se|s|sw|nw)\/(original|quarter|pixel)\.png$/u;
+export const npcI2vReferencePath=/^npcs\/([A-Za-z0-9][A-Za-z0-9._-]{0,127})\/assets\/portraits\/(?:(expansions)\/((?:standard-(?:idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47}))|(production)\/([a-z0-9][a-z0-9_-]{0,47}))\/(n|ne|se|s|sw|nw)\/(original|quarter|pixel|sprite-quarter|sprite-pixel)\.png$/u;
 export function npcI2vReferenceInfo(referencePath,npcId){
  if(typeof referencePath!=='string'||/[\r\n]/u.test(referencePath))return null;
  const match=npcI2vReferencePath.exec(referencePath);

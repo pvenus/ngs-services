@@ -32,7 +32,7 @@ def validate_aggregate(request,request_type):
  if request_type=='npc.animation.i2v':
   pin=request.get('portrait')
   def match(pattern,value):return type(value)is str and re.fullmatch(pattern,value) is not None
-  path_pattern=r'npcs/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/assets/portraits/(?:expansions/(?:standard-(?:idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})|production/[a-z0-9][a-z0-9_-]{0,47})/(?:n|ne|se|s|sw|nw)/(?:original|quarter|pixel)\.png'
+  path_pattern=r'npcs/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/assets/portraits/(?:expansions/(?:standard-(?:idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})|production/[a-z0-9][a-z0-9_-]{0,47})/(?:n|ne|se|s|sw|nw)/(?:original|quarter|pixel|sprite-quarter|sprite-pixel)\.png'
   ref=pin.get('referencePath') if type(pin)is dict else None
   path_match=re.fullmatch(path_pattern,ref) if type(ref)is str else None
   new_pin=path_match is not None and set(pin)=={'referencePath','sha256'} and path_match[1]==request.get('npcId')

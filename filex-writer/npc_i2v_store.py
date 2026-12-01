@@ -14,7 +14,7 @@ def sha(b):return hashlib.sha256(b).hexdigest()
 def keys(v,k):return type(v) is dict and set(v)==set(k.split())
 def canonical(v):return json.dumps(v,sort_keys=True,separators=(',',':'),ensure_ascii=False,allow_nan=False).encode()
 def ref(npc,oid):return f'binari/npcs/{npc}/i2v-animations/{oid}/metadata.json'
-REFERENCE_PATH=r'npcs/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/assets/portraits/(?:expansions/(?:standard-(?:idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})|production/[a-z0-9][a-z0-9_-]{0,47})/(?:n|ne|se|s|sw|nw)/(?:original|quarter|pixel)\.png'
+REFERENCE_PATH=r'npcs/([A-Za-z0-9][A-Za-z0-9._-]{0,127})/assets/portraits/(?:expansions/(?:standard-(?:idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})|production/[a-z0-9][a-z0-9_-]{0,47})/(?:n|ne|se|s|sw|nw)/(?:original|quarter|pixel|sprite-quarter|sprite-pixel)\.png'
 def valid_pin(r,npc):
  if keys(r,'referencePath sha256'):
   ref=r['referencePath']
@@ -170,14 +170,15 @@ def _new_sprite_handler():
        and not re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]',prompt))
   return r
 
- def origin(store,npc,pose,direction):
+ def origin(store,npc,pose,direction,variants=('quarter',)):
   need(matches(ID,npc) and matches(POSE,pose) and direction in DIR)
   # Legacy and current six-way packs have no east or west references; use the
   # nearest front diagonal and preserve its actual direction in the receipt.
   used=[direction]+([{'e':'se','w':'sw'}[direction]] if direction in ('e','w') else [])
   paths=[f'expansions/{pose}']+([f'production/{pose[6:]}'] if pose.startswith('named-') else [])
   for actual in used:
-   for stage in ('original','quarter','pixel'):
+   preferred=('sprite-pixel','sprite-quarter') if variants==['pixel'] else ('sprite-quarter','sprite-pixel')
+   for stage in (*preferred,'original','quarter','pixel'):
     for family in paths:
      relative=f'{npc}/assets/portraits/{family}/{actual}/{stage}.png'
      path=store.safe(relative)
@@ -235,8 +236,10 @@ def _new_sprite_handler():
   need(type(p)is dict and matches(ID,p.get('npcId')))
   npc=p['npcId']
   if op=='source':
-   need(keys(p,'npcId portraitName direction'))
-   with store.owner_lock(npc):reference,raw=origin(store,npc,p['portraitName'],p['direction'])
+   need(keys(p,'npcId portraitName direction') or
+        (keys(p,'npcId portraitName direction variants') and type(p['variants'])is list and
+         1<=len(p['variants'])<=2 and all(v in EDITION for v in p['variants']) and len(set(p['variants']))==len(p['variants'])))
+   with store.owner_lock(npc):reference,raw=origin(store,npc,p['portraitName'],p['direction'],p.get('variants',('quarter',)))
    return {'reference':reference,'base64':base64.b64encode(raw).decode('ascii')}
   oid=p.get('officialRequestId');need(matches(OID,oid))
   root=f'{npc}/spritesheets/{oid}'
@@ -259,7 +262,7 @@ def _new_sprite_handler():
     if any(prior.get(k)!=v for k,v in skeleton.items()) or prior['reference']['sha256']!=p['referenceSha256']:
      raise Conflict('NPC SpriteSheet direction already published with different bytes')
     return prior
-   reference,_=origin(store,npc,request['portraitName'],direction)
+   reference,_=origin(store,npc,request['portraitName'],direction,request['variants'])
    if reference['sha256']!=p['referenceSha256']:raise Conflict('NPC SpriteSheet portrait reference changed')
    parent=store.safe(root)
    parent.mkdir(parents=True,exist_ok=True)

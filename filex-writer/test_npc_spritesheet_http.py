@@ -24,6 +24,11 @@ class NpcSpriteHttp(UnifiedFixture):
   for d in ('n','ne','se','s','sw','nw'):
    p=rid/f'assets/portraits/production/combat/{d}/original.png'
    p.parent.mkdir(parents=True);p.write_bytes(plate)
+  prepared=png(b'\x42\x05\xca\xff',448,352)
+  pix_prepared=png(b'\x05\xca\x42\xff',448,352)
+  target=rid/'assets/portraits/production/combat/n'
+  (target/'sprite-quarter.png').write_bytes(prepared)
+  (target/'sprite-pixel.png').write_bytes(pix_prepared)
   request={'schemaVersion':'ngs.npc-animation-spritesheet.v1','projectId':'binari','npcId':who,
            'name':'달리기','portraitName':'named-combat','variants':['quarter','pixel'],'motionPrompt':'Run once.\nKeep body in frame.'}
   db=self.root/'planner.sqlite'
@@ -53,8 +58,14 @@ s.acknowledge(oid);s.close();"""
    c=claim(d,3+i); r=svc.operate('read',{'claim':c})
    self.assertEqual(r['direction'],d)
    self.assertEqual(r['reference']['direction'],{'e':'se','w':'sw'}.get(d,d))
-   self.assertEqual(svc.operate('asset',{'claim':c}),plate)
-   command={'claim':c,'referenceSha256':sha(plate),'artifacts':artifacts}
+   selected=prepared if d=='n' else plate
+   self.assertEqual(r['reference']['stage'],'sprite-quarter' if d=='n' else 'original')
+   self.assertEqual(svc.operate('asset',{'claim':c}),selected)
+   command={'claim':c,'referenceSha256':sha(selected),'artifacts':artifacts}
+   if d=='n':
+    source=svc.call('source',{'npcId':who,'portraitName':'named-combat','direction':'n','variants':['pixel']})
+    self.assertEqual(source['reference']['stage'],'sprite-pixel')
+    self.assertEqual(base64.b64decode(source['base64']),pix_prepared)
    if d=='n':
     with self.assertRaises(ValueError):svc.operate('publish',{**command,'artifacts':[artifacts[0],{**artifacts[1],'width':100}]})
     with self.assertRaises(ValueError):svc.operate('publish',{**command,'referenceSha256':'d'*64})

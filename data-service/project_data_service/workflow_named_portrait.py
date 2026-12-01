@@ -156,6 +156,7 @@ PROD_RPC='/v1/workflow/npc-portrait-production'
 PROD_ROUTES=(PROD_BASE,PROD_BASE+'/read')
 PROD_STAGES=('original','quarter','pixel-source','pixel')
 PROD_DIRECTIONS=('center',*EIGHT_DIRECTIONS)
+SPRITE_STAGES=('sprite-quarter','sprite-pixel')
 def prod_key(stage,direction):
     return 'portrait_prod_'+stage.replace('-','_')+'_'+direction
 
@@ -174,21 +175,23 @@ class WorkflowPortraitProduction(WorkflowNamedPortrait):
         need(len({s['id'] for s in p['portraits']})==len(p['portraits']))
         t=db.execute('SELECT * FROM workflow_tasks WHERE task_id=? AND official_request_id=?',(taskid,oid)).fetchone()
         need(t is not None)
-        pos=re.fullmatch(r'portrait8p_([0-9]{1,2})_(original|quarter|pixel_source|pixel)_(center|n|ne|e|se|s|sw|w|nw)',t['task_key'])
+        pos=re.fullmatch(r'portrait8p_([0-9]{1,2})_(original|quarter|pixel_source|pixel|sprite_quarter|sprite_pixel)_(center|n|ne|e|se|s|sw|w|nw)',t['task_key'])
         need(pos is not None)
-        i,stage,d=int(pos[1]),pos[2].replace('_','-'),pos[3];j=PROD_STAGES.index(stage)
+        i,stage,d=int(pos[1]),pos[2].replace('_','-'),pos[3];j=(PROD_STAGES+SPRITE_STAGES).index(stage)
+        need(stage not in SPRITE_STAGES or (p['schemaVersion']==SIX_EXPANSION_SCHEMA and d!='center'))
         need(p['schemaVersion']!=SIX_EXPANSION_SCHEMA or d not in ('e','w'))
         def key(s):return f'portrait8p_{i}_{s.replace("-", "_")}_{d}'
         need(i<len(p['portraits']) and (stage,d)!=('original','center') and t['task_key']==key(stage) and
              t['task_id']=='workflow.task.'+digest([oid,key(stage)]) and t['task_type']==PROD_TYPE and
-             t['worker_type']==('postprocess' if stage in ('quarter','pixel') else 'image'))
+             t['worker_type']==('postprocess' if stage in ('quarter','pixel',*SPRITE_STAGES) else 'image') and
+             all(t['depends_on_task_id_'+str(i)] is None for i in range(2,6)))
         pin=p['portraits'][i]
         inp={'npcId':p['npcId'],'sourceId':pin['id'],'sourceSha256':pin['sha256'],'stage':stage,'direction':d}
         need(strict_json(t['task_input'].encode())==inp)
         if j==0 or (j==1 and d=='center'):
             need(t['depends_on_task_id'] is None)
         else:
-            predecessor=PROD_STAGES[j-1];parent='workflow.task.'+digest([oid,key(predecessor)])
+            predecessor='original' if stage in SPRITE_STAGES else PROD_STAGES[j-1];parent='workflow.task.'+digest([oid,key(predecessor)])
             need(t['depends_on_task_id']==parent)
             row=db.execute('SELECT task_key,status,result_ref FROM workflow_tasks WHERE task_id=? AND official_request_id=?',(parent,oid)).fetchone()
             ref=f"binari/npcs/{p['npcId']}/assets/portraits/expansions/{pin['id']}/{d}/{predecessor}.png"

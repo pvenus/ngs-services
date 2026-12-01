@@ -22,15 +22,16 @@ export const eightInputs=v=>v.portraits.flatMap((source,i)=>eightDirections.map(
 export const eightRef=({npcId,source,direction})=>'binari/npcs/'+npcId+'/assets/portraits/eight-way/'+source.id+'/'+direction+'.png';
 const productionDirections=["center",...eightDirections];
 const productionStages=["original","quarter","pixel-source","pixel"];
+const spriteStages=["sprite-quarter","sprite-pixel"];
 const productionKey=(s,d)=>"portrait_prod_"+s.replace("-","_")+"_"+d;
 export function expansionGraph(payload){
  if(![eightExpansionSchema,sixExpansionSchema].includes(payload.schemaVersion)||!Array.isArray(payload.portraits))return [];
- return payload.portraits.flatMap((source,i)=>productionDirections.filter(d=>payload.schemaVersion!==sixExpansionSchema||!['e','w'].includes(d)).flatMap(direction=>productionStages.flatMap((stage,j)=>{
+ return payload.portraits.flatMap((source,i)=>productionDirections.filter(d=>payload.schemaVersion!==sixExpansionSchema||!['e','w'].includes(d)).flatMap(direction=>[...productionStages,...(payload.schemaVersion===sixExpansionSchema&&direction!=="center"?spriteStages:[])].flatMap((stage,j)=>{
   if(j===0&&direction==='center')return [];
   const k=stage=>'portrait8p_'+i+'_'+productionKey(stage,direction).slice(14);
-  const depends=j===0||(j===1&&direction==='center')?null:k(productionStages[j-1]);
+  const depends=j===0||(j===1&&direction==='center')?null:k(spriteStages.includes(stage)?'original':productionStages[j-1]);
   return [{key:k(stage),input:{npcId:payload.npcId,sourceId:source.id,sourceSha256:source.sha256,stage,direction},
-   depends,workerType:(stage==='quarter'||stage==='pixel')?'postprocess':'image'}];
+   depends,workerType:(stage==='quarter'||stage==='pixel'||spriteStages.includes(stage))?'postprocess':'image'}];
  })));
 }
 

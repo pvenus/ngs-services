@@ -10,7 +10,7 @@ from test_prop_package_http import png
 from ownership_plan import plan
 from fenced_store import ScopedNPCStore
 from npc_store import digest,encoded
-from project_data_service.workflow_named_portrait import WorkflowPortraitProduction,EXPANSION_SCHEMA,PROD_TYPE
+from project_data_service.workflow_named_portrait import WorkflowPortraitProduction,EXPANSION_SCHEMA,SIX_EXPANSION_SCHEMA,PROD_TYPE
 from project_data_service.workflow_delete_claim import PrivatePlannerClaim,ClaimDenied
 from project_data_service.filex_cas_transport import FilexCASTransport
 
@@ -40,14 +40,15 @@ class Expansion(UnifiedFixture):
         svc=WorkflowPortraitProduction(planner,SimpleNamespace(store=SimpleNamespace(factory=factory)))
         self.assertTrue(svc.ready())
         source='standard-idle'
-        body={'schemaVersion':EXPANSION_SCHEMA,'projectId':'binari','npcId':owner,'portraits':[{'id':source,'sha256':pin}]}
-        def task(ch,n,stage,d,dep=None):
+        req_body={'schemaVersion':EXPANSION_SCHEMA,'projectId':'binari','npcId':owner,'portraits':[{'id':source,'sha256':pin}]}
+        def task(ch,n,stage,d,dep=None,*,schema=EXPANSION_SCHEMA):
+            body=dict(req_body,schemaVersion=schema)
             oid='request.official.'+ch*64
             key='portrait8p_0_'+stage.replace('-','_')+'_'+d
             tid='workflow.task.'+digest([oid,key]);stamp=max(2,n)
             db.execute('INSERT INTO workflow_runs SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM workflow_runs WHERE official_request_id=?)',
-                (oid,'binari','npc.portrait.eight-way',EXPANSION_SCHEMA,'planned',None,encoded(body).decode(),digest(body),n,oid))
-            lane='postprocess' if stage in ('quarter','pixel') else 'image'
+                (oid,'binari','npc.portrait.eight-way',schema,'planned',None,encoded(body).decode(),digest(body),n,oid))
+            lane='postprocess' if stage in ('quarter','pixel','sprite-quarter','sprite-pixel') else 'image'
             inp={'npcId':owner,'sourceId':source,'sourceSha256':pin,'stage':stage,'direction':d}
             db.execute('INSERT INTO workflow_tasks VALUES(?,?,?,?,?,?,?,?,?,?,0,3,NULL,NULL,NULL,NULL,NULL)',(oid,tid,key,PROD_TYPE,lane,dep,encoded(inp).decode(),'running',None,stamp));db.commit()
             return {'officialRequestId':oid,'taskId':tid,'projectId':'binari','payloadSha256':digest(body),'claimStamp':stamp}
@@ -182,6 +183,25 @@ class Expansion(UnifiedFixture):
         self.assertFalse(s.safe(folder+'assets/portraits/expansions/'+source+'/s/pixel.png').exists())
         with self.assertRaises(Exception):publish(delayed,stale)
         self.assertEqual(s.safe(folder+'assets/portraits/idle/portrait.png').read_bytes(),center)
+        # Six-way siblings are both claim-bound to the exact directional original
+        # and publish before the ordinary quarter is even seeded.
+        raw_claim=task('d',4,'original','n',schema=SIX_EXPANSION_SCHEMA)
+        _,a,_=build(raw_claim,95);publish(raw_claim,a)
+        origin=a['sha256']
+        sprite_paths=[]
+        for i,stage in enumerate(('sprite-pixel','sprite-quarter')):
+            claim=task('d',4,stage,'n',raw_claim['taskId'],schema=SIX_EXPANSION_SCHEMA)
+            sprite,a,b=build(claim,96+i)
+            self.assertEqual((b['width'],b['height']),(448,352))
+            self.assertEqual(b['reference']['sha256'],origin)
+            result=publish(claim,a)
+            sprite_path=result['resultRef'].removeprefix('binari/npcs/')
+            self.assertEqual(s.safe(sprite_path).read_bytes(),sprite)
+            self.assertEqual(group()['directions']['n'][stage]['sourceSha256'],origin)
+            sprite_paths.append(sprite_path)
+        self.assertEqual(set(group()['directions']['n']),{'original','sprite-pixel','sprite-quarter'})
+        fresh=task('1',5,'quarter','center');out,good,_=build(fresh,103);publish(fresh,good)
+        self.assertTrue(all(not s.safe(p).exists() for p in sprite_paths))
         command={'operationId':'workflow.task.'+'f'*64,'target':{'root':'canonical-files/binari/npcs/portrait-groups','path':owner+'/'+source,'kind':'directory'},'expected':{'sourceSha256':pin}}
         deleted=json.loads(self.call('/v1/scopes/npc/storage/delete-target','npc',command))
         archive='.versions/portrait-group-'+deleted['recoveryId']

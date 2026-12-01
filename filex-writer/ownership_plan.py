@@ -6,6 +6,19 @@ ITEM_ROOT,owned_slots=named_animation.ITEM_ROOT,named_animation.owned_slots
 ASSET=re.compile(r'^[0-9a-f]{64}\.(png|jpg|webp|mp4)$')
 SAFE=re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$')
 def digest(x):return hashlib.sha256(json.dumps(x,sort_keys=True,separators=(',',':')).encode()).hexdigest()
+SPRITE_STAGES=('sprite-quarter','sprite-pixel')
+def sprite_row(stages,stage,oid):
+ row=stages[stage]
+ sources=(stages.get('original',{}),stages.get(stage.removeprefix('sprite-'),{}))
+ if (type(row)is not dict or set(row)!={'assetId','officialRequestId','sourceSha256','width','height'} or
+     not isinstance(row['assetId'],str) or not re.fullmatch(r'[0-9a-f]{64}\.png',row['assetId']) or
+     not isinstance(oid,str) or not re.fullmatch(r'request\.official\.[0-9a-f]{64}',oid) or row['officialRequestId']!=oid or
+     not all(type(row[k])is int for k in ('width','height')) or (row['width'],row['height'])!=(448,352) or
+     not any(type(s)is dict and s.get('officialRequestId')==oid and type(s.get('assetId'))is str
+             and s['assetId']==str(row['sourceSha256'])+'.png' for s in sources)):
+  raise ValueError('sprite portrait stage lineage')
+ return row['assetId']
+
 def plan(character_id,documents):
  if not SAFE.fullmatch(character_id):raise ValueError('owner')
  slots={}
@@ -43,6 +56,10 @@ def plan(character_id,documents):
   for d,stages in directions.items():
    if d not in ('center','n','ne','e','se','s','sw','w','nw') or type(stages)is not dict:raise ValueError('portrait production direction')
    for stage,row in stages.items():
+    if stage in SPRITE_STAGES:
+     center=meta.get('namedPortraits',{}).get(key,{})
+     add('portraits/production/'+key+'/'+d+'/'+stage,sprite_row(stages,stage,center.get('officialRequestId')))
+     continue
     if stage not in ('original','quarter','pixel-source','pixel') or (stage,d)==('original','center') or type(row)is not dict or set(row)!={'assetId','officialRequestId','sourceSha256','width','height'} or not re.fullmatch(r'[0-9a-f]{64}\.png',row.get('assetId','')):raise ValueError('portrait production stage')
     add('portraits/production/'+key+'/'+d+'/'+stage,row['assetId'])
  expansions=meta.get('portraitExpansions',{})
@@ -56,14 +73,17 @@ def plan(character_id,documents):
   for d,stages in group['directions'].items():
    if d not in ('center','n','ne','e','se','s','sw','w','nw') or type(stages)is not dict:raise ValueError('portrait expansion direction')
    order=('quarter','pixel-source','pixel') if d=='center' else ('original','quarter','pixel-source','pixel')
-   if set(stages)!=set(order[:len(stages)]):raise ValueError('portrait expansion stage order')
+   ordinary=set(stages)-set(SPRITE_STAGES)
+   if ordinary!=set(order[:len(ordinary)]):raise ValueError('portrait expansion stage order')
    expected=group['sourceSha256']
-   for stage in order[:len(stages)]:
+   for stage in order[:len(ordinary)]:
     row=stages[stage]
     if (type(row)is not dict or set(row)!={'assetId','officialRequestId','sourceSha256','width','height'} or row['officialRequestId']!=group['officialRequestId'] or
         row['sourceSha256']!=expected or not re.fullmatch(r'[0-9a-f]{64}\.png',row['assetId']) or
         not all(type(row[a])is int and 0<row[a]<=4096 for a in ('width','height'))):raise ValueError('portrait expansion stage')
     add('portraits/expansions/'+source+'/'+d+'/'+stage,row['assetId']);expected=row['assetId'][:-4]
+   for stage in set(stages)&set(SPRITE_STAGES):
+    add('portraits/expansions/'+source+'/'+d+'/'+stage,sprite_row(stages,stage,group['officialRequestId']))
  slots.update(owned_slots(character_id,meta,documents))
  for path,obj in documents.items():
   if path.startswith(ITEM_ROOT):continue

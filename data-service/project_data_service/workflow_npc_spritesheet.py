@@ -70,11 +70,11 @@ class WorkflowNpcSprite:
   if value is None:raise FileNotFoundError('NPC SpriteSheet source or result')
   return value
  def checked_source(self,p):
-  a=self.call('source',{k:p[k] for k in ('npcId','portraitName','direction')});ref=a['reference']
+  a=self.call('source',{k:p[k] for k in ('npcId','portraitName','direction','variants')});ref=a['reference']
   need(keys(ref,('referencePath','sha256','direction','stage')) and match(ref['sha256'],HASH) and
        ref['referencePath'].startswith('npcs/'+p['npcId']+'/assets/portraits/') and
        ref['direction'] in (p['direction'],{'e':'se','w':'sw'}.get(p['direction'])) and
-       ref['stage'] in ('original','quarter','pixel') and type(a['base64'])is str and len(a['base64'])<=4*((MAX_PNG+2)//3))
+       ref['stage'] in ('original','quarter','pixel','sprite-quarter','sprite-pixel') and type(a['base64'])is str and len(a['base64'])<=4*((MAX_PNG+2)//3))
   raw=base64.b64decode(a['base64'],validate=True)
   need(sha(raw)==ref['sha256'] and raw.startswith(b'\x89PNG\r\n\x1a\n'))
   return ref,raw

@@ -158,9 +158,15 @@ test('six-way expansion never schedules east or west at any stage',async()=>{
   portraits:[{id:'standard-idle',sha256:'a'.repeat(64)}]};
  const {tasks}=buildPlan({officialRequestId:'request.official.'+'b'.repeat(64),projectId:'binari',requestType:eightType,
   schemaVersion:sixExpansionSchema,payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:1});
- assert.equal(tasks.length,27);
+ assert.equal(tasks.length,39);
  for(const stage of ['quarter','pixel-source','pixel'])
   assert.deepEqual(tasks.filter(t=>t.input.stage===stage).map(t=>t.input.direction),['center','n','ne','se','s','sw','nw']);
  assert.deepEqual(tasks.filter(t=>t.input.stage==='original').map(t=>t.input.direction),['n','ne','se','s','sw','nw']);
  assert.equal(tasks.filter(t=>t.workerType==='image').length,13);
+ const originals=new Map(tasks.filter(t=>t.input.stage==='original').map(t=>[t.input.direction,t.id]));
+ for(const stage of ['sprite-quarter','sprite-pixel']){
+  const siblings=tasks.filter(t=>t.input.stage===stage);
+  assert.deepEqual(siblings.map(t=>t.input.direction),['n','ne','se','s','sw','nw']);
+  assert.ok(siblings.every(t=>t.workerType==='postprocess'&&t.dependsOn===originals.get(t.input.direction)));
+ }
 });
