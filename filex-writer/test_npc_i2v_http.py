@@ -17,7 +17,7 @@ class NpcI2vHttp(UnifiedFixture):
   meta={'id':who,'namedPortraits':{'combat':{'officialRequestId':oid}},
         'portraitProduction':{'combat':{'ne':{'quarter':{'officialRequestId':oid,'assetId':sha(still)+'.png'}}}}}
   (root/'metadata.json').write_text(json.dumps(meta))
-  request={'schemaVersion':'ngs.npc-animation-i2v.v1','projectId':'binari','npcId':who,'portrait':pin,'name':'서진 시안','seed':0,'fps':24,'steps':20,'motionPrompt':'One test.\nSecond line.'}
+  request={'schemaVersion':'ngs.npc-animation-i2v.v1','projectId':'binari','npcId':who,'portrait':pin,'name':'서진 시안','seed':0,'fps':24,'steps':20,'frameCount':29,'motionPrompt':'One test.\nSecond line.'}
   db=self.root/'planner.sqlite'
   js="""import {PlannerStore} from './workflow-planner/planner.mjs';
 import {canonical,sha} from './workflow-planner/envelope.mjs';
@@ -43,7 +43,7 @@ console.log(JSON.stringify({officialRequestId:oid,projectId:'binari',taskId,payl
    self.call('/v1/scopes/npc/workflow/npc-i2v/source','npc',{'npcId':who,'portrait':{**pin,'referencePath':invalid}},status=400)
   clip=b'0000ftyp'+b'a'*28
   a={'sha256':sha(clip),'bytes':len(clip),'base64':base64.b64encode(clip).decode(),'mimeType':'video/mp4',
-      'width':480,'height':480,'fps':24,'frameCount':25,'seed':0,'steps':20}
+      'width':480,'height':480,'fps':24,'frameCount':29,'seed':0,'steps':20}
   with self.assertRaises(ValueError):svc.operate('publish',{'claim':claim,'artifact':{**a,'seed':1}})
   for invalid in ({**a,'steps':19},{**a,'fps':16},{**a,'frameCount':17}):
    with self.assertRaises(ValueError):svc.operate('publish',{'claim':claim,'artifact':invalid})
@@ -54,7 +54,7 @@ console.log(JSON.stringify({officialRequestId:oid,projectId:'binari',taskId,payl
   self.assertEqual((folder/'video.mp4').read_bytes(),clip)
   self.assertEqual(json.loads((folder/'metadata.json').read_text())['motionPrompt'],request['motionPrompt'])
   self.assertEqual(json.loads((folder/'metadata.json').read_text())['seed'],0)
-  saved=json.loads((folder/'metadata.json').read_text());self.assertEqual((saved['fps'],saved['frameCount'],saved['steps']),(24,25,20))
+  saved=json.loads((folder/'metadata.json').read_text());self.assertEqual((saved['fps'],saved['frameCount'],saved['steps']),(24,29,20))
   with sqlite3.connect(db) as c:c.execute("UPDATE workflow_tasks SET status='completed',result_ref=?",(done['resultRef'],))
   self.assertEqual(svc.operate('result',{'officialRequestId':oid}),done)
   self.call('/v1/scopes/concept/workflow/npc-i2v/source','concept',{'npcId':who,'portrait':pin},status=404)

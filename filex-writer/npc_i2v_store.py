@@ -23,8 +23,9 @@ def valid_pin(r,npc):
  return False
 def validate(p):
  fields='schemaVersion projectId npcId name portrait motionPrompt'
- need(keys(p,fields+' '+ ' '.join(k for k in ('seed','fps','steps') if k in p)) and
+ need(keys(p,fields+' '+ ' '.join(k for k in ('seed','fps','steps','frameCount') if k in p)) and
       ('seed' not in p or type(p['seed']) is int and 0<=p['seed']<2**48) and
+      ('frameCount' not in p or type(p['frameCount']) is int and p['frameCount'] in range(17,82,4)) and
       ('fps' not in p or type(p['fps']) is int and p['fps'] in (16,24)) and
       ('steps' not in p or type(p['steps']) is int and p['steps'] in (4,8,12,16,20)) and p['schemaVersion']==SCHEMA and p['projectId']=='binari' and match(ID,p['npcId']))
  r=p['portrait']; name=p['name']; prompt=p['motionPrompt']
@@ -61,7 +62,7 @@ def call(store,op,p):
   return m
  need(op=='publish' and keys(p,'npcId officialRequestId request artifact'))
  req=validate(p['request']);a=p['artifact']
- fps=req.get('fps',16);steps=req.get('steps',4)
+ fps=req.get('fps',16);steps=req.get('steps',4);frame_count=req.get('frameCount',fps+1)
  need(req['npcId']==npc and type(a)is dict and keys(a,'base64 bytes sha256 mimeType width height fps frameCount '+' '.join(k for k in ('seed','steps') if k in a))
       and ('steps' not in req or 'steps' in a)
       and ('steps' not in a or type(a['steps']) is int and a['steps']==steps)
@@ -69,7 +70,7 @@ def call(store,op,p):
       and ('seed' not in a or (type(a['seed']) is int and a['seed']==req.get('seed',int(sha(('npc-i2v-seed-v1:'+oid).encode())[:12],16))))
       and a['mimeType']=='video/mp4' and match(HASH,a['sha256']) and type(a['bytes'])is int and 24<=a['bytes']<=8*1024*1024
       and all(type(a[k])is int for k in ('width','height','fps','frameCount')) and
-      (a['width'],a['height'],a['fps'],a['frameCount'])==(480,480,fps,fps+1))
+      (a['width'],a['height'],a['fps'],a['frameCount'])==(480,480,fps,frame_count))
  raw=base64.b64decode(a['base64'],validate=True)
  need(len(raw)==a['bytes'] and raw[4:8]==b'ftyp' and sha(raw)==a['sha256'])
  record={**req,**{k:v for k,v in a.items() if k!='base64'},'schemaVersion':RESULT,'officialRequestId':oid,'profile':'wan2.2-i2v-a14b-q4-k-m-draft-square'}

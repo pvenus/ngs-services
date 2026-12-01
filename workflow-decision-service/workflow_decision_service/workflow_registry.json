@@ -6,7 +6,7 @@
   "candidateCount": 1,
   "modelCalls": 1,
   "dependsOn": [],
-  "description": "Generate a single browser-playable MP4 from the selected NPC’s hash-pinned directional PNG path, using the literal I2V prompt and Wan 2.2 I2V-A14B Q4_K_M. Optional fps and steps default to 16 and 4: 16/24 fps renders 17/25 frames; steps are 4/8/12/16/20. No motion preset, rewriting, upscaling or portrait copy. Publish video and request metadata to one immutable NPC I2V folder via PDS and Filex.",
+  "description": "Generate a single browser-playable MP4 from the selected NPC’s hash-pinned directional PNG path, using the literal I2V prompt and Wan 2.2 I2V-A14B Q4_K_M. Optional fps and steps default to 16 and 4: 16/24 fps defaults to 17/25 frames, with an independent 17–81 frame slider in increments of 4; steps are 4/8/12/16/20. No motion preset, rewriting, upscaling or portrait copy. Publish video and request metadata to one immutable NPC I2V folder via PDS and Filex.",
   "inputs": [
     "npcId",
     "name",
