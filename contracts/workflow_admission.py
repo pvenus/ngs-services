@@ -23,15 +23,11 @@ def validate_aggregate(request,request_type):
   ref=pin.get('referencePath') if type(pin)is dict else None
   path_match=re.fullmatch(path_pattern,ref) if type(ref)is str else None
   new_pin=path_match is not None and set(pin)=={'referencePath','sha256'} and path_match[1]==request.get('npcId')
-  old_pin=(type(pin)is dict and (set(pin)-{'stage'})=={'sourceId','direction','sha256'} and
-       ('stage' not in pin or (pin['stage'] in ('original','quarter','pixel') and pin['sourceId']!='standard-representative')) and
-       match(r'(?:standard-(?:representative|idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})',pin['sourceId']) and
-       pin['direction'] in ('n','ne','se','s','sw','nw'))
   name=request.get('name');prompt=request.get('motionPrompt')
   if (schema!='ngs.npc-animation-i2v.v1' or (set(request)-{'seed'})!={'schemaVersion','projectId','npcId','name','portrait','motionPrompt'} or
       ('seed' in request and (type(request['seed']) is not int or not 0<=request['seed']<2**48)) or
       request.get('projectId')!='binari' or not match(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}',request.get('npcId')) or
-      not (new_pin or old_pin) or not match(r'[0-9a-f]{64}',pin['sha256']) or
+      not new_pin or not match(r'[0-9a-f]{64}',pin['sha256']) or
       type(name)is not str or not name or name.strip()!=name or re.search(r'[\x00-\x1f\x7f-\x9f\ud800-\udfff]',name) or len(name.encode('utf-16-le'))>180 or
       type(prompt)is not str or not prompt or prompt.strip()!=prompt or re.search(r'\bembedding:|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]',prompt,re.I) or
       len(prompt.encode('utf-16-le'))>2000 or len(prompt.encode())>2000):

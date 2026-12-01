@@ -37,7 +37,7 @@ console.log(JSON.stringify({officialRequestId:oid,projectId:'binari',taskId,payl
   self.assertEqual(request,svc.operate('read',{'claim':claim}))
   self.assertEqual(still,svc.operate('asset',{'claim':claim}))
   legacy={'sourceId':'named-combat','direction':'ne','stage':'quarter','sha256':pin['sha256']}
-  self.call('/v1/scopes/npc/workflow/npc-i2v/source','npc',{'npcId':who,'portrait':legacy},status=200)
+  self.call('/v1/scopes/npc/workflow/npc-i2v/source','npc',{'npcId':who,'portrait':legacy},status=400)
   for invalid in (pin['referencePath'].replace(who,'character.other'),'/'+pin['referencePath'],
                   pin['referencePath'].replace('/combat/','/../'),pin['referencePath'].replace('quarter.png','metadata.json')):
    self.call('/v1/scopes/npc/workflow/npc-i2v/source','npc',{'npcId':who,'portrait':{**pin,'referencePath':invalid}},status=400)

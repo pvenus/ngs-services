@@ -7,8 +7,6 @@ RESULT='ngs.npc-animation-i2v-result.v1'
 ID=r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}'
 OID=r'request\.official\.[a-f0-9]{64}'
 HASH=r'[0-9a-f]{64}'
-SOURCE=r'(?:standard-(?:representative|idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})'
-DIRECTIONS=('n','ne','se','s','sw','nw')
 def need(ok):
  if not ok:raise ValueError('NPC_I2V_CONTRACT')
 def match(p,v):return type(v) is str and re.fullmatch(p,v) is not None
@@ -22,9 +20,7 @@ def valid_pin(r,npc):
   ref=r['referencePath']
   path=re.fullmatch(REFERENCE_PATH,ref) if type(ref)is str else None
   return path is not None and path[1]==npc and match(HASH,r['sha256'])
- return ((keys(r,'sourceId direction sha256') or keys(r,'sourceId direction sha256 stage') and
-          r['stage'] in ('original','quarter','pixel') and r['sourceId']!='standard-representative')
-         and match(SOURCE,r['sourceId']) and r['direction'] in DIRECTIONS and match(HASH,r['sha256']))
+ return False
 def validate(p):
  fields='schemaVersion projectId npcId name portrait motionPrompt'
  need((keys(p,fields) or keys(p,fields+' seed') and type(p['seed']) is int and 0<=p['seed']<2**48) and p['schemaVersion']==SCHEMA and p['projectId']=='binari' and match(ID,p['npcId']))
@@ -36,26 +32,8 @@ def validate(p):
  return p
 def source(store,npc,pin):
  need(valid_pin(pin,npc))
- if 'referencePath' in pin:
-  # Filex is already bound to the NPC collection, so remove only its fixed root.
-  return checked_png(store.safe(pin['referencePath'].removeprefix('npcs/')),pin['sha256'])
- # A hash alone cannot select an asset: require the exact live NPC / portrait / direction.
- meta=json.loads(store.safe(npc+'/metadata.json').read_bytes())
- source_id,d,stage=pin['sourceId'],pin['direction'],pin.get('stage','original')
- group=meta.get('portraitExpansions',{}).get(source_id)
- if group:
-  selected=group.get('directions',{}).get(d,{}).get(stage,{})
-  parent=group.get('officialRequestId')
-  family='expansions/'+source_id
- else:
-  need(source_id.startswith('named-'))
-  key=source_id[6:]
-  parent=meta.get('namedPortraits',{}).get(key,{}).get('officialRequestId')
-  selected=meta.get('portraitProduction',{}).get(key,{}).get(d,{}).get(stage,{})
-  family='production/'+key
- need(meta.get('id')==npc and match(OID,parent) and selected.get('assetId')==pin['sha256']+'.png' and selected.get('officialRequestId')==parent)
- item=store.safe(f'{npc}/assets/portraits/{family}/{d}/{stage}.png')
- return checked_png(item,pin['sha256'])
+ # Filex is already scoped to the NPC collection; strip only that fixed root.
+ return checked_png(store.safe(pin['referencePath'].removeprefix('npcs/')),pin['sha256'])
 def checked_png(item,expected):
  need(item.is_file() and item.stat().st_size<=8*1024*1024)
  b=item.read_bytes()
