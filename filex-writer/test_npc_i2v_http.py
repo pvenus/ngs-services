@@ -17,7 +17,7 @@ class NpcI2vHttp(UnifiedFixture):
   meta={'id':who,'portraitExpansions':{'named-combat':{'officialRequestId':oid,
          'directions':{'ne':{'original':{'officialRequestId':oid,'assetId':sha(still)+'.png'}}}}}}
   (root/'metadata.json').write_text(json.dumps(meta))
-  request={'schemaVersion':'ngs.npc-animation-i2v.v1','projectId':'binari','npcId':who,'portrait':pin,'name':'서진 시안','motionPrompt':'One test.\nSecond line.'}
+  request={'schemaVersion':'ngs.npc-animation-i2v.v1','projectId':'binari','npcId':who,'portrait':pin,'name':'서진 시안','seed':0,'motionPrompt':'One test.\nSecond line.'}
   db=self.root/'planner.sqlite'
   js="""import {PlannerStore} from './workflow-planner/planner.mjs';
 import {canonical,sha} from './workflow-planner/envelope.mjs';
@@ -38,13 +38,15 @@ console.log(JSON.stringify({officialRequestId:oid,projectId:'binari',taskId,payl
   self.assertEqual(still,svc.operate('asset',{'claim':claim}))
   clip=b'0000ftyp'+b'a'*28
   a={'sha256':sha(clip),'bytes':len(clip),'base64':base64.b64encode(clip).decode(),'mimeType':'video/mp4',
-      'width':480,'height':320,'fps':16,'frameCount':17}
+      'width':480,'height':320,'fps':16,'frameCount':17,'seed':0}
+  with self.assertRaises(ValueError):svc.operate('publish',{'claim':claim,'artifact':{**a,'seed':1}})
   done=svc.operate('publish',{'claim':claim,'artifact':a})
   self.assertEqual(done,svc.operate('publish',{'claim':claim,'artifact':a}))
   folder=root/'i2v-animations'/oid
   self.assertEqual(sorted(p.name for p in folder.iterdir()),['metadata.json','video.mp4'])
   self.assertEqual((folder/'video.mp4').read_bytes(),clip)
   self.assertEqual(json.loads((folder/'metadata.json').read_text())['motionPrompt'],request['motionPrompt'])
+  self.assertEqual(json.loads((folder/'metadata.json').read_text())['seed'],0)
   with sqlite3.connect(db) as c:c.execute("UPDATE workflow_tasks SET status='completed',result_ref=?",(done['resultRef'],))
   self.assertEqual(svc.operate('result',{'officialRequestId':oid}),done)
   self.call('/v1/scopes/concept/workflow/npc-i2v/source','concept',{'npcId':who,'portrait':pin},status=404)

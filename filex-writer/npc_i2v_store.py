@@ -17,7 +17,8 @@ def keys(v,k):return type(v) is dict and set(v)==set(k.split())
 def canonical(v):return json.dumps(v,sort_keys=True,separators=(',',':'),ensure_ascii=False,allow_nan=False).encode()
 def ref(npc,oid):return f'binari/npcs/{npc}/i2v-animations/{oid}/metadata.json'
 def validate(p):
- need(keys(p,'schemaVersion projectId npcId name portrait motionPrompt') and p['schemaVersion']==SCHEMA and p['projectId']=='binari' and match(ID,p['npcId']))
+ fields='schemaVersion projectId npcId name portrait motionPrompt'
+ need((keys(p,fields) or keys(p,fields+' seed') and type(p['seed']) is int and 0<=p['seed']<2**48) and p['schemaVersion']==SCHEMA and p['projectId']=='binari' and match(ID,p['npcId']))
  r=p['portrait']; name=p['name']; prompt=p['motionPrompt']
  need(keys(r,'sourceId direction sha256') and match(SOURCE,r['sourceId']) and r['direction'] in DIRECTIONS and match(HASH,r['sha256']))
  need(type(name)is str and 0<len(name.encode('utf-16-le'))<=180 and name.strip()==name and not re.search(r'[\x00-\x1f\x7f-\x9f]',name))
@@ -56,7 +57,8 @@ def call(store,op,p):
  req=validate(p['request']);a=p['artifact']
  need(req['npcId']==npc and (keys(a,'base64 bytes sha256 mimeType width height fps frameCount') or
            keys(a,'base64 bytes sha256 mimeType width height fps frameCount seed'))
-      and ('seed' not in a or (type(a['seed']) is int and a['seed']==int(sha(('npc-i2v-seed-v1:'+oid).encode())[:12],16)))
+      and ('seed' not in req or a.get('seed')==req['seed'])
+      and ('seed' not in a or (type(a['seed']) is int and a['seed']==req.get('seed',int(sha(('npc-i2v-seed-v1:'+oid).encode())[:12],16))))
       and a['mimeType']=='video/mp4' and match(HASH,a['sha256']) and type(a['bytes'])is int and 24<=a['bytes']<=8*1024*1024
       and all(type(a[k])is int for k in ('width','height','fps','frameCount')) and
       (a['width'],a['height'],a['fps'],a['frameCount'])==(480,320,16,17))

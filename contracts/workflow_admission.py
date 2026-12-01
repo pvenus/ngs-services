@@ -20,7 +20,8 @@ def validate_aggregate(request,request_type):
   pin=request.get('portrait')
   def match(pattern,value):return type(value)is str and re.fullmatch(pattern,value) is not None
   name=request.get('name');prompt=request.get('motionPrompt')
-  if (schema!='ngs.npc-animation-i2v.v1' or set(request)!={'schemaVersion','projectId','npcId','name','portrait','motionPrompt'} or
+  if (schema!='ngs.npc-animation-i2v.v1' or (set(request)-{'seed'})!={'schemaVersion','projectId','npcId','name','portrait','motionPrompt'} or
+      ('seed' in request and (type(request['seed']) is not int or not 0<=request['seed']<2**48)) or
       request.get('projectId')!='binari' or not match(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}',request.get('npcId')) or
       type(pin)is not dict or set(pin)!={'sourceId','direction','sha256'} or not match(r'(?:standard-(?:representative|idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})',pin['sourceId']) or
       pin['direction'] not in ('n','ne','se','s','sw','nw') or not match(r'[0-9a-f]{64}',pin['sha256']) or
