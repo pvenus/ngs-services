@@ -64,7 +64,7 @@ def call(store,op,p):
       and ('seed' not in a or (type(a['seed']) is int and a['seed']==req.get('seed',int(sha(('npc-i2v-seed-v1:'+oid).encode())[:12],16))))
       and a['mimeType']=='video/mp4' and match(HASH,a['sha256']) and type(a['bytes'])is int and 24<=a['bytes']<=8*1024*1024
       and all(type(a[k])is int for k in ('width','height','fps','frameCount')) and
-      (a['width'],a['height'],a['fps'],a['frameCount'])==(416,416,16,17))
+      (a['width'],a['height'],a['fps'],a['frameCount'])==(480,480,16,17))
  raw=base64.b64decode(a['base64'],validate=True)
  need(len(raw)==a['bytes'] and raw[4:8]==b'ftyp' and sha(raw)==a['sha256'])
  record={**req,**{k:v for k,v in a.items() if k!='base64'},'schemaVersion':RESULT,'officialRequestId':oid,'profile':'wan2.2-i2v-a14b-q4-k-m-draft-square'}
