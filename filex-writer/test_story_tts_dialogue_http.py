@@ -1,0 +1,118 @@
+"""Isolated Story TTS readiness, exact source pins, queue claim and Filex publish."""
+import hashlib,json,os,sqlite3,subprocess
+from contextlib import contextmanager
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from threading import Thread
+from unittest import skipUnless
+from urllib.request import urlopen
+from concept_store import ConceptStore
+from project_data_service.filex_cas_transport import FilexCASTransport
+from project_data_service.filex_read import canonical
+from project_data_service.http_server import Handler
+from project_data_service.workflow_audio_tts import AudioTtsDialogue,DIALOGUE_PATH,DIALOGUE_CAP
+from project_data_service.workflow_delete_claim import PrivatePlannerClaim
+from test_scope_registry import UnifiedFixture
+from test_workflow_audio_http import wav
+from workflow_audio_store import AudioResult
+
+ROOT=Path(__file__).resolve().parents[1]
+oid=lambda ch:'request.official.'+ch*64
+sha=lambda raw:hashlib.sha256(raw).hexdigest()
+
+class DialogueFixture(UnifiedFixture):
+    @skipUnless(os.environ.get("NGS_TTS_E2E_WORKERS"),"set NGS_TTS_E2E_WORKERS to exact Workers checkout")
+    def test_dialogue_exact_pin_lifecycle_and_stale_story(self):
+        self.formal(False)
+        self.formal(True)
+
+    def formal(self,stale):
+        # Stale test runs after a separately pinned successful output; writes
+        # should not mutate the prior result or authorize a second identity.
+        store=AudioResult(ConceptStore(self.data/'concept'),self.data/'audio',split={n:self.data/n for n in ('bgm','effect','tts')})
+        store.migrate_layout()
+        db=self.root/('stale.sqlite' if stale else 'dialogue.sqlite')
+        fixture=self.root/'render.wav'
+        source_wav=wav(1.25,24000,amplitude=2048);render=wav(.85,24000,amplitude=1024);fixture.write_bytes(render)
+        actor_id,story_id,voice_id,request_id=oid('a'),oid('b'),oid('c'),oid('e' if stale else 'd')
+        npc='npc.seojin';text='먼저 소리를 들으십시오.';direction='두려움을 누르고 상대를 안심시킨다.'
+        reference_text='이리 오너라.'
+        voice_pin={'id':voice_id,'sha256':sha(source_wav)}
+        actor={'schemaVersion':'ngs.actor-metadata.v1','projectId':'binari','actorId':actor_id,
+               'officialRequestId':actor_id,'revision':1,'settings':{'name':'주인공','npcId':npc,'tts':voice_pin,'motions':[]},
+               'intent':'대사를 말한다','characterNotes':'침착하다.'}
+        story={'schemaVersion':'ngs.story-metadata.v1','projectId':'binari','storyId':story_id,'officialRequestId':story_id,
+               'revision':1,'title':'굿판','intent':'튜토리얼 장면','script':{'roles':[{'id':'lead','label':'주인공','description':'후배를 돕는다.'}],
+                'beats':[{'id':'line-1','kind':'dialogue','roleId':'lead','text':text,'direction':direction}]},
+               'bindings':{'actors':[{'roleId':'lead','actorId':actor_id}],'cinematics':[],'tts':[]}}
+        voice={'schemaVersion':'ngs.audio-tts-voice-result.v1','projectId':'binari','officialRequestId':voice_id,
+               'ttsKind':'voice','npcId':npc,'referenceText':reference_text,
+               'audio':{'path':'audio.wav','mimeType':'audio/wav','sha256':sha(source_wav),'bytes':len(source_wav)}}
+        story_path='canonical-files/binari/cinematics/stories/'+story_id+'/metadata.json'
+        published=lambda v:canonical(v)+b'\n'
+        files={
+            'canonical-files/binari/cinematics/actors/'+actor_id+'/metadata.json':published(actor),
+            story_path:published(story),
+            'canonical-files/binari/tts/'+voice_id+'/metadata.json':published(voice),
+            'canonical-files/binari/tts/'+voice_id+'/audio.wav':source_wav,
+        }
+        payload={'schemaVersion':'ngs.audio-tts-dialogue.v1','projectId':'binari','actorId':actor_id,'npcId':npc,
+                 'story':{'id':story_id,'sha256':sha(files[story_path])},'lineId':'line-1',
+                 'lineTextSha256':sha(text.encode()),'voice':voice_pin}
+        if stale:files[story_path]=published({**story,'revision':2,'title':'바뀐 굿판'})
+        node="""import {PlannerStore} from './workflow-planner/planner.mjs';
+import {validateOfficialSubmit} from './request-service/request-envelope.mjs';
+const [path,officialRequestId,raw]=process.argv.slice(1),store=new PlannerStore(path),payload=JSON.parse(raw);
+const requestType='audio.tts.dialogue.generate',projectId='binari';
+const validated=validateOfficialSubmit({sourceId:'local',idempotencyKey:'story-tts-fixture',requestType,payload});
+store.stage({officialRequestId,projectId,requestType,schemaVersion:payload.schemaVersion,payload,
+ payloadSha256:validated.payloadSha256,status:'registered',registeredAt:1});store.acknowledge(officialRequestId);store.close();"""
+        subprocess.check_call(['node','--input-type=module','-e',node,str(db),request_id,json.dumps(payload)],cwd=ROOT)
+        db.chmod(0o600);st=db.stat();verifier=PrivatePlannerClaim(str(db),st.st_dev,st.st_ino)
+        def bind():
+            return FilexCASTransport({'schemaVersion':'pds-filex-cas.v1','projectId':'binari','enabled':True,
+                'endpoint':self.origin,'tokenFile':str(self.secret/'concept'/'writer_token'),'writerScope':'audio'})
+        class Reader:
+            def get(self,path,limit):
+                raw=files[path]
+                if len(raw)>limit:raise ValueError('bounded fixture')
+                return raw
+        @contextmanager
+        def source():yield Reader()
+        server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
+        server.workflow_audio_tts_dialogue=AudioTtsDialogue(verifier,bind,source)
+        thread=Thread(target=server.serve_forever,daemon=True);thread.start()
+        self.addCleanup(lambda:(server.shutdown(),server.server_close(),thread.join()))
+        with urlopen(f'http://127.0.0.1:{server.server_port}{DIALOGUE_PATH}') as r:
+            self.assertEqual(json.load(r),{'enabled':True,'schemaVersion':DIALOGUE_CAP})
+        worker="""import {readFileSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {nextAudioFromPath,runAudioFromPath} from './workflow-production/candidate-audio-resident/audio-worker.mjs';
+import {audioPorts,requestLocalJson} from './workflow-production/candidate-audio-resident/audio-ports.mjs';
+const [dbPath,port,fixture,voiceSha]=process.argv.slice(1);
+const target=nextAudioFromPath(dbPath,{generate:false,ttsDialogue:true});
+const pds=audioPorts({transport:options=>requestLocalJson({...options,port:Number(port)})});
+if(!await pds.capabilityTtsDialogue())throw Error('missing capability');
+const result=await runAudioFromPath({dbPath,...target,pds,composeDialogue:({text,direction})=>{
+ if(text!=='먼저 소리를 들으십시오.'||direction!=='두려움을 누르고 상대를 안심시킨다.')throw Error('wrong source');
+ return 'gentle reassurance';
+},adapters:{ttsDialogue:({taggedText,referenceText,referenceWav})=>{
+ if(taggedText!=='[gentle reassurance] 먼저 소리를 들으십시오.'||referenceText!=='이리 오너라.'||
+  createHash('sha256').update(referenceWav).digest('hex')!==voiceSha)throw Error('wrong rendering input');
+ return {wav:readFileSync(fixture)};
+}}});
+console.log(JSON.stringify(result));"""
+        result=json.loads(subprocess.check_output(['node','--input-type=module','-e',worker,str(db),str(server.server_port),
+            str(fixture),voice_pin['sha256']],cwd=os.environ['NGS_TTS_E2E_WORKERS']))
+        folder=self.data/'tts'/request_id
+        expected='canonical-files/binari/tts/'+request_id+'/metadata.json'
+        if stale:
+            self.assertEqual((result['state'],result['code']),('failed','AUDIO_TTS_SOURCE_INVALID'))
+            self.assertFalse(folder.exists())
+        else:
+            self.assertEqual((result['state'],result['resultRef']),('handed_off',expected))
+            meta=json.loads((folder/'metadata.json').read_bytes())
+            self.assertEqual((meta['spokenText'],meta['direction'],meta['cue'],meta['story'],meta['voice']),
+                             (text,direction,'gentle reassurance',payload['story'],voice_pin))
+            self.assertEqual((folder/'audio.wav').read_bytes(),render)
+            with sqlite3.connect(db) as q:self.assertEqual(q.execute('select status,result_ref from workflow_tasks').fetchone(),('completed',expected))

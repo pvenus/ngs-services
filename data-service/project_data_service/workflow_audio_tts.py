@@ -161,3 +161,138 @@ def serve(handler):
         return handler.respond(409,{'error':UNKNOWN}) if started else handler.respond(422,{'error':REJECT})
     except (OSError,sqlite3.Error,ValueError,KeyError,TypeError):
         return handler.respond(503,{'error':UNKNOWN})
+
+DIALOGUE_PATH='/v1/audio/ownership/workflow-tts/dialogue'
+DIALOGUE_READ=DIALOGUE_PATH+'/read'
+DIALOGUE_ASSET=DIALOGUE_PATH+'/asset'
+DIALOGUE_WRITER='/v1/workflow/audio-tts/dialogue'
+DIALOGUE_KIND='audio.tts.dialogue.generate'
+DIALOGUE_KEY='tts_dialogue_generate'
+DIALOGUE_SCHEMA='ngs.audio-tts-dialogue.v1'
+DIALOGUE_CAP='workflow.audio-tts-dialogue-write.v1'
+DIRECTION_CUE=re.compile(r"[A-Za-z][A-Za-z ,.'-]{0,94}[A-Za-z.]")
+
+def line_text(v):
+    return valid_text(v,3200) and '[' not in v and ']' not in v and '\n' not in v and '\r' not in v and '\t' not in v
+
+class AudioTtsDialogue:
+    def __init__(self,verifier,writer_factory,source_reader):
+        self.verifier,self.writer_factory,self.source_reader=verifier,writer_factory,source_reader
+
+    def capability(self):
+        with self.verifier.snapshot():pass
+        with self.writer_factory() as writer:
+            c=writer.capabilities()
+        need(c.get('namespace')==AUDIO_NAMESPACE and c.get('workflowAudioTtsDialogueV1') is True)
+        return {'enabled':True,'schemaVersion':DIALOGUE_CAP}
+
+    def selected(self,c):
+        def pin(p):return type(p) is dict and set(p)=={'id','sha256'} and match(p['id'],OFFICIAL) and match(p['sha256'],SHA)
+        need(type(c) is dict and set(c)=={'officialRequestId','taskId','projectId','payloadSha256','claimStamp'}
+             and c['projectId']=='binari' and match(c['officialRequestId'],OFFICIAL) and match(c['payloadSha256'],SHA)
+             and type(c['claimStamp']) is int and 0<=c['claimStamp']<2**53
+             and c['taskId']=='workflow.task.'+digest([c['officialRequestId'],DIALOGUE_KEY]))
+        with self.verifier.snapshot() as db:
+            row=db.execute("""SELECT r.payload,r.registered_at FROM workflow_runs r JOIN workflow_tasks t USING(official_request_id)
+             WHERE official_request_id=? AND r.project_id='binari' AND r.state='planned' AND r.reason IS NULL
+             AND r.request_type=? AND r.schema_version=? AND r.payload_sha256=?
+             AND t.task_id=? AND t.task_key=? AND t.task_type=? AND t.worker_type='audio'
+             AND t.status='running' AND t.updated_at=? AND t.result_ref IS NULL AND t.depends_on_task_id IS NULL
+             AND t.task_input='{"language":"ko"}' """,(c['officialRequestId'],DIALOGUE_KIND,DIALOGUE_SCHEMA,c['payloadSha256'],
+                c['taskId'],DIALOGUE_KEY,DIALOGUE_KIND,c['claimStamp'])).fetchone()
+            need(row is not None and 0<=row['registered_at']<=c['claimStamp'])
+        p=json.loads(row['payload'])
+        need(type(p) is dict and set(p)=={'schemaVersion','projectId','actorId','npcId','story','lineId','lineTextSha256','voice'}
+             and p['schemaVersion']==DIALOGUE_SCHEMA and p['projectId']=='binari' and match(p['actorId'],OFFICIAL)
+             and type(p['npcId']) is str and re.fullmatch(ID,p['npcId']) and type(p['lineId']) is str and re.fullmatch(ID,p['lineId']) and match(p['lineTextSha256'],SHA)
+             and pin(p['story']) and pin(p['voice']) and canonical(p).decode()==row['payload'] and digest(p)==c['payloadSha256'])
+        return p
+
+    def source(self,claim,*,asset=False):
+        from hashlib import sha256
+        from .actor_contract import state as valid_actor
+        p=self.selected(claim)
+        aid,sid,vid=p['actorId'],p['story']['id'],p['voice']['id']
+        try:
+            with self.source_reader() as src:
+                actor=json.loads(src.get('canonical-files/binari/cinematics/actors/'+aid+'/metadata.json',65536))
+                story_raw=src.get('canonical-files/binari/cinematics/stories/'+sid+'/metadata.json',128*1024)
+                story=json.loads(story_raw)
+                voice=json.loads(src.get('canonical-files/binari/tts/'+vid+'/metadata.json',65536))
+                need(valid_actor(actor) and actor['actorId']==aid and actor['settings']['npcId']==p['npcId']
+                     and actor['settings']['tts']==p['voice'])
+                need(story.get('schemaVersion')=='ngs.story-metadata.v1' and story.get('projectId')=='binari'
+                     and story.get('storyId')==sid and sha256(story_raw).hexdigest()==p['story']['sha256'])
+                lines=[line for line in story['script']['beats'] if line['id']==p['lineId'] and line['kind']=='dialogue']
+                need(len(lines)==1);line=lines[0]
+                need(line_text(line['text']) and valid_text(line['direction'],12000)
+                     and sha256(line['text'].encode()).hexdigest()==p['lineTextSha256'])
+                bindings=[bind for bind in story['bindings']['actors'] if bind['roleId']==line['roleId']]
+                need(bindings==[{'roleId':line['roleId'],'actorId':aid}])
+                a=voice.get('audio',{})
+                need(voice.get('schemaVersion')=='ngs.audio-tts-voice-result.v1' and voice.get('projectId')=='binari'
+                     and voice.get('ttsKind')=='voice' and voice.get('officialRequestId')==vid and voice.get('npcId')==p['npcId']
+                     and valid_text(voice.get('referenceText'),3200) and a.get('path')=='audio.wav'
+                     and a.get('mimeType')=='audio/wav' and a.get('sha256')==p['voice']['sha256']
+                     and type(a.get('bytes')) is int and 46<=a['bytes']<=4*1024*1024)
+                if asset:
+                    raw=src.get('canonical-files/binari/tts/'+vid+'/audio.wav',4*1024*1024)
+                    need(len(raw)==a['bytes'] and sha256(raw).hexdigest()==a['sha256'])
+                    return raw
+                title=(str(story.get('title','')).strip()+' · '+p['lineId']).encode('utf-8')[:160].decode('utf-8','ignore').strip()
+                need(valid_text(title,160))
+                return {'text':line['text'],'direction':line['direction'],'referenceText':voice['referenceText'],
+                        'referenceBytes':a['bytes'],'title':title,'settings':p}
+        except (OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
+            raise Rejected('tts dialogue pinned source invalid') from exc
+
+    def read(self,body,*,asset=False):
+        need(type(body) is dict and set(body)=={'claim'})
+        base=self.source(body['claim'],asset=asset)
+        if asset:return base
+        return {k:base[k] for k in ('text','direction','referenceText','referenceBytes')}
+
+    def publish(self,body,started):
+        need(type(body) is dict and set(body)=={'claim','artifact','cue'})
+        c,a,cue=body['claim'],body['artifact'],body['cue']
+        need(type(cue) is str and DIRECTION_CUE.fullmatch(cue))
+        source=self.source(c);p=source['settings']
+        _,hz,align,frames=decode_pcm(a)
+        need(align==2 and .25<=frames/hz<=60)
+        binding={**{k:c[k] for k in ('officialRequestId','taskId','projectId','payloadSha256')},
+                 **{k:p[k] for k in ('actorId','npcId','story','lineId','lineTextSha256','voice')},
+                 'title':source['title'],'spokenText':source['text'],'direction':source['direction'],'cue':cue,'language':'ko'}
+        expected={'ok':True,'resultRef':'canonical-files/binari/tts/'+c['officialRequestId']+'/metadata.json'}
+        with save_handoff(self.verifier,c,require_reservation=True) as save:
+            started.append(True)
+            with self.writer_factory() as writer:
+                result=writer.call('POST',DIALOGUE_WRITER,{'binding':binding,'artifact':a})
+            if result!=expected:raise ValueError(UNKNOWN)
+            save.complete(result['resultRef'])
+        return result
+
+def serve_dialogue(handler):
+    service=getattr(handler.server,'workflow_audio_tts_dialogue',None)
+    if not isinstance(service,AudioTtsDialogue):return handler.respond(404,{'error':'WORKFLOW_AUDIO_TTS_DISABLED'})
+    if (handler.server.server_address[0]!='127.0.0.1' or handler.client_address[0]!='127.0.0.1'
+        or handler.headers.get_all('Host')!=['127.0.0.1:'+str(handler.server.server_port)]
+        or handler.headers.get('Origin') is not None or handler.headers.get('Transfer-Encoding') is not None
+        or handler.path not in (DIALOGUE_PATH,DIALOGUE_READ,DIALOGUE_ASSET) or handler.command not in ('GET','POST')):
+        return handler.respond(403,{'error':'WORKFLOW_AUDIO_INTERNAL_ONLY'})
+    started=[]
+    try:
+        if handler.command=='GET':
+            if handler.path!=DIALOGUE_PATH:return handler.respond(405,{'error':REJECT})
+            return handler.respond(200,service.capability())
+        handler.connection.settimeout(20)
+        if handler.path==DIALOGUE_READ:return handler.respond(200,service.read(handler.read_json(max_body=8192)))
+        if handler.path==DIALOGUE_ASSET:
+            raw=service.read(handler.read_json(max_body=8192),asset=True)
+            handler.send_response(200);handler.send_header('Content-Type','audio/wav');handler.send_header('Content-Length',str(len(raw)))
+            handler.send_header('Cache-Control','no-store');handler.end_headers();handler.wfile.write(raw)
+            return
+        return handler.respond(200,service.publish(handler.read_json(max_body=5596500),started))
+    except (Rejected,ClaimDenied,AudioPrewriteRejected):
+        return handler.respond(409,{'error':UNKNOWN}) if started else handler.respond(422,{'error':REJECT})
+    except (OSError,sqlite3.Error,ValueError,KeyError,TypeError):
+        return handler.respond(503,{'error':UNKNOWN})

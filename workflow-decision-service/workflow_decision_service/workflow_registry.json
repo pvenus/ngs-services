@@ -4581,6 +4581,53 @@
   }
 },
 {
+  "id": "audio.tts.dialogue.generate",
+  "workerId": "audio",
+  "description": "지정된 스토리 대사 본문은 유지하고 연기 지시만 Codex CLI가 작성한다. 선택한 Actor의 레퍼런스 음성으로 합성해 PDS에 넘긴다.",
+  "generationKind": "candidate",
+  "inputs": [
+    "pinned canonical story dialogue and direction",
+    "published Actor bound to the dialogue role",
+    "pinned reference voice and transcript"
+  ],
+  "outputs": [
+    "immutable Korean dialogue WAV and exact spoken text with separate acting direction"
+  ],
+  "dependsOn": [],
+  "requires": [],
+  "provides": [
+    "audio.tts.dialogue"
+  ],
+  "selectable": true,
+  "modelCalls": 2,
+  "candidateCount": 1,
+  "outputPolicy": {
+    "kind": "single-result",
+    "count": 1,
+    "selection": "none",
+    "apply": "authorized-mutation",
+    "authorization": "same-authorized-actor-target-and-action-or-fail"
+  },
+  "requiredUserFields": [
+    "actorId",
+    "npcId",
+    "story",
+    "lineId",
+    "lineTextSha256",
+    "voice"
+  ],
+  "requestRequirements": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "ngs.audio-tts-dialogue.v1"
+    },
+    "projectId": {
+      "type": "string",
+      "const": "binari"
+    }
+  }
+},
+{
   "candidateCount": 1,
   "dependsOn": [
     "audio.effect.generate"
@@ -4903,6 +4950,7 @@
     "npc.portrait.eight-way": {"requestContract": {"kind":"eight-way-portrait"}, "eligibleStageIds": ["npc.portrait.eight-way"], "stageIds": ["npc.portrait.eight-way"], "plannerStages": {"ngs.npc-portrait-eight-way.v2": ["npc.portrait.eight-way", "npc.portrait.eight-way.quarter", "npc.portrait.eight-way.pixel-source", "npc.portrait.eight-way.pixel"], "ngs.npc-portrait-six-way.v1": ["npc.portrait.six-way", "npc.portrait.six-way.quarter", "npc.portrait.six-way.pixel-source", "npc.portrait.six-way.pixel", "npc.portrait.six-way.sprite-quarter", "npc.portrait.six-way.sprite-pixel"]}},
     "npc.portrait.add": {"eligibleStageIds": ["npc.portrait.plan", "npc.portrait.add"], "stageIds": ["npc.portrait.plan", "npc.portrait.add"], "stageSchemas": {"ngs.npc-portrait-add.v1": ["npc.portrait.plan", "npc.portrait.add"], "ngs.npc-portrait-add.v2": ["npc.portrait.plan", "npc.portrait.add", "npc.portrait.production.original", "npc.portrait.production.quarter", "npc.portrait.production.pixel-source", "npc.portrait.production.pixel"], "ngs.npc-portrait-add.v3": ["npc.portrait.direct-center"]}},
     "audio.tts.voice.generate":{"stageIds":["audio.tts.voice.generate"],"eligibleStageIds":["audio.tts.voice.generate"]},
+    "audio.tts.dialogue.generate":{"stageIds":["audio.tts.dialogue.generate"],"eligibleStageIds":["audio.tts.dialogue.generate"]},
     "audio.effect.generate":{"stageIds":["audio.effect.generate","audio.effect.trim"],"eligibleStageIds":["audio.effect.generate","audio.effect.trim"]},
     "title.generate":{"stageIds":["title.generate"],"eligibleStageIds":["title.generate"]},
     "assembly.generate":{"stageIds":["assembly.generate"],"eligibleStageIds":["assembly.generate"]},

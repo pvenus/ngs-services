@@ -3,7 +3,7 @@ import {actorTypes,actorSchemas,validateActor} from './actor-contract.mjs';
 import {redrawType,redrawSchema,validateRedraw} from "./npc-spritesheet-redraw.mjs";
 import {spriteType,spriteSchema,validateSprite} from './npc-spritesheet-contract.mjs';
 import {npcI2vType,npcI2vSchema,validateNpcI2v} from './npc-i2v-contract.mjs';
-import {ttsTypes,ttsVoiceType,ttsSchema,validateTts} from './audio-tts-envelope.mjs';
+import {ttsTypes,ttsSchema,validateTts} from './audio-tts-envelope.mjs';
 import {npcScaleTypes,npcScaleSchema,canonicalNpcScale} from './npc-animation-scale-envelope.mjs';
 import {productionSchema,productionType,productionGraph,productionRef} from './portrait-production-contract.mjs';
 import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,eightExpansionSchema,sixExpansionSchema,directionRepairType,directionRepairSchema,validateDirectionRepair} from './portrait-eight-contract.mjs';
@@ -41,7 +41,7 @@ const workflowFamilies=new Map([
  [redrawType,{schemas:[redrawSchema],validate:validateRedraw}],
  [spriteType,{schemas:[spriteSchema],validate:(p,project)=>canonical(validateSprite(p,project))}],
  [npcI2vType,{schemas:[npcI2vSchema],validate:(p,project)=>canonical(validateNpcI2v(p,project))}],
-  [ttsVoiceType,{schemas:[ttsSchema[ttsVoiceType]],validate:(p,project)=>validateTts(p,project,ttsVoiceType)}],
+  ...ttsTypes.map(type=>[type,{schemas:[ttsSchema[type]],validate:(p,project)=>validateTts(p,project,type)}]),
  ...npcScaleTypes.map(type=>[type,{schemas:[npcScaleSchema],validate:(body,project)=>canonicalNpcScale(body,project,type)}]),
  [directionRepairType,{schemas:[directionRepairSchema],validate:validateDirectionRepair}],
  [eightType,{schemas:[eightSchema,eightExpansionSchema,sixExpansionSchema],validate:validateEight}],
@@ -110,4 +110,4 @@ export const validateOfficialSubmit=value=>{
  return validateSubmit(value,'local',()=>true);
 };
 // This entry point receives only snapshots re-fetched by the configured Site reader.
-export const validateVerifiedSpaceSubmit=value=>validateSubmit(value,'space',type=>!(type===fileUpdateType&&value?.payload?.target?.root===spriteUpdateRoot)&&![...storyTypes,redrawType,spriteType,namedPortraitType,eightType,directionRepairType,...ttsTypes.filter(kind=>kind!==ttsVoiceType),...npcScaleTypes].includes(type));
+export const validateVerifiedSpaceSubmit=value=>validateSubmit(value,'space',type=>!(type===fileUpdateType&&value?.payload?.target?.root===spriteUpdateRoot)&&![redrawType,spriteType,namedPortraitType,eightType,directionRepairType,...npcScaleTypes].includes(type));

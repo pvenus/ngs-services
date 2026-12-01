@@ -119,7 +119,9 @@ class Handler(DomainHandler):
         if media_path in (separate_path,separate_path+'/read',separate_path+'/asset'):return audio_separate(self)
 
         from .workflow_audio_tts import PATH as tts_voice_path,READ as tts_voice_read,serve as tts_voice
+        from .workflow_audio_tts import DIALOGUE_PATH,DIALOGUE_READ,DIALOGUE_ASSET,serve_dialogue
         if media_path in (tts_voice_path,tts_voice_read):return tts_voice(self)
+        if media_path in (DIALOGUE_PATH,DIALOGUE_READ,DIALOGUE_ASSET):return serve_dialogue(self)
         from .workflow_audio_effect import ROUTES as effect_routes,serve as audio_effect
         if media_path in effect_routes:return audio_effect(self)
         from .workflow_audio import PATH as audio_workflow_path,serve as audio_workflow
@@ -706,11 +708,13 @@ def serve(storage_root: Path, host: str, port: int):
     if voice_enabled(os.environ.get('PDS_WORKFLOW_TTS_VOICE','auto'),bgm=='1'):
         if not hasattr(server,'workflow_delete'):raise ValueError('WORKFLOW_TTS_PLANNER_PIN_REQUIRED')
         from .filex_writer_binding import writer
-        from .workflow_audio_tts import AudioTtsVoice
+        from .workflow_audio_tts import AudioTtsVoice,AudioTtsDialogue
+        from .filex_read import FilexRead
         from .filex_npc_authority import FilexCurrentNPC
         source=app.domains.npcs
         if not isinstance(source,FilexCurrentNPC):raise ValueError('WORKFLOW_TTS_FILEX_NPC_REQUIRED')
         server.workflow_audio_tts_voice=AudioTtsVoice(planner,lambda:writer('audio'),source.current_planning_document)
+        server.workflow_audio_tts_dialogue=AudioTtsDialogue(planner,lambda:writer('audio'),FilexRead)
     planning_add=os.environ.get('PDS_WORKFLOW_NPC_PLANNING_ADD','0')
     if planning_add not in ('0','1'):raise ValueError('NPC_PLANNING_ADD_OPT_IN')
     if planning_add=='1':

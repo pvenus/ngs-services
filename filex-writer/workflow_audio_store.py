@@ -17,6 +17,7 @@ SEPARATE_PATH='/v1/workflow/audio-separate'
 IMPORT_PATH='/v1/workflow/audio-import'
 EFFECT_PATH='/v1/workflow/audio-effect'
 TTS_VOICE_PATH='/v1/workflow/audio-tts/voice'
+TTS_DIALOGUE_PATH='/v1/workflow/audio-tts/dialogue'
 EFFECT_LIMIT=4*1024*1024
 IMPORT_SCHEMA='ngs.audio-import.v1'
 IMPORT_RESULT='ngs.audio-import-result.v1'
@@ -636,6 +637,31 @@ class AudioResult:
         require(type(a) is dict and set(a)=={'mimeType','sha256','bytes','base64'} and type(a['bytes']) is int and a['bytes']<=EFFECT_LIMIT)
         raw,info=wav_artifact(a,None,tts=True)
         meta={'schemaVersion':'ngs.audio-tts-voice-result.v1','kind':'tts','ttsKind':'voice',**b,'audio':{'path':'audio.wav',**info}}
+        with self.store.lock():
+            self.check_root()
+            require(self._split_catalog_enabled('tts'))
+            self._recover_split('tts')
+            path=self._split_root('tts')/b['officialRequestId']
+            if path.exists() or path.is_symlink():return self.existing(path,meta,raw)
+            return self.publish_locked(path,meta,raw)
+
+    def tts_dialogue_publish(self,value):
+        require(type(value) is dict and set(value)=={'binding','artifact'})
+        b,a=value['binding'],value['artifact']
+        def pin(p):return type(p) is dict and set(p)=={'id','sha256'} and match(p['id'],OFFICIAL) and match(p['sha256'],SHA)
+        def text(t,n):return type(t) is str and 0<len(t.encode('utf-8'))<=n and t.strip()==t and not re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]",t)
+        require(type(b) is dict and set(b)=={'officialRequestId','taskId','projectId','payloadSha256','actorId','npcId','story','lineId','lineTextSha256','voice','title','spokenText','direction','cue','language'}
+                and b['projectId']=='binari' and b['language']=='ko' and match(b['officialRequestId'],OFFICIAL)
+                and match(b['payloadSha256'],SHA) and match(b['actorId'],OFFICIAL) and match(b['npcId'],CID)
+                and b['taskId']=='workflow.task.'+digest([b['officialRequestId'],'tts_dialogue_generate'])
+                and pin(b['story']) and pin(b['voice']) and match(b['lineId'],CID)
+                and text(b['title'],160) and text(b['spokenText'],3200) and text(b['direction'],12000)
+                and not re.search(r"[\[\]\n\r\t]",b['spokenText']) and sha(b['spokenText'].encode())==b['lineTextSha256']
+                and type(b['cue']) is str and re.fullmatch(r"[A-Za-z][A-Za-z ,.'-]{0,94}[A-Za-z.]",b['cue']))
+        require(type(a) is dict and set(a)=={'mimeType','sha256','bytes','base64'} and type(a['bytes']) is int and a['bytes']<=EFFECT_LIMIT)
+        raw,info=wav_artifact(a,None,tts=True)
+        meta={'schemaVersion':'ngs.audio-tts-dialogue-result.v1','kind':'tts','ttsKind':'dialogue',**b,
+              'audio':{'path':'audio.wav',**info}}
         with self.store.lock():
             self.check_root()
             require(self._split_catalog_enabled('tts'))

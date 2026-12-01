@@ -239,11 +239,12 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
     raise ValueError('LAYA_BACKGROUND_QUEUE_ADAPTER_CONTRACT')
   elif worker=='audio':
    mode=action['id']
-   if mode=='audio.tts.voice.generate':
+   if mode in ('audio.tts.voice.generate','audio.tts.dialogue.generate'):
+    variant='voice' if mode=='audio.tts.voice.generate' else 'dialogue'
     if (action.get('modelCalls')!=2 or action['dependsOn']!=[] or
         registry['requestTypes'].get(mode,{}).get('stageIds')!=[mode] or
-        action['provides']!=['audio.tts.voice'] or
-        action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','const':'ngs.audio-tts-voice.v1'} or
+        action['provides']!=['audio.tts.'+variant] or
+        action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','const':'ngs.audio-tts-'+variant+'.v1'} or
         policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
         policy.get('apply')!='authorized-mutation'):
      raise ValueError('LAYA_AUDIO_TTS_ADAPTER_CONTRACT')
