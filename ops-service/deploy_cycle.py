@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import plistlib
 import re
 import stat
 import subprocess
@@ -363,10 +364,31 @@ def proof(value,target,sha):
 
 
 def backend_companion_live(home, sha, selector):
-    from deploy.prepare_service_candidates import read_selector, LaunchHost
-    _,raw,value=read_selector(home,'backend-stack',LaunchHost(os.getuid()))
+    # OPS runs as a server, not as a deployment CLI with deploy/ on sys.path.
+    from release_equivalence import SELECTORS
+    label=SELECTORS['backend-stack']
+    raw=bounded_private(home/'Library/LaunchAgents'/(label+'.plist'),128*1024)
+    if hashlib.sha256(raw).hexdigest()!=selector:
+        return False
+    value=plistlib.loads(raw)
+    args=value.get('ProgramArguments')
     entry=home/'Workspaces/BackendServices/code/releases'/('ngs-services-github-'+sha)/'runtime/stack.py'
-    return hashlib.sha256(raw).hexdigest()==selector and value['ProgramArguments'][1]==str(entry)
+    if value.get('Label')!=label or not isinstance(args,list) or args[:2]!=['/opt/homebrew/bin/python3.12',str(entry)] or not all(isinstance(a,str) for a in args):
+        return False
+    result=subprocess.run(['/bin/launchctl','print',f'gui/{os.getuid()}/{label}'],
+                          capture_output=True,text=True,timeout=2,check=False)
+    if result.returncode or not re.search(r'^\tpid = [1-9][0-9]*$',result.stdout,re.M):
+        return False
+    lines=result.stdout.splitlines()
+    try:
+        start=lines.index('\targuments = {')+1
+        end=lines.index('\t}',start)
+    except ValueError:
+        return False
+    wd=value.get('WorkingDirectory')
+    expected_wd=[] if wd is None else ['\tworking directory = '+wd]
+    return (lines[start:end]==['\t\t'+arg for arg in args]
+            and [line for line in lines if line.startswith('\tworking directory = ')]==expected_wd)
 
 
 class DeploymentCycle:

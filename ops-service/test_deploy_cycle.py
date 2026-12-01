@@ -1,10 +1,12 @@
 import hashlib
 import json
+import plistlib
 from pathlib import Path
 import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 
 import deploy_cycle as C
 from release_equivalence import SELECTORS
@@ -286,6 +288,25 @@ class Cycle(unittest.TestCase):
                 self.assertIn((target,A),self.hits)
                 self.assertEqual(self.target(c,target)['state'],'current')
                 self.assertEqual(len(list((folder/'manual-retries').glob('*.previous.json'))),1)
+
+    def test_backend_companion_default_probe_matches_actually_loaded_selector(self):
+        label=SELECTORS['backend-stack']
+        s=self.root/'Library/LaunchAgents'/(label+'.plist')
+        s.parent.mkdir(parents=True)
+        entry=self.root/'Workspaces/BackendServices/code/releases'/('ngs-services-github-'+A)/'runtime/stack.py'
+        args=['/opt/homebrew/bin/python3.12',str(entry)]
+        s.write_bytes(plistlib.dumps({'Label':label,'ProgramArguments':args}))
+        s.chmod(0o600)
+        pin=hashlib.sha256(s.read_bytes()).hexdigest()
+        report='\targuments = {\n'+''.join('\t\t'+a+'\n' for a in args)+'\t}\n\tpid = 42\n'
+        with patch('deploy_cycle.subprocess.run') as launch:
+            launch.return_value.returncode=0
+            launch.return_value.stdout=report
+            self.assertTrue(C.backend_companion_live(self.root,A,pin))
+            launch.return_value.stdout=report.replace(str(entry),'/old/runtime/stack.py')
+            self.assertFalse(C.backend_companion_live(self.root,A,pin))
+            launch.return_value.stdout=report.replace('pid = 42','pid = 0')
+            self.assertFalse(C.backend_companion_live(self.root,A,pin))
 
     def test_backend_observes_a_live_unified_filex_cutover_without_erasing_failure(self):
         target='backend-stack'
