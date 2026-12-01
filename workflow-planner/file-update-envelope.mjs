@@ -7,17 +7,16 @@ export const fileUpdateTaskKey='file_update',fileUpdatePds='/v1/storage/workflow
 export const assemblyUpdateRoot='canonical-files/binari/cinematics/assemblies';
 export const mapUpdateRoot='canonical-files/binari/cinematics/maps';
 export const spriteUpdateRoot='canonical-files/binari/npcs';
-export const spriteTargetPattern='^(?:npc|character)\\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}/spritesheets/request\\.official\\.[a-f0-9]{64}/(?:n|ne|e|se|s|sw|w|nw)/(?:quarter|pixel)$';
-export const spriteTargetId=v=>typeof v==='string'&&new RegExp(spriteTargetPattern,'u').test(v);
-export const spriteUpdateContent=p=>mapFields(p,['sha256','offsets'])&&typeof p.sha256==='string'&&/^[a-f0-9]{64}$/u.test(p.sha256)&&
- Array.isArray(p.offsets)&&p.offsets.length===9&&p.offsets.every(o=>mapFields(o,['x','y'])&&
- Number.isInteger(o.x)&&Math.abs(o.x)<=448&&Number.isInteger(o.y)&&Math.abs(o.y)<=352)&&p.offsets.some(o=>o.x||o.y);
+export const spriteTargetPattern='^(?:npc|character)\\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}/spritesheets/request\\.official\\.[a-f0-9]{64}/(?:n|ne|e|se|s|sw|w|nw)/(?:quarter|pixel)/frames/(?:raw|pixel)-[0-8]\\.png$';
+export const spriteTargetId=v=>typeof v==='string'&&new RegExp(spriteTargetPattern,'u').test(v)&&(/\/pixel\/frames\/pixel-/.test(v)||/\/quarter\/frames\/raw-/.test(v));
+export const spriteUpdateContent=p=>mapFields(p,['sha256','x','y'])&&typeof p.sha256==='string'&&/^[a-f0-9]{64}$/u.test(p.sha256)&&
+ Number.isInteger(p.x)&&Math.abs(p.x)<=448&&Number.isInteger(p.y)&&Math.abs(p.y)<=352&&Boolean(p.x||p.y);
 const pin=p=>mapFields(p,['revision','officialRequestId'])&&Number.isSafeInteger(p.revision)&&
  p.revision>=1&&p.revision<Number.MAX_SAFE_INTEGER&&officialId(p.officialRequestId);
 
 // Adapters own content validation. Never accept arbitrary filesystem paths or partial patches.
 const targets=Object.freeze({
- [spriteUpdateRoot]:{id:spriteTargetId,content:spriteUpdateContent,ref:id=>'binari/npcs/'+id+'/metadata.json'},
+ [spriteUpdateRoot]:{id:spriteTargetId,content:spriteUpdateContent,ref:id=>'binari/npcs/'+id},
  [titleUpdateRoot]:{id:officialId,content:validTitleMeta,ref:titleRef},
  [assemblyUpdateRoot]:{id:officialId,content:validAssemblyContent,ref:assemblyRef},
  [mapUpdateRoot]:{

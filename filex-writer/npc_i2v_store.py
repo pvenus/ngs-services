@@ -198,10 +198,28 @@ def _new_sprite_handler():
        and struct.unpack('>IIBB',data[16:26])==(*geometry[:2],8,6) and data[-12:]==b'\x00\x00\x00\x00IEND\xaeB\x60\x82')
   return data
 
+ def frame_name(variant,i):
+  return 'frames/'+('raw' if variant=='quarter' else 'pixel')+'-'+str(i)+'.png'
+
+ def verified_frame(a):
+  need(keys(a,'base64 bytes sha256') and matches(HASH,a['sha256']) and type(a['bytes'])is int and
+       0<a['bytes']<=MAX_PNG and type(a['base64'])is str and len(a['base64'])<=4*((MAX_PNG+2)//3))
+  raw=checked_png(base64.b64decode(a['base64'],validate=True),(448,352))
+  need(len(raw)==a['bytes'] and sha(raw)==a['sha256'])
+  return raw
+
  def verified_artifacts(artifacts,variants):
   need(type(artifacts)is list and len(artifacts)==len(variants))
   content={}; details={}
   for variant,a in zip(variants,artifacts):
+   if type(a)is dict and 'frames' in a:
+    need(keys(a,'variant frames width height columns rows frameCount') and a['variant']==variant and
+         tuple(a[k] for k in geometry_fields)==(448,352,3,3,9) and all(type(a[k])is int for k in geometry_fields) and
+         type(a['frames'])is list and len(a['frames'])==9)
+    content[variant]=[verified_frame(frame) for frame in a['frames']]
+    details[variant]={k:a[k] for k in geometry_fields}
+    details[variant]['frames']=[{'sha256':f['sha256'],'bytes':f['bytes']} for f in a['frames']]
+    continue
    need(keys(a,'variant base64 sha256 bytes width height columns rows frameCount') and a['variant']==variant
         and matches(HASH,a['sha256']) and all(type(a[k])is int for k in ('bytes','width','height','columns','rows','frameCount'))
         and tuple(a[k] for k in geometry_fields)==current_geometry
@@ -210,7 +228,7 @@ def _new_sprite_handler():
    need(len(raw)==a['bytes'] and sha(raw)==a['sha256'])
    content[variant]=raw
    details[variant]={k:v for k,v in a.items() if k not in ('base64','variant')}
-  need(len(set(m['sha256'] for m in details.values()))==len(variants))
+  need(all('frames' in m for m in details.values()) or len(set(m.get('sha256') for m in details.values()))==len(variants))
   return content,details
 
  def media_name(record,variant):
@@ -225,6 +243,15 @@ def _new_sprite_handler():
   need(type(variants)is list and 1<=len(variants)<=2 and all(v in EDITION for v in variants) and (variant is None or variants==[variant])
        and type(record['artifacts'])is dict and set(record['artifacts'])==set(variants))
   for variant in variants:
+   meta=record['artifacts'][variant]
+   if 'frames' in meta:
+    need(tuple(meta[k] for k in geometry_fields)==(448,352,3,3,9) and type(meta['frames'])is list and len(meta['frames'])==9)
+    for i,f in enumerate(meta['frames']):
+     path=store.safe(root+'/'+frame_name(variant,i))
+     need(path.is_file() and 0<path.stat().st_size<=MAX_PNG)
+     raw=checked_png(path.read_bytes(),(448,352))
+     need(f['bytes']==len(raw) and f['sha256']==sha(raw))
+    continue
    path=store.safe(root+'/'+media_name(record,variant))
    need(path.is_file() and 0<path.stat().st_size<=MAX_PNG)
    meta=record['artifacts'][variant]
@@ -247,57 +274,54 @@ def _new_sprite_handler():
   oid=p.get('officialRequestId');need(matches(OID,oid))
   root=f'{npc}/spritesheets/{oid}'
   if op in ('edit','edit-read','edit-source'):
-   need(keys(p,'npcId officialRequestId direction variant editRequestId expected content'+(' artifact' if op=='edit' else '')))
-   d,v,edit_id,expected,content=(p[k] for k in ('direction','variant','editRequestId','expected','content'))
-   need(d in DIR and v in EDITION and matches(OID,edit_id) and edit_id!=oid and
+   need(keys(p,'npcId officialRequestId direction variant frame editRequestId expected content'+(' artifact' if op=='edit' else '')))
+   d,v,i,edit_id,expected,c=(p[k] for k in ('direction','variant','frame','editRequestId','expected','content'))
+   need(d in DIR and v in EDITION and type(i)is int and 0<=i<9 and matches(OID,edit_id) and edit_id!=oid and
         keys(expected,'revision officialRequestId') and type(expected['revision'])is int and 1<=expected['revision']<2**53-1 and
-        matches(OID,expected['officialRequestId']) and keys(content,'sha256 offsets') and matches(HASH,content['sha256']))
-   offsets=content['offsets']
-   need(type(offsets)is list and len(offsets)==9 and all(keys(o,'x y') and type(o['x'])is int and
-        type(o['y'])is int and abs(o['x'])<=448 and abs(o['y'])<=352 for o in offsets) and any(o['x'] or o['y'] for o in offsets))
+        matches(OID,expected['officialRequestId']) and keys(c,'sha256 x y') and matches(HASH,c['sha256']) and
+        type(c['x'])is int and type(c['y'])is int and abs(c['x'])<=448 and abs(c['y'])<=352 and (c['x'] or c['y']))
    folder=root+'/'+d+'/'+v
-   proof_path=store.receipt_path('spritesheet-edit:'+edit_id)
+   proof_path=store.receipt_path('spritesheet-frame-edit:'+edit_id)
+   meta_path=store.safe(folder+'/metadata.json')
+   file_path=store.safe(folder+'/'+frame_name(v,i))
    fingerprint=sha(canonical({k:v for k,v in p.items() if k!='artifact'}))
    with store.owner_lock(npc):
     prior=json.loads(proof_path.read_bytes()) if proof_path.exists() else None
     if prior is not None:
-     if prior.get('inputSha256')!=fingerprint:raise Conflict('SpriteSheet edit receipt conflict')
+     if prior.get('inputSha256')!=fingerprint:raise Conflict('Sprite frame edit receipt conflict')
      if prior.get('status')=='committed':return prior
-    if op=='edit-source':
-     record=read_one(store,npc,oid,d,v)
-     ref=record.get('edit',{'revision':1,'officialRequestId':oid})
-     before=record['artifacts'][v]
-     if ref!=expected or before['sha256']!=content['sha256']:raise Conflict('SpriteSheet edit source changed')
-     need(tuple(before[k] for k in geometry_fields)==current_geometry)
-     return {'base64':base64.b64encode(store.safe(folder+'/'+media_name(record,v)).read_bytes()).decode('ascii')}
-    if op=='edit-read' and prior is None:raise FileNotFoundError('SpriteSheet edit')
-    record=read_one(store,npc,oid,d,v)
-    before=record['artifacts'][v]
-    ref={k:record['edit'][k] for k in ('revision','officialRequestId')} if record.get('edit') else {'revision':1,'officialRequestId':oid}
-    new_edit={'revision':expected['revision']+1,'officialRequestId':edit_id}
-    if ref==new_edit and prior is not None and prior['sha256']==before['sha256']:
-     pass # Recover an acknowledgment lost after the manifest commit.
-    else:
-     if op=='edit-read':raise FileNotFoundError('SpriteSheet edit not committed')
-     if ref!=expected or before['sha256']!=content['sha256']:
-      raise Conflict('SpriteSheet edit source changed')
-     need(tuple(before[k] for k in geometry_fields)==current_geometry)
-     old_file=media_name(record,v)
-     images,_=verified_artifacts([p['artifact']],[v])
-     output=images[v]
-     after={'inputSha256':fingerprint,'sha256':sha(output),'status':'prepared','previous':old_file}
-     if prior is not None:need(after==prior)
-     else:store.write(proof_path,canonical(after))
-     prior=after
-     record['edit']=new_edit
-     record['artifacts'][v]={**before,'sha256':after['sha256'],'bytes':len(output)}
-     store.write(store.safe(folder+'/'+media_name(record,v)),output)
-     store.write(store.safe(folder+'/metadata.json'),canonical(record))
+    if op=='edit-read' and prior is None:raise FileNotFoundError('Sprite frame edit')
+    record=json.loads(meta_path.read_bytes())
+    need(record.get('officialRequestId')==oid and record.get('npcId')==npc and record.get('direction')==d and record.get('variants')==[v])
+    frames=record['artifacts'][v].get('frames')
+    need(type(frames)is list and len(frames)==9)
+    before=frames[i]
+    pin=before.get('edit',{'revision':1,'officialRequestId':oid})
+    new_pin={'revision':expected['revision']+1,'officialRequestId':edit_id}
+    raw=checked_png(file_path.read_bytes(),(448,352))
+    digest=sha(raw)
+    if pin==new_pin and prior and digest==before['sha256']==prior['sha256']:
+     pass
+    elif pin==expected and before['sha256']==c['sha256'] and (prior and digest==prior['sha256'] or digest==c['sha256']):
+     if op=='edit-read' and (not prior or digest!=prior['sha256']):raise FileNotFoundError('Sprite frame edit not committed')
+     if op=='edit-source':
+      if digest==c['sha256']:return {'base64':base64.b64encode(raw).decode('ascii')}
+      # A previous attempt wrote the file but did not commit the manifest.
+      output=raw
+     elif op=='edit-read':output=raw
+     else:output=verified_frame(p['artifact'])
+     prepared={'inputSha256':fingerprint,'sha256':sha(output),'status':'prepared'}
+     if prior is not None:need(prepared==prior)
+     else:store.write(proof_path,canonical(prepared))
+     prior=prepared
+     if digest!=prior['sha256']:store.write(file_path,output)
+     frames[i]={'sha256':prior['sha256'],'bytes':len(output),'edit':new_pin}
+     store.write(meta_path,canonical(record))
+    else:raise Conflict('Sprite frame edit source changed')
     done={**prior,'status':'committed'}
     store.write(proof_path,canonical(done))
-    stale=prior['previous']
-    if re.fullmatch(v+r'(?:-[a-f0-9]{64})?\.png',stale) and stale!=media_name(record,v):
-     store.safe(folder+'/'+stale).unlink(missing_ok=True)
+    # Resuming a source fetch after a partial write should reconcile before retrying.
+    if op=='edit-source':raise Conflict('Sprite frame edit already committed')
     return done
   if op=='result':
    need(keys(p,'npcId officialRequestId variants') and type(p['variants'])is list and 1<=len(p['variants'])<=2 and all(v in EDITION for v in p['variants']) and len(set(p['variants']))==len(p['variants']))
@@ -317,7 +341,7 @@ def _new_sprite_handler():
    skeleton={**request,'schemaVersion':RESULT,'officialRequestId':oid,'artifacts':details,'fps':16}
    if folder.exists():
     prior=read_one(store,npc,oid,direction,variant)
-    if any(prior.get(k)!=v for k,v in skeleton.items()) or prior['reference']['sha256']!=p['referenceSha256']:
+    if any(prior.get(k)!=v for k,v in skeleton.items() if k!='artifacts') or prior.get('generationArtifactSha256',sha(canonical(prior['artifacts'])))!=sha(canonical(details)) or prior['reference']['sha256']!=p['referenceSha256']:
      raise Conflict('NPC SpriteSheet direction already published with different bytes')
     return prior
    reference,_=origin(store,npc,request['portraitName'],direction,request['variants'])
@@ -326,9 +350,13 @@ def _new_sprite_handler():
    parent.mkdir(parents=True,exist_ok=True)
    stage=__import__('pathlib').Path(tempfile.mkdtemp(prefix='.spritesheet-pending-',dir=parent))
    now=datetime.datetime.now(datetime.timezone.utc).isoformat()
-   record={**skeleton,'reference':reference,'publishedAt':now}
+   record={**skeleton,'reference':reference,'publishedAt':now,'generationArtifactSha256':sha(canonical(details))}
    try:
-    for variant,raw in content.items():store.write(stage/(variant+'.png'),raw)
+    for variant,raw in content.items():
+     if type(raw)is list:
+      (stage/'frames').mkdir()
+      for i,frame in enumerate(raw):store.write(stage/frame_name(variant,i),frame)
+     else:store.write(stage/(variant+'.png'),raw)
     store.write(stage/'metadata.json',canonical(record))
     os.rename(stage,folder)
     fd=os.open(parent,os.O_RDONLY)

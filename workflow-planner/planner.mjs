@@ -1,4 +1,4 @@
-import {spriteType,spriteTask,spriteFinish,spriteDirections,spriteKey,spriteResultRef,validateSprite} from './npc-spritesheet-contract.mjs';
+import {spriteType,spriteTask,spriteFinish,spritePixel,spriteDirections,spriteKey,spriteResultRef,validateSprite} from './npc-spritesheet-contract.mjs';
 import {npcI2vType,npcI2vKey,npcI2vTask,npcI2vResultRef,validateNpcI2v} from './npc-i2v-contract.mjs';
 import {ttsTypes,ttsSchema,ttsTask,ttsRef,ttsInvalid,validateTts,buildTtsPlan} from './audio-tts-envelope.mjs';
 import {npcScaleTypes,npcScaleDirections,canonicalNpcScale} from './npc-animation-scale-envelope.mjs';
@@ -105,7 +105,8 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
   const tasks=spriteDirections.flatMap(direction=>row.payload.variants.flatMap(variant=>{
    const input={...row.payload,direction,variant},key=spriteKey(direction,variant),finish=spriteKey(direction,variant,true);
    return [{id:id(key),key,type:spriteTask,workerType:'image',dependsOn:null,input},
-           {id:id(finish),key:finish,type:spriteFinish,workerType:'postprocess',dependsOn:id(key),input}];
+           ...(variant==='pixel'?[{id:id(spriteKey(direction,variant,'pixel')),key:spriteKey(direction,variant,'pixel'),type:spritePixel,workerType:'postprocess',dependsOn:id(key),input}]:[]),
+           {id:id(finish),key:finish,type:spriteFinish,workerType:'postprocess',dependsOn:id(variant==='pixel'?spriteKey(direction,variant,'pixel'):key),input}];
   }));
   return {payload,tasks};
  }
@@ -629,10 +630,18 @@ export class PlannerStore{
    const evidence=this.db.prepare('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT ?');
    for(const row of candidates){
     if(row.request_type===spriteType){
-     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,33);
-     if(!plan||rows.length!==plan.tasks.length)continue;
+     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,41);
+     if(!plan)continue;
+     const legacy=rows.some(r=>r.task_type===spriteType+'.postprocess');
+     const tasks=legacy?plan.tasks.filter(t=>t.type!==spritePixel).map(t=>{
+      if(t.type!==spriteFinish)return t;
+      const key=spriteKey(t.input.direction,t.input.variant,'postprocess');
+      const id=k=>'workflow.task.'+sha(canonical([row.official_request_id,k]));
+      return {...t,key,id:id(key),type:spriteType+'.postprocess',dependsOn:id(spriteKey(t.input.direction,t.input.variant))};
+     }):plan.tasks;
+     if(rows.length!==tasks.length)continue;
      const keyed=new Map(rows.map(r=>[r.task_id,r]));
-     if(plan.tasks.every(t=>exactStoredTask(keyed.get(t.id),t)&&(t.type===spriteTask?/^sprite\.transient\.[a-f0-9]{64}$/u.test(keyed.get(t.id).result_ref):keyed.get(t.id).result_ref===spriteResultRef(t.input.npcId,row.official_request_id,t.input.direction,t.input.variant))))
+     if(tasks.every(t=>exactStoredTask(keyed.get(t.id),t)&&([spriteTask,spritePixel].includes(t.type)?/^sprite\.transient\.[a-f0-9]{64}$/u.test(keyed.get(t.id).result_ref):keyed.get(t.id).result_ref===spriteResultRef(t.input.npcId,row.official_request_id,t.input.direction,t.input.variant))))
       result.push({official_request_id:row.official_request_id,publication:{family:spriteType,officialRequestId:row.official_request_id,resultRef:spriteResultRef(plan.tasks[0].input.npcId,row.official_request_id)}});
      continue;
     }

@@ -129,17 +129,15 @@ class TitleMetadata:
 
 class SpriteSheet:
     def accepts_id(self,mid):
-        return type(mid)is str and re.fullmatch(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}/spritesheets/request\.official\.[a-f0-9]{64}/(?:n|ne|e|se|s|sw|w|nw)/(?:quarter|pixel)',mid) is not None
+        return type(mid)is str and re.fullmatch(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}/spritesheets/request\.official\.[a-f0-9]{64}/(?:n|ne|e|se|s|sw|w|nw)/(?:quarter/frames/raw|pixel/frames/pixel)-[0-8]\.png',mid) is not None
     def validate(self,content):
-        need(keys(content,('sha256','offsets')) and match(content['sha256'],r'[a-f0-9]{64}'))
-        offsets=content['offsets']
-        need(type(offsets)is list and len(offsets)==9 and all(keys(o,('x','y')) and type(o['x'])is int and type(o['y'])is int
-            and abs(o['x'])<=448 and abs(o['y'])<=352 for o in offsets) and any(o['x'] or o['y'] for o in offsets))
+        need(keys(content,('sha256','x','y')) and match(content['sha256'],r'[a-f0-9]{64}') and
+             type(content['x'])is int and type(content['y'])is int and abs(content['x'])<=448 and abs(content['y'])<=352 and (content['x'] or content['y']))
     def result_ref(self,mid,rev):
-        return 'binari/npcs/'+mid+'/metadata.json'
+        return 'binari/npcs/'+mid
     def transact(self,provider,oid,p,op,artifact=None):
-        npc,_,sheet,direction,variant=p['target']['path'].split('/')
-        packet={'npcId':npc,'officialRequestId':sheet,'direction':direction,'variant':variant,'editRequestId':oid,
+        npc,_,sheet,direction,variant,_,filename=p['target']['path'].split('/')
+        packet={'npcId':npc,'officialRequestId':sheet,'direction':direction,'variant':variant,'frame':int(filename[-5]),'editRequestId':oid,
                 'expected':p['expected'],'content':p['content']}
         if op=='edit':need(type(artifact)is dict);packet['artifact']=artifact
         with provider.npc_factory() as tx:

@@ -47,53 +47,101 @@
     "authorization": "same-authorized-actor-target-and-action-or-fail"
   }
 },
-{
-  "id": "npc.animation.spritesheet.postprocess",
-  "workerId": "postprocess",
-  "candidateCount": 1,
-  "modelCalls": 0,
-  "dependsOn": [
-    "npc.animation.spritesheet.render"
-  ],
-  "description": "Process each own raw PNG without waiting for other editions or directions. Pack a 1344×1056 RGBA atlas with 9 cells of 448×352. Pixel edition additionally uses the existing V2V palette; independently publish each edition.",
-  "inputs": [
-    "private raw PNG for each direction and edition"
-  ],
-  "outputs": [
-    "final atlas and provenance for one direction and edition"
-  ],
-  "requires": [
-    "npc.animation.spritesheet.raw"
-  ],
-  "provides": [
-    "npc.animation.spritesheet.published"
-  ],
-  "generationKind": "deterministic",
-  "variations": [],
-  "requiredUserFields": [
-    "npcId",
-    "name",
-    "portraitName",
-    "motionPrompt"
-  ],
-  "requestRequirements": {
-    "schemaVersion": {
-      "type": "string",
-      "const": "ngs.npc-animation-spritesheet.v1"
-    },
-    "projectId": {
-      "type": "string",
-      "const": "binari"
-    }
-  },
-  "outputPolicy": {
-    "kind": "single-result",
-    "count": 1,
-    "selection": "none",
-    "apply": "authorized-mutation",
-    "authorization": "same-authorized-actor-target-and-action-or-fail"
-  }
-},
+ {
+   "id": "npc.animation.spritesheet.pixel",
+   "workerId": "postprocess",
+   "candidateCount": 1,
+   "modelCalls": 0,
+   "dependsOn": [
+     "npc.animation.spritesheet.render"
+   ],
+   "description": "Pixel variant only: apply existing palette processing to the generated atlas before the separate split step.",
+   "inputs": [
+     "private raw PNG for each direction and edition"
+   ],
+   "outputs": [
+     "private pixel-corrected atlas checkpoint for the same direction"
+   ],
+   "requires": [
+     "npc.animation.spritesheet.raw"
+   ],
+   "provides": [
+     "npc.animation.spritesheet.pixelCheckpoint"
+   ],
+   "generationKind": "deterministic",
+   "variations": [],
+   "requiredUserFields": [
+     "npcId",
+     "name",
+     "portraitName",
+     "motionPrompt"
+   ],
+   "requestRequirements": {
+     "schemaVersion": {
+       "type": "string",
+       "const": "ngs.npc-animation-spritesheet.v1"
+     },
+     "projectId": {
+       "type": "string",
+       "const": "binari"
+     }
+   },
+   "outputPolicy": {
+     "kind": "single-result",
+     "count": 1,
+     "selection": "none",
+     "apply": "authorized-mutation",
+     "authorization": "same-authorized-actor-target-and-action-or-fail"
+   }
+ },
+ {
+   "id": "npc.animation.spritesheet.split",
+   "workerId": "postprocess",
+   "candidateCount": 1,
+   "modelCalls": 0,
+   "dependsOn": [
+     "npc.animation.spritesheet.render",
+     "npc.animation.spritesheet.pixel"
+   ],
+   "description": "Mechanically cut the 3x3 atlas into nine ordered frame PNGs after optional pixel correction; publish the frame folder.",
+   "inputs": [
+     "private raw PNG for each direction and edition"
+   ],
+   "outputs": [
+     "nine ordered published PNG frames with a stable frame folder"
+   ],
+   "requires": [
+     "npc.animation.spritesheet.raw"
+   ],
+   "provides": [
+     "npc.animation.spritesheet.published"
+   ],
+   "generationKind": "deterministic",
+   "variations": [],
+   "requiredUserFields": [
+     "npcId",
+     "name",
+     "portraitName",
+     "motionPrompt"
+   ],
+   "requestRequirements": {
+     "schemaVersion": {
+       "type": "string",
+       "const": "ngs.npc-animation-spritesheet.v1"
+     },
+     "projectId": {
+       "type": "string",
+       "const": "binari"
+     }
+   },
+   "outputPolicy": {
+     "kind": "single-result",
+     "count": 1,
+     "selection": "none",
+     "apply": "authorized-mutation",
+     "authorization": "same-authorized-actor-target-and-action-or-fail"
+   }
+ },
 {
   "id": "npc.animation.i2v.render",
   "workerId": "animation",
@@ -4303,8 +4351,8 @@
 {
   "id": "npc.animation.spritesheet.edit",
   "workerId": "postprocess",
-  "description": "기존 3×3 시트의 발행본 해시를 확인하고 사용자가 입력한 9개 좌표를 포스트프로세스 워커 한 번으로 적용하여 동일한 방향·버전의 발행본을 교체한다. 모델 없음.",
-  "inputs": ["exact current PNG hash", "nine explicit XY offsets"], "outputs": ["one updated published atlas"],
+  "description": "선택한 프레임 PNG의 게시 해시를 확인하고 사용자의 X/Y 이동을 적용한다. 같은 경로의 PNG 한 장만 교체하며 모델을 호출하지 않는다.",
+  "inputs": ["one exact frame PNG hash", "explicit X and Y offsets"], "outputs": ["one updated published frame PNG"],
   "candidateCount": 1, "modelCalls": 0, "generationKind": "structure",
   "dependsOn": [], "requires": [], "provides": ["npc.spritesheet.edited"], "selectable": true,
   "outputPolicy": {"kind":"single-result","count":1,"selection":"none","apply":"authorized-mutation","authorization":"same-authorized-actor-target-and-action-or-fail"},
@@ -4546,7 +4594,7 @@
 }
   ],
   "requestTypes": {
-    "npc.animation.spritesheet":{"stageIds":["npc.animation.spritesheet.render","npc.animation.spritesheet.postprocess"],"eligibleStageIds":["npc.animation.spritesheet.render","npc.animation.spritesheet.postprocess"]},
+    "npc.animation.spritesheet":{"stageIds":["npc.animation.spritesheet.render","npc.animation.spritesheet.pixel","npc.animation.spritesheet.split"],"eligibleStageIds":["npc.animation.spritesheet.render","npc.animation.spritesheet.pixel","npc.animation.spritesheet.split"]},
     "npc.animation.i2v":{"stageIds":["npc.animation.i2v.render"],"eligibleStageIds":["npc.animation.i2v.render"]},
     "npc.animation.upscale": {"stageIds": ["npc.animation.scale-up"], "eligibleStageIds": ["npc.animation.scale-up"], "requestContract": {"kind": "npc-animation-scale-up"}},
     "npc.animation.downscale": {"stageIds": ["npc.animation.scale-down"], "eligibleStageIds": ["npc.animation.scale-down"], "requestContract": {"kind": "npc-animation-scale-down"}},

@@ -37,20 +37,22 @@ def checked_graph(db,oid):
       and match(p['npcId'],r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}') and match(p['portraitName'],r'(?:standard-(?:idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})'))
  variants=p['variants']
  need(type(variants)is list and 1<=len(variants)<=2 and all(v in ('quarter','pixel') for v in variants) and len(set(variants))==len(variants))
- rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 33',(oid,)).fetchall()
- need(len(rows)==16*len(variants))
+ rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 41',(oid,)).fetchall()
+ legacy=any(r['task_type']==FAMILY+'.postprocess' for r in rows)
+ need(len(rows)==16*len(variants)+(0 if legacy or 'pixel' not in variants else 8))
  by_id={r['task_id']:r for r in rows}
  mapped={}
  for direction in DIRECTIONS:
   for variant in variants:
    prior=None
-   for finish in (False,True):
-    key=f'npc_spritesheet_{direction}_{variant}'+('_postprocess' if finish else '')
+   for stage in (('render','postprocess') if legacy else (('render','pixel','split') if variant=='pixel' else ('render','split'))):
+    finish=stage in ('postprocess','split')
+    key=f'npc_spritesheet_{direction}_{variant}'+('' if stage=='render' else '_'+stage)
     task_id='workflow.task.'+sha(canonical([oid,key]))
     row=by_id.get(task_id)
     task_input={**p,'direction':direction,'variant':variant}
-    need(row is not None and row['task_key']==key and row['task_type']==(FAMILY+'.postprocess' if finish else TASK)
-         and row['worker_type']==('postprocess' if finish else 'image') and row['depends_on_task_id']==prior
+    need(row is not None and row['task_key']==key and row['task_type']==(FAMILY+'.'+stage)
+         and row['worker_type']==('image' if stage=='render' else 'postprocess') and row['depends_on_task_id']==prior
          and row['task_input']==canonical(task_input).decode()
          and all(row[c] is None for c in row.keys() if c.startswith('depends_on_task_id_')))
     if row['status']=='completed':
@@ -120,7 +122,8 @@ class WorkflowNpcSprite:
    ref,raw=self.checked_source(p)
    if op=='asset':return raw
    return {**p,'reference':ref,'referenceSha256':ref['sha256']}
-  need(row['worker_type']=='postprocess' and match(packet['referenceSha256'],HASH))
+  need(row['task_type'] in (FAMILY+'.postprocess',FAMILY+'.split') and match(packet['referenceSha256'],HASH))
+  need(all(('frames' in a)==(row['task_type']==FAMILY+'.split') for a in packet['artifacts']))
   with optionally_save(self.planner,c,True,continuation=True):
    value=self.call('publish',{'npcId':p['npcId'],'officialRequestId':oid,'request':p,
     'referenceSha256':packet['referenceSha256'],'artifacts':packet['artifacts']})

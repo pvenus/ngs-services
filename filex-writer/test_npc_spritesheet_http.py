@@ -12,9 +12,10 @@ def png(pixel,width,height):
   return struct.pack('>I',len(data))+blob+struct.pack('>I',zlib.crc32(blob))
  data=(b'\x00'+pixel*width)*height
  return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',width,height,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(data))+chunk(b'IEND',b'')
+def frame(raw):
+ return {'bytes':len(raw),'sha256':sha(raw),'base64':base64.b64encode(raw).decode()}
 def atlas(variant,raw):
- return {'variant':variant,'bytes':len(raw),'sha256':sha(raw),'base64':base64.b64encode(raw).decode(),
-         'width':1344,'height':1056,'columns':3,'rows':3,'frameCount':9}
+ return {'variant':variant,'frames':[frame(raw)]*9,'width':448,'height':352,'columns':3,'rows':3,'frameCount':9}
 
 class NpcSpriteHttp(UnifiedFixture):
  def test_independent_claims_pinned_sources_and_terminal_readback(self):
@@ -44,9 +45,9 @@ s.acknowledge(oid);s.close();"""
   svc=WorkflowNpcSprite(verifier,writer_factory=factory,readiness=lambda:True)
   self.assertTrue(svc.ready())
   self.assertFalse(WorkflowNpcSprite(verifier,writer_factory=factory,readiness=lambda:False).ready())
-  rawA=png(b'\x22\x15\x60\xff',1344,1056);rawB=png(b'\xe0\xa0\x60\xff',1344,1056)
-  def claim(d,variant,stamp,finish=False):
-   key=f'npc_spritesheet_{d}_{variant}'+('_postprocess' if finish else '')
+  rawA=png(b'\x22\x15\x60\xff',448,352);rawB=png(b'\xe0\xa0\x60\xff',448,352)
+  def claim(d,variant,stamp,stage=''):
+   key=f'npc_spritesheet_{d}_{variant}'+('_'+stage if stage else '')
    with sqlite3.connect(db) as c:
     item=c.execute('SELECT task_id FROM workflow_tasks WHERE task_key=?',(key,)).fetchone()[0]
     c.execute("UPDATE workflow_tasks SET status='running',updated_at=? WHERE task_id=?",(stamp,item))
@@ -68,7 +69,11 @@ s.acknowledge(oid);s.close();"""
     command={'claim':c,'referenceSha256':sha(selected),'artifacts':[atlas(v,raw)]}
     with self.assertRaises(ValueError):svc.operate('publish',command)
     complete(c,'sprite.transient.'+'b'*64)
-    c=claim(d,v,30+i,True)
+    if v=='pixel':
+     c=claim(d,v,25+i,'pixel')
+     with self.assertRaises(ValueError):svc.operate('publish',{**command,'claim':c})
+     complete(c,'sprite.transient.'+'c'*64)
+    c=claim(d,v,40+i,'split')
     command['claim']=c
     with self.assertRaises(ValueError):svc.operate('read',{'claim':c})
     if i==0:
@@ -77,17 +82,17 @@ s.acknowledge(oid);s.close();"""
     self.assertEqual(out,svc.operate('publish',command))
     self.assertEqual(out['resultRef'],resultref(oid,who,d,v))
     folder=rid/'spritesheets'/oid/d/v
-    self.assertEqual(sorted(p.name for p in folder.iterdir()),['metadata.json',v+'.png'])
-    self.assertEqual((folder/(v+'.png')).read_bytes(),raw)
+    self.assertEqual(sorted(p.name for p in folder.iterdir()),['frames','metadata.json'])
+    self.assertEqual(len(list((folder/'frames').glob('*.png'))),9)
+    self.assertTrue(all(p.read_bytes()==raw for p in (folder/'frames').glob('*.png')))
     complete(c,out['resultRef'])
   self.assertEqual(svc.operate('result',{'officialRequestId':oid}),{'ok':True,'resultRef':resultref(oid,who)})
   from project_data_service.workflow_file_update import WorkflowFileUpdate
   from project_data_service.workflow_cinematic import CinematicConflict
-  rel=who+'/spritesheets/'+oid+'/n/quarter'
+  rel=who+'/spritesheets/'+oid+'/n/quarter/frames/raw-1.png'
   edit_id='request.official.'+'c'*64
-  offsets=[dict(x=0,y=0) for _ in range(9)];offsets[0]=dict(x=2,y=-1);offsets[1]=dict(x=-3,y=4)
   edit=dict(schemaVersion='ngs.file-update.v1',projectId='binari',target=dict(root='canonical-files/binari/npcs',kind='spritesheet',path=rel),
-            expected=dict(revision=1,officialRequestId=oid),content=dict(sha256=sha(rawA),offsets=offsets))
+            expected=dict(revision=1,officialRequestId=oid),content=dict(sha256=sha(rawA),x=2,y=-1))
   stage=js.replace("requestType:'npc.animation.spritesheet'","requestType:'file.update'")
   def apply(edit_id, edit):
    subprocess.run(['node','--input-type=module','-e',stage,str(db),edit_id,json.dumps(edit)],cwd=Path(__file__).resolve().parents[1],capture_output=True,check=True)
@@ -101,33 +106,22 @@ s.acknowledge(oid);s.close();"""
   self.assertEqual(update.operate('asset',{'claim':edit_claim}),rawA)
   # Stand-in for the separately tested worker rendering. Filex receives and
   # pins the output but does not run any pixel transformation itself.
-  points=bytearray((1344*4+1)*1056)
-  for x,y in ((2,0),(448,4),(896,0)):
-   n=y*(1344*4+1)+1+x*4;points[n:n+4]=b'\x22\x15\x60\xff'
-  block=zlib.compress(points)
-  def chunk(kind,data):
-   return struct.pack('>I',len(data))+kind+data+struct.pack('>I',zlib.crc32(kind+data))
-  relocated=rawA[:33]+chunk(b'IDAT',block)+chunk(b'IEND',b'')
-  command={'claim':edit_claim,'artifact':atlas('quarter',relocated)}
+  relocated=png(b'\x55\xaa\x03\xff',448,352)
+  command={'claim':edit_claim,'artifact':frame(relocated)}
   out=update.operate('publish',command)
+  self.assertEqual(out['resultRef'],'binari/npcs/'+rel)
   self.assertEqual(out,update.operate('publish',command))
   complete(edit_claim,out['resultRef'])
   self.assertEqual(update.operate('result',{'officialRequestId':edit_id}),out)
-  folder=self.data/'npcs'/rel
+  output=self.data/'npcs'/rel
+  folder=output.parent.parent
   metadata=json.loads((folder/'metadata.json').read_bytes())
-  self.assertEqual(metadata['edit'],{'revision':2,'officialRequestId':edit_id})
-  output=folder/('quarter-'+metadata['artifacts']['quarter']['sha256']+'.png')
-  self.assertFalse((folder/'quarter.png').exists())
-  raw=output.read_bytes()
-  decoded=zlib.decompress(raw[41:-16])
-  stride=1344*4+1
-  def pixel(x,y):return decoded[y*stride+1+x*4:y*stride+5+x*4]
-  self.assertEqual(pixel(1,0),b'\x00'*4)
-  self.assertEqual(pixel(2,0),b'\x22\x15\x60\xff')
-  self.assertEqual(pixel(448,3),b'\x00'*4)
-  self.assertEqual(pixel(448,4),b'\x22\x15\x60\xff')
-  self.assertEqual(pixel(896,0),b'\x22\x15\x60\xff')
-  self.assertEqual((rid/'spritesheets'/oid/'n'/'pixel'/'pixel.png').read_bytes(),rawB)
+  edited=metadata['artifacts']['quarter']['frames'][1]
+  self.assertEqual(edited['edit'],{'revision':2,'officialRequestId':edit_id})
+  self.assertEqual(output.read_bytes(),relocated)
+  self.assertEqual((output.parent/'raw-0.png').read_bytes(),rawA)
+  self.assertEqual((output.parent/'raw-8.png').read_bytes(),rawA)
+  self.assertEqual((rid/'spritesheets'/oid/'n'/'pixel'/'frames'/'pixel-1.png').read_bytes(),rawB)
   stale=apply('request.official.'+'d'*64,edit)
   with self.assertRaises(CinematicConflict):update.operate('asset',{'claim':stale})
   with self.assertRaises(CinematicConflict):update.operate('publish',{**command,'claim':stale})

@@ -197,12 +197,12 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        registry['requestTypes'].get(family,{}).get('stageSchemas',{}).get(schema)!=list(BACKGROUND_V2_ADAPTERS) or
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):raise ValueError('LAYA_BACKGROUND_V2_ADAPTER_CONTRACT')
-  elif action['id'] in ('npc.animation.spritesheet.render','npc.animation.spritesheet.postprocess'):
-   render,finish='npc.animation.spritesheet.render','npc.animation.spritesheet.postprocess'
-   expected=('image',16,[]) if action['id']==render else ('postprocess',0,[render])
+  elif action['id'] in ('npc.animation.spritesheet.render','npc.animation.spritesheet.pixel','npc.animation.spritesheet.split'):
+   render,pixel,finish=('npc.animation.spritesheet.'+stage for stage in ('render','pixel','split'))
+   expected={render:('image',16,[]),pixel:('postprocess',0,[render]),finish:('postprocess',0,[render,pixel])}[action['id']]
    if ((worker,action.get('modelCalls'),action.get('dependsOn'))!=expected or
        action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','const':'ngs.npc-animation-spritesheet.v1'} or
-       registry['requestTypes'].get('npc.animation.spritesheet',{}).get('stageIds')!=[render,finish] or
+       registry['requestTypes'].get('npc.animation.spritesheet',{}).get('stageIds')!=[render,pixel,finish] or
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_NPC_SPRITESHEET_ADAPTER_CONTRACT')
