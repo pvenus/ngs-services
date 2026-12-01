@@ -335,3 +335,20 @@ test('failed backend or worker gets an exact manual retry without enabling bulk 
   assert.deepEqual(JSON.parse(sent[0][1].body),{action:'retry-target',target,sha:a,failureSha256:pin});
  }
 });
+
+test('the open page reconciles a past failed backend after a transient read failure, with no deploy click',async()=>{
+ const model=data({all:false}),item=model.cycle.targets.find(row=>row.id==='backend-stack');
+ Object.assign(item,{state:'failed',canDeploy:false});
+ let reads=0;
+ const app=fixtures(async()=>++reads===2?new Response(null,{status:502}):Response.json(model));
+ await flush();
+ assert.equal(app.row('backend-stack').dataset.deployState,'failed');
+ assert.equal(app.scheduled.at(-1).delay,30000);
+ app.scheduled.at(-1).f();await flush();
+ assert.equal(app.scheduled.at(-1).delay,5000);
+ Object.assign(item,{state:'current',observed:{sha:a,deployedAt:date}});
+ app.scheduled.at(-1).f();await flush();
+ assert.equal(app.row('backend-stack').dataset.deployState,'current');
+ assert.ok(app.find(app.row('backend-stack'),n=>n.textContent==='최신 상태'));
+ assert.equal(app.hits.filter(([,opts])=>opts.method==='POST').length,0);
+});

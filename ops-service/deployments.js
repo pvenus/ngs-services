@@ -284,7 +284,8 @@ async function reload(){
   timer=setTimeout(reload,running?2500:30000);
  }catch{
   if(sequence!==readSequence)return;
-  current=null;disableActions();status('배포 상태를 확인하지 못했습니다. 새로고침해서 결과를 확인해 주세요.');
+  current=null;disableActions();status('배포 상태를 잠시 확인하지 못했습니다. 자동으로 다시 확인합니다.');
+  timer=setTimeout(reload,5000);
  }
 }
 async function queueSpace(button){
