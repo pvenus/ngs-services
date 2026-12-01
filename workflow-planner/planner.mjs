@@ -7,7 +7,7 @@ import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRe
 import {namedPortraitCategory} from './named-portrait-plan.mjs';
 import {namedPortraitType,namedPortraitSchema,namedPortraitDirectSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
 import {titleType,titleTask,titleRef,validateTitleGenerate} from './title-contract.mjs';
-import {fileUpdateType,fileUpdateTaskKey,fileUpdateRef,spriteUpdateRoot,validateFileUpdate} from './file-update-envelope.mjs';
+import {fileUpdateType,fileUpdateTaskKey,fileUpdateRef,spriteUpdateRoot,spriteBatchTargetId,validateFileUpdate} from './file-update-envelope.mjs';
 import {assemblyTypes,assemblyStage,assemblyRef,validateAssembly} from './assembly-contract.mjs';
 import {mapTypes,mapSchemas,mapStagesFor,validMapRequest,mapCanonical,mapRoot} from './map-contract.mjs';
 import {fileDeleteType,fileDeleteTaskKey,validateFileDelete} from './file-delete-envelope.mjs';
@@ -38,6 +38,9 @@ import {propImageType,propImageKey,propImageInvalid,propImageUnavailable,validat
 
 import {cinematicType,cinematicTask,cinematicTaskType,cinematicInvalid,cinematicUnavailable,cinematicResultRef,validateCinematic,cinematicSequenceType,cinematicSequenceTask,cinematicSequenceTaskType,cinematicSequenceResultRef,nativeCinematicPlayback,validateCinematicSequence,cinematicPlaybackType,cinematicPlaybackTask,cinematicPlaybackResultRef,validateCinematicPlaybackUpdate,cinematicSourceType,backgroundSourceType,backgroundPixelType,backgroundAnimationType,backgroundAnimationKeys,backgroundAnimationStages,backgroundAnimationStageSchema,backgroundAnimationSpiritualSchema,backgroundPixelStageSchema,sequenceOperations,cinematicArchiveType,propAnimationRemoveType,extraCinematicTypes,extraCinematicRequests,validateExtraCinematic,allCinematicTypes,uiAssetTypes} from './cinematic-envelope.mjs';
 import {verifyCinematicReadback,verifyCinematicSequenceReadback,verifyCinematicPlaybackReadback,verifyExtraCinematicReadback} from './cinematic-readback.mjs';
+export const spriteFrameStages=['position','reorder','delete-renumber'];
+const spriteFrameKey=stage=>'sprite_frames_'+stage.replace('-','_');
+const spriteFrameRef=(oid,stage)=>'ngs-private:npc-spritesheet/'+oid+'/'+stage;
 
 export const portraitPixelTaskType='npc.portrait-pixel';
 export const pixelImageStyle='pixel-sprite.v1';
@@ -158,6 +161,11 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
  if(row.requestType===fileUpdateType){
   const {target,expected,content}=JSON.parse(payload);
   ensure(target.path!==row.officialRequestId,'NGS_FILE_UPDATE_PAYLOAD_INVALID');
+  if(target.root===spriteUpdateRoot&&spriteBatchTargetId(target.path)){
+   const id=stage=>'workflow.task.'+sha(canonical([row.officialRequestId,spriteFrameKey(stage)]));
+   return {payload,tasks:spriteFrameStages.map((stage,i)=>({id:id(stage),key:spriteFrameKey(stage),type:fileUpdateType,
+    workerType:'postprocess',dependsOn:i?id(spriteFrameStages[i-1]):null,input:{target,expected,content}}))};
+  }
   return {payload,tasks:[{id:'workflow.task.'+sha(canonical([row.officialRequestId,fileUpdateTaskKey])),
    key:fileUpdateTaskKey,type:fileUpdateType,workerType:target.root===spriteUpdateRoot?'postprocess':'file',dependsOn:null,input:{target,expected,content}}]};
  }
@@ -496,7 +504,7 @@ const failurePolicies=new Map([
  [cinematicSequenceType,hasExhaustedSingleTask],
  [cinematicPlaybackType,hasExhaustedSingleTask],
  [fileDeleteType,hasExhaustedSingleTask],
- [fileUpdateType,hasExhaustedSingleTask],
+ [fileUpdateType,(run,readTasks)=>hasExhaustedSingleTask(run,readTasks)||hasExhaustedRegenerationGraph(run,readTasks)],
  [titleType,hasExhaustedSingleTask],
  ...mapTypes.map(type=>[type,hasExhaustedMapGraph]),
  ...assemblyTypes.map(type=>[type,hasExhaustedSingleTask]),
@@ -709,10 +717,13 @@ export class PlannerStore{
      continue;
     }
     if(row.request_type===fileUpdateType){
-     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,2);
-     if(!plan||rows.length!==1||!exactStoredTask(rows[0],plan.tasks[0]))continue;
+     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,4);
+     if(!plan||rows.length!==plan.tasks.length)continue;
      const resultRef=fileUpdateRef(plan.tasks[0].input);
-     if(rows[0].result_ref===resultRef)result.push({official_request_id:row.official_request_id,
+     const stored=new Map(rows.map(r=>[r.task_id,r]));
+     if(plan.tasks.every((t,i)=>exactStoredTask(stored.get(t.id),t)&&stored.get(t.id).result_ref===
+        (i===plan.tasks.length-1?resultRef:spriteFrameRef(row.official_request_id,spriteFrameStages[i]))))
+      result.push({official_request_id:row.official_request_id,
       publication:{family:row.request_type,officialRequestId:row.official_request_id,resultRef}});
      continue;
     }

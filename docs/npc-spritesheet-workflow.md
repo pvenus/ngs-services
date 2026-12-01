@@ -7,3 +7,25 @@ The image worker makes one Codex CLI ImageGen call for its own edition, with fix
 The existing postprocess worker validates and packs the RGBA sheet into exactly 1344×1056, 9 frames in 448×352 cells. Quarter requires no pixel correction; pixel uses the same V2V final palette implementation and preserves the alpha mask. Each result publishes independently and atomically with its own metadata at `npcs/<npcId>/spritesheets/<requestId>/<direction>/<edition>/`. Consuming the raw checkpoint does not depend on any other direction or edition. The finished checkpoint is removed after the publish receipt is committed. Local NGS reads both previously published flat direction manifests and new split edition manifests. Parent completion requires every pair and exact Filex readback; partial published results stay visible.
 
 Deploy the active local Filex/PDS and Planner contract, image and postprocess workers, and Local NGS reader together. Do not deploy Space/Viewer for this local-only workflow.
+
+### Batch frame editing
+
+Local NGS submits a single official `file.update` request for one
+`<npc>/spritesheets/<generation>/<direction>/<edition>/frames` target, with
+`kind: spritesheet`, `expected: {revision, officialRequestId}`, and
+`content: {basis, frames}`. The ordered `basis` pins the SHA-256 of **every**
+existing frame. Retained frame indices are unique and are listed in the desired
+final order with their X/Y offsets. Omitted frames are deleted; at least one
+frame must remain.
+
+The three postprocess tasks are `sprite_frames_position`, `sprite_frames_reorder`,
+and `sprite_frames_delete_renumber`, each dependent on its exact predecessor.
+The position task fetches only moved source frames and persists the translated
+PNGs privately. The reorder task verifies the private position proof and records
+the final order without changing public files. The final task verifies both
+checkpoints and revalidates the complete source basis before one Filex journaled
+commit writes the renamed/reordered frames and metadata and removes trailing
+files. Replays are exact-receipt based. Actor identity, edition paths and original
+grid geometry are unchanged. `artifacts[edition].sequenceEdit` identifies the
+latest batch revision and `sourceFrameCount` preserves the original 9/12/16 grid
+count when shorter than the live `frameCount`.

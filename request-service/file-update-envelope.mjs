@@ -8,15 +8,22 @@ export const assemblyUpdateRoot='canonical-files/binari/cinematics/assemblies';
 export const mapUpdateRoot='canonical-files/binari/cinematics/maps';
 export const spriteUpdateRoot='canonical-files/binari/npcs';
 export const spriteTargetPattern='^(?:npc|character)\\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}/spritesheets/request\\.official\\.[a-f0-9]{64}/(?:n|ne|e|se|s|sw|w|nw)/(?:quarter|pixel)/frames/(?:raw|pixel)-(?:[0-9]|1[0-5])\\.png$';
-export const spriteTargetId=v=>typeof v==='string'&&new RegExp(spriteTargetPattern,'u').test(v)&&(/\/pixel\/frames\/pixel-/.test(v)||/\/quarter\/frames\/raw-/.test(v));
+export const spriteBatchTargetId=v=>typeof v==='string'&&new RegExp(spriteTargetPattern.slice(0,spriteTargetPattern.indexOf('/frames/'))+'/frames$','u').test(v);
+export const spriteTargetId=v=>spriteBatchTargetId(v)||typeof v==='string'&&new RegExp(spriteTargetPattern,'u').test(v)&&(/\/pixel\/frames\/pixel-/.test(v)||/\/quarter\/frames\/raw-/.test(v));
 export const spriteUpdateContent=p=>mapFields(p,['sha256','x','y'])&&typeof p.sha256==='string'&&/^[a-f0-9]{64}$/u.test(p.sha256)&&
  Number.isInteger(p.x)&&Math.abs(p.x)<=1024&&Number.isInteger(p.y)&&Math.abs(p.y)<=1024&&Boolean(p.x||p.y);
+const spriteBatchContent=p=>mapFields(p,['basis','frames'])&&Array.isArray(p.basis)&&p.basis.length>=1&&p.basis.length<=16&&
+ p.basis.every(h=>typeof h==='string'&&/^[a-f0-9]{64}$/u.test(h))&&Array.isArray(p.frames)&&p.frames.length>=1&&p.frames.length<=p.basis.length&&
+ p.frames.every(f=>mapFields(f,['index','x','y'])&&Number.isInteger(f.index)&&0<=f.index&&f.index<p.basis.length&&
+  Number.isInteger(f.x)&&Math.abs(f.x)<=1024&&Number.isInteger(f.y)&&Math.abs(f.y)<=1024)&&
+ new Set(p.frames.map(f=>f.index)).size===p.frames.length&&
+ (p.frames.length!==p.basis.length||p.frames.some((f,i)=>f.index!==i||f.x||f.y));
 const pin=p=>mapFields(p,['revision','officialRequestId'])&&Number.isSafeInteger(p.revision)&&
  p.revision>=1&&p.revision<Number.MAX_SAFE_INTEGER&&officialId(p.officialRequestId);
 
 // Adapters own content validation. Never accept arbitrary filesystem paths or partial patches.
 const targets=Object.freeze({
- [spriteUpdateRoot]:{id:spriteTargetId,content:spriteUpdateContent,ref:id=>'binari/npcs/'+id},
+ [spriteUpdateRoot]:{id:spriteTargetId,content:(c,path)=>spriteBatchTargetId(path)?spriteBatchContent(c):spriteUpdateContent(c),ref:id=>'binari/npcs/'+id},
  [titleUpdateRoot]:{id:officialId,content:validTitleMeta,ref:titleRef},
  [assemblyUpdateRoot]:{id:officialId,content:validAssemblyContent,ref:assemblyRef},
  [mapUpdateRoot]:{
@@ -28,7 +35,7 @@ export function validFileUpdate(p){
  const t=p?.target,a=Object.hasOwn(targets,t?.root)?targets[t.root]:null;
  return mapFields(p,['schemaVersion','projectId','target','expected','content'])&&
   p.schemaVersion===fileUpdateSchema&&p.projectId==='binari'&&
-  mapFields(t,['root','path','kind'])&&t.kind===(t.root===spriteUpdateRoot?'spritesheet':'metadata')&&a?.id(t.path)===true&&pin(p.expected)&&(![assemblyUpdateRoot,titleUpdateRoot].includes(t.root)||p.expected.revision<=Number.MAX_SAFE_INTEGER-2)&&a.content(p.content)&&
+  mapFields(t,['root','path','kind'])&&t.kind===(t.root===spriteUpdateRoot?'spritesheet':'metadata')&&a?.id(t.path)===true&&pin(p.expected)&&(![assemblyUpdateRoot,titleUpdateRoot].includes(t.root)||p.expected.revision<=Number.MAX_SAFE_INTEGER-2)&&a.content(p.content,t.path)&&
   new TextEncoder().encode(mapCanonical(p)).length<=60*1024;
 }
 export function validateFileUpdate(p){

@@ -126,7 +126,67 @@ s.acknowledge(oid);s.close();"""
   with self.assertRaises(CinematicConflict):update.operate('asset',{'claim':stale})
   with self.assertRaises(CinematicConflict):update.operate('publish',{**command,'claim':stale})
   self.assertEqual(svc.operate('result',{'officialRequestId':oid}),{'ok':True,'resultRef':resultref(oid,who)})
-  fn=output
+  # Batch Apply is three separately claimed steps; first two may only stage.
+  batch_id='request.official.'+'e'*64
+  batch={**edit,'target':{**edit['target'],'path':rel.rsplit('/',1)[0]},
+         'content':{'basis':[sha(rawA)]*15+[sha(relocated)],'frames':[{'index':15,'x':0,'y':0},{'index':0,'x':3,'y':-2}]}}
+  subprocess.run(['node','--input-type=module','-e',stage,str(db),batch_id,json.dumps(batch)],cwd=Path(__file__).resolve().parents[1],capture_output=True,check=True)
+  def batch_claim(key,stamp):
+   with sqlite3.connect(db) as c:
+    item=c.execute('SELECT task_id FROM workflow_tasks WHERE official_request_id=? AND task_key=?',(batch_id,'sprite_frames_'+key)).fetchone()[0]
+    c.execute("UPDATE workflow_tasks SET status='running',updated_at=? WHERE task_id=?",(stamp,item))
+   return dict(officialRequestId=batch_id,projectId='binari',taskId=item,claimStamp=stamp,
+               payloadSha256=sha(json.dumps(batch,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()))
+  old_metadata=(folder/'metadata.json').read_bytes()
+  p_claim=batch_claim('position',110)
+  r_claim=batch_claim('reorder',111)
+  d_claim=batch_claim('delete_renumber',112)
+  self.assertEqual(update.operate('read',{'claim':p_claim}),{'width':384,'height':256})
+  self.assertEqual(update.operate('asset',{'claim':p_claim,'index':0}),rawA)
+  with self.assertRaises(ValueError):update.operate('asset',{'claim':p_claim,'index':1})
+  with self.assertRaises(ValueError):update.operate('publish',{'claim':r_claim})
+  with self.assertRaises(ValueError):update.operate('publish',{'claim':d_claim})
+  p_packet={'claim':p_claim,'artifact':{'frames':[{'index':0,**frame(rawB)}]}}
+  p_receipt=update.operate('publish',p_packet)
+  self.assertEqual(update.operate('publish',p_packet),p_receipt)
+  self.assertEqual(p_receipt['resultRef'],'ngs-private:npc-spritesheet/'+batch_id+'/position')
+  complete(p_claim,p_receipt['resultRef'])
+  with self.assertRaises(ValueError):update.operate('publish',{'claim':d_claim})
+  r_receipt=update.operate('publish',{'claim':r_claim})
+  self.assertEqual(r_receipt['resultRef'],'ngs-private:npc-spritesheet/'+batch_id+'/reorder')
+  complete(r_claim,r_receipt['resultRef'])
+  self.assertEqual((folder/'metadata.json').read_bytes(),old_metadata)
+  self.assertEqual(output.read_bytes(),relocated)
+  self.assertEqual((output.parent/'raw-0.png').read_bytes(),rawA)
+  # Simulate losing the process just as the terminal durable journal
+  # becomes available. The next exact publish must recover without rerender.
+  from unittest.mock import patch
+  from owned_store import OwnedNPCStore
+  recover=OwnedNPCStore.recover_owned
+  tripped=[]
+  def interrupted_once(store):
+   if not tripped and store.safe('.owned-tx.json').exists():
+    tripped.append(True)
+    raise OSError('injected process loss after durable journal')
+   return recover(store)
+  with patch.object(OwnedNPCStore,'recover_owned',interrupted_once):
+   with self.assertRaises((ValueError,OSError)):update.operate('publish',{'claim':d_claim})
+  self.assertEqual(tripped,[True])
+  d_receipt=update.operate('publish',{'claim':d_claim})
+  self.assertEqual(update.operate('publish',{'claim':d_claim}),d_receipt)
+  self.assertEqual(d_receipt['resultRef'],'binari/npcs/'+batch['target']['path'])
+  complete(d_claim,d_receipt['resultRef'])
+  self.assertEqual(update.operate('result',{'officialRequestId':batch_id}),d_receipt)
+  self.assertEqual(sorted(p.name for p in output.parent.glob('*.png')),['raw-0.png','raw-1.png'])
+  self.assertEqual((output.parent/'raw-0.png').read_bytes(),relocated)
+  self.assertEqual((output.parent/'raw-1.png').read_bytes(),rawB)
+  after=json.loads((folder/'metadata.json').read_bytes())['artifacts']['quarter']
+  self.assertEqual(after['sequenceEdit'],{'revision':2,'officialRequestId':batch_id})
+  self.assertEqual((after['width'],after['height'],after['columns'],after['rows'],after['frameCount'],after['sourceFrameCount']),(384,256,4,4,2,16))
+  self.assertEqual(after['frames'][0]['edit'],edited['edit'])
+  self.assertEqual((rid/'spritesheets'/oid/'n'/'pixel'/'frames'/'pixel-1.png').read_bytes(),rawB)
+  self.assertEqual(svc.operate('result',{'officialRequestId':oid}),{'ok':True,'resultRef':resultref(oid,who)})
+  fn=output.parent/'raw-0.png'
   fn.write_bytes(rawB)
   with self.assertRaises(ValueError):svc.operate('result',{'officialRequestId':oid})
   self.call('/v1/scopes/concept/workflow/npc-spritesheet/result','concept',{'npcId':who,'officialRequestId':oid},status=404)

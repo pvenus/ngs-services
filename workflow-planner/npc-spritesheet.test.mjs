@@ -52,3 +52,36 @@ test('SpriteSheet completion requires the each publication receipt and terminal 
  s.db.prepare("UPDATE workflow_tasks SET result_ref='wrong' WHERE task_key=?").run(spriteKey('w','pixel',true));
  assert.deepEqual(s.terminalReady(),[]);s.close();
 });
+
+test('one SpriteSheet batch can translate, reorder and delete only via three exact claims',async()=>{
+ const requestType='file.update',schemaVersion='ngs.file-update.v1';
+ const path=`npc.fixture/spritesheets/${officialRequestId}/n/quarter/frames`;
+ const submitted={schemaVersion,projectId:'binari',target:{root:'canonical-files/binari/npcs',kind:'spritesheet',path},
+  expected:{revision:1,officialRequestId},content:{basis:['b'.repeat(64),'c'.repeat(64),'d'.repeat(64)],
+   frames:[{index:2,x:4,y:-1},{index:0,x:0,y:0}]}};
+ const row={officialRequestId:'request.official.'+'e'.repeat(64),projectId:'binari',requestType,schemaVersion,
+  payload:submitted,payloadSha256:sha(canonical(submitted)),status:'registered',registeredAt:1};
+ const command={sourceId:'local',requestType,idempotencyKey:'batch-fixture',payload:submitted};
+ assert.equal(validateOfficialSubmit(command).payload,canonical(submitted));
+ for(const frames of [[],[submitted.content.frames[0],submitted.content.frames[0]],[{index:3,x:0,y:0}],[{index:1,x:1025,y:0}]])
+  assert.throws(()=>validateOfficialSubmit({...command,payload:{...submitted,content:{...submitted.content,frames}}}),/INVALID/);
+ assert.throws(()=>validateVerifiedSpaceSubmit({...command,sourceId:'space'}),/INVALID/);
+ const tasks=buildPlan(row).tasks;
+ assert.deepEqual(tasks.map(t=>t.key),['sprite_frames_position','sprite_frames_reorder','sprite_frames_delete_renumber']);
+ assert.deepEqual(tasks.map(t=>t.dependsOn),[null,tasks[0].id,tasks[1].id]);
+ assert.ok(tasks.every(t=>t.workerType==='postprocess'&&t.type==='file.update'));
+ const store=new PlannerStore(':memory:',{readCinematicPublication:async x=>({ok:true,resultRef:x.resultRef})});
+ store.stage(row);store.acknowledge(row.officialRequestId);
+ const done=(i,ref)=>store.db.prepare("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE task_id=?").run(ref,tasks[i].id);
+ const privatePrefix=`ngs-private:npc-spritesheet/${row.officialRequestId}`;
+ done(0,privatePrefix+'/position');done(1,privatePrefix+'/reorder');
+ assert.deepEqual(store.terminalReady(),[]);
+ const finalRef='binari/npcs/'+path;
+ done(2,finalRef);
+ const terminal=store.terminalReady();
+ assert.equal(terminal.length,1);
+ assert.equal(terminal[0].publication.resultRef,finalRef);
+ done(1,privatePrefix+'/bogus');
+ assert.deepEqual(store.terminalReady(),[]);
+ store.close();
+});

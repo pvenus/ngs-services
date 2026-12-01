@@ -202,9 +202,13 @@ def _new_sprite_handler():
   return 'frames/'+('raw' if variant=='quarter' else 'pixel')+'-'+str(i)+'.png'
 
  frame_layouts=((448,352,3,3,9),(448,448,4,3,12))
- def frame_layout(a):
+ def frame_layout(a,*,edited=False):
   g=tuple(a.get(k) for k in geometry_fields)
   need(all(type(n)is int for n in g))
+  if 'sourceFrameCount' in a:
+   source=a['sourceFrameCount']
+   need(edited and type(source)is int and 1<=g[-1]<source)
+   g=(*g[:-1],source)
   if g in frame_layouts:
    need('sourceWidth' not in a and 'sourceHeight' not in a)
    return g
@@ -259,8 +263,8 @@ def _new_sprite_handler():
   for variant in variants:
    meta=record['artifacts'][variant]
    if 'frames' in meta:
-    geometry=frame_layout(meta)
-    need(type(meta['frames'])is list and len(meta['frames'])==geometry[-1])
+    geometry=frame_layout(meta,edited=True)
+    need(type(meta['frames'])is list and len(meta['frames'])==meta['frameCount'])
     for i,f in enumerate(meta['frames']):
      path=store.safe(root+'/'+frame_name(variant,i))
      need(path.is_file() and 0<path.stat().st_size<=MAX_PNG)
@@ -277,6 +281,97 @@ def _new_sprite_handler():
    need(meta['bytes']==len(raw) and meta['sha256']==sha(raw))
   return record
 
+ def sequence(store,op,p,root):
+  extras={'sequence-context':'','sequence-asset':' index','sequence-position':' artifact','sequence-reorder':'','sequence-delete-renumber':'','sequence-result':''}
+  need(op in extras and keys(p,'npcId officialRequestId direction variant editRequestId expected content'+extras[op]))
+  npc,oid,d,v,edit_id,expected,c=(p[k] for k in ('npcId','officialRequestId','direction','variant','editRequestId','expected','content'))
+  need(d in DIR and v in EDITION and matches(OID,edit_id) and edit_id!=oid and keys(expected,'revision officialRequestId') and
+       type(expected['revision'])is int and 1<=expected['revision']<2**53-1 and matches(OID,expected['officialRequestId']) and
+       keys(c,'basis frames') and type(c['basis'])is list and 1<=len(c['basis'])<=16 and all(matches(HASH,x) for x in c['basis']) and
+       type(c['frames'])is list and 1<=len(c['frames'])<=len(c['basis']))
+  order=c['frames'];basis=c['basis']
+  need(all(keys(f,'index x y') and type(f['index'])is int and 0<=f['index']<len(basis) and
+       all(type(f[k])is int and abs(f[k])<=1024 for k in ('x','y')) for f in order))
+  indexes=[f['index'] for f in order]
+  need(len(set(indexes))==len(indexes) and (indexes!=list(range(len(basis))) or any(f['x'] or f['y'] for f in order)))
+  moved=sorted(f['index'] for f in order if f['x'] or f['y'])
+  fingerprint=sha(canonical({k:p[k] for k in ('npcId','officialRequestId','direction','variant','editRequestId','expected','content')}))
+  folder=root+'/'+d+'/'+v
+  request_id='spritesheet-sequence:'+edit_id
+  receipt_path=store.receipt_path(request_id)
+  scratch='.locks/spritesheet-sequence-'+edit_id
+  prepared=store.safe(scratch+'/position.json')
+  reordered=store.safe(scratch+'/reorder.json')
+  def purged():
+   shutil.rmtree(store.safe(scratch),ignore_errors=True)
+  def verify_outputs(packet,geometry):
+   need(keys(packet,'frames') and type(packet['frames'])is list and len(packet['frames'])==len(moved))
+   result={}
+   for old,item in zip(moved,packet['frames']):
+    need(keys(item,'index sha256 bytes base64') and type(item['index'])is int and item['index']==old)
+    result[old]=verified_frame({k:item[k] for k in ('sha256','bytes','base64')},geometry)
+   return result
+  def checkpoint(path,value):
+   raw=canonical(value)
+   if path.exists():
+    if path.read_bytes()!=raw:raise Conflict('Sprite sequence checkpoint conflict')
+   else:store.write(path,raw)
+  with store.owner_lock(npc),store.lock():
+   if receipt_path.exists():
+    receipt=json.loads(receipt_path.read_bytes())
+    if receipt.get('inputSha256')!=fingerprint:raise Conflict('Sprite sequence receipt conflict')
+    if op in ('sequence-delete-renumber','sequence-result'):
+     purged()
+     return receipt
+    raise Conflict('Sprite sequence already committed')
+   if op=='sequence-result':raise FileNotFoundError('Sprite sequence edit')
+   record=read_one(store,npc,oid,d,v)
+   spec=record['artifacts'][v]
+   geometry=frame_layout(spec,edited=True)
+   old=spec['frames']
+   if spec.get('sequenceEdit',{'revision':1,'officialRequestId':oid})!=expected or [r['sha256'] for r in old]!=basis:
+    raise Conflict('Sprite sequence source changed')
+   width,height=geometry[:2]
+   need(all(abs(f['x'])<=width and abs(f['y'])<=height for f in order))
+   if op=='sequence-context':return {'width':width,'height':height}
+   if op=='sequence-asset':
+    i=p['index'];need(type(i)is int and i in moved)
+    data=checked_png(store.safe(folder+'/'+frame_name(v,i)).read_bytes(),geometry[:2])
+    need(sha(data)==basis[i])
+    return {'base64':base64.b64encode(data).decode('ascii')}
+   if op=='sequence-position':
+    verify_outputs(p['artifact'],geometry)
+    checkpoint(prepared,{'inputSha256':fingerprint,'artifact':p['artifact']})
+    return {'status':'staged','stage':'position','inputSha256':fingerprint}
+   if not prepared.is_file():raise FileNotFoundError('Sprite sequence position')
+   staging=json.loads(prepared.read_bytes())
+   need(staging.get('inputSha256')==fingerprint)
+   updates=verify_outputs(staging.get('artifact'),geometry)
+   if op=='sequence-reorder':
+    checkpoint(reordered,{'inputSha256':fingerprint,'order':indexes,'positionSha256':sha(canonical(staging))})
+    return {'status':'staged','stage':'reorder','inputSha256':fingerprint}
+   if not reordered.is_file():raise FileNotFoundError('Sprite sequence reorder')
+   need(json.loads(reordered.read_bytes())=={'inputSha256':fingerprint,'order':indexes,'positionSha256':sha(canonical(staging))})
+   # Files are read before any replacement: renumbering cannot overwrite a future source.
+   writes={};frames=[]
+   for i,j in enumerate(indexes):
+    data=updates[j] if j in updates else store.safe(folder+'/'+frame_name(v,j)).read_bytes()
+    entry=dict(old[j])
+    if j in updates:
+     edit=entry.get('edit',{'revision':1,'officialRequestId':oid})
+     entry={'sha256':sha(data),'bytes':len(data),'edit':{'revision':edit['revision']+1,'officialRequestId':edit_id}}
+    need(sha(data)==entry['sha256'] and len(data)==entry['bytes'])
+    frames.append(entry);writes[folder+'/'+frame_name(v,i)]=data
+   # Keep original generated cell geometry and immutable actor/edition paths.
+   if len(frames)<geometry[-1]:spec['sourceFrameCount']=geometry[-1]
+   spec.update(frameCount=len(frames),frames=frames,sequenceEdit={'revision':expected['revision']+1,'officialRequestId':edit_id})
+   writes[folder+'/metadata.json']=canonical(record)
+   removes=[folder+'/'+frame_name(v,i) for i in range(len(frames),len(old))]
+   receipt={'status':'committed','inputSha256':fingerprint,'frameCount':len(frames),'metadataSha256':sha(writes[folder+'/metadata.json'])}
+   store.commit_owned(request_id,receipt,writes,removes=removes)
+   purged()
+   return receipt
+
  def call(store,op,p):
   need(type(p)is dict and matches(ID,p.get('npcId')))
   npc=p['npcId']
@@ -288,6 +383,7 @@ def _new_sprite_handler():
    return {'reference':reference,'base64':base64.b64encode(raw).decode('ascii')}
   oid=p.get('officialRequestId');need(matches(OID,oid))
   root=f'{npc}/spritesheets/{oid}'
+  if op.startswith('sequence-'):return sequence(store,op,p,root)
   if op in ('edit','edit-read','edit-source'):
    need(keys(p,'npcId officialRequestId direction variant frame editRequestId expected content'+(' artifact' if op=='edit' else '')))
    d,v,i,edit_id,expected,c=(p[k] for k in ('direction','variant','frame','editRequestId','expected','content'))
@@ -301,6 +397,7 @@ def _new_sprite_handler():
    file_path=store.safe(folder+'/'+frame_name(v,i))
    fingerprint=sha(canonical({k:v for k,v in p.items() if k!='artifact'}))
    with store.owner_lock(npc):
+    with store.lock():pass
     prior=json.loads(proof_path.read_bytes()) if proof_path.exists() else None
     if prior is not None:
      if prior.get('inputSha256')!=fingerprint:raise Conflict('Sprite frame edit receipt conflict')
@@ -309,9 +406,9 @@ def _new_sprite_handler():
     record=json.loads(meta_path.read_bytes())
     need(record.get('officialRequestId')==oid and record.get('npcId')==npc and record.get('direction')==d and record.get('variants')==[v])
     spec=record['artifacts'][v]
-    geometry=frame_layout(spec)
+    geometry=frame_layout(spec,edited=True)
     frames=spec.get('frames')
-    need(type(frames)is list and len(frames)==geometry[-1] and i<len(frames) and abs(c['x'])<=geometry[0] and abs(c['y'])<=geometry[1])
+    need(type(frames)is list and len(frames)==spec['frameCount'] and i<len(frames) and abs(c['x'])<=geometry[0] and abs(c['y'])<=geometry[1])
     before=frames[i]
     pin=before.get('edit',{'revision':1,'officialRequestId':oid})
     new_pin={'revision':expected['revision']+1,'officialRequestId':edit_id}
@@ -343,6 +440,7 @@ def _new_sprite_handler():
   if op=='result':
    need(keys(p,'npcId officialRequestId variants') and type(p['variants'])is list and 1<=len(p['variants'])<=2 and all(v in EDITION for v in p['variants']) and len(set(p['variants']))==len(p['variants']))
    with store.owner_lock(npc):
+    with store.lock():pass
     results=[read_one(store,npc,oid,d,v) for d in DIR for v in p['variants']]
    return {'directions':results}
   need(op=='publish' and keys(p,'npcId officialRequestId request referenceSha256 artifacts'))
@@ -354,6 +452,7 @@ def _new_sprite_handler():
   variant=request['variants'][0]
   folder=store.safe(root+'/'+direction+'/'+variant)
   with store.owner_lock(npc):
+   with store.lock():pass
    # Exact replay succeeds without reading a mutable portrait again.
    skeleton={**request,'schemaVersion':RESULT,'officialRequestId':oid,'artifacts':details,'fps':16}
    if folder.exists():

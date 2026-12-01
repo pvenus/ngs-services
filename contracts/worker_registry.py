@@ -206,6 +206,16 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_NPC_SPRITESHEET_ADAPTER_CONTRACT')
+  elif action['id'].startswith('npc.animation.spritesheet.frames.'):
+   stages=['npc.animation.spritesheet.frames.'+x for x in ('position','reorder','delete-renumber')]
+   if action['id'] not in stages:raise ValueError('LAYA_NPC_SPRITESHEET_BATCH_ACTION_UNREGISTERED')
+   i=stages.index(action['id'])
+   if (worker!='postprocess' or action.get('modelCalls')!=0 or action['dependsOn']!=stages[max(0,i-1):i] or
+       registry['requestTypes'].get('file.update',{}).get('spriteSheetBatchStages')!=stages or
+       action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','const':'ngs.file-update.v1'} or
+       policy.get('kind')!='single-result' or policy.get('count')!=1 or policy.get('selection')!='none' or
+       policy.get('apply')!='authorized-mutation'):
+    raise ValueError('LAYA_NPC_SPRITESHEET_BATCH_ADAPTER_CONTRACT')
   elif action['id']=='npc.animation.spritesheet.edit':
    if (worker!='postprocess' or action.get('modelCalls')!=0 or action['dependsOn']!=[] or
        registry['requestTypes'].get('file.update',{}).get('spriteSheetAction')!=action['id'] or

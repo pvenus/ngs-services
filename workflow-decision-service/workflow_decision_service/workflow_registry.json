@@ -4359,6 +4359,125 @@
   "requestRequirements": {"schemaVersion":{"type":"string","const":"ngs.file-update.v1"},"projectId":{"type":"string","const":"binari"}}
 },
 {
+  "id": "npc.animation.spritesheet.frames.position",
+  "workerId": "postprocess",
+  "description": "Apply validated X/Y offsets to retained sprite frames, storing private stage data only.",
+  "inputs": [
+    "receipt-pinned sprite edition, exact frame basis, and requested edits"
+  ],
+  "outputs": [
+    "private request-scoped checkpoint"
+  ],
+  "candidateCount": 1,
+  "modelCalls": 0,
+  "generationKind": "structure",
+  "dependsOn": [],
+  "requires": [],
+  "provides": [
+    "npc.animation.spritesheet.frames.position.result"
+  ],
+  "selectable": true,
+  "outputPolicy": {
+    "kind": "single-result",
+    "count": 1,
+    "selection": "none",
+    "apply": "authorized-mutation",
+    "authorization": "same-authorized-actor-target-and-action-or-fail"
+  },
+  "requestRequirements": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "ngs.file-update.v1"
+    },
+    "projectId": {
+      "type": "string",
+      "const": "binari"
+    }
+  }
+},
+{
+  "id": "npc.animation.spritesheet.frames.reorder",
+  "workerId": "postprocess",
+  "description": "Validate and persist the exact requested order using staged positional results; do not publish.",
+  "inputs": [
+    "same batch request and exact preceding private receipt"
+  ],
+  "outputs": [
+    "private request-scoped checkpoint"
+  ],
+  "candidateCount": 1,
+  "modelCalls": 0,
+  "generationKind": "structure",
+  "dependsOn": [
+    "npc.animation.spritesheet.frames.position"
+  ],
+  "requires": [
+    "npc.animation.spritesheet.frames.position.result"
+  ],
+  "provides": [
+    "npc.animation.spritesheet.frames.reorder.result"
+  ],
+  "selectable": true,
+  "outputPolicy": {
+    "kind": "single-result",
+    "count": 1,
+    "selection": "none",
+    "apply": "authorized-mutation",
+    "authorization": "same-authorized-actor-target-and-action-or-fail"
+  },
+  "requestRequirements": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "ngs.file-update.v1"
+    },
+    "projectId": {
+      "type": "string",
+      "const": "binari"
+    }
+  }
+},
+{
+  "id": "npc.animation.spritesheet.frames.delete-renumber",
+  "workerId": "postprocess",
+  "description": "Delete omitted frames, renumber retained source PNGs, and transactionally publish one verified sprite edition.",
+  "inputs": [
+    "same batch request and exact preceding private receipt"
+  ],
+  "outputs": [
+    "canonical frame sequence and publication receipt"
+  ],
+  "candidateCount": 1,
+  "modelCalls": 0,
+  "generationKind": "structure",
+  "dependsOn": [
+    "npc.animation.spritesheet.frames.reorder"
+  ],
+  "requires": [
+    "npc.animation.spritesheet.frames.reorder.result"
+  ],
+  "provides": [
+    "npc.animation.spritesheet.frames.delete-renumber.result"
+  ],
+  "selectable": true,
+  "outputPolicy": {
+    "kind": "single-result",
+    "count": 1,
+    "selection": "none",
+    "apply": "authorized-mutation",
+    "authorization": "same-authorized-actor-target-and-action-or-fail"
+  },
+  "requestRequirements": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "ngs.file-update.v1"
+    },
+    "projectId": {
+      "type": "string",
+      "const": "binari"
+    }
+  }
+},
+{
   "candidateCount": 1,
   "dependsOn": [],
   "description": "지정된 묘사와 길이로 로컬 효과음 모델을 한 번 실행하고 원본 PCM WAV를 비공개 PDS 중간 결과로만 전달한다. 게시하지 않는다.",
@@ -4610,7 +4729,7 @@
     "assembly.generate":{"stageIds":["assembly.generate"],"eligibleStageIds":["assembly.generate"]},
     "assembly.update":{"stageIds":["assembly.update"],"eligibleStageIds":["assembly.update"]},
     "map.generate":{"stageIds":["map.generate"],"eligibleStageIds":["map.generate"]},
-    "file.update":{"stageIds":["file.update"],"eligibleStageIds":["file.update","npc.animation.spritesheet.edit"],"spriteSheetAction":"npc.animation.spritesheet.edit"},
+    "file.update":{"stageIds":["file.update"],"eligibleStageIds":["file.update","npc.animation.spritesheet.edit"],"spriteSheetAction":"npc.animation.spritesheet.edit","spriteSheetBatchStages":["npc.animation.spritesheet.frames.position", "npc.animation.spritesheet.frames.reorder", "npc.animation.spritesheet.frames.delete-renumber"]},
     "map.update":{"stageIds":["map.update"],"eligibleStageIds":["map.update"]},
   "cinematic.source.crop": {"stageIds":["cinematic.source.crop"],"eligibleStageIds":["cinematic.source.crop"]},
   "cinematic.sequence.generate": {"stageIds":["cinematic.sequence.generate"],"eligibleStageIds":["cinematic.sequence.generate"]},

@@ -13,7 +13,7 @@ from .workflow_map import WRITER as MAP_WRITER,graph_valid, preserve_perspective
 
 PATH='/v1/storage/workflow-file-update'
 CAP='workflow.file-update.v1'
-ROUTES=(PATH,PATH+'/result',PATH+'/asset')
+ROUTES=(PATH,PATH+'/result',PATH+'/asset',PATH+'/read')
 TYPE='file.update'
 SCHEMA='ngs.file-update.v1'
 KEY='file_update'
@@ -21,6 +21,10 @@ MAP_ROOT='canonical-files/binari/cinematics/maps'
 ASSEMBLY_ROOT='canonical-files/binari/cinematics/assemblies'
 TITLE_ROOT='canonical-files/binari/ui/titles'
 SPRITE_ROOT='canonical-files/binari/npcs'
+SPRITE_BATCH=r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}/spritesheets/request\.official\.[a-f0-9]{64}/(?:n|ne|e|se|s|sw|w|nw)/(?:quarter|pixel)/frames'
+SPRITE_STAGES=('position','reorder','delete-renumber')
+def stage_key(stage):return 'sprite_frames_'+stage.replace('-','_')
+def private_ref(oid,stage):return 'ngs-private:npc-spritesheet/'+oid+'/'+stage
 
 def valid_pin(p):
     return keys(p,('revision','officialRequestId')) and type(p['revision']) is int and 1<=p['revision']<SAFE_INT and match(p['officialRequestId'],OFFICIAL)
@@ -129,8 +133,18 @@ class TitleMetadata:
 
 class SpriteSheet:
     def accepts_id(self,mid):
-        return type(mid)is str and re.fullmatch(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}/spritesheets/request\.official\.[a-f0-9]{64}/(?:n|ne|e|se|s|sw|w|nw)/(?:quarter/frames/raw|pixel/frames/pixel)-(?:[0-9]|1[0-5])\.png',mid) is not None
-    def validate(self,content):
+        return match(mid,SPRITE_BATCH) or type(mid)is str and re.fullmatch(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}/spritesheets/request\.official\.[a-f0-9]{64}/(?:n|ne|e|se|s|sw|w|nw)/(?:quarter/frames/raw|pixel/frames/pixel)-(?:[0-9]|1[0-5])\.png',mid) is not None
+    def validate(self,content,*,batch=False):
+        if batch:
+            need(keys(content,('basis','frames')) and type(content['basis'])is list and 1<=len(content['basis'])<=16 and
+                 all(match(h,r'[a-f0-9]{64}') for h in content['basis']) and type(content['frames'])is list and
+                 1<=len(content['frames'])<=len(content['basis']))
+            frames=content['frames']
+            need(all(keys(f,('index','x','y')) and type(f['index'])is int and 0<=f['index']<len(content['basis']) and
+                     all(type(f[k])is int and abs(f[k])<=1024 for k in ('x','y')) for f in frames))
+            idx=[f['index'] for f in frames]
+            need(len(set(idx))==len(idx) and (idx!=list(range(len(content['basis']))) or any(f['x'] or f['y'] for f in frames)))
+            return
         need(keys(content,('sha256','x','y')) and match(content['sha256'],r'[a-f0-9]{64}') and
              type(content['x'])is int and type(content['y'])is int and abs(content['x'])<=1024 and abs(content['y'])<=1024 and (content['x'] or content['y']))
     def result_ref(self,mid,rev):
@@ -150,10 +164,38 @@ class SpriteSheet:
             need(hashlib.sha256(raw).hexdigest()==p['content']['sha256']);return raw
         need(type(proof)is dict and proof.get('status')=='committed' and proof.get('inputSha256')==digest({k:v for k,v in packet.items() if k!='artifact'}) and match(proof.get('sha256'),r'[a-f0-9]{64}'))
         return {'ok':True,'resultRef':self.result_ref(p['target']['path'],0)}
+    def sequence(self,provider,oid,p,op,argument=None):
+        npc,_,sheet,direction,variant,_=p['target']['path'].split('/')
+        basis={'npcId':npc,'officialRequestId':sheet,'direction':direction,'variant':variant,'editRequestId':oid,
+               'expected':p['expected'],'content':p['content']}
+        binding={**basis}
+        if op=='asset':binding['index']=argument
+        if op=='position':binding['artifact']=argument
+        with provider.npc_factory() as tx:
+            try:proof=tx.call('POST','/v1/workflow/npc-spritesheet/sequence-'+op,binding)
+            except ValueError as error:
+                if str(error)=='KNOWLEDGE_SOURCE_CHANGED':raise CinematicConflict('FILE_UPDATE_REVISION_CONFLICT') from None
+                raise
+        if op=='context':
+            need(keys(proof,('width','height')) and all(type(v)is int and 1<=v<=1024 for v in proof.values()))
+            return proof
+        if op=='asset':
+            raw=base64.b64decode(proof['base64'],validate=True)
+            need(hashlib.sha256(raw).hexdigest()==p['content']['basis'][argument]);return raw
+        need(type(proof)is dict and proof.get('inputSha256')==digest(basis))
+        if op in ('position','reorder'):
+            need(proof.get('status')=='staged' and proof.get('stage')==op)
+            ref=private_ref(oid,op)
+        else:
+            need(proof.get('status')=='committed' and proof.get('frameCount')==len(p['content']['frames']) and
+                 match(proof.get('metadataSha256'),r'[a-f0-9]{64}'))
+            ref=self.result_ref(p['target']['path'],0)
+        return {'ok':True,'resultRef':ref}
+
 
 ADAPTERS={MAP_ROOT:MapMetadata(),ASSEMBLY_ROOT:AssemblyMetadata(),TITLE_ROOT:TitleMetadata(),SPRITE_ROOT:SpriteSheet()}
 
-def planned(db,oid):
+def planned(db,oid,taskid=None):
     need(match(oid,OFFICIAL))
     run=db.execute('SELECT * FROM workflow_runs WHERE official_request_id=?',(oid,)).fetchone()
     need(run is not None and run['request_type']==TYPE and run['schema_version']==SCHEMA and
@@ -171,15 +213,31 @@ def planned(db,oid):
     need(adapter.accepts_id(target['path']) and
          (target['root']!=ASSEMBLY_ROOT or p['expected']['revision']<ASSEMBLY_MAX_REV) and
          (not is_title or p['expected']['revision']<TITLE_MAX_REV))
-    adapter.validate(p['content'])
-    tasks=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 2',(oid,)).fetchall()
-    need(len(tasks)==1);task=tasks[0]
-    need(task['task_id']=='workflow.task.'+digest([oid,KEY]) and task['task_key']==KEY and
-         task['task_type']==TYPE and task['worker_type']==('postprocess' if target['root']==SPRITE_ROOT else 'file') and
-         all(task[col] is None for col in task.keys() if col.startswith('depends_on_task_id')) and
-         (strict_json(task['task_input'].encode())=={k:p[k] for k in ('target','expected','content')} if is_title else
-          task['task_input'].encode()==canonical({k:p[k] for k in ('target','expected','content')})))
-    return run,task,(p,adapter)
+    batch=target['root']==SPRITE_ROOT and match(target['path'],SPRITE_BATCH)
+    if isinstance(adapter,SpriteSheet):adapter.validate(p['content'],batch=batch)
+    else:adapter.validate(p['content'])
+    tasks=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 4',(oid,)).fetchall()
+    stages=SPRITE_STAGES if batch else (None,)
+    need(len(tasks)==len(stages))
+    by_key={t['task_key']:t for t in tasks}
+    previous=None;selected=None;selected_stage=None
+    for i,stage in enumerate(stages):
+        key=stage_key(stage) if stage else KEY
+        task=by_key.get(key);need(task is not None and
+             task['task_id']=='workflow.task.'+digest([oid,key]) and task['task_type']==TYPE and
+             task['worker_type']==('postprocess' if target['root']==SPRITE_ROOT else 'file') and
+             task['depends_on_task_id']==(previous['task_id'] if previous else None) and
+             all(task[col] is None for col in task.keys() if col.startswith('depends_on_task_id_')) and
+             (strict_json(task['task_input'].encode())=={k:p[k] for k in ('target','expected','content')} if is_title else
+              task['task_input'].encode()==canonical({k:p[k] for k in ('target','expected','content')})))
+        if taskid==task['task_id'] or taskid is None and i==len(stages)-1:
+            if previous:
+                need(all(by_key[stage_key(x)]['status']=='completed' and by_key[stage_key(x)]['result_ref']==private_ref(oid,x)
+                         for x in stages[:i]))
+            selected=task;selected_stage=stage
+        previous=task
+    need(selected is not None)
+    return run,selected,(p,adapter,selected_stage)
 
 class WorkflowFileUpdate(WorkflowCinematic):
     def __init__(self,planner,*,writer_factory=None,prop_factory=None,title_factory=None,npc_factory=None):
@@ -207,23 +265,36 @@ class WorkflowFileUpdate(WorkflowCinematic):
             need(keys(packet,('officialRequestId',)))
             oid=packet['officialRequestId']
             with self.planner.snapshot() as db:
-                _,task,(p,adapter)=planned(db,oid)
+                _,task,(p,adapter,stage)=planned(db,oid)
                 mid=p['target']['path'];rev=p['expected']['revision']+1
                 result_ref=adapter.result_ref(mid,rev)
                 need(task['status']=='completed' and task['result_ref']==result_ref)
+            if stage:return adapter.sequence(self,oid,p,'result')
             if isinstance(adapter,SpriteSheet):return adapter.transact(self,oid,p,'edit-read')
             result=adapter.read(self,mid,rev)
-        elif op=='asset':
-            need(keys(packet,('claim',)))
-            with exact_claim(self.planner,packet['claim'],planned) as (oid,(p,adapter)):
+        elif op in ('asset','read'):
+            need(keys(packet,('claim',)) or op=='asset' and keys(packet,('claim','index')))
+            c=packet['claim'];need(type(c)is dict)
+            with exact_claim(self.planner,c,lambda db,oid:planned(db,oid,c.get('taskId'))) as (oid,(p,adapter,stage)):
                 need(isinstance(adapter,SpriteSheet))
+                if stage:
+                    need(stage=='position' and ('index' in packet)==(op=='asset'))
+                    if op=='read':return adapter.sequence(self,oid,p,'context')
+                    idx=packet['index']
+                    need(type(idx)is int and any(f['index']==idx and (f['x'] or f['y']) for f in p['content']['frames']))
+                    return adapter.sequence(self,oid,p,'asset',idx)
+                need(op=='asset' and 'index' not in packet)
                 return adapter.transact(self,oid,p,'edit-source')
         else:
             need(op=='publish' and (keys(packet,('claim',)) or keys(packet,('claim','artifact'))))
-            with exact_claim(self.planner,packet['claim'],planned) as (oid,(p,adapter)):
+            c=packet['claim'];need(type(c)is dict)
+            with exact_claim(self.planner,c,lambda db,oid:planned(db,oid,c.get('taskId'))) as (oid,(p,adapter,stage)):
                 mid=p['target']['path'];rev=p['expected']['revision']+1
                 result_ref=adapter.result_ref(mid,rev)
-                need(('artifact' in packet)==isinstance(adapter,SpriteSheet))
+                need(('artifact' in packet)==(stage=='position' if stage else isinstance(adapter,SpriteSheet)))
+                if stage:
+                    with save_handoff(self.planner,c,require_reservation=False):
+                        return adapter.sequence(self,oid,p,stage,packet.get('artifact'))
                 owns_completion=p['target']['root']==TITLE_ROOT
                 with save_handoff(self.planner,packet['claim'],require_reservation=owns_completion) as reservation:
                     if isinstance(adapter,SpriteSheet):return adapter.transact(self,oid,p,'edit',packet['artifact'])
@@ -235,4 +306,4 @@ class WorkflowFileUpdate(WorkflowCinematic):
         return {'ok':True,'resultRef':result_ref}
 
 def serve(handler):
-    return serve_workflow(handler,attribute='workflow_file_update',path=PATH,capability=CAP,body_limits={PATH:8*1024*1024})
+    return serve_workflow(handler,attribute='workflow_file_update',path=PATH,capability=CAP,body_limits={PATH:96*1024*1024})

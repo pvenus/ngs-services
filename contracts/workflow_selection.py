@@ -55,18 +55,23 @@ def select_workflow(payload,snapshot):
         single_schema=bool(by_schema and len(ids)==1 and request_type!='background.animation.workflow')
         if route['mode']!=mode and not (mode=='single' and single_schema):raise ValueError('LAYA_REQUEST_MODE_MISMATCH')
         eligible=ids if single_schema else route['eligibleStageIds']
+        execution_mode=mode
         if request_type=='file.update' and registry['requestTypes'][request_type].get('spriteSheetAction'):
             target=request.get('target')
             sprite=isinstance(target,dict) and target.get('root')=='canonical-files/binari/npcs' and target.get('kind')=='spritesheet'
-            ids=[registry['requestTypes'][request_type]['spriteSheetAction']] if sprite else ids
+            spec=registry['requestTypes'][request_type]
+            if sprite and type(target.get('path')) is str and target['path'].endswith('/frames'):
+                ids=spec['spriteSheetBatchStages']
+                execution_mode='aggregate'
+            elif sprite:ids=[spec['spriteSheetAction']]
             eligible=ids
         variants=registry['requestTypes'][request_type].get('stageVariants',[])
         matched=[v for v in variants if all(k in request and type(request[k])is type(value) and request[k]==value for k,value in v['when'].items())]
         if len(matched)>1:raise ValueError('WORKFLOW_REGISTERED_ROUTE_AMBIGUOUS')
         if matched:ids=matched[0]['stageIds']
-        if mode=='single' and (len(eligible)!=1 or eligible!=ids):
+        if execution_mode=='single' and (len(eligible)!=1 or eligible!=ids):
             raise ValueError('WORKFLOW_REGISTERED_ROUTE_AMBIGUOUS')
-        if mode=='aggregate':ids=_order(ids,registry)
+        if execution_mode=='aggregate':ids=_order(ids,registry)
         if registry.get('selectionPolicy',{}).get('executionContract')!='worker-count.v1':
             raise ValueError('WORKFLOW_EXECUTION_CONTRACT_UNSUPPORTED')
         by={x['id']:x for x in registry['actions']}
@@ -80,7 +85,7 @@ def select_workflow(payload,snapshot):
             if nested is not None and direct is not None and nested!=direct:raise ValueError('CONFLICTING_CHARACTER_ROLE')
         reason='Exact registered structured-request contract; deterministic eligibility and IO validation, not model confidence.'
         choice={'stageIds':ids,'invocationStageIds':ids,'variationIds':['none']*len(ids),'score':1.0,'reason':reason}
-        stages=r.validate_choice(choice,registry,ids,mode)
+        stages=r.validate_choice(choice,registry,ids,execution_mode)
         a.validate_pose_selection(request,stages,mode)
         if mode=='single' and 'resultCount'in request:
             if type(request['resultCount'])is not int or request['resultCount']!=max(1,chosen[0]['candidateCount']):
@@ -95,7 +100,7 @@ def select_workflow(payload,snapshot):
                 'modelCalls':0,'contextOwner':'worker','dataReader':'PDS','onFailure':'stop','automaticRetry':False,
                 'registryVersion':registry['version'],'registryHash':r.digest(registry),'registry':registry,
                 'workflowSource':source,'requestType':request_type,'requestHash':r.digest(request),'plannerTrace':trace,
-                'stages':stages,'retryPolicy':r.retry_policy(registry,mode,stages),'invocations':r.validate_invocations(choice,registry,mode)}
+                'stages':stages,'retryPolicy':r.retry_policy(registry,execution_mode,stages),'invocations':r.validate_invocations(choice,registry,execution_mode)}
     except SelectionError:raise
     except (ValueError,KeyError,TypeError)as exc:raise SelectionError(str(exc))from exc
 
