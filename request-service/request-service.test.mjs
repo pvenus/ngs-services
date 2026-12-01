@@ -496,7 +496,7 @@ const conceptExisting=(operation,categoryId='concept.test-fixture')=>({...legacy
 test('exact concept envelopes reject mismatched families, unsafe placement, legacy extras and malformed text',async t=>{
  const {directory,path}=folder(t),{submit,rpc}=await listener(t,directory);
  const schema=(await rpc('tools/list',{})).result.tools[0].inputSchema;
- assert.deepEqual(schema.properties.requestType.enum,['npc.workflow','concept.category.workflow','npc.planning.update','npc.planning.add','npc.portrait.add','npc.portrait.eight-way','npc.portrait.regenerate-direction','audio.generate','audio.effect.generate','audio.delete','audio.separate','motion-preset.convert-2d','npc.animation.regenerate','npc.animation.generate-named','map.generate','map.update','assembly.generate','assembly.update','file.update','title.generate']);
+ assert.deepEqual(schema.properties.requestType.enum,['npc.workflow','concept.category.workflow','npc.planning.update','npc.planning.add','npc.portrait.add','npc.portrait.eight-way','npc.portrait.regenerate-direction','audio.generate','audio.effect.generate','audio.delete','audio.separate','motion-preset.convert-2d','npc.animation.regenerate','npc.animation.generate-named','map.generate','map.update','assembly.generate','assembly.update','file.update','title.generate','actor.generate','actor.update']);
  assert.deepEqual(schema.oneOf[1].properties.payload.required,['schemaVersion','projectId','operation','categoryId','groupId','title','outline','requirements']);
  const expected={error:'NGS_CONCEPT_CATEGORY_PAYLOAD_INVALID',status:400};
  for(const bad of [
@@ -1307,4 +1307,28 @@ test('NPC single-frame redraw is separately gated and registered without embeddi
  assert.equal((await advertised()).includes(requestType),true);
  assert.equal((await s.submit(args)).result.structuredContent.status,'registered');
  assert.deepEqual((await s.workflow({limit:8})).result.structuredContent.requests[0].payload,payload);
+});
+
+test('Actor MCP intake preserves exact settings, idempotency, and editable Actor identity',async t=>{
+ const {directory}=folder(t),api=await listener(t,directory);
+ const path='npcs/npc.seojin/spritesheets/request.official.'+'a'.repeat(64)+'/n/pixel/frames';
+ const slots=Object.fromEntries(['n','ne','e','se','s','sw','w','nw'].map(d=>[d,d==='sw'?{folderPath:path}:null]));
+ const settings={name:'서진 Actor',npcId:'npc.seojin',tts:null,motions:[{key:'run',slots}]};
+ const actor={sourceId:'local',idempotencyKey:'actor-create-fixture',requestType:'actor.generate',
+  payload:{schemaVersion:'ngs.actor-generate.v1',projectId:'binari',settings,intent:'동작 사용 범위를 메타에 설명'}};
+ const submit=async a=>(await api.submit(a)).result.structuredContent;
+ for(const folderPath of [path.replace('npc.seojin','npc.other'),path+'/clip.mp4','../npcs/npc.seojin','/tmp/fixture'])
+  assert.deepEqual(await submit({...actor,payload:{...actor.payload,settings:{...settings,motions:[{key:'run',slots:{...slots,sw:{folderPath}}}]}}}),
+   {error:'NGS_ACTOR_PAYLOAD_INVALID',status:400});
+ const created=await submit(actor);
+ assert.equal(created.status,'registered');
+ assert.deepEqual(await submit(actor),created);
+ const update={sourceId:'local',idempotencyKey:'actor-update-fixture',requestType:'actor.update',payload:{
+  schemaVersion:'ngs.actor-update.v1',projectId:'binari',actorId:created.officialRequestId,expectedOfficialRequestId:created.officialRequestId,
+  expectedRevision:1,settings:{...settings,name:'서진 수정'},characterNotes:'사람이 검토한 최종 설명'}};
+ assert.equal((await submit(update)).status,'registered');
+ const rows=(await api.list({limit:10})).result.structuredContent.requests;
+ assert.deepEqual(rows.map(r=>r.targetName).sort(),['서진 Actor','서진 수정'].sort());
+ assert.ok(rows.every(r=>r.targetNpcId===created.officialRequestId));
+ assert.equal((await api.workflow({limit:10})).result.structuredContent.requests.length,2);
 });

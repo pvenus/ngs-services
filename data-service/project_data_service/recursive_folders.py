@@ -279,7 +279,7 @@ _CINEMATIC_DIRECT=(_CINEMATIC,'@root')
 _BACKGROUND=(_CINEMATIC,'backgrounds')
 _BACKGROUND_DIRECT=(*_BACKGROUND,'@root')
 _DIRECT_ALIASES=(_CINEMATIC_DIRECT,_BACKGROUND_DIRECT)
-_CINEMATIC_GROUPS=('assemblies','backgrounds','maps','meta','scene-index','sources','results','sequences')
+_CINEMATIC_GROUPS=('actors','assemblies','backgrounds','maps','meta','scene-index','sources','results','sequences')
 _UI_GROUPS=('assets','titles')
 _CINEMATIC_ITEMS={'maps':'map','assemblies':'assembly'}
 _OFFICIAL_ITEM=re.compile(r'request\.official\.[a-f0-9]{64}')
@@ -388,7 +388,7 @@ def _cinematic_item_ids(domain,group):
     return value['itemIds']
 
 
-def _discover_new_catalogs(folders,root,project,project_path,name,device,*,asset_scopes=False,cinematic_item_scopes=False):
+def _discover_new_catalogs(folders,root,project,project_path,name,device,*,asset_scopes=False,cinematic_item_scopes=False,actor_scopes=False):
     if name=='props':
         paths=project_path+(name,)
         check=_checkpoint(folders,root,paths)
@@ -403,7 +403,8 @@ def _discover_new_catalogs(folders,root,project,project_path,name,device,*,asset
         with _under(project,(name,)) as cinema:
             marker=_catalog_marker(cinema)
             if marker is None:return []
-            children=[name+'/'+child for child in _child_dirs(cinema,device,_CINEMATIC_GROUPS)]
+            groups=_CINEMATIC_GROUPS if actor_scopes else tuple(g for g in _CINEMATIC_GROUPS if g!='actors')
+            children=[name+'/'+child for child in _child_dirs(cinema,device,groups)]
             try:
                 with _under(cinema,('scenes',)) as scenes:
                     children.extend(name+'/scenes/'+child for child in _child_dirs(scenes,device))
@@ -444,7 +445,7 @@ def _discover_new_catalogs(folders,root,project,project_path,name,device,*,asset
     return ['ui/'+g for g in groups]+children if children else []
 
 
-def sync_folders(folders,scope,*,motion_preset_scopes=False,catalog_scopes=False):
+def sync_folders(folders,scope,*,motion_preset_scopes=False,catalog_scopes=False,actor_scopes=False):
     paths=_parts(scope)
     if len(paths)!=1 or not PROJECT.fullmatch(paths[0]):_bad(400,'FOLDER_PATH_INVALID')
     with folders._root() as root,folders._project(root,scope) as project:
@@ -461,7 +462,7 @@ def sync_folders(folders,scope,*,motion_preset_scopes=False,catalog_scopes=False
             names.append(name)
             if catalog_scopes and (name in (_CINEMATIC,'ui') or catalog_scopes in (2,3) and name=='props'):
                 names.extend(_discover_new_catalogs(folders,root,project,paths,name,before.st_dev,
-                                                    asset_scopes=catalog_scopes in (2,3),cinematic_item_scopes=catalog_scopes==3))
+                                                    asset_scopes=catalog_scopes in (2,3),cinematic_item_scopes=catalog_scopes==3,actor_scopes=actor_scopes))
             if name in _DIRECT_CATALOGS or name==_MOTION and (motion_preset_scopes or catalog_scopes):
                 with _under(project,(name,)) as domain:
                     checkpoint=_stat(os.fstat(domain))

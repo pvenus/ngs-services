@@ -4,6 +4,7 @@ import {ttsVoiceType} from './audio-tts-envelope.mjs';
 import {npcScaleTypes} from './npc-animation-scale-envelope.mjs';
 import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight} from './portrait-eight-contract.mjs';
 import {namedPortraitType,namedPortraitSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
+import {actorTypes} from './actor-contract.mjs';
 import {titleType} from './title-contract.mjs';
 import {redrawType} from "./npc-spritesheet-redraw.mjs";
 import {fileUpdateType} from './file-update-envelope.mjs';
@@ -87,6 +88,8 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${motion2DRequestType}' THEN json_extract(payload_json,'$.variantPresetId')
    WHEN '${npcAnimationGenerateType}' THEN json_extract(payload_json,'$.npcId')
    WHEN '${npcAnimationRegenerateType}' THEN json_extract(payload_json,'$.npcId')
+   WHEN '${actorTypes[0]}' THEN official_request_id
+   WHEN '${actorTypes[1]}' THEN json_extract(payload_json,'$.actorId')
    WHEN '${titleType}' THEN official_request_id
    WHEN '${assemblyTypes[0]}' THEN official_request_id
    WHEN '${assemblyTypes[1]}' THEN json_extract(payload_json,'$.assemblyId')
@@ -115,6 +118,8 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${motion2DRequestType}' THEN json_extract(payload_json,'$.label')
    WHEN '${npcAnimationGenerateType}' THEN '애니메이션 신규 생성'
    WHEN '${npcAnimationRegenerateType}' THEN '애니메이션 생성'
+   WHEN '${actorTypes[0]}' THEN json_extract(payload_json,'$.settings.name')
+   WHEN '${actorTypes[1]}' THEN json_extract(payload_json,'$.settings.name')
    WHEN '${titleType}' THEN json_extract(payload_json,'$.title')
    WHEN '${assemblyTypes[0]}' THEN json_extract(payload_json,'$.title')
    WHEN '${assemblyTypes[1]}' THEN '조립·플레이 수정'

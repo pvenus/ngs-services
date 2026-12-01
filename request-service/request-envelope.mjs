@@ -1,3 +1,4 @@
+import {actorTypes,actorSchemas,validateActor} from './actor-contract.mjs';
 import {redrawType,redrawSchema,validateRedraw} from "./npc-spritesheet-redraw.mjs";
 import {spriteType,spriteSchema,validateSprite} from './npc-spritesheet-contract.mjs';
 import {npcI2vType,npcI2vSchema,validateNpcI2v} from './npc-i2v-contract.mjs';
@@ -34,6 +35,7 @@ import {cinematicType,cinematicSchema,validateCinematic,cinematicSequenceType,ci
 
 const fields=['sourceId','requestType','idempotencyKey','payload'];
 const workflowFamilies=new Map([
+ ...actorTypes.map((type,i)=>[type,{schemas:[actorSchemas[i]],validate:v=>validateActor(v,type)}]),
  [redrawType,{schemas:[redrawSchema],validate:validateRedraw}],
  [spriteType,{schemas:[spriteSchema],validate:(p,project)=>canonical(validateSprite(p,project))}],
  [npcI2vType,{schemas:[npcI2vSchema],validate:(p,project)=>canonical(validateNpcI2v(p,project))}],

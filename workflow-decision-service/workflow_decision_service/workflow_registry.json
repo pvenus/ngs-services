@@ -4722,8 +4722,93 @@
     }
   }
 }
+,
+{
+  "candidateCount": 1,
+  "dependsOn": [],
+  "description": "Codex CLI가 확정된 Actor 설정과 요청 사항을 읽어 캐릭터 메타 설명을 작성한다. 지정된 NPC·프레임 폴더·TTS 참조를 변경하지 않는다.",
+  "generationKind": "structure",
+  "id": "actor.generate",
+  "inputs": [
+    "authorized actor settings",
+    "actor generation intent"
+  ],
+  "modelCalls": 1,
+  "outputPolicy": {
+    "kind": "single-result",
+    "count": 1,
+    "selection": "none",
+    "apply": "authorized-mutation",
+    "authorization": "same-authorized-actor-target-and-action-or-fail"
+  },
+  "outputs": [
+    "published actor metadata"
+  ],
+  "provides": [
+    "actor.metadata"
+  ],
+  "requires": [],
+  "selectable": true,
+  "workerId": "document",
+  "requiredUserFields": [
+    "intent"
+  ],
+  "requestRequirements": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "ngs.actor-generate.v1"
+    },
+    "projectId": {
+      "type": "string",
+      "const": "binari"
+    }
+  }
+},
+{
+  "candidateCount": 1,
+  "dependsOn": [],
+  "description": "이미 게시된 정확한 리비전을 확인하고 확정된 설정과 설명만 갱신한다. 원본 리소스와 초기 요청은 유지한다. 모델 호출 없음.",
+  "generationKind": "structure",
+  "id": "actor.update",
+  "inputs": [
+    "authorized actor settings",
+    "expected actor revision and explicit character notes"
+  ],
+  "modelCalls": 0,
+  "outputPolicy": {
+    "kind": "single-result",
+    "count": 1,
+    "selection": "none",
+    "apply": "authorized-mutation",
+    "authorization": "same-authorized-actor-target-and-action-or-fail"
+  },
+  "outputs": [
+    "published actor metadata"
+  ],
+  "provides": [
+    "actor.metadata"
+  ],
+  "requires": [],
+  "selectable": true,
+  "workerId": "document",
+  "requiredUserFields": [
+    "characterNotes"
+  ],
+  "requestRequirements": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "ngs.actor-update.v1"
+    },
+    "projectId": {
+      "type": "string",
+      "const": "binari"
+    }
+  }
+}
   ],
   "requestTypes": {
+    "actor.generate":{"stageIds":["actor.generate"],"eligibleStageIds":["actor.generate"],"requestContract":{"kind":"actor.generate"}},
+    "actor.update":{"stageIds":["actor.update"],"eligibleStageIds":["actor.update"],"requestContract":{"kind":"actor.update"}},
     "npc.animation.spritesheet":{"stageIds":["npc.animation.spritesheet.render","npc.animation.spritesheet.pixel","npc.animation.spritesheet.split"],"eligibleStageIds":["npc.animation.spritesheet.render","npc.animation.spritesheet.pixel","npc.animation.spritesheet.split"]},
     "npc.animation.i2v":{"stageIds":["npc.animation.i2v.render"],"eligibleStageIds":["npc.animation.i2v.render"]},
     "npc.animation.upscale": {"stageIds": ["npc.animation.scale-up"], "eligibleStageIds": ["npc.animation.scale-up"], "requestContract": {"kind": "npc-animation-scale-up"}},

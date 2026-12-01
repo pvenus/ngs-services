@@ -82,6 +82,8 @@ class Handler(DomainHandler):
         if media_path in map_routes:return map_workflow(self)
         from .workflow_file_update import ROUTES as update_routes,serve as file_update
         if media_path in update_routes:return file_update(self)
+        from .workflow_actor import ROUTES as actor_routes,serve as actor_workflow
+        if media_path in actor_routes:return actor_workflow(self)
         from .workflow_title import ROUTES as title_routes,serve as title_workflow
         if media_path in title_routes:return title_workflow(self)
         from .workflow_assembly import ROUTES as assembly_routes,serve as assembly_workflow
@@ -933,6 +935,8 @@ def serve(storage_root: Path, host: str, port: int):
         server.workflow_map=WorkflowMap(planner)
         from .workflow_file_update import WorkflowFileUpdate
         server.workflow_file_update=WorkflowFileUpdate(planner)
+        from .workflow_actor import WorkflowActor
+        server.workflow_actor=WorkflowActor(planner)
         from .workflow_title import WorkflowTitle
         server.workflow_title=WorkflowTitle(planner)
         from .workflow_assembly import WorkflowAssembly
