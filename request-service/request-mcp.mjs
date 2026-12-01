@@ -1,3 +1,4 @@
+import {spriteType,spritePayloadSchema} from './npc-spritesheet-contract.mjs';
 import {npcI2vType,npcI2vPayloadSchema} from './npc-i2v-contract.mjs';
 import {ttsVoiceType,ttsPayload} from './audio-tts-envelope.mjs';
 import {npcScaleTypes} from './npc-animation-scale-envelope.mjs';
@@ -335,7 +336,7 @@ function addPropFamily(tool,kind,payload){
   requestType:{enum:[...tool.inputSchema.properties.requestType.enum,kind]}},
   oneOf:[...tool.inputSchema.oneOf,{properties:{requestType:{const:kind},payload}}]}};
 }
-export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnabled=false,propImageReadiness,propGenerateEnabled=false,propGenerateMotionEnabled=false,propAnimationEnabled=propGenerateMotionEnabled,propAnimationReadiness,propMutationsEnabled=false,propPackageReadiness,cinematicEnabled=false,cinematicReadiness,cinematicSourceReadiness,cinematicLegacyAdmission=true,cinematicSequenceReadiness,cinematicSequenceSourceReadiness,cinematicPlaybackReadiness,cinematicPlaybackTargetReadiness,cinematicOperationReadiness,backgroundAnimationReferencesReadiness,fileDeleteReadiness,ttsVoiceReadiness,npcI2vReadiness}={}){
+export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnabled=false,propImageReadiness,propGenerateEnabled=false,propGenerateMotionEnabled=false,propAnimationEnabled=propGenerateMotionEnabled,propAnimationReadiness,propMutationsEnabled=false,propPackageReadiness,cinematicEnabled=false,cinematicReadiness,cinematicSourceReadiness,cinematicLegacyAdmission=true,cinematicSequenceReadiness,cinematicSequenceSourceReadiness,cinematicPlaybackReadiness,cinematicPlaybackTargetReadiness,cinematicOperationReadiness,backgroundAnimationReferencesReadiness,fileDeleteReadiness,ttsVoiceReadiness,npcI2vReadiness,npcSpriteReadiness}={}){
  if(!allowed(req,req.socket.localPort))return send(res,403,{error:'REQUEST_MCP_LOOPBACK_REQUIRED'});
  if(req.url!=='/mcp')return send(res,404,{error:'NOT_FOUND'});
  if(req.method!=='POST')return send(res,405,{error:'REQUEST_MCP_POST_ONLY'},{Allow:'POST'});
@@ -370,6 +371,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
  const voiceReady=async()=>typeof ttsVoiceReadiness==='function'&&await ttsVoiceReadiness()===true;
  if(method==='tools/list'&&!Object.keys(params).length){
   let submit=await ready()?addPropImage(tool):tool;
+  if(await npcSpriteReadiness?.()===true)submit=addPropFamily(submit,spriteType,spritePayloadSchema);
   if(await npcI2vReadiness?.()===true)submit=addPropFamily(submit,npcI2vType,npcI2vPayloadSchema);
   if(await voiceReady())submit=addPropFamily(submit,ttsVoiceType,ttsPayload[ttsVoiceType]);
   const deleteShapes=[];
@@ -410,6 +412,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
   return rpcError(res,id,-32602,'Unknown tool or invalid tool call');
  try{
   const args=site?await verifiedSpaceRequest(params.arguments,readSpaceRequest):params.arguments;
+  if(args?.requestType===spriteType&&(site||params.name===submitTool&&await npcSpriteReadiness?.()!==true))throw Error('NGS_NPC_SPRITESHEET_UNAVAILABLE');
   if((site||params.name===submitTool)&&args?.requestType===npcI2vType&&await npcI2vReadiness?.()!==true)throw Error('NGS_NPC_I2V_UNAVAILABLE');
   if((site||params.name===submitTool)&&args?.requestType===ttsVoiceType&&!await voiceReady())throw Error('NGS_AUDIO_TTS_UNAVAILABLE');
   if((site||params.name===submitTool)&&args?.requestType===propRegenerateType)throw Error(propRegenerateRetired);

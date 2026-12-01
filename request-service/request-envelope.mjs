@@ -1,3 +1,4 @@
+import {spriteType,spriteSchema,validateSprite} from './npc-spritesheet-contract.mjs';
 import {npcI2vType,npcI2vSchema,validateNpcI2v} from './npc-i2v-contract.mjs';
 import {ttsTypes,ttsVoiceType,ttsSchema,validateTts} from './audio-tts-envelope.mjs';
 import {npcScaleTypes,npcScaleSchema,canonicalNpcScale} from './npc-animation-scale-envelope.mjs';
@@ -32,6 +33,7 @@ import {cinematicType,cinematicSchema,validateCinematic,cinematicSequenceType,ci
 
 const fields=['sourceId','requestType','idempotencyKey','payload'];
 const workflowFamilies=new Map([
+ [spriteType,{schemas:[spriteSchema],validate:(p,project)=>canonical(validateSprite(p,project))}],
  [npcI2vType,{schemas:[npcI2vSchema],validate:(p,project)=>canonical(validateNpcI2v(p,project))}],
   [ttsVoiceType,{schemas:[ttsSchema[ttsVoiceType]],validate:(p,project)=>validateTts(p,project,ttsVoiceType)}],
  ...npcScaleTypes.map(type=>[type,{schemas:[npcScaleSchema],validate:(body,project)=>canonicalNpcScale(body,project,type)}]),
@@ -93,7 +95,7 @@ function validateSubmit(value,sourceId,allowedType){
   payloadSha256:sha(payload),schemaVersion:value.payload.schemaVersion,
   ...(kind===npcRequestType?
    {npcId:value.payload.character.npcId,npcSlug:value.payload.character.slug}:
-   [npcI2vType,npcAnimationGenerateType,npcAnimationRegenerateType,...npcScaleTypes].includes(kind)?{npcId:value.payload.npcId}:
+   [spriteType,npcI2vType,npcAnimationGenerateType,npcAnimationRegenerateType,...npcScaleTypes].includes(kind)?{npcId:value.payload.npcId}:
    kind===conceptCategoryRequestType?{categoryId:value.payload.categoryId}:{})};
 }
 
@@ -102,4 +104,4 @@ export const validateOfficialSubmit=value=>{
  return validateSubmit(value,'local',()=>true);
 };
 // This entry point receives only snapshots re-fetched by the configured Site reader.
-export const validateVerifiedSpaceSubmit=value=>validateSubmit(value,'space',type=>![namedPortraitType,eightType,directionRepairType,...ttsTypes.filter(kind=>kind!==ttsVoiceType),...npcScaleTypes].includes(type));
+export const validateVerifiedSpaceSubmit=value=>validateSubmit(value,'space',type=>![spriteType,namedPortraitType,eightType,directionRepairType,...ttsTypes.filter(kind=>kind!==ttsVoiceType),...npcScaleTypes].includes(type));

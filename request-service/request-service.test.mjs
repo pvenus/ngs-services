@@ -1272,3 +1272,20 @@ test('Local TTS voice admission is readiness-gated, with exact list and planner 
  const [work]=(await workflow({limit:10})).result.structuredContent.requests;
  assert.deepEqual(work.payload,payload);
 });
+
+test('Local SpriteSheet appears and can register only with SpriteSheet runtime readiness',async t=>{
+ const {directory}=folder(t);
+ let ready=false;
+ const s=await listener(t,directory,{npcSpriteReadiness:async()=>ready});
+ const requestType='npc.animation.spritesheet';
+ const payload={schemaVersion:'ngs.npc-animation-spritesheet.v1',projectId:'binari',npcId:'npc.fixture',
+                name:'Sprite test',portraitName:'standard-idle',variants:['quarter'],motionPrompt:'One idle motion.'};
+ const args={sourceId:'local',requestType,idempotencyKey:'sprite-local-mcp',payload};
+ const advertises=list=>list.result.tools.find(x=>x.name==='request_submit').inputSchema.properties.requestType.enum.includes(requestType);
+ assert.equal(advertises(await s.rpc('tools/list',{})),false);
+ assert.equal((await s.submit(args)).result.isError,true);
+ ready=true;
+ assert.equal(advertises(await s.rpc('tools/list',{})),true);
+ assert.equal((await s.submit(args)).result.structuredContent.status,'registered');
+ assert.equal((await s.workflow({limit:8})).result.structuredContent.requests[0].requestType,requestType);
+});

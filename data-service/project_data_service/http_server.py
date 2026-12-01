@@ -68,6 +68,8 @@ class Handler(DomainHandler):
         from .workflow_motion_2d import ROUTES as motion_2d_routes,serve as motion_2d
         if media_path in motion_2d_routes:return motion_2d(self)
 
+        from .workflow_npc_spritesheet import ROUTES as npc_sprite_routes,serve as npc_sprite
+        if media_path in npc_sprite_routes:return npc_sprite(self)
         from .workflow_npc_i2v import ROUTES as npc_i2v_routes,serve as npc_i2v
         if media_path in npc_i2v_routes:return npc_i2v(self)
         from .workflow_cinematic import ROUTES as cinematic_routes,serve as workflow_cinematic
@@ -917,6 +919,8 @@ def serve(storage_root: Path, host: str, port: int):
         server.workflow_cinematic=WorkflowCinematic(planner)
         from .workflow_npc_i2v import WorkflowNpcI2v
         server.workflow_npc_i2v=WorkflowNpcI2v(planner)
+        from .workflow_npc_spritesheet import WorkflowNpcSprite
+        server.workflow_npc_spritesheet=WorkflowNpcSprite(planner)
         from .workflow_cinematic_sequence import WorkflowCinematicSequence
         server.workflow_cinematic_sequence=WorkflowCinematicSequence(planner)
         from .workflow_cinematic_playback import WorkflowCinematicPlayback

@@ -123,3 +123,152 @@ def remove_i2v(store,command):
    store.write(prior,canonical(record))
   result=SingleTargetDelete(store,logical,archive='.versions',slot=record['archiveVersion']).remove_locked(move)
   return result
+
+
+# NPC SpriteSheet workflow, isolated from the I2V constants and handlers above.
+def _new_sprite_handler():
+ """Immutable NPC sprite sheets, published atomically one direction at a time."""
+ import base64
+ import datetime
+ import hashlib
+ import json
+ import os
+ import re
+ import shutil
+ import struct
+ import tempfile
+
+ from server import Conflict
+ ROUTE='/v1/workflow/npc-spritesheet'
+ SCHEMA='ngs.npc-animation-spritesheet.v1'
+ RESULT='ngs.npc-animation-spritesheet-result.v1'
+ ID=r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}'
+ OID=r'request\.official\.[a-f0-9]{64}'
+ HASH=r'[0-9a-f]{64}'
+ POSE=r'(?:standard-(?:idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})'
+ DIR=('n','ne','e','se','s','sw','w','nw')
+ EDITION=('quarter','pixel')
+ REQUEST='schemaVersion projectId npcId name portraitName variants motionPrompt direction'
+ MAX_PNG=5*1024*1024
+ PNG=b'\x89PNG\r\n\x1a\n'
+
+ def need(ok):
+  if not ok:raise ValueError('NPC_SPRITESHEET_CONTRACT')
+ def matches(p,v):return type(v)is str and re.fullmatch(p,v) is not None
+ def sha(raw):return hashlib.sha256(raw).hexdigest()
+ def keys(obj,names):return type(obj)is dict and set(obj)==set(names.split())
+ def canonical(obj):return json.dumps(obj,ensure_ascii=False,allow_nan=False,sort_keys=True,separators=(',',':')).encode()
+
+ def validate(r):
+  need(keys(r,REQUEST) and r['schemaVersion']==SCHEMA and r['projectId']=='binari' and matches(ID,r['npcId'])
+       and matches(POSE,r['portraitName']) and r['direction'] in DIR)
+  name=r['name']; prompt=r['motionPrompt']; variants=r['variants']
+  need(type(variants)is list and 1<=len(variants)<=2 and all(k in EDITION for k in variants) and len(set(variants))==len(variants)
+       and type(name)is str and name and name.strip()==name and len(name.encode('utf-16-le'))<=180
+       and not re.search(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]',name)
+       and type(prompt)is str and prompt and prompt.strip()==prompt and len(prompt.encode('utf-16-le'))<=2000 and len(prompt.encode())<=2000
+       and not re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]',prompt))
+  return r
+
+ def origin(store,npc,pose,direction):
+  need(matches(ID,npc) and matches(POSE,pose) and direction in DIR)
+  # Legacy and current six-way packs have no east or west references; use the
+  # nearest front diagonal and preserve its actual direction in the receipt.
+  used=[direction]+([{'e':'se','w':'sw'}[direction]] if direction in ('e','w') else [])
+  paths=[f'expansions/{pose}']+([f'production/{pose[6:]}'] if pose.startswith('named-') else [])
+  for actual in used:
+   for stage in ('original','quarter','pixel'):
+    for family in paths:
+     relative=f'{npc}/assets/portraits/{family}/{actual}/{stage}.png'
+     path=store.safe(relative)
+     if not path.is_file():continue
+     need(0<path.stat().st_size<=MAX_PNG)
+     raw=path.read_bytes()
+     need(raw.startswith(PNG) and len(raw)<=MAX_PNG)
+     return {'referencePath':'npcs/'+relative,'sha256':sha(raw),'direction':actual,'stage':stage},raw
+  raise FileNotFoundError('NPC direction portrait')
+
+ def checked_png(data):
+  need(type(data)is bytes and 45<len(data)<=MAX_PNG and data[:16]==PNG+b'\x00\x00\x00\x0dIHDR'
+       and struct.unpack('>IIBB',data[16:26])==(1600,1280,8,6) and data[-12:]==b'\x00\x00\x00\x00IEND\xaeB\x60\x82')
+  return data
+
+ def verified_artifacts(artifacts,variants):
+  need(type(artifacts)is list and len(artifacts)==len(variants))
+  content={}; details={}
+  for variant,a in zip(variants,artifacts):
+   need(keys(a,'variant base64 sha256 bytes width height columns rows frameCount') and a['variant']==variant
+        and matches(HASH,a['sha256']) and all(type(a[k])is int for k in ('bytes','width','height','columns','rows','frameCount'))
+        and (a['width'],a['height'],a['columns'],a['rows'],a['frameCount'])==(1600,1280,5,4,20)
+        and 0<a['bytes']<=MAX_PNG and type(a['base64'])is str and len(a['base64'])<=4*((MAX_PNG+2)//3))
+   raw=checked_png(base64.b64decode(a['base64'],validate=True))
+   need(len(raw)==a['bytes'] and sha(raw)==a['sha256'])
+   content[variant]=raw
+   details[variant]={k:v for k,v in a.items() if k not in ('base64','variant')}
+  need(len(set(m['sha256'] for m in details.values()))==len(variants))
+  return content,details
+
+ def read_one(store,npc,oid,direction):
+  root=f'{npc}/spritesheets/{oid}/{direction}'
+  record=json.loads(store.safe(root+'/metadata.json').read_bytes())
+  need(type(record)is dict and record.get('schemaVersion')==RESULT and record.get('npcId')==npc
+       and record.get('officialRequestId')==oid and record.get('direction')==direction and record.get('fps')==16)
+  variants=record['variants']
+  need(type(variants)is list and 1<=len(variants)<=2 and all(v in EDITION for v in variants)
+       and type(record['artifacts'])is dict and set(record['artifacts'])==set(variants))
+  for variant in variants:
+   path=store.safe(root+'/'+variant+'.png')
+   need(path.is_file() and 0<path.stat().st_size<=MAX_PNG)
+   raw=checked_png(path.read_bytes())
+   need(record['artifacts'][variant]=={'width':1600,'height':1280,'columns':5,'rows':4,'frameCount':20,'bytes':len(raw),'sha256':sha(raw)})
+  return record
+
+ def call(store,op,p):
+  need(type(p)is dict and matches(ID,p.get('npcId')))
+  npc=p['npcId']
+  if op=='source':
+   need(keys(p,'npcId portraitName direction'))
+   with store.owner_lock(npc):reference,raw=origin(store,npc,p['portraitName'],p['direction'])
+   return {'reference':reference,'base64':base64.b64encode(raw).decode('ascii')}
+  oid=p.get('officialRequestId');need(matches(OID,oid))
+  root=f'{npc}/spritesheets/{oid}'
+  if op=='result':
+   need(keys(p,'npcId officialRequestId'))
+   with store.owner_lock(npc):
+    results=[read_one(store,npc,oid,d) for d in DIR]
+   return {'directions':results}
+  need(op=='publish' and keys(p,'npcId officialRequestId request referenceSha256 artifacts'))
+  request=validate(p['request'])
+  direction=request['direction']
+  need(request['npcId']==npc and matches(HASH,p['referenceSha256']))
+  content,details=verified_artifacts(p['artifacts'],request['variants'])
+  folder=store.safe(root+'/'+direction)
+  with store.owner_lock(npc):
+   # Exact replay succeeds without reading a mutable portrait again.
+   skeleton={**request,'schemaVersion':RESULT,'officialRequestId':oid,'artifacts':details,'fps':16}
+   if folder.exists():
+    prior=read_one(store,npc,oid,direction)
+    if any(prior.get(k)!=v for k,v in skeleton.items()) or prior['reference']['sha256']!=p['referenceSha256']:
+     raise Conflict('NPC SpriteSheet direction already published with different bytes')
+    return prior
+   reference,_=origin(store,npc,request['portraitName'],direction)
+   if reference['sha256']!=p['referenceSha256']:raise Conflict('NPC SpriteSheet portrait reference changed')
+   parent=store.safe(root)
+   parent.mkdir(parents=True,exist_ok=True)
+   stage=__import__('pathlib').Path(tempfile.mkdtemp(prefix='.spritesheet-pending-',dir=parent))
+   now=datetime.datetime.now(datetime.timezone.utc).isoformat()
+   record={**skeleton,'reference':reference,'publishedAt':now}
+   try:
+    for variant,raw in content.items():store.write(stage/(variant+'.png'),raw)
+    store.write(stage/'metadata.json',canonical(record))
+    os.rename(stage,folder)
+    fd=os.open(parent,os.O_RDONLY)
+    try:os.fsync(fd)
+    finally:os.close(fd)
+   finally:
+    if stage.exists():shutil.rmtree(stage)
+   return record
+
+ return call
+
+sprite_call=_new_sprite_handler()

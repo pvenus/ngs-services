@@ -1,0 +1,10 @@
+# Local NPC SpriteSheet workflow
+Local `request_submit` advertises `npc.animation.spritesheet` only while the PDS proof is live. Verified Site intake refuses the family even if invoked directly, and Planner does not accept a Site-origin envelope for it. The condition requires a recent owner-private renderer marker from a supported image worker and the NPC Filex capability.
+
+The request is `ngs.npc-animation-spritesheet.v1`: exact `projectId`, `npcId`, `name`, `portraitName`, `variants`, and `motionPrompt`. `portraitName` is a stable ID (`standard-idle`, `standard-combat`, or `named-<slug>`). One or both of `quarter` and `pixel` may be selected. The registered deterministic Laya adapter admits this exact contract; its maximum model-call budget is 16, actual calls are eight times the number of selected variants.
+
+The durable workflow chains eight `npc.animation.spritesheet.render` jobs, N → NE → E → SE → S → SW → W → NW. Each claims its own direction only after the prior job publishes, and generates its selected variant(s) sequentially with Codex CLI native ImageGen. Six-way source portraits use SE for E and SW for W, only when an exact directional plate is absent. The still-existing source is hashed at read and reverified at write. The published direction is always the requested one, and the manifest preserves the actual reference direction, stage, path and hash.
+
+PDS holds the durable claim and save reservation; Filex publishes the verified 1600×1280 RGBA PNGs (20 frames, 5×4, preview 16 fps) with a per-direction manifest, atomically, at `npcs/<npcId>/spritesheets/<officialRequestId>/<direction>/`. A byte-identical retry reuses the receipt. Parent completion requires eight exact direction receipts and Filex revalidation of every published image. A failed direction stops dependent directions; an already-published prior direction remains readable.
+
+Deploy Request Service, Planner and the PDS/Filex companion locally, and a compatible local image worker. The fixed Filex closure reuses the existing packaged NPC draft output module. Do not publish Space/Viewer to enable this feature.

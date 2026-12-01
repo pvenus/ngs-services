@@ -1,0 +1,23 @@
+export const spriteType='npc.animation.spritesheet',spriteSchema='ngs.npc-animation-spritesheet.v1';
+export const spriteTask=spriteType+'.render',spriteDirections=['n','ne','e','se','s','sw','w','nw'];
+export const spriteFields=['schemaVersion','projectId','npcId','name','portraitName','variants','motionPrompt'];
+const id=/^(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}$/u;
+const portrait=/^(?:standard-(?:idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})$/u;
+const variants=['quarter','pixel'];
+const badPrompt=/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]/u;
+const badName=/[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]/u;
+const text=(v,n)=>typeof v==='string'&&v.length>0&&v.length<=n&&v.trim()===v;
+export function validateSprite(p,project){
+ const valid=p&&typeof p==='object'&&!Array.isArray(p)&&Object.keys(p).length===spriteFields.length&&spriteFields.every(k=>Object.hasOwn(p,k))&&
+ project==='binari'&&p.projectId===project&&p.schemaVersion===spriteSchema&&typeof p.npcId==='string'&&id.test(p.npcId)&&text(p.name,90)&&!badName.test(p.name)&&
+ typeof p.portraitName==='string'&&portrait.test(p.portraitName)&&Array.isArray(p.variants)&&p.variants.length>=1&&p.variants.length<=2&&
+ p.variants.every(v=>variants.includes(v))&&new Set(p.variants).size===p.variants.length&&text(p.motionPrompt,1000)&&!badPrompt.test(p.motionPrompt)&&Buffer.byteLength(p.motionPrompt)<=2000;
+ if(!valid)throw Error('NGS_NPC_SPRITESHEET_PAYLOAD_INVALID');
+ return p;
+}
+export const spritePayloadSchema={type:'object',additionalProperties:false,required:spriteFields,
+ properties:{schemaVersion:{const:spriteSchema},projectId:{const:'binari'},npcId:{type:'string',pattern:id.source},
+ name:{type:'string',minLength:1,maxLength:90},portraitName:{type:'string',pattern:portrait.source},
+ variants:{type:'array',minItems:1,maxItems:2,uniqueItems:true,items:{enum:variants}},motionPrompt:{type:'string',minLength:1,maxLength:1000}}};
+export const spriteKey=d=>'npc_spritesheet_'+d;
+export const spriteResultRef=(npcId,oid,d)=>'binari/npcs/'+npcId+'/spritesheets/'+oid+(d?'/'+d+'/metadata.json':'');

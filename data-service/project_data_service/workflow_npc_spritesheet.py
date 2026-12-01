@@ -1,0 +1,118 @@
+"""Local claim-bound SpriteSheet references, atomic publish and complete readback."""
+import base64
+import hashlib
+import os
+from pathlib import Path
+
+from .filex_writer_binding import writer
+from .workflow_cinematic import CLAIM,HASH,OFFICIAL,SAFE_INT,canonical,keys,match,need,serve as serve_cinematic,strict_json
+from .prop_animation_ready import renderer_ready
+from .workflow_save_reservation import optionally_save
+
+FAMILY='npc.animation.spritesheet'
+SCHEMA='ngs.npc-animation-spritesheet.v1'
+TASK=FAMILY+'.render'
+DIRECTIONS=('n','ne','e','se','s','sw','w','nw')
+PATH='/v1/npcs/ownership/workflow-spritesheet'
+CAP='workflow.npc-spritesheet-write.v1'
+ROUTES=(PATH,PATH+'/read',PATH+'/asset',PATH+'/result')
+WRITER='/v1/workflow/npc-spritesheet'
+SLOTS=Path.home()/'Workspaces/Workers/runtime/image-worker-slots'
+MARKER='npc-spritesheet-ready.json'
+READY='workflow.npc-spritesheet-renderer-ready.v1'
+PROVIDER='codex-native-imagegen'
+FIELDS=('schemaVersion','projectId','npcId','name','portraitName','variants','motionPrompt')
+MAX_BODY=16*1024*1024
+MAX_PNG=5*1024*1024
+def sha(raw):return hashlib.sha256(raw).hexdigest()
+def resultref(oid,npc,d=None):return f'binari/npcs/{npc}/spritesheets/{oid}'+(f'/{d}/metadata.json' if d else '')
+def checked_graph(db,oid):
+ need(match(oid,OFFICIAL))
+ run=db.execute('SELECT * FROM workflow_runs WHERE official_request_id=?',(oid,)).fetchone()
+ need(run is not None and run['request_type']==FAMILY and run['schema_version']==SCHEMA and run['project_id']=='binari'
+      and run['state']=='planned' and run['reason'] in (None,'RS_COMPLETED'))
+ raw=run['payload'].encode()
+ p=strict_json(raw)
+ need(sha(raw)==run['payload_sha256'] and canonical(p)==raw and keys(p,FIELDS) and p['schemaVersion']==SCHEMA and p['projectId']=='binari'
+      and match(p['npcId'],r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}') and match(p['portraitName'],r'(?:standard-(?:idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})'))
+ rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 9',(oid,)).fetchall()
+ need(len(rows)==8)
+ by_id={r['task_id']:r for r in rows}
+ mapped={}
+ prior=None
+ for direction in DIRECTIONS:
+  key='npc_spritesheet_'+direction; task_id='workflow.task.'+sha(canonical([oid,key]))
+  row=by_id.get(task_id)
+  task_input={**p,'direction':direction}
+  need(row is not None and row['task_key']==key and row['task_type']==TASK and row['worker_type']=='image'
+       and row['depends_on_task_id']==prior and row['task_input']==canonical(task_input).decode()
+       and all(row[c] is None for c in row.keys() if c.startswith('depends_on_task_id_')))
+  if row['status']=='completed':need(row['result_ref']==resultref(oid,p['npcId'],direction))
+  mapped[task_id]=(row,task_input)
+  prior=task_id
+ return run,mapped,p
+
+def available_renderer():
+ root=Path(os.environ.get('WORKFLOW_NPC_SPRITESHEET_READY_ROOT',SLOTS))
+ return any(renderer_ready(root/str(slot)/MARKER,schema=READY,provider=PROVIDER) for slot in (1,2,3,4))
+
+class WorkflowNpcSprite:
+ def __init__(self,planner,writer_factory=None,readiness=None):
+  self.planner=planner
+  self.writer_factory=writer_factory or (lambda:writer('npc'))
+  self.readiness=readiness or available_renderer
+ def ready(self):
+  if not self.readiness():return False
+  with self.planner.snapshot():pass
+  with self.writer_factory() as tx:return tx.capabilities().get('workflowNpcSpriteSheetV1') is True
+ def call(self,op,p):
+  with self.writer_factory() as tx:value=tx.call('POST',WRITER+'/'+op,p,missing=True)
+  if value is None:raise FileNotFoundError('NPC SpriteSheet source or result')
+  return value
+ def checked_source(self,p):
+  a=self.call('source',{k:p[k] for k in ('npcId','portraitName','direction')});ref=a['reference']
+  need(keys(ref,('referencePath','sha256','direction','stage')) and match(ref['sha256'],HASH) and
+       ref['referencePath'].startswith('npcs/'+p['npcId']+'/assets/portraits/') and
+       ref['direction'] in (p['direction'],{'e':'se','w':'sw'}.get(p['direction'])) and
+       ref['stage'] in ('original','quarter','pixel') and type(a['base64'])is str and len(a['base64'])<=4*((MAX_PNG+2)//3))
+  raw=base64.b64decode(a['base64'],validate=True)
+  need(sha(raw)==ref['sha256'] and raw.startswith(b'\x89PNG\r\n\x1a\n'))
+  return ref,raw
+ def operate(self,op,packet):
+  if op=='result':
+   need(keys(packet,('officialRequestId',)))
+   oid=packet['officialRequestId']
+   with self.planner.snapshot() as db:
+    _,mapped,p=checked_graph(db,oid)
+    need(all(row['status']=='completed' for row,_ in mapped.values()))
+   summary=self.call('result',{'officialRequestId':oid,'npcId':p['npcId']})['directions']
+   need(type(summary)is list and len(summary)==8)
+   for direction,m in zip(DIRECTIONS,summary):
+    need(m['officialRequestId']==oid and m['direction']==direction and all(m[k]==p[k] for k in FIELDS if k!='schemaVersion'))
+   return {'ok':True,'resultRef':resultref(oid,p['npcId'])}
+  need(op in ('read','asset','publish') and keys(packet,('claim','referenceSha256','artifacts') if op=='publish' else ('claim',)))
+  c=packet['claim'];need(keys(c,CLAIM) and c['projectId']=='binari' and match(c['officialRequestId'],OFFICIAL)
+      and match(c['taskId'],r'workflow\.task\.[a-f0-9]{64}') and match(c['payloadSha256'],HASH)
+      and type(c['claimStamp'])is int and 0<c['claimStamp']<=SAFE_INT)
+  oid=c['officialRequestId']
+  with self.planner.snapshot() as db:
+   run,mapped,_=checked_graph(db,oid)
+   need(c['taskId'] in mapped)
+   row,p=mapped[c['taskId']]
+   prior=row['depends_on_task_id']
+   need(run['reason'] is None and run['payload_sha256']==c['payloadSha256'] and
+      row['status']=='running' and row['result_ref'] is None and row['updated_at']==c['claimStamp']
+      and 0<=run['registered_at']<=c['claimStamp'] and (prior is None or mapped[prior][0]['status']=='completed'))
+  if op in ('read','asset'):
+   ref,raw=self.checked_source(p)
+   if op=='asset':return raw
+   return {**p,'reference':ref,'referenceSha256':ref['sha256']}
+  need(match(packet['referenceSha256'],HASH))
+  with optionally_save(self.planner,c,True,continuation=True):
+   value=self.call('publish',{'npcId':p['npcId'],'officialRequestId':oid,'request':p,
+    'referenceSha256':packet['referenceSha256'],'artifacts':packet['artifacts']})
+   need(value['officialRequestId']==oid and value['direction']==p['direction'] and value['reference']['sha256']==packet['referenceSha256'])
+  return {'ok':True,'resultRef':resultref(oid,p['npcId'],p['direction'])}
+
+def serve(handler):
+ return serve_cinematic(handler,attribute='workflow_npc_spritesheet',path=PATH,capability=CAP,body_limits={PATH:MAX_BODY},implementation=WorkflowNpcSprite)

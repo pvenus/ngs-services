@@ -79,3 +79,10 @@ export async function npcI2vReady(fetcher=fetch){
   return v?.enabled===true&&v.schemaVersion==='workflow.npc-i2v-write.v1';
  }catch{return false;}
 }
+
+export async function npcSpriteReady(fetcher=fetch){
+ try{
+  const v=await probe('',undefined,fetcher,'http://127.0.0.1:8030/v1/npcs/ownership/workflow-spritesheet');
+  return v?.enabled===true&&v.schemaVersion==='workflow.npc-spritesheet-write.v1';
+ }catch{return false;}
+}

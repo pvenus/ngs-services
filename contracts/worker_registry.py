@@ -197,6 +197,13 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        registry['requestTypes'].get(family,{}).get('stageSchemas',{}).get(schema)!=list(BACKGROUND_V2_ADAPTERS) or
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):raise ValueError('LAYA_BACKGROUND_V2_ADAPTER_CONTRACT')
+  elif worker=='image' and action['id']=='npc.animation.spritesheet.render':
+   if (action.get('modelCalls')!=16 or action.get('dependsOn')!=[] or
+       action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','const':'ngs.npc-animation-spritesheet.v1'} or
+       registry['requestTypes'].get('npc.animation.spritesheet',{}).get('stageIds')!=[action['id']] or
+       policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
+       policy.get('apply')!='authorized-mutation'):
+    raise ValueError('LAYA_NPC_SPRITESHEET_ADAPTER_CONTRACT')
   elif worker in ('image','postprocess'):
    expected=BACKGROUND_QUEUE_ADAPTERS.get(action['id'])
    if (expected!=(worker,action.get('modelCalls')) or
@@ -241,6 +248,7 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_FILE_METADATA_ADAPTER_CONTRACT')
+
   elif worker=='animation' and action['id']=='npc.animation.i2v.render':
    if (action.get('modelCalls')!=1 or action.get('dependsOn')!=[] or
        action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','const':'ngs.npc-animation-i2v.v1'} or

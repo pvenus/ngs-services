@@ -1,3 +1,4 @@
+import {spriteType,spriteTask,spriteDirections,spriteKey,spriteResultRef,validateSprite} from './npc-spritesheet-contract.mjs';
 import {npcI2vType,npcI2vKey,npcI2vTask,npcI2vResultRef,validateNpcI2v} from './npc-i2v-contract.mjs';
 import {ttsTypes,ttsSchema,ttsTask,ttsRef,ttsInvalid,validateTts,buildTtsPlan} from './audio-tts-envelope.mjs';
 import {npcScaleTypes,npcScaleDirections,canonicalNpcScale} from './npc-animation-scale-envelope.mjs';
@@ -50,7 +51,7 @@ export function checkRow(row){
  const site=exact(row,[...rowKeys,'sourceId','sourceKey'])&&row.sourceId==='space'&&
   typeof row.sourceKey==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(row.sourceKey)&&
   row.officialRequestId==='request.official.'+sha(canonical(['request.official.v1','space',row.projectId,row.sourceKey]));
- ensure((exact(row,rowKeys)||site)&&typeof row.officialRequestId==='string'&&identity.test(row.officialRequestId)&&[npcI2vType,'npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,eightType,directionRepairType,audioRequestType,audioEffectType,...ttsTypes,audioDeleteType,fileDeleteType,...npcScaleTypes,fileUpdateType,audioSeparateType,motion2DRequestType,npcAnimationRegenerateType,npcAnimationGenerateType,propImageType,...allCinematicTypes,...uiAssetTypes,...propTypes,...mapTypes,...assemblyTypes,titleType].includes(row.requestType)&&row.projectId==='binari'&&
+ ensure((exact(row,rowKeys)||site)&&typeof row.officialRequestId==='string'&&identity.test(row.officialRequestId)&&!(site&&row.requestType===spriteType)&&[spriteType,npcI2vType,'npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,eightType,directionRepairType,audioRequestType,audioEffectType,...ttsTypes,audioDeleteType,fileDeleteType,...npcScaleTypes,fileUpdateType,audioSeparateType,motion2DRequestType,npcAnimationRegenerateType,npcAnimationGenerateType,propImageType,...allCinematicTypes,...uiAssetTypes,...propTypes,...mapTypes,...assemblyTypes,titleType].includes(row.requestType)&&row.projectId==='binari'&&
    row.status==='registered'&&Number.isSafeInteger(row.registeredAt)&&row.registeredAt>=0&&
    typeof row.payloadSha256==='string'&&/^[a-f0-9]{64}$/.test(row.payloadSha256),'WORKFLOW_ROW_INVALID');
  if(ttsTypes.includes(row.requestType)){
@@ -68,7 +69,7 @@ export function checkRow(row){
   ensure(validMapRequest(row.payload,row.requestType)&&row.payload.schemaVersion===row.schemaVersion&&sha(body)===row.payloadSha256,'NGS_MAP_PAYLOAD_INVALID');
   return body;
  }
- const payload=(row.requestType===npcI2vType?(p,project)=>canonical(validateNpcI2v(p,project)):Object.hasOwn(propValidator,row.requestType)?propValidator[row.requestType]:row.requestType===propImageType?validatePropImage:
+ const payload=(row.requestType===spriteType?(p,project)=>canonical(validateSprite(p,project)):row.requestType===npcI2vType?(p,project)=>canonical(validateNpcI2v(p,project)):Object.hasOwn(propValidator,row.requestType)?propValidator[row.requestType]:row.requestType===propImageType?validatePropImage:
   row.requestType===cinematicType?validateCinematic:
   row.requestType===cinematicSequenceType?validateCinematicSequence:
   row.requestType===cinematicPlaybackType?validateCinematicPlaybackUpdate:
@@ -99,6 +100,15 @@ export function buildPlan(row,{pixelPortraits=true,multiDependencies=false,split
 }
 
 function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true){
+ if(row.requestType===spriteType){
+  let dependsOn=null;
+  const tasks=spriteDirections.map(direction=>{
+   const key=spriteKey(direction),id='workflow.task.'+sha(canonical([row.officialRequestId,key]));
+   const step={id,key,type:spriteTask,workerType:'image',dependsOn,input:{...row.payload,direction}};
+   dependsOn=id;return step;
+  });
+  return {payload,tasks};
+ }
  if(row.requestType===npcI2vType)return {payload,tasks:[{id:'workflow.task.'+sha(canonical([row.officialRequestId,npcI2vKey])),key:npcI2vKey,type:npcI2vTask,workerType:'animation',dependsOn:null,input:row.payload}]};
  if(npcScaleTypes.includes(row.requestType)){
   const {npcId,animationId,expected,pixelPostprocess}=JSON.parse(payload);
@@ -469,6 +479,7 @@ function hasExhaustedPortraitGraph(run,readTasks){
 }
 const failurePolicies=new Map([
  [npcI2vType,hasExhaustedSingleTask],
+ [spriteType,hasExhaustedPortraitGraph],
  [backgroundPixelType,hasExhaustedPortraitGraph],
  [eightType,hasExhaustedPortraitGraph],
  [directionRepairType,hasExhaustedPortraitGraph],
@@ -617,6 +628,14 @@ export class PlannerStore{
     ORDER BY r.registered_at,r.official_request_id`).all();
    const evidence=this.db.prepare('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT ?');
    for(const row of candidates){
+    if(row.request_type===spriteType){
+     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,9);
+     if(!plan||rows.length!==8)continue;
+     const keyed=new Map(rows.map(r=>[r.task_id,r]));
+     if(plan.tasks.every(t=>exactStoredTask(keyed.get(t.id),t)&&keyed.get(t.id).result_ref===spriteResultRef(t.input.npcId,row.official_request_id,t.input.direction)))
+      result.push({official_request_id:row.official_request_id,publication:{family:spriteType,officialRequestId:row.official_request_id,resultRef:spriteResultRef(plan.tasks[0].input.npcId,row.official_request_id)}});
+     continue;
+    }
     if(row.request_type===npcI2vType){
      const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,2);
      if(!plan||rows.length!==1||!exactStoredTask(rows[0],plan.tasks[0]))continue;
@@ -768,7 +787,7 @@ export class PlannerStore{
  }
  async verifyCompletion({publication}){
   if(!publication)return true;
-  if(publication.family===npcI2vType||mapTypes.includes(publication.family)||assemblyTypes.includes(publication.family)||publication.family===fileUpdateType||publication.family===titleType){
+  if(publication.family===spriteType||publication.family===npcI2vType||mapTypes.includes(publication.family)||assemblyTypes.includes(publication.family)||publication.family===fileUpdateType||publication.family===titleType){
    if(typeof this.#readCinematicPublication!=='function')return false;
    try{const r=await this.#readCinematicPublication(publication);return exact(r,['ok','resultRef'])&&r.ok===true&&r.resultRef===publication.resultRef;}catch{return false;}
   }
@@ -854,7 +873,7 @@ export async function pollOnce(store,rs){
       continue;
      }
      if([cinematicUnavailable,'WORKFLOW_COMBAT_NOT_SUPPORTED',propImageUnavailable,propGenerateUnavailable,propGenerateMotionUnavailable,propMutationUnavailable].includes(e.message)){unsupported++;continue;}
-     if(![ttsInvalid,audioEffectInvalid,cinematicInvalid,propImageInvalid,propGenerateInvalid,'WORKFLOW_ROW_INVALID','WORKFLOW_PAYLOAD_BINDING_CHANGED','WORKFLOW_REPLAY_CHANGED','NGS_TITLE_PAYLOAD_INVALID','NGS_ONE_STOP_PAYLOAD_INVALID','NGS_CONCEPT_CATEGORY_PAYLOAD_INVALID','NGS_NPC_PLANNING_UPDATE_PAYLOAD_INVALID','NGS_NPC_PLANNING_ADD_PAYLOAD_INVALID','NGS_AUDIO_GENERATE_PAYLOAD_INVALID','NGS_AUDIO_DELETE_PAYLOAD_INVALID','NGS_AUDIO_SEPARATE_PAYLOAD_INVALID','NGS_MOTION_PRESET_CONVERT_2D_PAYLOAD_INVALID','NGS_NPC_ANIMATION_REGENERATE_PAYLOAD_INVALID'].includes(e.message))throw e;
+     if(![ttsInvalid,audioEffectInvalid,cinematicInvalid,propImageInvalid,propGenerateInvalid,'WORKFLOW_ROW_INVALID','WORKFLOW_PAYLOAD_BINDING_CHANGED','WORKFLOW_REPLAY_CHANGED','NGS_TITLE_PAYLOAD_INVALID','NGS_NPC_SPRITESHEET_PAYLOAD_INVALID','NGS_ONE_STOP_PAYLOAD_INVALID','NGS_CONCEPT_CATEGORY_PAYLOAD_INVALID','NGS_NPC_PLANNING_UPDATE_PAYLOAD_INVALID','NGS_NPC_PLANNING_ADD_PAYLOAD_INVALID','NGS_AUDIO_GENERATE_PAYLOAD_INVALID','NGS_AUDIO_DELETE_PAYLOAD_INVALID','NGS_AUDIO_SEPARATE_PAYLOAD_INVALID','NGS_MOTION_PRESET_CONVERT_2D_PAYLOAD_INVALID','NGS_NPC_ANIMATION_REGENERATE_PAYLOAD_INVALID'].includes(e.message))throw e;
      invalid++;
     }
    }
