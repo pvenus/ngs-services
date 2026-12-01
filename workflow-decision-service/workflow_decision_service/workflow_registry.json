@@ -6,7 +6,7 @@
   "candidateCount": 1,
   "modelCalls": 16,
   "dependsOn": [],
-  "description": "Generate exactly one raw ImageGen sheet per direction and edition, independently. The fixed prompt targets 9 sprites in a 3×3 layout. No final layout normalization or publication in the image worker.",
+  "description": "Generate exactly one raw ImageGen sheet per direction and edition, independently. The fixed prompt targets 12 sprites in a 4×3 layout on a 4:3 canvas. No final layout normalization or publication in the image worker.",
   "inputs": [
     "npcId",
     "name",
@@ -103,12 +103,12 @@
      "npc.animation.spritesheet.render",
      "npc.animation.spritesheet.pixel"
    ],
-   "description": "Mechanically cut the 3x3 atlas into nine ordered frame PNGs after optional pixel correction; publish the frame folder.",
+   "description": "Mechanically cut the 4x3 atlas into twelve ordered frame PNGs after optional pixel correction; publish the frame folder.",
    "inputs": [
      "private raw PNG for each direction and edition"
    ],
    "outputs": [
-     "nine ordered published PNG frames with a stable frame folder"
+     "twelve ordered published PNG frames with a stable frame folder"
    ],
    "requires": [
      "npc.animation.spritesheet.raw"

@@ -201,10 +201,11 @@ def _new_sprite_handler():
  def frame_name(variant,i):
   return 'frames/'+('raw' if variant=='quarter' else 'pixel')+'-'+str(i)+'.png'
 
- def verified_frame(a):
+ frame_layouts=((448,352,3,3,9),(448,448,4,3,12))
+ def verified_frame(a,geometry):
   need(keys(a,'base64 bytes sha256') and matches(HASH,a['sha256']) and type(a['bytes'])is int and
        0<a['bytes']<=MAX_PNG and type(a['base64'])is str and len(a['base64'])<=4*((MAX_PNG+2)//3))
-  raw=checked_png(base64.b64decode(a['base64'],validate=True),(448,352))
+  raw=checked_png(base64.b64decode(a['base64'],validate=True),geometry[:2])
   need(len(raw)==a['bytes'] and sha(raw)==a['sha256'])
   return raw
 
@@ -214,9 +215,9 @@ def _new_sprite_handler():
   for variant,a in zip(variants,artifacts):
    if type(a)is dict and 'frames' in a:
     need(keys(a,'variant frames width height columns rows frameCount') and a['variant']==variant and
-         tuple(a[k] for k in geometry_fields)==(448,352,3,3,9) and all(type(a[k])is int for k in geometry_fields) and
-         type(a['frames'])is list and len(a['frames'])==9)
-    content[variant]=[verified_frame(frame) for frame in a['frames']]
+         tuple(a[k] for k in geometry_fields) in frame_layouts and all(type(a[k])is int for k in geometry_fields) and
+         type(a['frames'])is list and len(a['frames'])==a['frameCount'])
+    content[variant]=[verified_frame(frame,tuple(a[k] for k in geometry_fields)) for frame in a['frames']]
     details[variant]={k:a[k] for k in geometry_fields}
     details[variant]['frames']=[{'sha256':f['sha256'],'bytes':f['bytes']} for f in a['frames']]
     continue
@@ -245,11 +246,12 @@ def _new_sprite_handler():
   for variant in variants:
    meta=record['artifacts'][variant]
    if 'frames' in meta:
-    need(tuple(meta[k] for k in geometry_fields)==(448,352,3,3,9) and type(meta['frames'])is list and len(meta['frames'])==9)
+    geometry=tuple(meta[k] for k in geometry_fields)
+    need(geometry in frame_layouts and type(meta['frames'])is list and len(meta['frames'])==geometry[-1])
     for i,f in enumerate(meta['frames']):
      path=store.safe(root+'/'+frame_name(variant,i))
      need(path.is_file() and 0<path.stat().st_size<=MAX_PNG)
-     raw=checked_png(path.read_bytes(),(448,352))
+     raw=checked_png(path.read_bytes(),geometry[:2])
      need(f['bytes']==len(raw) and f['sha256']==sha(raw))
     continue
    path=store.safe(root+'/'+media_name(record,variant))
@@ -276,10 +278,10 @@ def _new_sprite_handler():
   if op in ('edit','edit-read','edit-source'):
    need(keys(p,'npcId officialRequestId direction variant frame editRequestId expected content'+(' artifact' if op=='edit' else '')))
    d,v,i,edit_id,expected,c=(p[k] for k in ('direction','variant','frame','editRequestId','expected','content'))
-   need(d in DIR and v in EDITION and type(i)is int and 0<=i<9 and matches(OID,edit_id) and edit_id!=oid and
+   need(d in DIR and v in EDITION and type(i)is int and 0<=i<12 and matches(OID,edit_id) and edit_id!=oid and
         keys(expected,'revision officialRequestId') and type(expected['revision'])is int and 1<=expected['revision']<2**53-1 and
         matches(OID,expected['officialRequestId']) and keys(c,'sha256 x y') and matches(HASH,c['sha256']) and
-        type(c['x'])is int and type(c['y'])is int and abs(c['x'])<=448 and abs(c['y'])<=352 and (c['x'] or c['y']))
+        type(c['x'])is int and type(c['y'])is int and abs(c['x'])<=448 and abs(c['y'])<=448 and (c['x'] or c['y']))
    folder=root+'/'+d+'/'+v
    proof_path=store.receipt_path('spritesheet-frame-edit:'+edit_id)
    meta_path=store.safe(folder+'/metadata.json')
@@ -293,12 +295,14 @@ def _new_sprite_handler():
     if op=='edit-read' and prior is None:raise FileNotFoundError('Sprite frame edit')
     record=json.loads(meta_path.read_bytes())
     need(record.get('officialRequestId')==oid and record.get('npcId')==npc and record.get('direction')==d and record.get('variants')==[v])
-    frames=record['artifacts'][v].get('frames')
-    need(type(frames)is list and len(frames)==9)
+    spec=record['artifacts'][v]
+    geometry=tuple(spec[k] for k in geometry_fields)
+    frames=spec.get('frames')
+    need(geometry in frame_layouts and type(frames)is list and len(frames)==geometry[-1] and i<len(frames) and abs(c['y'])<=geometry[1])
     before=frames[i]
     pin=before.get('edit',{'revision':1,'officialRequestId':oid})
     new_pin={'revision':expected['revision']+1,'officialRequestId':edit_id}
-    raw=checked_png(file_path.read_bytes(),(448,352))
+    raw=checked_png(file_path.read_bytes(),geometry[:2])
     digest=sha(raw)
     if pin==new_pin and prior and digest==before['sha256']==prior['sha256']:
      pass
@@ -309,7 +313,7 @@ def _new_sprite_handler():
       # A previous attempt wrote the file but did not commit the manifest.
       output=raw
      elif op=='edit-read':output=raw
-     else:output=verified_frame(p['artifact'])
+     else:output=verified_frame(p['artifact'],geometry)
      prepared={'inputSha256':fingerprint,'sha256':sha(output),'status':'prepared'}
      if prior is not None:need(prepared==prior)
      else:store.write(proof_path,canonical(prepared))
