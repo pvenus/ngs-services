@@ -118,7 +118,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${assemblyTypes[1]}' THEN '조립·플레이 수정'
    WHEN '${mapTypes[0]}' THEN json_extract(payload_json,'$.graph.title')
    WHEN '${mapTypes[1]}' THEN json_extract(payload_json,'$.graph.title')
-   WHEN '${fileUpdateType}' THEN '파일 수정 · '||coalesce(json_extract(payload_json,'$.content.title'),json_extract(payload_json,'$.content.displayName'))
+   WHEN '${fileUpdateType}' THEN CASE WHEN json_extract(payload_json,'$.target.kind')='spritesheet' THEN 'NPC SpriteSheet 프레임 위치 수정' ELSE '파일 수정 · '||coalesce(json_extract(payload_json,'$.content.title'),json_extract(payload_json,'$.content.displayName')) END
    WHEN '${propRegenerateType}' THEN '프랍 재생성'
    WHEN '${propScaleType}' THEN '프랍 배율 생성'
    WHEN '${spriteType}' THEN 'NPC SpriteSheet 애니메이션'

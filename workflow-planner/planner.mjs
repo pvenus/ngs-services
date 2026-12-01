@@ -7,7 +7,7 @@ import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRe
 import {namedPortraitCategory} from './named-portrait-plan.mjs';
 import {namedPortraitType,namedPortraitSchema,namedPortraitDirectSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
 import {titleType,titleTask,titleRef,validateTitleGenerate} from './title-contract.mjs';
-import {fileUpdateType,fileUpdateTaskKey,fileUpdateRef,validateFileUpdate} from './file-update-envelope.mjs';
+import {fileUpdateType,fileUpdateTaskKey,fileUpdateRef,spriteUpdateRoot,validateFileUpdate} from './file-update-envelope.mjs';
 import {assemblyTypes,assemblyStage,assemblyRef,validateAssembly} from './assembly-contract.mjs';
 import {mapTypes,mapSchemas,mapStagesFor,validMapRequest,mapCanonical,mapRoot} from './map-contract.mjs';
 import {fileDeleteType,fileDeleteTaskKey,validateFileDelete} from './file-delete-envelope.mjs';
@@ -51,7 +51,7 @@ export function checkRow(row){
  const site=exact(row,[...rowKeys,'sourceId','sourceKey'])&&row.sourceId==='space'&&
   typeof row.sourceKey==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(row.sourceKey)&&
   row.officialRequestId==='request.official.'+sha(canonical(['request.official.v1','space',row.projectId,row.sourceKey]));
- ensure((exact(row,rowKeys)||site)&&typeof row.officialRequestId==='string'&&identity.test(row.officialRequestId)&&!(site&&row.requestType===spriteType)&&[spriteType,npcI2vType,'npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,eightType,directionRepairType,audioRequestType,audioEffectType,...ttsTypes,audioDeleteType,fileDeleteType,...npcScaleTypes,fileUpdateType,audioSeparateType,motion2DRequestType,npcAnimationRegenerateType,npcAnimationGenerateType,propImageType,...allCinematicTypes,...uiAssetTypes,...propTypes,...mapTypes,...assemblyTypes,titleType].includes(row.requestType)&&row.projectId==='binari'&&
+ ensure((exact(row,rowKeys)||site)&&typeof row.officialRequestId==='string'&&identity.test(row.officialRequestId)&&!(site&&(row.requestType===spriteType||row.requestType===fileUpdateType&&row.payload?.target?.root===spriteUpdateRoot))&&[spriteType,npcI2vType,'npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,eightType,directionRepairType,audioRequestType,audioEffectType,...ttsTypes,audioDeleteType,fileDeleteType,...npcScaleTypes,fileUpdateType,audioSeparateType,motion2DRequestType,npcAnimationRegenerateType,npcAnimationGenerateType,propImageType,...allCinematicTypes,...uiAssetTypes,...propTypes,...mapTypes,...assemblyTypes,titleType].includes(row.requestType)&&row.projectId==='binari'&&
    row.status==='registered'&&Number.isSafeInteger(row.registeredAt)&&row.registeredAt>=0&&
    typeof row.payloadSha256==='string'&&/^[a-f0-9]{64}$/.test(row.payloadSha256),'WORKFLOW_ROW_INVALID');
  if(ttsTypes.includes(row.requestType)){
@@ -158,7 +158,7 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
   const {target,expected,content}=JSON.parse(payload);
   ensure(target.path!==row.officialRequestId,'NGS_FILE_UPDATE_PAYLOAD_INVALID');
   return {payload,tasks:[{id:'workflow.task.'+sha(canonical([row.officialRequestId,fileUpdateTaskKey])),
-   key:fileUpdateTaskKey,type:fileUpdateType,workerType:'file',dependsOn:null,input:{target,expected,content}}]};
+   key:fileUpdateTaskKey,type:fileUpdateType,workerType:target.root===spriteUpdateRoot?'postprocess':'file',dependsOn:null,input:{target,expected,content}}]};
  }
  if(row.requestType===fileDeleteType){
   const {target,expected}=JSON.parse(payload);

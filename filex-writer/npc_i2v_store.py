@@ -213,6 +213,9 @@ def _new_sprite_handler():
   need(len(set(m['sha256'] for m in details.values()))==len(variants))
   return content,details
 
+ def media_name(record,variant):
+  return (variant+'-'+record['artifacts'][variant]['sha256']+'.png') if record.get('edit') else variant+'.png'
+
  def read_one(store,npc,oid,direction,variant=None):
   root=f'{npc}/spritesheets/{oid}/{direction}'+(f'/{variant}' if variant else '')
   record=json.loads(store.safe(root+'/metadata.json').read_bytes())
@@ -222,7 +225,7 @@ def _new_sprite_handler():
   need(type(variants)is list and 1<=len(variants)<=2 and all(v in EDITION for v in variants) and (variant is None or variants==[variant])
        and type(record['artifacts'])is dict and set(record['artifacts'])==set(variants))
   for variant in variants:
-   path=store.safe(root+'/'+variant+'.png')
+   path=store.safe(root+'/'+media_name(record,variant))
    need(path.is_file() and 0<path.stat().st_size<=MAX_PNG)
    meta=record['artifacts'][variant]
    need(keys(meta,'width height columns rows frameCount bytes sha256') and all(type(meta[k])is int for k in geometry_fields))
@@ -243,6 +246,59 @@ def _new_sprite_handler():
    return {'reference':reference,'base64':base64.b64encode(raw).decode('ascii')}
   oid=p.get('officialRequestId');need(matches(OID,oid))
   root=f'{npc}/spritesheets/{oid}'
+  if op in ('edit','edit-read','edit-source'):
+   need(keys(p,'npcId officialRequestId direction variant editRequestId expected content'+(' artifact' if op=='edit' else '')))
+   d,v,edit_id,expected,content=(p[k] for k in ('direction','variant','editRequestId','expected','content'))
+   need(d in DIR and v in EDITION and matches(OID,edit_id) and edit_id!=oid and
+        keys(expected,'revision officialRequestId') and type(expected['revision'])is int and 1<=expected['revision']<2**53-1 and
+        matches(OID,expected['officialRequestId']) and keys(content,'sha256 offsets') and matches(HASH,content['sha256']))
+   offsets=content['offsets']
+   need(type(offsets)is list and len(offsets)==9 and all(keys(o,'x y') and type(o['x'])is int and
+        type(o['y'])is int and abs(o['x'])<=448 and abs(o['y'])<=352 for o in offsets) and any(o['x'] or o['y'] for o in offsets))
+   folder=root+'/'+d+'/'+v
+   proof_path=store.receipt_path('spritesheet-edit:'+edit_id)
+   fingerprint=sha(canonical({k:v for k,v in p.items() if k!='artifact'}))
+   with store.owner_lock(npc):
+    prior=json.loads(proof_path.read_bytes()) if proof_path.exists() else None
+    if prior is not None:
+     if prior.get('inputSha256')!=fingerprint:raise Conflict('SpriteSheet edit receipt conflict')
+     if prior.get('status')=='committed':return prior
+    if op=='edit-source':
+     record=read_one(store,npc,oid,d,v)
+     ref=record.get('edit',{'revision':1,'officialRequestId':oid})
+     before=record['artifacts'][v]
+     if ref!=expected or before['sha256']!=content['sha256']:raise Conflict('SpriteSheet edit source changed')
+     need(tuple(before[k] for k in geometry_fields)==current_geometry)
+     return {'base64':base64.b64encode(store.safe(folder+'/'+media_name(record,v)).read_bytes()).decode('ascii')}
+    if op=='edit-read' and prior is None:raise FileNotFoundError('SpriteSheet edit')
+    record=read_one(store,npc,oid,d,v)
+    before=record['artifacts'][v]
+    ref={k:record['edit'][k] for k in ('revision','officialRequestId')} if record.get('edit') else {'revision':1,'officialRequestId':oid}
+    new_edit={'revision':expected['revision']+1,'officialRequestId':edit_id}
+    if ref==new_edit and prior is not None and prior['sha256']==before['sha256']:
+     pass # Recover an acknowledgment lost after the manifest commit.
+    else:
+     if op=='edit-read':raise FileNotFoundError('SpriteSheet edit not committed')
+     if ref!=expected or before['sha256']!=content['sha256']:
+      raise Conflict('SpriteSheet edit source changed')
+     need(tuple(before[k] for k in geometry_fields)==current_geometry)
+     old_file=media_name(record,v)
+     images,_=verified_artifacts([p['artifact']],[v])
+     output=images[v]
+     after={'inputSha256':fingerprint,'sha256':sha(output),'status':'prepared','previous':old_file}
+     if prior is not None:need(after==prior)
+     else:store.write(proof_path,canonical(after))
+     prior=after
+     record['edit']=new_edit
+     record['artifacts'][v]={**before,'sha256':after['sha256'],'bytes':len(output)}
+     store.write(store.safe(folder+'/'+media_name(record,v)),output)
+     store.write(store.safe(folder+'/metadata.json'),canonical(record))
+    done={**prior,'status':'committed'}
+    store.write(proof_path,canonical(done))
+    stale=prior['previous']
+    if re.fullmatch(v+r'(?:-[a-f0-9]{64})?\.png',stale) and stale!=media_name(record,v):
+     store.safe(folder+'/'+stale).unlink(missing_ok=True)
+    return done
   if op=='result':
    need(keys(p,'npcId officialRequestId variants') and type(p['variants'])is list and 1<=len(p['variants'])<=2 and all(v in EDITION for v in p['variants']) and len(set(p['variants']))==len(p['variants']))
    with store.owner_lock(npc):

@@ -6,7 +6,7 @@ import {productionSchema,productionType,productionGraph,productionRef} from './p
 import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,sixExpansionSchema,directionRepairType,directionRepairSchema,eightDirections} from './portrait-eight-contract.mjs';
 import {namedPortraitType,namedPortraitSchema,namedPortraitDirectSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
 import {titleType,titleUpdateRoot,titleMetaPayloadSchema,titleGeneratePayloadSchema} from './title-contract.mjs';
-import {fileUpdateType,fileUpdateSchema,mapUpdateRoot,assemblyUpdateRoot} from './file-update-envelope.mjs';
+import {fileUpdateType,fileUpdateSchema,mapUpdateRoot,assemblyUpdateRoot,spriteUpdateRoot,spriteTargetPattern} from './file-update-envelope.mjs';
 import {assemblyTypes,assemblyPayloadSchemas,assemblyContentSchema} from './assembly-contract.mjs';
 import {mapTypes,mapPayloadSchemas} from './map-contract.mjs';
 import {fileDeleteType,fileDeleteSchema,propDeleteRoot,npcDeleteRoot,npcAnimationItemDeleteRoot,npcAnimationItemDeletePath,npcPortraitGroupDeleteRoot,npcPortraitGroupDeletePath,backgroundDeleteRoot,cinematicDeleteRoot,mapDeleteRoot,assemblyDeleteRoot,motionPresetDeleteRoot,uiDeleteRoot,titleDeleteRoot,validateFileDelete} from './file-delete-envelope.mjs';
@@ -235,6 +235,11 @@ const tool={
   {properties:{requestType:{const:fileUpdateType},payload:{oneOf:[
     typedFileUpdatePayload(mapUpdateRoot,mapPayloadSchemas[1].properties.graph),typedFileUpdatePayload(assemblyUpdateRoot,assemblyContentSchema),
     typedFileUpdatePayload(titleUpdateRoot,titleMetaPayloadSchema),
+    exactObject({schemaVersion:{const:fileUpdateSchema},projectId:{const:'binari'},target:exactObject({
+      root:{const:spriteUpdateRoot},path:{type:'string',pattern:spriteTargetPattern},kind:{const:'spritesheet'}}),
+      expected:exactObject({revision:{type:'integer',minimum:1,maximum:Number.MAX_SAFE_INTEGER-1},officialRequestId:metadataId}),
+      content:exactObject({sha256:{type:'string',pattern:'^[a-f0-9]{64}$'},offsets:{type:'array',minItems:9,maxItems:9,items:exactObject({
+        x:{type:'integer',minimum:-448,maximum:448},y:{type:'integer',minimum:-352,maximum:352}})}})}),
   ]}}},
   ...[...mapTypes,mapTypes[0],mapTypes[0]].map((type,i)=>({properties:{requestType:{const:type},payload:mapPayloadSchemas[i]}}))]},
  outputSchema:{type:'object',properties:{officialRequestId:{type:'string',pattern:'^request\\.official\\.[a-f0-9]{64}$'},

@@ -1,5 +1,5 @@
 """One official full JSON metadata replacement, through typed storage adapters."""
-import hashlib,time
+import base64,hashlib,re,time
 from .title_contract import MAX_REV as TITLE_MAX_REV,result_ref as title_ref,title_meta,state as title_state
 from .workflow_title import storage as title_storage
 from .workflow_save_reservation import save_handoff
@@ -13,13 +13,14 @@ from .workflow_map import WRITER as MAP_WRITER,graph_valid, preserve_perspective
 
 PATH='/v1/storage/workflow-file-update'
 CAP='workflow.file-update.v1'
-ROUTES=(PATH,PATH+'/result')
+ROUTES=(PATH,PATH+'/result',PATH+'/asset')
 TYPE='file.update'
 SCHEMA='ngs.file-update.v1'
 KEY='file_update'
 MAP_ROOT='canonical-files/binari/cinematics/maps'
 ASSEMBLY_ROOT='canonical-files/binari/cinematics/assemblies'
 TITLE_ROOT='canonical-files/binari/ui/titles'
+SPRITE_ROOT='canonical-files/binari/npcs'
 
 def valid_pin(p):
     return keys(p,('revision','officialRequestId')) and type(p['revision']) is int and 1<=p['revision']<SAFE_INT and match(p['officialRequestId'],OFFICIAL)
@@ -126,7 +127,33 @@ class TitleMetadata:
         return title_storage(provider.title_factory,'publish',{'expected':p['expected'],'state':
             {'id':aid,'officialRequestId':oid,'revision':rev,'content':p['content']}})
 
-ADAPTERS={MAP_ROOT:MapMetadata(),ASSEMBLY_ROOT:AssemblyMetadata(),TITLE_ROOT:TitleMetadata()}
+class SpriteSheet:
+    def accepts_id(self,mid):
+        return type(mid)is str and re.fullmatch(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}/spritesheets/request\.official\.[a-f0-9]{64}/(?:n|ne|e|se|s|sw|w|nw)/(?:quarter|pixel)',mid) is not None
+    def validate(self,content):
+        need(keys(content,('sha256','offsets')) and match(content['sha256'],r'[a-f0-9]{64}'))
+        offsets=content['offsets']
+        need(type(offsets)is list and len(offsets)==9 and all(keys(o,('x','y')) and type(o['x'])is int and type(o['y'])is int
+            and abs(o['x'])<=448 and abs(o['y'])<=352 for o in offsets) and any(o['x'] or o['y'] for o in offsets))
+    def result_ref(self,mid,rev):
+        return 'binari/npcs/'+mid+'/metadata.json'
+    def transact(self,provider,oid,p,op,artifact=None):
+        npc,_,sheet,direction,variant=p['target']['path'].split('/')
+        packet={'npcId':npc,'officialRequestId':sheet,'direction':direction,'variant':variant,'editRequestId':oid,
+                'expected':p['expected'],'content':p['content']}
+        if op=='edit':need(type(artifact)is dict);packet['artifact']=artifact
+        with provider.npc_factory() as tx:
+            try:proof=tx.call('POST','/v1/workflow/npc-spritesheet/'+op,packet)
+            except ValueError as error:
+                if str(error)=='KNOWLEDGE_SOURCE_CHANGED':raise CinematicConflict('FILE_UPDATE_REVISION_CONFLICT') from None
+                raise
+        if op=='edit-source':
+            raw=base64.b64decode(proof['base64'],validate=True)
+            need(hashlib.sha256(raw).hexdigest()==p['content']['sha256']);return raw
+        need(type(proof)is dict and proof.get('status')=='committed' and proof.get('inputSha256')==digest({k:v for k,v in packet.items() if k!='artifact'}) and match(proof.get('sha256'),r'[a-f0-9]{64}'))
+        return {'ok':True,'resultRef':self.result_ref(p['target']['path'],0)}
+
+ADAPTERS={MAP_ROOT:MapMetadata(),ASSEMBLY_ROOT:AssemblyMetadata(),TITLE_ROOT:TitleMetadata(),SPRITE_ROOT:SpriteSheet()}
 
 def planned(db,oid):
     need(match(oid,OFFICIAL))
@@ -139,7 +166,7 @@ def planned(db,oid):
          p['schemaVersion']==SCHEMA and p['projectId']=='binari' and hashlib.sha256(raw).hexdigest()==run['payload_sha256'])
     target=p['target']
     need(keys(target,('root','path','kind')) and type(target['root']) is str and target['root'] in ADAPTERS and
-         target['kind']=='metadata' and target['path']!=oid and valid_pin(p['expected']))
+         target['kind']==('spritesheet' if target['root']==SPRITE_ROOT else 'metadata') and target['path']!=oid and valid_pin(p['expected']))
     adapter=ADAPTERS[target['root']]
     is_title=target['root']==TITLE_ROOT
     need(is_title or canonical(p)==raw and digest(p)==run['payload_sha256'])
@@ -150,17 +177,18 @@ def planned(db,oid):
     tasks=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 2',(oid,)).fetchall()
     need(len(tasks)==1);task=tasks[0]
     need(task['task_id']=='workflow.task.'+digest([oid,KEY]) and task['task_key']==KEY and
-         task['task_type']==TYPE and task['worker_type']=='file' and
+         task['task_type']==TYPE and task['worker_type']==('postprocess' if target['root']==SPRITE_ROOT else 'file') and
          all(task[col] is None for col in task.keys() if col.startswith('depends_on_task_id')) and
          (strict_json(task['task_input'].encode())=={k:p[k] for k in ('target','expected','content')} if is_title else
           task['task_input'].encode()==canonical({k:p[k] for k in ('target','expected','content')})))
     return run,task,(p,adapter)
 
 class WorkflowFileUpdate(WorkflowCinematic):
-    def __init__(self,planner,*,writer_factory=None,prop_factory=None,title_factory=None):
+    def __init__(self,planner,*,writer_factory=None,prop_factory=None,title_factory=None,npc_factory=None):
         super().__init__(planner,writer_factory=writer_factory)
         self.prop_factory=prop_factory or (lambda:connect('props'))
         self.title_factory=title_factory or (lambda:connect('ui'))
+        self.npc_factory=npc_factory or (lambda:connect('npc'))
     def verify_prop_pins(self,pins,*,unavailable='FILE_UPDATE_ASSEMBLY_PROP_UNAVAILABLE',decorations=False):
         if not pins:return
         with self.prop_factory() as tx:
@@ -185,14 +213,22 @@ class WorkflowFileUpdate(WorkflowCinematic):
                 mid=p['target']['path'];rev=p['expected']['revision']+1
                 result_ref=adapter.result_ref(mid,rev)
                 need(task['status']=='completed' and task['result_ref']==result_ref)
+            if isinstance(adapter,SpriteSheet):return adapter.transact(self,oid,p,'edit-read')
             result=adapter.read(self,mid,rev)
+        elif op=='asset':
+            need(keys(packet,('claim',)))
+            with exact_claim(self.planner,packet['claim'],planned) as (oid,(p,adapter)):
+                need(isinstance(adapter,SpriteSheet))
+                return adapter.transact(self,oid,p,'edit-source')
         else:
-            need(op=='publish' and keys(packet,('claim',)))
+            need(op=='publish' and (keys(packet,('claim',)) or keys(packet,('claim','artifact'))))
             with exact_claim(self.planner,packet['claim'],planned) as (oid,(p,adapter)):
                 mid=p['target']['path'];rev=p['expected']['revision']+1
                 result_ref=adapter.result_ref(mid,rev)
+                need(('artifact' in packet)==isinstance(adapter,SpriteSheet))
                 owns_completion=p['target']['root']==TITLE_ROOT
                 with save_handoff(self.planner,packet['claim'],require_reservation=owns_completion) as reservation:
+                    if isinstance(adapter,SpriteSheet):return adapter.transact(self,oid,p,'edit',packet['artifact'])
                     result=adapter.write(self,oid,p)
                     if owns_completion:
                         need(adapter.matches(result,oid,mid,rev,p['content'],provider=self))
@@ -201,4 +237,4 @@ class WorkflowFileUpdate(WorkflowCinematic):
         return {'ok':True,'resultRef':result_ref}
 
 def serve(handler):
-    return serve_workflow(handler,attribute='workflow_file_update',path=PATH,capability=CAP)
+    return serve_workflow(handler,attribute='workflow_file_update',path=PATH,capability=CAP,body_limits={PATH:8*1024*1024})

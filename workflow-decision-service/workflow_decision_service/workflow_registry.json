@@ -4287,7 +4287,7 @@
 {
   "candidateCount": 1,
   "dependsOn": [],
-  "description": "확정된 메타데이터 전체를 등록된 대상에 저장한다. 기존 버전과 작성 요청 ID가 일치해야 하며 모델 호출은 없다.",
+  "description": "확정된 메타데이터 전체 또는 SpriteSheet 9프레임 이동값을 등록된 대상에 적용한다. 기존 버전과 작성 요청 ID가 일치해야 하며 시트는 기존 포스트프로세스 워커가 원본 해시를 확인하고 좌표만 적용하며, Filex는 게시만 담당한다. 모델 호출은 없다.",
   "generationKind": "structure",
   "id": "file.update",
   "inputs": ["authorized file update request", "complete metadata", "exact existing revision and writer request ID"],
@@ -4298,6 +4298,16 @@
   "requires": [],
   "selectable": true,
   "workerId": "file",
+  "requestRequirements": {"schemaVersion":{"type":"string","const":"ngs.file-update.v1"},"projectId":{"type":"string","const":"binari"}}
+},
+{
+  "id": "npc.animation.spritesheet.edit",
+  "workerId": "postprocess",
+  "description": "기존 3×3 시트의 발행본 해시를 확인하고 사용자가 입력한 9개 좌표를 포스트프로세스 워커 한 번으로 적용하여 동일한 방향·버전의 발행본을 교체한다. 모델 없음.",
+  "inputs": ["exact current PNG hash", "nine explicit XY offsets"], "outputs": ["one updated published atlas"],
+  "candidateCount": 1, "modelCalls": 0, "generationKind": "structure",
+  "dependsOn": [], "requires": [], "provides": ["npc.spritesheet.edited"], "selectable": true,
+  "outputPolicy": {"kind":"single-result","count":1,"selection":"none","apply":"authorized-mutation","authorization":"same-authorized-actor-target-and-action-or-fail"},
   "requestRequirements": {"schemaVersion":{"type":"string","const":"ngs.file-update.v1"},"projectId":{"type":"string","const":"binari"}}
 },
 {
@@ -4552,7 +4562,7 @@
     "assembly.generate":{"stageIds":["assembly.generate"],"eligibleStageIds":["assembly.generate"]},
     "assembly.update":{"stageIds":["assembly.update"],"eligibleStageIds":["assembly.update"]},
     "map.generate":{"stageIds":["map.generate"],"eligibleStageIds":["map.generate"]},
-    "file.update":{"stageIds":["file.update"],"eligibleStageIds":["file.update"]},
+    "file.update":{"stageIds":["file.update"],"eligibleStageIds":["file.update","npc.animation.spritesheet.edit"],"spriteSheetAction":"npc.animation.spritesheet.edit"},
     "map.update":{"stageIds":["map.update"],"eligibleStageIds":["map.update"]},
   "cinematic.source.crop": {"stageIds":["cinematic.source.crop"],"eligibleStageIds":["cinematic.source.crop"]},
   "cinematic.sequence.generate": {"stageIds":["cinematic.sequence.generate"],"eligibleStageIds":["cinematic.sequence.generate"]},

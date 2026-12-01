@@ -6,7 +6,7 @@ import {productionSchema,productionType,productionGraph,productionRef} from './p
 import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,eightExpansionSchema,sixExpansionSchema,directionRepairType,directionRepairSchema,validateDirectionRepair} from './portrait-eight-contract.mjs';
 import {namedPortraitType,namedPortraitSchema,namedPortraitDirectSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
 import {titleType,titleGenerateSchema,validateTitleGenerate} from './title-contract.mjs';
-import {fileUpdateType,fileUpdateSchema,validateFileUpdate} from './file-update-envelope.mjs';
+import {fileUpdateType,fileUpdateSchema,spriteUpdateRoot,validateFileUpdate} from './file-update-envelope.mjs';
 import {assemblyTypes,assemblySchemas,validateAssembly} from './assembly-contract.mjs';
 import {mapTypes,mapSchemas,validMapRequest,mapCanonical} from './map-contract.mjs';
 import {fileDeleteType,fileDeleteSchema,validateFileDelete} from './file-delete-envelope.mjs';
@@ -104,4 +104,4 @@ export const validateOfficialSubmit=value=>{
  return validateSubmit(value,'local',()=>true);
 };
 // This entry point receives only snapshots re-fetched by the configured Site reader.
-export const validateVerifiedSpaceSubmit=value=>validateSubmit(value,'space',type=>![spriteType,namedPortraitType,eightType,directionRepairType,...ttsTypes.filter(kind=>kind!==ttsVoiceType),...npcScaleTypes].includes(type));
+export const validateVerifiedSpaceSubmit=value=>validateSubmit(value,'space',type=>!(type===fileUpdateType&&value?.payload?.target?.root===spriteUpdateRoot)&&![spriteType,namedPortraitType,eightType,directionRepairType,...ttsTypes.filter(kind=>kind!==ttsVoiceType),...npcScaleTypes].includes(type));

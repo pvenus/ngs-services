@@ -206,6 +206,12 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_NPC_SPRITESHEET_ADAPTER_CONTRACT')
+  elif action['id']=='npc.animation.spritesheet.edit':
+   if (worker!='postprocess' or action.get('modelCalls')!=0 or action['dependsOn']!=[] or
+       registry['requestTypes'].get('file.update',{}).get('spriteSheetAction')!=action['id'] or
+       action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','const':'ngs.file-update.v1'} or
+       policy.get('kind')!='single-result' or policy.get('count')!=1 or policy.get('selection')!='none' or policy.get('apply')!='authorized-mutation'):
+    raise ValueError('LAYA_NPC_SPRITESHEET_EDIT_ADAPTER_CONTRACT')
   elif worker in ('image','postprocess'):
    expected=BACKGROUND_QUEUE_ADAPTERS.get(action['id'])
    if (expected!=(worker,action.get('modelCalls')) or

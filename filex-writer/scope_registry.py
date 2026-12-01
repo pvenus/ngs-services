@@ -37,7 +37,7 @@ _NPC_POST={'/v1/storage/delete-target','/v1/asset','/v1/batch','/v1/cas','/v1/cr
  '/v1/workflow/animation','/v1/workflow/animation/read','/v1/workflow/frames','/v1/workflow/frames/read','/v1/workflow/frames/asset',
  '/v1/workflow/portrait-pixel','/v1/workflow/portrait-pixel/read',
  '/v1/workflow/npc-planning-add','/v1/workflow/npc-planning-add/read',
- '/v1/workflow/npc-spritesheet/source','/v1/workflow/npc-spritesheet/publish','/v1/workflow/npc-spritesheet/result',
+ '/v1/workflow/npc-spritesheet/source','/v1/workflow/npc-spritesheet/publish','/v1/workflow/npc-spritesheet/result','/v1/workflow/npc-spritesheet/edit','/v1/workflow/npc-spritesheet/edit-read','/v1/workflow/npc-spritesheet/edit-source',
  '/v1/workflow/npc-i2v/source','/v1/workflow/npc-i2v/publish','/v1/workflow/npc-i2v/result',
  '/v1/workflow/npc-portrait-add','/v1/workflow/npc-portrait-add/read',
  '/v1/workflow/npc-portrait-eight-way','/v1/workflow/npc-portrait-eight-way/read',

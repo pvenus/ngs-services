@@ -229,7 +229,7 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                         self.send_header('X-Content-Type-Options','nosniff');self.end_headers();self.wfile.write(result)
                         return
                     return self.reply(200,result)
-                if url.path in ('/v1/workflow/npc-spritesheet/source','/v1/workflow/npc-spritesheet/publish','/v1/workflow/npc-spritesheet/result'):
+                if url.path in ('/v1/workflow/npc-spritesheet/source','/v1/workflow/npc-spritesheet/publish','/v1/workflow/npc-spritesheet/result','/v1/workflow/npc-spritesheet/edit','/v1/workflow/npc-spritesheet/edit-read','/v1/workflow/npc-spritesheet/edit-source'):
                     if not hasattr(store,'owner_lock') or self.command!='POST':return self.reply(404,{'error':'NOT_FOUND'})
                     from npc_i2v_store import sprite_call
                     n=self.headers.get('Content-Length','')

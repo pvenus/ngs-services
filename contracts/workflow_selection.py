@@ -55,6 +55,11 @@ def select_workflow(payload,snapshot):
         single_schema=bool(by_schema and len(ids)==1 and request_type!='background.animation.workflow')
         if route['mode']!=mode and not (mode=='single' and single_schema):raise ValueError('LAYA_REQUEST_MODE_MISMATCH')
         eligible=ids if single_schema else route['eligibleStageIds']
+        if request_type=='file.update' and registry['requestTypes'][request_type].get('spriteSheetAction'):
+            target=request.get('target')
+            sprite=isinstance(target,dict) and target.get('root')=='canonical-files/binari/npcs' and target.get('kind')=='spritesheet'
+            ids=[registry['requestTypes'][request_type]['spriteSheetAction']] if sprite else ids
+            eligible=ids
         variants=registry['requestTypes'][request_type].get('stageVariants',[])
         matched=[v for v in variants if all(k in request and type(request[k])is type(value) and request[k]==value for k,value in v['when'].items())]
         if len(matched)>1:raise ValueError('WORKFLOW_REGISTERED_ROUTE_AMBIGUOUS')
