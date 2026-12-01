@@ -22,3 +22,13 @@ test('formal I2V request keeps the exact prompt and pins one original directiona
  for(const seed of [-1,0.25,2**48,'1',true])assert.throws(()=>validateNpcI2v({...payload,seed}),/INVALID/);
  assert.throws(()=>validateNpcI2v({...payload,motionPrompt:'embedding:local'}),/INVALID/);
 });
+
+test('canonical path and sha are preserved without reconstructing the PNG path',()=>{
+ const {npcId}=payload;
+ const pin={referencePath:'npcs/'+npcId+'/assets/portraits/production/combat/ne/quarter.png',sha256:'a'.repeat(64)};
+ const request={...payload,portrait:pin};
+ const submitted=validateOfficialSubmit({sourceId:'local',requestType:npcI2vType,idempotencyKey:'i2v-path-fixture',payload:request});
+ assert.deepEqual(JSON.parse(submitted.payload).portrait,pin);
+ for(const referencePath of ['/'+pin.referencePath,pin.referencePath.replace(npcId,'character.other'),pin.referencePath.replace('/combat/','/../')])
+  assert.throws(()=>validateNpcI2v({...request,portrait:{...pin,referencePath}}),/INVALID/);
+});

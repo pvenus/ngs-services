@@ -13,7 +13,7 @@ class NpcI2vHttp(UnifiedFixture):
   root=self.data/'npcs'/who
   src=root/'assets/portraits/production/combat/ne/quarter.png'
   src.parent.mkdir(parents=True); still=png(0); src.write_bytes(still)
-  pin={'sourceId':'named-combat','direction':'ne','stage':'quarter','sha256':sha(still)}
+  pin={'referencePath':f'npcs/{who}/assets/portraits/production/combat/ne/quarter.png','sha256':sha(still)}
   meta={'id':who,'namedPortraits':{'combat':{'officialRequestId':oid}},
         'portraitProduction':{'combat':{'ne':{'quarter':{'officialRequestId':oid,'assetId':sha(still)+'.png'}}}}}
   (root/'metadata.json').write_text(json.dumps(meta))
@@ -36,6 +36,11 @@ console.log(JSON.stringify({officialRequestId:oid,projectId:'binari',taskId,payl
   self.assertTrue(svc.ready())
   self.assertEqual(request,svc.operate('read',{'claim':claim}))
   self.assertEqual(still,svc.operate('asset',{'claim':claim}))
+  legacy={'sourceId':'named-combat','direction':'ne','stage':'quarter','sha256':pin['sha256']}
+  self.call('/v1/scopes/npc/workflow/npc-i2v/source','npc',{'npcId':who,'portrait':legacy},status=200)
+  for invalid in (pin['referencePath'].replace(who,'character.other'),'/'+pin['referencePath'],
+                  pin['referencePath'].replace('/combat/','/../'),pin['referencePath'].replace('quarter.png','metadata.json')):
+   self.call('/v1/scopes/npc/workflow/npc-i2v/source','npc',{'npcId':who,'portrait':{**pin,'referencePath':invalid}},status=400)
   clip=b'0000ftyp'+b'a'*28
   a={'sha256':sha(clip),'bytes':len(clip),'base64':base64.b64encode(clip).decode(),'mimeType':'video/mp4',
       'width':480,'height':320,'fps':16,'frameCount':17,'seed':0}
