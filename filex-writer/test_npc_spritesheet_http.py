@@ -14,7 +14,7 @@ def png(pixel,width,height):
  return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',width,height,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(data))+chunk(b'IEND',b'')
 def atlas(variant,raw):
  return {'variant':variant,'bytes':len(raw),'sha256':sha(raw),'base64':base64.b64encode(raw).decode(),
-         'width':1600,'height':1280,'columns':5,'rows':4,'frameCount':20}
+         'width':1344,'height':1056,'columns':3,'rows':3,'frameCount':9}
 
 class NpcSpriteHttp(UnifiedFixture):
  def test_eight_serial_claims_pinned_sources_atomic_publish_and_terminal_readback(self):
@@ -39,7 +39,7 @@ s.acknowledge(oid);s.close();"""
   svc=WorkflowNpcSprite(verifier,writer_factory=factory,readiness=lambda:True)
   self.assertTrue(svc.ready())
   self.assertFalse(WorkflowNpcSprite(verifier,writer_factory=factory,readiness=lambda:False).ready())
-  rawA=png(b'\x22\x15\x60\xff',1600,1280);rawB=png(b'\xe0\xa0\x60\xff',1600,1280)
+  rawA=png(b'\x22\x15\x60\xff',1344,1056);rawB=png(b'\xe0\xa0\x60\xff',1344,1056)
   artifacts=[atlas('quarter',rawA),atlas('pixel',rawB)]
   def claim(d,stamp):
    with sqlite3.connect(db) as c:
@@ -58,6 +58,7 @@ s.acknowledge(oid);s.close();"""
    if d=='n':
     with self.assertRaises(ValueError):svc.operate('publish',{**command,'artifacts':[artifacts[0],{**artifacts[1],'width':100}]})
     with self.assertRaises(ValueError):svc.operate('publish',{**command,'referenceSha256':'d'*64})
+    with self.assertRaises(ValueError):svc.operate('publish',{**command,'artifacts':[{**a,'width':1600,'height':1280,'columns':5,'rows':4,'frameCount':20} for a in artifacts]})
     self.assertFalse((rid/'spritesheets'/oid).exists())
    out=svc.operate('publish',command)
    self.assertEqual(out,svc.operate('publish',command))

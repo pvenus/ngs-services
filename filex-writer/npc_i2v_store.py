@@ -188,9 +188,13 @@ def _new_sprite_handler():
      return {'referencePath':'npcs/'+relative,'sha256':sha(raw),'direction':actual,'stage':stage},raw
   raise FileNotFoundError('NPC direction portrait')
 
- def checked_png(data):
+ geometry_fields=('width','height','columns','rows','frameCount')
+ current_geometry=(1344,1056,3,3,9)
+ legacy_geometry=(1600,1280,5,4,20)
+
+ def checked_png(data,geometry):
   need(type(data)is bytes and 45<len(data)<=MAX_PNG and data[:16]==PNG+b'\x00\x00\x00\x0dIHDR'
-       and struct.unpack('>IIBB',data[16:26])==(1600,1280,8,6) and data[-12:]==b'\x00\x00\x00\x00IEND\xaeB\x60\x82')
+       and struct.unpack('>IIBB',data[16:26])==(*geometry[:2],8,6) and data[-12:]==b'\x00\x00\x00\x00IEND\xaeB\x60\x82')
   return data
 
  def verified_artifacts(artifacts,variants):
@@ -199,9 +203,9 @@ def _new_sprite_handler():
   for variant,a in zip(variants,artifacts):
    need(keys(a,'variant base64 sha256 bytes width height columns rows frameCount') and a['variant']==variant
         and matches(HASH,a['sha256']) and all(type(a[k])is int for k in ('bytes','width','height','columns','rows','frameCount'))
-        and (a['width'],a['height'],a['columns'],a['rows'],a['frameCount'])==(1600,1280,5,4,20)
+        and tuple(a[k] for k in geometry_fields)==current_geometry
         and 0<a['bytes']<=MAX_PNG and type(a['base64'])is str and len(a['base64'])<=4*((MAX_PNG+2)//3))
-   raw=checked_png(base64.b64decode(a['base64'],validate=True))
+   raw=checked_png(base64.b64decode(a['base64'],validate=True),current_geometry)
    need(len(raw)==a['bytes'] and sha(raw)==a['sha256'])
    content[variant]=raw
    details[variant]={k:v for k,v in a.items() if k not in ('base64','variant')}
@@ -219,8 +223,12 @@ def _new_sprite_handler():
   for variant in variants:
    path=store.safe(root+'/'+variant+'.png')
    need(path.is_file() and 0<path.stat().st_size<=MAX_PNG)
-   raw=checked_png(path.read_bytes())
-   need(record['artifacts'][variant]=={'width':1600,'height':1280,'columns':5,'rows':4,'frameCount':20,'bytes':len(raw),'sha256':sha(raw)})
+   meta=record['artifacts'][variant]
+   need(keys(meta,'width height columns rows frameCount bytes sha256') and all(type(meta[k])is int for k in geometry_fields))
+   geometry=tuple(meta[k] for k in geometry_fields)
+   need(geometry in (current_geometry,legacy_geometry))
+   raw=checked_png(path.read_bytes(),geometry)
+   need(meta['bytes']==len(raw) and meta['sha256']==sha(raw))
   return record
 
  def call(store,op,p):

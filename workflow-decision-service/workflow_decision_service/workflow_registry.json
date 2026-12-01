@@ -6,7 +6,7 @@
   "candidateCount": 1,
   "modelCalls": 16,
   "dependsOn": [],
-  "description": "Plan one named 8-way SpriteSheet asset, local admission only. Request variants quarter and/or pixel are independently rendered in order by Codex CLI native ImageGen. Exactly one direction is in progress per request, and both requested sheets for that direction are published together. Fixed RGBA 5×4 atlas at 1600×1280, 20 frames, preview 16 fps. Maximum 16 ImageGen invocations: eight when only one variant is selected. East and west may use their nearest front-diagonal portrait if exact references are absent; preserve the actual reference in publication and request the exact output angle.",
+  "description": "Plan one named 8-way SpriteSheet asset, local admission only. Request variants quarter and/or pixel are independently rendered in order by Codex CLI native ImageGen. Exactly one direction is in progress per request, and both requested sheets for that direction are published together. Fixed RGBA 3×3 atlas at 1344×1056, 9 frames in 448×352 cells, preview 16 fps. Maximum 16 ImageGen invocations: eight when only one variant is selected. East and west may use their nearest front-diagonal portrait if exact references are absent; preserve the actual reference in publication and request the exact output angle.",
   "inputs": [
     "npcId",
     "name",
