@@ -317,3 +317,21 @@ test('failed Viewer update explains the recovery requirement without displaying 
  assert.ok(app.find(row,n=>n.textContent==='이전 실행본의 재시작을 확인해야 합니다.'));
  assert.equal(app.find(row,n=>n.textContent==='private raw output'),undefined);
 });
+
+test('failed backend or worker gets an exact manual retry without enabling bulk deployment',async()=>{
+ for(const target of ['backend-stack','worker-animation','worker-file']){
+  const model=data({all:false}),item=model.cycle.targets.find(row=>row.id===target),pin='d'.repeat(64);
+  Object.assign(item,{state:'failed',candidateSha:a,canDeploy:true,manualOnly:true,
+   failure:{phase:'preflight',code:'TARGET_SELECTOR_CHANGED',rollback:'not_attempted'},
+   targetRetry:{sha:a,failureSha256:pin}});
+  const app=fixtures(async(_url,opts)=>opts.method==='POST'?Response.json({}, {status:202}):Response.json(model));
+  await flush();
+  const row=app.row(target),button=app.find(row,n=>n.tag==='button');
+  assert.equal(row.dataset.deployState,'failed');assert.equal(button.disabled,false);
+  assert.equal(button.textContent,'같은 버전 다시 배포');assert.equal(app.of('deploy-all').disabled,true);
+  button.fire('click');button.fire('click');await flush();
+  const sent=app.hits.filter(([,o])=>o.method==='POST');
+  assert.equal(sent.length,1);
+  assert.deepEqual(JSON.parse(sent[0][1].body),{action:'retry-target',target,sha:a,failureSha256:pin});
+ }
+});

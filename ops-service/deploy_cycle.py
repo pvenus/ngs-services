@@ -30,6 +30,7 @@ TARGETS=(
 GROUPS=(('ngs','NGS'),('services','서비스'),('workers','워커'))
 IDS={item[0] for item in TARGETS}
 WORKER_IDS={t for t,_,group in TARGETS if group=='workers'}
+TARGET_RETRY_IDS={t for t,_,group in TARGETS if group in ('services','workers')}
 WORKER_DECISION='ops.worker-source-decision.v1'
 READY='ops.deploy-target-ready.v1'
 IMAGE_RETRY='worker-image'
@@ -361,12 +362,20 @@ def proof(value,target,sha):
     return observed({key:value[key] for key in ('sha','deployedAt',*native)},target)
 
 
+def backend_companion_live(home, sha, selector):
+    from deploy.prepare_service_candidates import read_selector, LaunchHost
+    _,raw,value=read_selector(home,'backend-stack',LaunchHost(os.getuid()))
+    entry=home/'Workspaces/BackendServices/code/releases'/('ngs-services-github-'+sha)/'runtime/stack.py'
+    return hashlib.sha256(raw).hexdigest()==selector and value['ProgramArguments'][1]==str(entry)
+
+
 class DeploymentCycle:
-    def __init__(self,root,*,runner=fixed_runner,retry_probe=image_retry_baseline,worker_probe=current_worker_idle,home=None):
+    def __init__(self,root,*,runner=fixed_runner,retry_probe=image_retry_baseline,worker_probe=current_worker_idle,backend_probe=backend_companion_live,home=None):
         self.root=Path(root)
         self.runner=runner
         self.retry_probe=retry_probe
         self.worker_probe=worker_probe
+        self.backend_probe=backend_probe
         self.home=Path.home() if home is None else Path(home)
         self.guard=threading.RLock()
         self.active=None
@@ -432,6 +441,26 @@ class DeploymentCycle:
             return 'pending'
         return phase
 
+    def _backend_companion_observation(self):
+        # Filex's unified cutover can switch the backend selector itself. Accept
+        # that actual observation, never a candidate pin or a stale failure.
+        try:
+            d=self.root/'targets/filex-writer'
+            proof=optional(d/'unified-applied.json')
+            result=optional(d/'last-result.json')
+            sha=proof.get('sha') if proof else None
+            if (not is_sha(sha) or not sha256(proof.get('backendSelectorSha256'))
+                    or not result or result.get('attemptedSha')!=sha or result.get('state')!='deployed'
+                    or result.get('target')!='filex-writer' or (result.get('observed') or {}).get('sha')!=sha
+                    or actual_selector_sha('backend-stack',home=self.home)!=proof['backendSelectorSha256']
+                    or self.backend_probe(self.home,sha,proof['backendSelectorSha256']) is not True):
+                return None
+            when=datetime.datetime.fromisoformat(proof['deployedAt'])
+            if when.tzinfo is None:return None
+            return {'sha':sha,'deployedAt':when.astimezone(datetime.timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')}
+        except (OSError,ValueError,KeyError,TypeError,AttributeError,subprocess.SubprocessError):
+            return None
+
     def _target(self,target):
         path=self.root/'targets'/target
         secure_directory(path)
@@ -490,6 +519,11 @@ class DeploymentCycle:
                 if candidate.get('sha',initial['sha'])==initial['sha']:
                     return (None,initial,'current')
             return (None,initial,self._service_preparation(target,None,initial,'pending'))
+        if target=='backend-stack':
+            reconciled=self._backend_companion_observation()
+            if reconciled and (not initial or reconciled['deployedAt']>=initial['deployedAt']):
+                initial=reconciled
+                if initial['sha']==record['sha']:return (record,initial,'current')
         failed=state and state['attemptedSha']==record['sha'] and state['state']=='failed'
         if target in WORKER_IDS:
             # Prepared worker deployments must prove a real per-target delta,
@@ -616,6 +650,27 @@ class DeploymentCycle:
         except (OSError,ValueError,KeyError,AttributeError,TypeError,OverflowError,RecursionError):
             return None
 
+    def _target_retry(self,target,record,initial):
+        if target not in TARGET_RETRY_IDS or not record:return None
+        try:
+            path=self.root/'targets'/target
+            raw=bounded_private(path/'last-result.json',8192)
+            last=json.loads(raw,object_pairs_hook=unique_pairs)
+            if last.get('state')!='failed' or last.get('attemptedSha')!=record['sha'] or 'failure' not in last:
+                return None
+            # A verified candidate is not permanently disabled just because its
+            # previous run is a known failed preflight or a proved rollback.
+            failure=safe_failure(last['failure'],target)
+            if failure['rollback']!='restored' and not (failure['rollback']=='not_attempted' and failure['phase']=='preflight'):
+                return None
+            if self._service_preparation(target,record,initial,'ready')!='ready':
+                return None
+            if target in WORKER_IDS and self._worker_decision(path,target,record,initial)!='changed':
+                return None
+            return {'sha':record['sha'],'failureSha256':hashlib.sha256(raw).hexdigest()},raw
+        except (OSError,ValueError,KeyError,TypeError,AttributeError):
+            return None
+
     def _snapshot(self):
         configured=self._configured()
         locked=False
@@ -665,6 +720,12 @@ class DeploymentCycle:
                     row['workerRetry']={'sha':record['sha'],'offerSha256':retry[0]}
                     row['canDeploy']=True
                     row['manualOnly']=True
+            if phase=='failed' and not (locked or journal) and 'workerRetry' not in row:
+                manual=self._target_retry(target,record,initial)
+                if manual:
+                    row['targetRetry']=manual[0]
+                    row['canDeploy']=True
+                    row['manualOnly']=True
             if row['ready']:plans[target]=(record,initial,phase)
             rows.append(row)
         ready={row['id']:row['ready'] for row in rows}
@@ -708,25 +769,26 @@ class DeploymentCycle:
                  **({'failure':diagnostic} if diagnostic else {}),
                  **({'attemptId':attempt_id} if attempt_id else {})})
 
-    def _plan_still_exact(self,target,record):
-        current,_,phase=self._target(target)
-        check(current==record and phase=='ready','OPS_TARGET_PLAN_CHANGED')
+    def _plan_still_exact(self,target,record,retry=None):
+        current,observed,phase=self._target(target)
+        manual=self._target_retry(target,current,observed) if retry is not None and phase=='failed' else None
+        check(current==record and (phase=='ready' if retry is None else manual is not None and manual[0]==retry),'OPS_TARGET_PLAN_CHANGED')
         if target in WORKER_IDS:
             pin=actual_selector_sha(target,home=self.home)
             check(self.worker_probe(self.home,target,pin) is True,'OPS_WORKER_LIVE_BASELINE_UNPROVEN')
 
-    def _run(self,fd,job,staged):
+    def _run(self,fd,job,staged,retry=None):
         safely_done=False
         try:
             # Revalidate the whole admission plan before the first mutating adapter.
-            for target,record,_ in staged:self._plan_still_exact(target,record)
+            for target,record,_ in staged:self._plan_still_exact(target,record,retry)
         except (OSError,ValueError,TypeError):
             # No executable started; release the journal for a later valid plan.
             safely_done=True
         else:
             try:
                 for target,record,previous in staged:
-                    try:self._plan_still_exact(target,record)
+                    try:self._plan_still_exact(target,record,retry)
                     except (OSError,ValueError,TypeError):
                         break
                     directory=self.root/'targets'/target
@@ -787,6 +849,42 @@ class DeploymentCycle:
             except BlockingIOError:
                 reject(409,'OPS_DEPLOY_CYCLE_BUSY_OR_UNVERIFIED')
             except (OSError,ValueError):
+                reject(503,'OPS_DEPLOY_CYCLE_UNAVAILABLE')
+            finally:
+                if fd is not None:os.close(fd)
+
+    def retry_target(self,target,sha,failure_sha):
+        if target not in TARGET_RETRY_IDS or not is_sha(sha) or not sha256(failure_sha):
+            reject(400,'OPS_TARGET_RETRY_SELECTION_INVALID')
+        expected={'sha':sha,'failureSha256':failure_sha}
+        with self.guard:
+            fd=None
+            try:
+                if not self._configured():reject(503,'OPS_DEPLOY_CYCLE_UNAVAILABLE')
+                fd=self._executor_lock()
+                if self._journal() is not None:reject(409,'OPS_DEPLOY_CYCLE_BUSY_OR_UNVERIFIED')
+                record,prior,phase=self._target(target)
+                plan=self._target_retry(target,record,prior) if phase=='failed' else None
+                if not plan or plan[0]!=expected:
+                    reject(409,'OPS_TARGET_RETRY_STALE_OR_UNVERIFIED')
+                self._plan_still_exact(target,record,expected)
+                folder=self.root/'targets'/target/'manual-retries'
+                folder.mkdir(mode=0o700,exist_ok=True)
+                secure_directory(folder)
+                prior_path=folder/(uuid.uuid4().hex+'.previous.json')
+                with os.fdopen(os.open(prior_path,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600),'wb') as f:
+                    f.write(plan[1]);f.flush();os.fsync(f.fileno())
+                sync_dir(folder)
+                sync_dir(folder.parent)
+                job={'schemaVersion':ACTIVE,'selection':target,'targets':[target],'startedAt':now()}
+                persist(self.root/'active.json',job)
+                self.active=job
+                threading.Thread(target=self._run,args=(fd,job,[(target,record,prior)],expected),daemon=True).start()
+                fd=None
+                return self._snapshot()[0]
+            except BlockingIOError:
+                reject(409,'OPS_DEPLOY_CYCLE_BUSY_OR_UNVERIFIED')
+            except (OSError,ValueError,TypeError):
                 reject(503,'OPS_DEPLOY_CYCLE_UNAVAILABLE')
             finally:
                 if fd is not None:os.close(fd)

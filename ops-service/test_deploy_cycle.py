@@ -260,9 +260,64 @@ class Cycle(unittest.TestCase):
         c.trigger('rs-mcp');self.drain(c)
         self.assertEqual(self.target(c,'rs-mcp')['failure'],data)
         self.assertEqual(json.loads((t/'last-result.json').read_bytes())['failure'],data)
-        self.assertFalse(self.target(c,'rs-mcp')['canDeploy'])
+        row=self.target(c,'rs-mcp')
+        self.assertTrue(row['canDeploy'])
+        self.assertEqual(row['targetRetry']['sha'],A)
         with self.assertRaisesRegex(ValueError,'OPS_TARGET_ERROR_INVALID'):
             C.safe_failure({**data,'code':'/private/credentials'})
+    def test_every_backend_and_worker_retries_a_known_failure_manually_only(self):
+        for target in C.TARGET_RETRY_IDS:
+            with self.subTest(target=target):
+                folder=self.stage(target)
+                c=self.cycle(runner=self.receipt)
+                old=self.target(c,target)['observed']
+                c._terminal(target,{'sha':A},'failed',old,
+                    {'phase':'preflight','code':'TARGET_SELECTOR_CHANGED','rollback':'not_attempted'})
+                row=self.target(c,target)
+                self.assertTrue(row['canDeploy'])
+                self.assertEqual(row['state'],'failed')
+                self.assertFalse(row['ready'])
+                c.sweep()
+                self.assertNotIn((target,A),self.hits)
+                proof=row['targetRetry']
+                with self.assertRaises(Rejected):c.retry_target(target,A,'d'*64)
+                c.retry_target(target,proof['sha'],proof['failureSha256'])
+                self.drain(c)
+                self.assertIn((target,A),self.hits)
+                self.assertEqual(self.target(c,target)['state'],'current')
+                self.assertEqual(len(list((folder/'manual-retries').glob('*.previous.json'))),1)
+
+    def test_backend_observes_a_live_unified_filex_cutover_without_erasing_failure(self):
+        target='backend-stack'
+        d=self.stage(target);f=self.stage('filex-writer')
+        c=self.cycle(runner=self.receipt,backend_probe=lambda *_:True)
+        c._terminal(target,{'sha':A},'failed',None,
+          {'phase':'preflight','code':'TARGET_SELECTOR_CHANGED','rollback':'not_attempted'})
+        s=self.root/'Library/LaunchAgents'/(SELECTORS[target]+'.plist')
+        s.parent.mkdir(parents=True,exist_ok=True)
+        C.persist(s,{'selector':'companion'})
+        pin=hashlib.sha256(s.read_bytes()).hexdigest()
+        C.persist(self.root/'ops-candidate-preparation-status.json',{'schemaVersion':C.PREPARATION,
+          'checkedAt':C.now(),'targets':{target:{'state':'current','sha':A}}})
+        C.persist(f/'unified-applied.json',{'sha':A,'backendSelectorSha256':pin,'deployedAt':C.now()})
+        self.assertEqual(self.target(c,target)['state'],'failed')
+        c._terminal('filex-writer',{'sha':A},'deployed',{'sha':A,'deployedAt':C.now()})
+        self.assertEqual(self.target(c,target)['state'],'current')
+        self.assertEqual(C.optional(d/'last-result.json')['state'],'failed')
+        C.persist(s,{'selector':'changed again'})
+        self.assertEqual(self.target(c,target)['state'],'failed')
+        self.assertEqual(self.hits,[])
+
+    def test_unverified_rollback_does_not_run_a_second_deploy(self):
+        target='backend-stack'
+        self.stage(target)
+        c=self.cycle(runner=self.receipt)
+        c._terminal(target,{'sha':A},'failed',None,
+          {'phase':'start','code':'TARGET_BOOTSTRAP_FAILED','rollback':'failed'})
+        row=self.target(c,target)
+        self.assertFalse(row['canDeploy'])
+        self.assertNotIn('targetRetry',row)
+
     def test_space_is_a_fixed_site_not_a_local_path_or_implicit_permission(self):
         c=self.cycle(runner=self.receipt)
         target=self.stage('ngs-space')

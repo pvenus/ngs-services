@@ -310,6 +310,12 @@ class Handler(BaseHTTPRequestHandler):
                 if len(token)!=1 or not KEY.fullmatch(token[0]):
                     return self.send(403,{'error':'OPS_DEPLOY_CSRF_DENIED'})
                 return self.send(202,control.retry_local(sid,token[0],value['sha'],value['expectedPreviousAttemptId']))
+            if (action=='wake' and set(value)=={'action','target','sha','failureSha256'} and
+                    value['action']=='retry-target' and type(value['target']) is str):
+                token=self.headers.get_all('X-OPS-Deploy-CSRF',[])
+                if len(token)!=1 or not KEY.fullmatch(token[0]):
+                    return self.send(403,{'error':'OPS_DEPLOY_CSRF_DENIED'})
+                return self.send(202,control.retry_target(sid,token[0],value['target'],value['sha'],value['failureSha256']))
             if (action=='wake' and set(value)=={'action','target','sha','offerSha256'} and
                     value['action']=='retry-worker' and value['target']=='worker-image'):
                 token=self.headers.get_all('X-OPS-Deploy-CSRF',[])

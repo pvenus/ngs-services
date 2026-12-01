@@ -161,6 +161,14 @@ class DeployControl:
             except (OSError,ValueError):
                 reject(503,'OPS_DEPLOY_NOT_CONFIGURED')
 
+    def retry_target(self,sid,csrf,target,sha,failure):
+        with self.lock:
+            try:
+                self._session(sid,csrf)
+                return self.cycle.retry_target(target,sha,failure)
+            except (OSError,ValueError):
+                reject(503,'OPS_DEPLOY_NOT_CONFIGURED')
+
     def retry_worker(self,sid,csrf,target,sha,offer):
         with self.lock:
             try:

@@ -151,6 +151,11 @@ function imageRetry(target,item){
  return target==='worker-image'&&item?.state==='failed'&&item.canDeploy===true&&offer?.sha===item.candidateSha&&
    isSha(offer.sha)&&typeof offer.offerSha256==='string'&&offer.offerSha256.length===64&&keyPattern.test(offer.offerSha256)?offer:null;
 }
+function targetRetry(item){
+ const r=item?.targetRetry;
+ return item?.state==='failed'&&item.canDeploy===true&&r?.sha===item.candidateSha&&isSha(r.sha)&&
+   typeof r.failureSha256==='string'&&keyPattern.test(r.failureSha256)?r:null;
+}
 function groupSection(id,layout,value,targets){
  const section=node('section',undefined,'deploy-group');
  section.dataset.group=id;section.setAttribute('aria-labelledby','deploy-heading-'+id);
@@ -214,12 +219,13 @@ function groupSection(id,layout,value,targets){
   const queue=spaceUnlinked&&Boolean(publication?.configured||publication?.latest);
   const handoff=spaceUnlinked&&!queue?spaceHandoff(item):null;
   const retry=target==='ngs-local'?localRetry(item):null;
-  const retryImage=imageRetry(target,item);
-  const action=node('td'),button=node('button',retry||retryImage?'같은 버전 다시 배포':queue?'스페이스 게시 요청':handoff?(handoff.url?'배포 스레드에 전달':'배포 요청 복사'):target==='ngs-viewer'?'Viewer 업데이트':'배포','deploy-row-action');button.type='button';
+  const retryImage=imageRetry(target,item),retryTarget=targetRetry(item);
+  const action=node('td'),button=node('button',retry||retryImage||retryTarget?'같은 버전 다시 배포':queue?'스페이스 게시 요청':handoff?(handoff.url?'배포 스레드에 전달':'배포 요청 복사'):target==='ngs-viewer'?'Viewer 업데이트':'배포','deploy-row-action');button.type='button';
   button.setAttribute('aria-label',retry?'로컬 같은 버전 다시 배포':queue?'스페이스 게시 요청':handoff?'배포 스레드에 전달 (직접 전송)':label+' 배포');
   button.disabled=active||(!retry&&(queue?(!publication.canRequest||!publication.candidate||publication.busy||publication.blocked):(!handoff&&(item?.canDeploy!==true||state==='running'||spaceUnlinked))));
   rowButtons.set(target,button);action.append(button);
   if(retry)button.addEventListener('click',()=>void retryLocal(button,retry));
+  else if(retryTarget)button.addEventListener('click',()=>void retryFailedTarget(target,button,retryTarget));
   else if(retryImage)button.addEventListener('click',()=>void retryWorker(target,button,retryImage));
   else if(queue)button.addEventListener('click',()=>void queueSpace(button));
   else if(handoff){
@@ -294,6 +300,13 @@ async function retryLocal(button,shown){
  if(!retry||retry.sha!==shown.sha||retry.previousAttemptId!==shown.previousAttemptId)return;
  await submitDeployment({action:'retry-local',target:'ngs-local',sha:retry.sha,expectedPreviousAttemptId:retry.previousAttemptId},
   '확인된 같은 로컬 버전의 재배포를 요청하는 중입니다.');
+}
+async function retryFailedTarget(target,button,shown){
+ if(active||!current||button.disabled)return;
+ const exact=targetRetry(current.targets.get(target));
+ if(!exact||exact.sha!==shown.sha||exact.failureSha256!==shown.failureSha256)return;
+ await submitDeployment({action:'retry-target',target,sha:exact.sha,failureSha256:exact.failureSha256},
+  '선택한 대상의 같은 버전을 다시 배포하는 중입니다.');
 }
 async function retryWorker(target,button,shown){
  if(active||!current||button.disabled)return;
