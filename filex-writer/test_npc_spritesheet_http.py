@@ -15,7 +15,7 @@ def png(pixel,width,height):
 def frame(raw):
  return {'bytes':len(raw),'sha256':sha(raw),'base64':base64.b64encode(raw).decode()}
 def atlas(variant,raw):
- return {'variant':variant,'frames':[frame(raw)]*12,'width':448,'height':448,'columns':4,'rows':3,'frameCount':12}
+ return {'variant':variant,'frames':[frame(raw)]*16,'width':384,'height':256,'columns':4,'rows':4,'frameCount':16,'sourceWidth':1539,'sourceHeight':1027}
 
 class NpcSpriteHttp(UnifiedFixture):
  def test_independent_claims_pinned_sources_and_terminal_readback(self):
@@ -45,7 +45,7 @@ s.acknowledge(oid);s.close();"""
   svc=WorkflowNpcSprite(verifier,writer_factory=factory,readiness=lambda:True)
   self.assertTrue(svc.ready())
   self.assertFalse(WorkflowNpcSprite(verifier,writer_factory=factory,readiness=lambda:False).ready())
-  rawA=png(b'\x22\x15\x60\xff',448,448);rawB=png(b'\xe0\xa0\x60\xff',448,448)
+  rawA=png(b'\x22\x15\x60\xff',384,256);rawB=png(b'\xe0\xa0\x60\xff',384,256)
   def claim(d,variant,stamp,stage=''):
    key=f'npc_spritesheet_{d}_{variant}'+('_'+stage if stage else '')
    with sqlite3.connect(db) as c:
@@ -83,13 +83,13 @@ s.acknowledge(oid);s.close();"""
     self.assertEqual(out['resultRef'],resultref(oid,who,d,v))
     folder=rid/'spritesheets'/oid/d/v
     self.assertEqual(sorted(p.name for p in folder.iterdir()),['frames','metadata.json'])
-    self.assertEqual(len(list((folder/'frames').glob('*.png'))),12)
+    self.assertEqual(len(list((folder/'frames').glob('*.png'))),16)
     self.assertTrue(all(p.read_bytes()==raw for p in (folder/'frames').glob('*.png')))
     complete(c,out['resultRef'])
   self.assertEqual(svc.operate('result',{'officialRequestId':oid}),{'ok':True,'resultRef':resultref(oid,who)})
   from project_data_service.workflow_file_update import WorkflowFileUpdate
   from project_data_service.workflow_cinematic import CinematicConflict
-  rel=who+'/spritesheets/'+oid+'/n/quarter/frames/raw-11.png'
+  rel=who+'/spritesheets/'+oid+'/n/quarter/frames/raw-15.png'
   edit_id='request.official.'+'c'*64
   edit=dict(schemaVersion='ngs.file-update.v1',projectId='binari',target=dict(root='canonical-files/binari/npcs',kind='spritesheet',path=rel),
             expected=dict(revision=1,officialRequestId=oid),content=dict(sha256=sha(rawA),x=2,y=-1))
@@ -106,7 +106,7 @@ s.acknowledge(oid);s.close();"""
   self.assertEqual(update.operate('asset',{'claim':edit_claim}),rawA)
   # Stand-in for the separately tested worker rendering. Filex receives and
   # pins the output but does not run any pixel transformation itself.
-  relocated=png(b'\x55\xaa\x03\xff',448,448)
+  relocated=png(b'\x55\xaa\x03\xff',384,256)
   command={'claim':edit_claim,'artifact':frame(relocated)}
   out=update.operate('publish',command)
   self.assertEqual(out['resultRef'],'binari/npcs/'+rel)
@@ -116,7 +116,7 @@ s.acknowledge(oid);s.close();"""
   output=self.data/'npcs'/rel
   folder=output.parent.parent
   metadata=json.loads((folder/'metadata.json').read_bytes())
-  edited=metadata['artifacts']['quarter']['frames'][11]
+  edited=metadata['artifacts']['quarter']['frames'][15]
   self.assertEqual(edited['edit'],{'revision':2,'officialRequestId':edit_id})
   self.assertEqual(output.read_bytes(),relocated)
   self.assertEqual((output.parent/'raw-0.png').read_bytes(),rawA)

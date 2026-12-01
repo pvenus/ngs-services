@@ -129,10 +129,10 @@ class TitleMetadata:
 
 class SpriteSheet:
     def accepts_id(self,mid):
-        return type(mid)is str and re.fullmatch(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}/spritesheets/request\.official\.[a-f0-9]{64}/(?:n|ne|e|se|s|sw|w|nw)/(?:quarter/frames/raw|pixel/frames/pixel)-(?:[0-9]|1[01])\.png',mid) is not None
+        return type(mid)is str and re.fullmatch(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}/spritesheets/request\.official\.[a-f0-9]{64}/(?:n|ne|e|se|s|sw|w|nw)/(?:quarter/frames/raw|pixel/frames/pixel)-(?:[0-9]|1[0-5])\.png',mid) is not None
     def validate(self,content):
         need(keys(content,('sha256','x','y')) and match(content['sha256'],r'[a-f0-9]{64}') and
-             type(content['x'])is int and type(content['y'])is int and abs(content['x'])<=448 and abs(content['y'])<=448 and (content['x'] or content['y']))
+             type(content['x'])is int and type(content['y'])is int and abs(content['x'])<=1024 and abs(content['y'])<=1024 and (content['x'] or content['y']))
     def result_ref(self,mid,rev):
         return 'binari/npcs/'+mid
     def transact(self,provider,oid,p,op,artifact=None):
