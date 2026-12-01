@@ -43,7 +43,7 @@ console.log(JSON.stringify({officialRequestId:oid,projectId:'binari',taskId,payl
    self.call('/v1/scopes/npc/workflow/npc-i2v/source','npc',{'npcId':who,'portrait':{**pin,'referencePath':invalid}},status=400)
   clip=b'0000ftyp'+b'a'*28
   a={'sha256':sha(clip),'bytes':len(clip),'base64':base64.b64encode(clip).decode(),'mimeType':'video/mp4',
-      'width':384,'height':384,'fps':16,'frameCount':17,'seed':0}
+      'width':416,'height':416,'fps':16,'frameCount':17,'seed':0}
   with self.assertRaises(ValueError):svc.operate('publish',{'claim':claim,'artifact':{**a,'seed':1}})
   done=svc.operate('publish',{'claim':claim,'artifact':a})
   self.assertEqual(done,svc.operate('publish',{'claim':claim,'artifact':a}))
