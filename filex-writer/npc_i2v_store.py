@@ -54,7 +54,9 @@ def call(store,op,p):
   return m
  need(op=='publish' and keys(p,'npcId officialRequestId request artifact'))
  req=validate(p['request']);a=p['artifact']
- need(req['npcId']==npc and keys(a,'base64 bytes sha256 mimeType width height fps frameCount')
+ need(req['npcId']==npc and (keys(a,'base64 bytes sha256 mimeType width height fps frameCount') or
+           keys(a,'base64 bytes sha256 mimeType width height fps frameCount seed'))
+      and ('seed' not in a or (type(a['seed']) is int and a['seed']==int(sha(('npc-i2v-seed-v1:'+oid).encode())[:12],16)))
       and a['mimeType']=='video/mp4' and match(HASH,a['sha256']) and type(a['bytes'])is int and 24<=a['bytes']<=8*1024*1024
       and all(type(a[k])is int for k in ('width','height','fps','frameCount')) and
       (a['width'],a['height'],a['fps'],a['frameCount'])==(480,320,16,17))
