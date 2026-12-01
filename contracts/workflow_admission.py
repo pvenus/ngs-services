@@ -220,6 +220,20 @@ def validate_route_request(request, contract):
       not scale_match(r'request\.official\.[a-f0-9]{64}',pins['officialRequestId']) or
       not scale_match(r'[a-f0-9]{64}',pins['sha256']) or type(request.get('pixelPostprocess')) is not bool or
       kind=='npc-animation-scale-up' and request['pixelPostprocess']):fail()
+ elif kind=='npc-spritesheet-frame-redraw':
+  target,expected,content=(request.get(k) for k in ('target','expected','content'))
+  def exact(value,fields):return type(value)is dict and set(value)==set(fields.split())
+  def matches(pattern,value):return type(value)is str and re.fullmatch(pattern,value) is not None
+  oid=r'request\.official\.[a-f0-9]{64}'
+  if (not exact(request,'schemaVersion projectId target expected content') or request['schemaVersion']!='ngs.npc-spritesheet-frame-redraw.v1' or
+      not exact(target,'root path kind') or target['root']!='canonical-files/binari/npcs' or target['kind']!='spritesheet' or
+      not matches(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}/spritesheets/'+oid+r'/(?:n|ne|e|se|s|sw|w|nw)/(?:quarter/frames/raw|pixel/frames/pixel)-(?:[0-9]|1[0-5])\.png',target['path']) or
+      not exact(expected,'revision officialRequestId') or type(expected['revision'])is not int or not 1<=expected['revision']<2**53-1 or not matches(oid,expected['officialRequestId']) or
+      not exact(content,'sha256 previousSha256 motionPrompt') or not matches(r'[a-f0-9]{64}',content['sha256']) or
+      not (content['previousSha256'] is None if target['path'].endswith('-0.png') else matches(r'[a-f0-9]{64}',content['previousSha256']))):fail()
+  prompt=content['motionPrompt']
+  if (type(prompt)is not str or not 1<=len(prompt)<=1000 or prompt!=prompt.strip() or
+      re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]',prompt) or len(prompt.encode())>2000):fail()
  elif kind=='portrait-direction-repair':
   if not valid_portrait_direction_repair(request):fail()
  elif kind=='eight-way-portrait':

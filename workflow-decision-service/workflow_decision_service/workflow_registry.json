@@ -4349,6 +4349,17 @@
   "requestRequirements": {"schemaVersion":{"type":"string","const":"ngs.file-update.v1"},"projectId":{"type":"string","const":"binari"}}
 },
 {
+  "id": "npc.animation.spritesheet.frame.redraw.render",
+  "workerId": "image",
+  "description": "선택한 프레임과 직전 프레임을 참조하여 선택 프레임 한 장만 다시 그린다. 순서 및 나머지 프레임은 그대로 보존한다.",
+  "inputs": ["exact current frame", "adjacent previous frame except frame zero", "motion prompt"],
+  "outputs": ["one replacement frame PNG"],
+  "candidateCount": 1, "modelCalls": 1, "generationKind": "candidate",
+  "dependsOn": [], "requires": [], "provides": ["npc.spritesheet.frame.redrawn"], "selectable": true,
+  "outputPolicy": {"kind":"single-result","count":1,"selection":"none","apply":"authorized-mutation","authorization":"same-authorized-actor-target-and-action-or-fail"},
+  "requestRequirements": {"schemaVersion":{"type":"string","const":"ngs.npc-spritesheet-frame-redraw.v1"},"projectId":{"type":"string","const":"binari"}}
+},
+{
   "id": "npc.animation.spritesheet.edit",
   "workerId": "postprocess",
   "description": "선택한 프레임 PNG의 게시 해시를 확인하고 사용자의 X/Y 이동을 적용한다. 같은 경로의 PNG 한 장만 교체하며 모델을 호출하지 않는다.",
@@ -4729,6 +4740,7 @@
     "assembly.generate":{"stageIds":["assembly.generate"],"eligibleStageIds":["assembly.generate"]},
     "assembly.update":{"stageIds":["assembly.update"],"eligibleStageIds":["assembly.update"]},
     "map.generate":{"stageIds":["map.generate"],"eligibleStageIds":["map.generate"]},
+    "npc.animation.spritesheet.frame.redraw":{"stageIds":["npc.animation.spritesheet.frame.redraw.render"],"requestContract":{"kind":"npc-spritesheet-frame-redraw"}},
     "file.update":{"stageIds":["file.update"],"eligibleStageIds":["file.update","npc.animation.spritesheet.edit"],"spriteSheetAction":"npc.animation.spritesheet.edit","spriteSheetBatchStages":["npc.animation.spritesheet.frames.position", "npc.animation.spritesheet.frames.reorder", "npc.animation.spritesheet.frames.delete-renumber"]},
     "map.update":{"stageIds":["map.update"],"eligibleStageIds":["map.update"]},
   "cinematic.source.crop": {"stageIds":["cinematic.source.crop"],"eligibleStageIds":["cinematic.source.crop"]},

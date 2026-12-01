@@ -216,6 +216,13 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        policy.get('kind')!='single-result' or policy.get('count')!=1 or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_NPC_SPRITESHEET_BATCH_ADAPTER_CONTRACT')
+  elif action['id']=='npc.animation.spritesheet.frame.redraw.render':
+   route=registry['requestTypes'].get('npc.animation.spritesheet.frame.redraw',{})
+   if (worker!='image' or action.get('modelCalls')!=1 or action['dependsOn']!=[] or
+       route.get('stageIds')!=[action['id']] or route.get('requestContract')!={'kind':'npc-spritesheet-frame-redraw'} or
+       action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','const':'ngs.npc-spritesheet-frame-redraw.v1'} or
+       policy.get('kind')!='single-result' or policy.get('count')!=1 or policy.get('selection')!='none' or policy.get('apply')!='authorized-mutation'):
+    raise ValueError('LAYA_NPC_SPRITESHEET_FRAME_REDRAW_ADAPTER_CONTRACT')
   elif action['id']=='npc.animation.spritesheet.edit':
    if (worker!='postprocess' or action.get('modelCalls')!=0 or action['dependsOn']!=[] or
        registry['requestTypes'].get('file.update',{}).get('spriteSheetAction')!=action['id'] or

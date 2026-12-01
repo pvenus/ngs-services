@@ -372,6 +372,9 @@ def _new_sprite_handler():
    purged()
    return receipt
 
+ from npc_spritesheet_redraw_store import make_redraw,OPS as redraw_ops
+ redraw=make_redraw(OID,HASH,DIR,EDITION,need,keys,matches,sha,canonical,Conflict,frame_name,frame_layout,checked_png,verified_frame)
+
  def call(store,op,p):
   need(type(p)is dict and matches(ID,p.get('npcId')))
   npc=p['npcId']
@@ -384,6 +387,7 @@ def _new_sprite_handler():
   oid=p.get('officialRequestId');need(matches(OID,oid))
   root=f'{npc}/spritesheets/{oid}'
   if op.startswith('sequence-'):return sequence(store,op,p,root)
+  if op in redraw_ops:return redraw(store,root,op,p)
   if op in ('edit','edit-read','edit-source'):
    need(keys(p,'npcId officialRequestId direction variant frame editRequestId expected content'+(' artifact' if op=='edit' else '')))
    d,v,i,edit_id,expected,c=(p[k] for k in ('direction','variant','frame','editRequestId','expected','content'))

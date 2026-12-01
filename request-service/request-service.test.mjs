@@ -1289,3 +1289,22 @@ test('Local SpriteSheet appears and can register only with SpriteSheet runtime r
  assert.equal((await s.submit(args)).result.structuredContent.status,'registered');
  assert.equal((await s.workflow({limit:8})).result.structuredContent.requests[0].requestType,requestType);
 });
+
+test('NPC single-frame redraw is separately gated and registered without embedding an image',async t=>{
+ const {directory}=folder(t);
+ let ready=false;
+ const s=await listener(t,directory,{npcSpriteReadiness:async()=>true,npcSpriteRedrawReadiness:async()=>ready});
+ const requestType='npc.animation.spritesheet.frame.redraw', source='request.official.'+'a'.repeat(64);
+ const path=`npc.fixture/spritesheets/${source}/ne/quarter/frames/raw-0.png`;
+ const payload={schemaVersion:'ngs.npc-spritesheet-frame-redraw.v1',projectId:'binari',
+  target:{root:'canonical-files/binari/npcs',kind:'spritesheet',path},expected:{revision:1,officialRequestId:source},
+  content:{sha256:'b'.repeat(64),previousSha256:null,motionPrompt:'Reposition the hilt.'}};
+ const args={sourceId:'local',requestType,idempotencyKey:'sprite-redraw-mcp',payload};
+ const advertised=async()=> (await s.rpc('tools/list',{})).result.tools.find(x=>x.name==='request_submit').inputSchema.properties.requestType.enum;
+ assert.equal((await advertised()).includes(requestType),false);
+ assert.equal((await s.submit(args)).result.isError,true);
+ ready=true;
+ assert.equal((await advertised()).includes(requestType),true);
+ assert.equal((await s.submit(args)).result.structuredContent.status,'registered');
+ assert.deepEqual((await s.workflow({limit:8})).result.structuredContent.requests[0].payload,payload);
+});

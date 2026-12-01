@@ -1,3 +1,4 @@
+import {redrawType,redrawPds} from "./npc-spritesheet-redraw.mjs";
 import {titleType,titlePds} from './title-contract.mjs';
 import {fileUpdateType,fileUpdatePds} from './file-update-envelope.mjs';
 import {assemblyTypes,assemblyPds} from './assembly-contract.mjs';
@@ -7,7 +8,7 @@ import {canonical} from './envelope.mjs';
 
 export async function readCinematicPublication({officialRequestId,family,group}){
  const route=family==='cinematic-sequence'?'workflow-sequence':family==='cinematic-playback'?'workflow-playback':'workflow';
- const path=family==='npc.animation.spritesheet'?'/v1/npcs/ownership/workflow-spritesheet':family==='npc.animation.i2v'?'/v1/npcs/ownership/workflow-i2v':family===fileUpdateType?fileUpdatePds:family===titleType?titlePds:assemblyTypes.includes(family)?assemblyPds:mapTypes.includes(family)?mapPds:family===backgroundAnimationType?'/v1/cinematics/ownership/workflow-sequence':Object.hasOwn(extraCinematicRequests,family)?extraCinematicRequests[family].route:'/v1/cinematics/ownership/'+route;
+ const path=family===redrawType?redrawPds:family==='npc.animation.spritesheet'?'/v1/npcs/ownership/workflow-spritesheet':family==='npc.animation.i2v'?'/v1/npcs/ownership/workflow-i2v':family===fileUpdateType?fileUpdatePds:family===titleType?titlePds:assemblyTypes.includes(family)?assemblyPds:mapTypes.includes(family)?mapPds:family===backgroundAnimationType?'/v1/cinematics/ownership/workflow-sequence':Object.hasOwn(extraCinematicRequests,family)?extraCinematicRequests[family].route:'/v1/cinematics/ownership/'+route;
  const r=await fetch('http://127.0.0.1:8030'+path+'/result',{
   method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(family===backgroundAnimationType?{officialRequestId,group}:{officialRequestId}),
   signal:AbortSignal.timeout(family===backgroundAnimationType||['npc.animation.spritesheet','cinematic.sequence.upscale','background.animation.upscale'].includes(family)?20_000:5000),redirect:'error',cache:'no-store',

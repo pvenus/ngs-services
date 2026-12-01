@@ -29,3 +29,9 @@ files. Replays are exact-receipt based. Actor identity, edition paths and origin
 grid geometry are unchanged. `artifacts[edition].sequenceEdit` identifies the
 latest batch revision and `sourceFrameCount` preserves the original 9/12/16 grid
 count when shorter than the live `frameCount`.
+
+## Official single-frame redraw (local)
+
+`npc.animation.spritesheet.frame.redraw` uses the separate `ngs.npc-spritesheet-frame-redraw.v1` contract. The request pins the exact relative PNG path, current per-frame revision/writer and hash, adjacent previous hash (null only on frame zero), and the motion prompt. Laya registers one image-worker render stage with no dependencies. This is not part of the position/reorder/delete edit workflow.
+
+PDS exposes its separate capability and claim-bound read/PNG asset/publish endpoints at `/v1/npcs/ownership/workflow-spritesheet-frame-redraw`. Filex reverifies the current and previous published bytes at publication under the NPC lock, validates the replacement against the original RGBA canvas, then updates only that PNG and its entry in the unchanged frame order. A durable receipt ties the commit to the submitted request. `/result` accepts the active claim for retry reconciliation (404 if nothing was written); the planner verifies the receipt by official request ID only after task completion.

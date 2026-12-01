@@ -5,6 +5,7 @@ import {npcScaleTypes} from './npc-animation-scale-envelope.mjs';
 import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight} from './portrait-eight-contract.mjs';
 import {namedPortraitType,namedPortraitSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
 import {titleType} from './title-contract.mjs';
+import {redrawType} from "./npc-spritesheet-redraw.mjs";
 import {fileUpdateType} from './file-update-envelope.mjs';
 import {assemblyTypes} from './assembly-contract.mjs';
 import {mapTypes} from './map-contract.mjs';
@@ -91,6 +92,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${assemblyTypes[1]}' THEN json_extract(payload_json,'$.assemblyId')
    WHEN '${mapTypes[0]}' THEN official_request_id
    WHEN '${mapTypes[1]}' THEN json_extract(payload_json,'$.mapId')
+   WHEN '${redrawType}' THEN json_extract(payload_json,'$.target.path')
    WHEN '${fileUpdateType}' THEN json_extract(payload_json,'$.target.path')
    ELSE json_extract(payload_json,'$.character.npcId') END END AS targetNpcId,
   CASE WHEN ${terminalReason}='${unsupportedReason}' THEN '지원 종료 요청'
@@ -118,6 +120,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${assemblyTypes[1]}' THEN '조립·플레이 수정'
    WHEN '${mapTypes[0]}' THEN json_extract(payload_json,'$.graph.title')
    WHEN '${mapTypes[1]}' THEN json_extract(payload_json,'$.graph.title')
+   WHEN '${redrawType}' THEN 'NPC SpriteSheet 개별 프레임 재생성'
    WHEN '${fileUpdateType}' THEN CASE WHEN json_extract(payload_json,'$.target.kind')='spritesheet' THEN 'NPC SpriteSheet 프레임 위치 수정' ELSE '파일 수정 · '||coalesce(json_extract(payload_json,'$.content.title'),json_extract(payload_json,'$.content.displayName')) END
    WHEN '${propRegenerateType}' THEN '프랍 재생성'
    WHEN '${propScaleType}' THEN '프랍 배율 생성'
