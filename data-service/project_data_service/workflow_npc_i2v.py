@@ -72,4 +72,4 @@ class WorkflowNpcI2v:
    return {'ok':True,'resultRef':f'binari/npcs/{p["npcId"]}/i2v-animations/{oid}/metadata.json'}
 
 def serve(handler):
- return serve_cinematic(handler,attribute='workflow_npc_i2v',path=PATH,capability=CAP)
+ return serve_cinematic(handler,attribute='workflow_npc_i2v',path=PATH,capability=CAP,implementation=WorkflowNpcI2v)

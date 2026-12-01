@@ -154,9 +154,9 @@ class WorkflowCinematic:
         return {'ok':True,'resultRef':result_ref(oid),'manifest':m}
 
 
-def serve(handler,*,attribute='workflow_cinematic',path=PATH,capability=CAPABILITY,body_limits=None,additional_ready=None):
+def serve(handler,*,attribute='workflow_cinematic',path=PATH,capability=CAPABILITY,body_limits=None,additional_ready=None,implementation=WorkflowCinematic):
     obj=getattr(handler.server,attribute,None)
-    if not isinstance(obj,WorkflowCinematic):return handler.respond(404,{'error':'WORKFLOW_CINEMATIC_DISABLED'})
+    if not isinstance(obj,implementation):return handler.respond(404,{'error':'WORKFLOW_CINEMATIC_DISABLED'})
     parsed=urlsplit(handler.path)
     if (handler.client_address[0]!='127.0.0.1' or handler.headers.get_all('Host')!=['127.0.0.1:'+str(handler.server.server_port)] or
         handler.headers.get('Origin') is not None or parsed.query or handler.headers.get('Transfer-Encoding') is not None):
