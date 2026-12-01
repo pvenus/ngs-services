@@ -1,3 +1,4 @@
+import {npcI2vType,npcI2vPayloadSchema} from './npc-i2v-contract.mjs';
 import {ttsVoiceType,ttsPayload} from './audio-tts-envelope.mjs';
 import {npcScaleTypes} from './npc-animation-scale-envelope.mjs';
 import {productionSchema,productionType,productionGraph,productionRef} from './portrait-production-contract.mjs';
@@ -40,7 +41,7 @@ const known={
  [propImageInvalid]:400,[propImageUnavailable]:503,
  REQUEST_UNSUPPORTED_RECREATE:422,REQUEST_SPACE_INVALID:400,REQUEST_SPACE_NOT_VERIFIED:403,REQUEST_SUBMIT_INVALID:400,NGS_ONE_STOP_PAYLOAD_INVALID:400,NGS_CONCEPT_CATEGORY_PAYLOAD_INVALID:400,
  NGS_NPC_PLANNING_UPDATE_PAYLOAD_INVALID:400,NGS_NPC_PLANNING_ADD_PAYLOAD_INVALID:400,NGS_AUDIO_GENERATE_PAYLOAD_INVALID:400,NGS_AUDIO_EFFECT_PAYLOAD_INVALID:400,NGS_AUDIO_TTS_PAYLOAD_INVALID:400,NGS_AUDIO_TTS_UNAVAILABLE:503,NGS_AUDIO_DELETE_PAYLOAD_INVALID:400,
- NGS_NPC_PORTRAIT_SIX_WAY_REQUIRED:410,NGS_NPC_ANIMATION_SCALE_RETIRED:410,NGS_NPC_ANIMATION_GENERATE_VERSION_RETIRED:410,NGS_NPC_ANIMATION_GENERATE_PAYLOAD_INVALID:400,
+ NGS_NPC_I2V_UNAVAILABLE:503,NGS_NPC_I2V_PAYLOAD_INVALID:400,NGS_NPC_PORTRAIT_SIX_WAY_REQUIRED:410,NGS_NPC_ANIMATION_SCALE_RETIRED:410,NGS_NPC_ANIMATION_GENERATE_VERSION_RETIRED:410,NGS_NPC_ANIMATION_GENERATE_PAYLOAD_INVALID:400,
 
  NGS_NPC_ANIMATION_REGENERATE_PAYLOAD_INVALID:400,NGS_MOTION_PRESET_CONVERT_2D_PAYLOAD_INVALID:400,OFFICIAL_MOTION_2D_VARIANT_ALREADY_REGISTERED:409,
  OFFICIAL_AUDIO_DELETE_TARGET_NOT_COMPLETED:404,OFFICIAL_AUDIO_DELETE_ALREADY_REGISTERED:409,
@@ -334,7 +335,7 @@ function addPropFamily(tool,kind,payload){
   requestType:{enum:[...tool.inputSchema.properties.requestType.enum,kind]}},
   oneOf:[...tool.inputSchema.oneOf,{properties:{requestType:{const:kind},payload}}]}};
 }
-export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnabled=false,propImageReadiness,propGenerateEnabled=false,propGenerateMotionEnabled=false,propAnimationEnabled=propGenerateMotionEnabled,propAnimationReadiness,propMutationsEnabled=false,propPackageReadiness,cinematicEnabled=false,cinematicReadiness,cinematicSourceReadiness,cinematicLegacyAdmission=true,cinematicSequenceReadiness,cinematicSequenceSourceReadiness,cinematicPlaybackReadiness,cinematicPlaybackTargetReadiness,cinematicOperationReadiness,backgroundAnimationReferencesReadiness,fileDeleteReadiness,ttsVoiceReadiness}={}){
+export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnabled=false,propImageReadiness,propGenerateEnabled=false,propGenerateMotionEnabled=false,propAnimationEnabled=propGenerateMotionEnabled,propAnimationReadiness,propMutationsEnabled=false,propPackageReadiness,cinematicEnabled=false,cinematicReadiness,cinematicSourceReadiness,cinematicLegacyAdmission=true,cinematicSequenceReadiness,cinematicSequenceSourceReadiness,cinematicPlaybackReadiness,cinematicPlaybackTargetReadiness,cinematicOperationReadiness,backgroundAnimationReferencesReadiness,fileDeleteReadiness,ttsVoiceReadiness,npcI2vReadiness}={}){
  if(!allowed(req,req.socket.localPort))return send(res,403,{error:'REQUEST_MCP_LOOPBACK_REQUIRED'});
  if(req.url!=='/mcp')return send(res,404,{error:'NOT_FOUND'});
  if(req.method!=='POST')return send(res,405,{error:'REQUEST_MCP_POST_ONLY'},{Allow:'POST'});
@@ -369,6 +370,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
  const voiceReady=async()=>typeof ttsVoiceReadiness==='function'&&await ttsVoiceReadiness()===true;
  if(method==='tools/list'&&!Object.keys(params).length){
   let submit=await ready()?addPropImage(tool):tool;
+  if(await npcI2vReadiness?.()===true)submit=addPropFamily(submit,npcI2vType,npcI2vPayloadSchema);
   if(await voiceReady())submit=addPropFamily(submit,ttsVoiceType,ttsPayload[ttsVoiceType]);
   const deleteShapes=[];
   if(await deleteReady(propDeleteRoot))deleteShapes.push(fileDeletePayload);
@@ -408,6 +410,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
   return rpcError(res,id,-32602,'Unknown tool or invalid tool call');
  try{
   const args=site?await verifiedSpaceRequest(params.arguments,readSpaceRequest):params.arguments;
+  if((site||params.name===submitTool)&&args?.requestType===npcI2vType&&await npcI2vReadiness?.()!==true)throw Error('NGS_NPC_I2V_UNAVAILABLE');
   if((site||params.name===submitTool)&&args?.requestType===ttsVoiceType&&!await voiceReady())throw Error('NGS_AUDIO_TTS_UNAVAILABLE');
   if((site||params.name===submitTool)&&args?.requestType===propRegenerateType)throw Error(propRegenerateRetired);
   if(npcScaleTypes.includes(args?.requestType))throw Error('NGS_NPC_ANIMATION_SCALE_RETIRED');

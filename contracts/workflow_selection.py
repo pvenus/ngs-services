@@ -38,7 +38,7 @@ def select_workflow(payload,snapshot):
     if 'requestType'in request and request['requestType']!=request_type:
         raise SelectionError('WORKFLOW_REQUEST_TYPE_CONFLICT')
     try:
-        if mode=='aggregate' or request_type in ('npc.portrait.add','npc.animation.generate-named'):a.validate_aggregate(request,request_type)
+        if mode=='aggregate' or request_type in ('npc.portrait.add','npc.animation.generate-named','npc.animation.i2v'):a.validate_aggregate(request,request_type)
         a.validate_pose_selection(request)
         registry,source=snapshot();r.validate_active_registry(registry)
         route=r.classify(request_type,registry)

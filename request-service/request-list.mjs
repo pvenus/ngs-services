@@ -1,3 +1,4 @@
+import {npcI2vType} from './npc-i2v-contract.mjs';
 import {ttsVoiceType} from './audio-tts-envelope.mjs';
 import {npcScaleTypes} from './npc-animation-scale-envelope.mjs';
 import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight} from './portrait-eight-contract.mjs';
@@ -63,6 +64,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${audioSeparateType}' THEN json_extract(payload_json,'$.sourceOfficialRequestId')
    WHEN '${propRegenerateType}' THEN json_extract(payload_json,'$.propId')
    WHEN '${propScaleType}' THEN json_extract(payload_json,'$.propId')
+   WHEN '${npcI2vType}' THEN json_extract(payload_json,'$.npcId')
    WHEN '${propAnimationType}' THEN json_extract(payload_json,'$.propId')
    WHEN '${cinematicType}' THEN official_request_id
    WHEN '${cinematicSequenceType}' THEN official_request_id
@@ -117,6 +119,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${fileUpdateType}' THEN '파일 수정 · '||coalesce(json_extract(payload_json,'$.content.title'),json_extract(payload_json,'$.content.displayName'))
    WHEN '${propRegenerateType}' THEN '프랍 재생성'
    WHEN '${propScaleType}' THEN '프랍 배율 생성'
+   WHEN '${npcI2vType}' THEN 'NPC I2V 애니메이션'
    WHEN '${propAnimationType}' THEN '프랍 애니메이션 추가'
    WHEN '${cinematicType}' THEN '시네마틱 영상 생성'
    WHEN '${cinematicCropType}' THEN '시네마틱 원본 자르기'

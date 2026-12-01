@@ -241,6 +241,13 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_FILE_METADATA_ADAPTER_CONTRACT')
+  elif worker=='animation' and action['id']=='npc.animation.i2v.render':
+   if (action.get('modelCalls')!=1 or action.get('dependsOn')!=[] or
+       action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','const':'ngs.npc-animation-i2v.v1'} or
+       registry['requestTypes'].get('npc.animation.i2v',{}).get('stageIds')!=[action['id']] or
+       policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
+       policy.get('apply')!='authorized-mutation'):
+    raise ValueError('LAYA_NPC_I2V_ADAPTER_CONTRACT')
   elif worker=='animation' and action['id']=='cinematic.sequence.generate':
    ident=action['id']
    if (action.get('modelCalls')!=1 or action.get('dependsOn')!=[] or

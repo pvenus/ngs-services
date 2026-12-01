@@ -1,3 +1,4 @@
+import {npcI2vType,npcI2vSchema,validateNpcI2v} from './npc-i2v-contract.mjs';
 import {ttsTypes,ttsVoiceType,ttsSchema,validateTts} from './audio-tts-envelope.mjs';
 import {npcScaleTypes,npcScaleSchema,canonicalNpcScale} from './npc-animation-scale-envelope.mjs';
 import {productionSchema,productionType,productionGraph,productionRef} from './portrait-production-contract.mjs';
@@ -9,7 +10,7 @@ import {assemblyTypes,assemblySchemas,validateAssembly} from './assembly-contrac
 import {mapTypes,mapSchemas,validMapRequest,mapCanonical} from './map-contract.mjs';
 import {fileDeleteType,fileDeleteSchema,validateFileDelete} from './file-delete-envelope.mjs';
 /** Known typed workflow families accepted by the Request Service MCP. */
-import {ident,oneStopSchemas,requestType as npcRequestType,sha,validateOneStop} from './one-stop-envelope.mjs';
+import {canonical,ident,oneStopSchemas,requestType as npcRequestType,sha,validateOneStop} from './one-stop-envelope.mjs';
 import {conceptCategoryRequestType,conceptCategorySchema,validateConceptCategory} from './concept-category-envelope.mjs';
 
 import {npcPlanningUpdateType,npcPlanningUpdateSchema,validateNPCPlanningUpdate} from './npc-planning-update-envelope.mjs';
@@ -31,6 +32,7 @@ import {cinematicType,cinematicSchema,validateCinematic,cinematicSequenceType,ci
 
 const fields=['sourceId','requestType','idempotencyKey','payload'];
 const workflowFamilies=new Map([
+ [npcI2vType,{schemas:[npcI2vSchema],validate:(p,project)=>canonical(validateNpcI2v(p,project))}],
   [ttsVoiceType,{schemas:[ttsSchema[ttsVoiceType]],validate:(p,project)=>validateTts(p,project,ttsVoiceType)}],
  ...npcScaleTypes.map(type=>[type,{schemas:[npcScaleSchema],validate:(body,project)=>canonicalNpcScale(body,project,type)}]),
  [directionRepairType,{schemas:[directionRepairSchema],validate:validateDirectionRepair}],
@@ -91,7 +93,7 @@ function validateSubmit(value,sourceId,allowedType){
   payloadSha256:sha(payload),schemaVersion:value.payload.schemaVersion,
   ...(kind===npcRequestType?
    {npcId:value.payload.character.npcId,npcSlug:value.payload.character.slug}:
-   [npcAnimationGenerateType,npcAnimationRegenerateType,...npcScaleTypes].includes(kind)?{npcId:value.payload.npcId}:
+   [npcI2vType,npcAnimationGenerateType,npcAnimationRegenerateType,...npcScaleTypes].includes(kind)?{npcId:value.payload.npcId}:
    kind===conceptCategoryRequestType?{categoryId:value.payload.categoryId}:{})};
 }
 

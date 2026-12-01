@@ -128,6 +128,7 @@ def active_portrait_group_dependency(db,owner,source):
              json_extract(q.payload,'$.npcId')=? AND (
                q.request_type IN ('npc.animation.regenerate','npc.animation.generate-named') AND q.schema_version IN ('ngs.npc-animation.regenerate.v3','ngs.npc-animation.generate.v1','ngs.npc-animation.generate.v2','ngs.npc-animation.generate.v3','ngs.npc-animation.generate.v4')
                  AND json_extract(q.payload,'$.portrait.sourceId')=?
+               OR q.request_type='npc.animation.i2v' AND json_extract(q.payload,'$.portrait.sourceId')=json_extract(t.task_input,'$.portrait.sourceId') AND json_extract(q.payload,'$.portrait.sourceId')=?
                OR q.request_type='npc.portrait.eight-way' AND coalesce(json_extract(t.task_input,'$.source.id'),json_extract(t.task_input,'$.sourceId'))=?
                OR ?='named' AND q.request_type='npc.portrait.add' AND json_extract(q.payload,'$.key')=?
                OR ?='standard' AND (
@@ -139,7 +140,7 @@ def active_portrait_group_dependency(db,owner,source):
              OR ?='standard' AND q.request_type LIKE 'npc.%'
                AND json_extract(q.payload,'$.character.npcId')=?
           ) LIMIT 1
-        ''',(owner,source,source,family,key,family,key,key,family,owner)).fetchone() is not None
+        ''',(owner,source,source,source,family,key,family,key,key,family,owner)).fetchone() is not None
 
 def authorize_for(planner,root):
     def graph(db,oid):
@@ -175,18 +176,19 @@ def authorize_for(planner,root):
                  and type(expected['presetSha256']) is str and re.fullmatch('[a-f0-9]{64}',expected['presetSha256'])
                  and not active_motion_dependency(db,preset))
         elif root==NPC_ANIMATION_ITEM_ROOT:
-            need(target['kind']=='directory' and re.fullmatch(NPC_ID+r'/animation\.[a-f0-9]{64}',target['path']) and
+            need(target['kind']=='directory' and re.fullmatch(NPC_ID+r'/(?:animation|request\.official)\.[a-f0-9]{64}',target['path']) and
                  keys(expected,('officialRequestId','sha256')) and type(expected['officialRequestId']) is str and
                  re.fullmatch(MAP_ID,expected['officialRequestId']) and type(expected['sha256']) is str and
                  re.fullmatch('[a-f0-9]{64}',expected['sha256']))
             owner=target['path'].split('/')[0]
             # Only still-active work for this exact result request, never other NPC animations.
             _,item=target['path'].split('/')
+            need(not item.startswith('request.official.') or item==expected['officialRequestId'])
             active=db.execute("""SELECT 1 FROM workflow_runs r JOIN workflow_tasks t USING(official_request_id)
               WHERE r.project_id='binari' AND json_extract(r.payload,'$.npcId')=? AND r.reason IS NULL
                AND r.state IN ('planned','awaiting_rs') AND
                (t.status IN ('pending','running','saving') OR t.status='failed' AND t.retry_count<t.retry_limit)
-               AND ((r.official_request_id=? AND r.request_type IN ('npc.animation.generate-named','npc.animation.upscale','npc.animation.downscale'))
+               AND ((r.official_request_id=? AND r.request_type IN ('npc.animation.i2v','npc.animation.generate-named','npc.animation.upscale','npc.animation.downscale'))
                OR (r.request_type IN ('npc.animation.upscale','npc.animation.downscale') AND
                    json_extract(r.payload,'$.animationId')=? AND json_extract(r.payload,'$.expected.officialRequestId')=?))
                LIMIT 1""",(owner,expected['officialRequestId'],item,expected['officialRequestId'])).fetchone()

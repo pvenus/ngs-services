@@ -1,0 +1,23 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {canonical,sha} from './envelope.mjs';
+import {buildPlan} from './planner.mjs';
+import {validateOfficialSubmit} from '../request-service/request-envelope.mjs';
+import {npcI2vType,npcI2vSchema,npcI2vKey,npcI2vResultRef,validateNpcI2v} from './npc-i2v-contract.mjs';
+
+const payload={schemaVersion:npcI2vSchema,projectId:'binari',npcId:'character.seojin',name:'검술 시안',
+ portrait:{sourceId:'named-combat',direction:'ne',sha256:'a'.repeat(64)},motionPrompt:'One forward sweep.\nKeep the camera fixed.'};
+test('formal I2V request keeps the exact prompt and pins one original directional portrait',()=>{
+ const registered=validateOfficialSubmit({sourceId:'local',requestType:npcI2vType,idempotencyKey:'i2v-fixture-one',payload});
+ assert.equal(registered.payload,canonical(payload));assert.equal(registered.payloadSha256,sha(canonical(payload)));
+ const officialRequestId='request.official.'+'1'.repeat(64);
+ const row={officialRequestId,projectId:'binari',requestType:npcI2vType,schemaVersion:npcI2vSchema,payload,payloadSha256:registered.payloadSha256,status:'registered',registeredAt:1};
+ assert.deepEqual(buildPlan(row).tasks,[{id:'workflow.task.'+sha(canonical([officialRequestId,npcI2vKey])),
+  key:npcI2vKey,type:'npc.animation.i2v.render',workerType:'animation',dependsOn:null,input:payload}]);
+ assert.equal(npcI2vResultRef(payload.npcId,officialRequestId),
+  'binari/npcs/character.seojin/i2v-animations/'+officialRequestId+'/metadata.json');
+ for(const portrait of [{...payload.portrait,direction:'e'},{...payload.portrait,sourceId:'../representative'},
+  {...payload.portrait,sha256:'abc'}, {...payload.portrait,url:'file:///fixture'}])
+  assert.throws(()=>validateNpcI2v({...payload,portrait}),/INVALID/);
+ assert.throws(()=>validateNpcI2v({...payload,motionPrompt:'embedding:local'}),/INVALID/);
+});

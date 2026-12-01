@@ -16,6 +16,19 @@ def valid_portrait_direction_repair(request):
 
 def validate_aggregate(request,request_type):
  schema=request.get('schemaVersion')
+ if request_type=='npc.animation.i2v':
+  pin=request.get('portrait')
+  def match(pattern,value):return type(value)is str and re.fullmatch(pattern,value) is not None
+  name=request.get('name');prompt=request.get('motionPrompt')
+  if (schema!='ngs.npc-animation-i2v.v1' or set(request)!={'schemaVersion','projectId','npcId','name','portrait','motionPrompt'} or
+      request.get('projectId')!='binari' or not match(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}',request.get('npcId')) or
+      type(pin)is not dict or set(pin)!={'sourceId','direction','sha256'} or not match(r'(?:standard-(?:representative|idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})',pin['sourceId']) or
+      pin['direction'] not in ('n','ne','se','s','sw','nw') or not match(r'[0-9a-f]{64}',pin['sha256']) or
+      type(name)is not str or not name or name.strip()!=name or re.search(r'[\x00-\x1f\x7f-\x9f\ud800-\udfff]',name) or len(name.encode('utf-16-le'))>180 or
+      type(prompt)is not str or not prompt or prompt.strip()!=prompt or re.search(r'\bembedding:|[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]',prompt,re.I) or
+      len(prompt.encode('utf-16-le'))>2000 or len(prompt.encode())>2000):
+   raise ValueError('NGS_NPC_I2V_PAYLOAD_INVALID')
+  return
  if request_type=='npc.portrait.regenerate-direction':
   if not valid_portrait_direction_repair(request):raise ValueError('NPC_PORTRAIT_DIRECTION_REPAIR_INVALID')
   return
