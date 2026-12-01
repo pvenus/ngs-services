@@ -213,13 +213,13 @@ def _new_sprite_handler():
   need(len(set(m['sha256'] for m in details.values()))==len(variants))
   return content,details
 
- def read_one(store,npc,oid,direction):
-  root=f'{npc}/spritesheets/{oid}/{direction}'
+ def read_one(store,npc,oid,direction,variant=None):
+  root=f'{npc}/spritesheets/{oid}/{direction}'+(f'/{variant}' if variant else '')
   record=json.loads(store.safe(root+'/metadata.json').read_bytes())
   need(type(record)is dict and record.get('schemaVersion')==RESULT and record.get('npcId')==npc
        and record.get('officialRequestId')==oid and record.get('direction')==direction and record.get('fps')==16)
   variants=record['variants']
-  need(type(variants)is list and 1<=len(variants)<=2 and all(v in EDITION for v in variants)
+  need(type(variants)is list and 1<=len(variants)<=2 and all(v in EDITION for v in variants) and (variant is None or variants==[variant])
        and type(record['artifacts'])is dict and set(record['artifacts'])==set(variants))
   for variant in variants:
    path=store.safe(root+'/'+variant+'.png')
@@ -244,27 +244,29 @@ def _new_sprite_handler():
   oid=p.get('officialRequestId');need(matches(OID,oid))
   root=f'{npc}/spritesheets/{oid}'
   if op=='result':
-   need(keys(p,'npcId officialRequestId'))
+   need(keys(p,'npcId officialRequestId variants') and type(p['variants'])is list and 1<=len(p['variants'])<=2 and all(v in EDITION for v in p['variants']) and len(set(p['variants']))==len(p['variants']))
    with store.owner_lock(npc):
-    results=[read_one(store,npc,oid,d) for d in DIR]
+    results=[read_one(store,npc,oid,d,v) for d in DIR for v in p['variants']]
    return {'directions':results}
   need(op=='publish' and keys(p,'npcId officialRequestId request referenceSha256 artifacts'))
   request=validate(p['request'])
   direction=request['direction']
   need(request['npcId']==npc and matches(HASH,p['referenceSha256']))
   content,details=verified_artifacts(p['artifacts'],request['variants'])
-  folder=store.safe(root+'/'+direction)
+  need(len(request['variants'])==1)
+  variant=request['variants'][0]
+  folder=store.safe(root+'/'+direction+'/'+variant)
   with store.owner_lock(npc):
    # Exact replay succeeds without reading a mutable portrait again.
    skeleton={**request,'schemaVersion':RESULT,'officialRequestId':oid,'artifacts':details,'fps':16}
    if folder.exists():
-    prior=read_one(store,npc,oid,direction)
+    prior=read_one(store,npc,oid,direction,variant)
     if any(prior.get(k)!=v for k,v in skeleton.items()) or prior['reference']['sha256']!=p['referenceSha256']:
      raise Conflict('NPC SpriteSheet direction already published with different bytes')
     return prior
    reference,_=origin(store,npc,request['portraitName'],direction,request['variants'])
    if reference['sha256']!=p['referenceSha256']:raise Conflict('NPC SpriteSheet portrait reference changed')
-   parent=store.safe(root)
+   parent=store.safe(root+'/'+direction)
    parent.mkdir(parents=True,exist_ok=True)
    stage=__import__('pathlib').Path(tempfile.mkdtemp(prefix='.spritesheet-pending-',dir=parent))
    now=datetime.datetime.now(datetime.timezone.utc).isoformat()

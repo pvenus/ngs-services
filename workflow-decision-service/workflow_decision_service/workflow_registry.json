@@ -6,7 +6,7 @@
   "candidateCount": 1,
   "modelCalls": 16,
   "dependsOn": [],
-  "description": "Plan one named 8-way SpriteSheet asset, local admission only. Request variants quarter and/or pixel are independently rendered in order by Codex CLI native ImageGen. Exactly one direction is in progress per request, and both requested sheets for that direction are published together. Fixed RGBA 3×3 atlas at 1344×1056, 9 frames in 448×352 cells, preview 16 fps. Maximum 16 ImageGen invocations: eight when only one variant is selected. East and west may use their nearest front-diagonal portrait if exact references are absent; preserve the actual reference in publication and request the exact output angle.",
+  "description": "Generate exactly one raw ImageGen sheet per direction and edition, independently. The fixed prompt targets 9 sprites in a 3×3 layout. No final layout normalization or publication in the image worker.",
   "inputs": [
     "npcId",
     "name",
@@ -15,13 +15,60 @@
     "motionPrompt"
   ],
   "outputs": [
-    "8 directions with requested edition PNG sheets and directional metadata"
+    "private raw PNG for each direction and edition"
   ],
   "requires": [],
   "provides": [
-    "npc.animation.spritesheet.published"
+    "npc.animation.spritesheet.raw"
   ],
   "generationKind": "generative",
+  "variations": [],
+  "requiredUserFields": [
+    "npcId",
+    "name",
+    "portraitName",
+    "motionPrompt"
+  ],
+  "requestRequirements": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "ngs.npc-animation-spritesheet.v1"
+    },
+    "projectId": {
+      "type": "string",
+      "const": "binari"
+    }
+  },
+  "outputPolicy": {
+    "kind": "single-result",
+    "count": 1,
+    "selection": "none",
+    "apply": "authorized-mutation",
+    "authorization": "same-authorized-actor-target-and-action-or-fail"
+  }
+},
+{
+  "id": "npc.animation.spritesheet.postprocess",
+  "workerId": "postprocess",
+  "candidateCount": 1,
+  "modelCalls": 0,
+  "dependsOn": [
+    "npc.animation.spritesheet.render"
+  ],
+  "description": "Process each own raw PNG without waiting for other editions or directions. Pack a 1344×1056 RGBA atlas with 9 cells of 448×352. Pixel edition additionally uses the existing V2V palette; independently publish each edition.",
+  "inputs": [
+    "private raw PNG for each direction and edition"
+  ],
+  "outputs": [
+    "final atlas and provenance for one direction and edition"
+  ],
+  "requires": [
+    "npc.animation.spritesheet.raw"
+  ],
+  "provides": [
+    "npc.animation.spritesheet.published"
+  ],
+  "generationKind": "deterministic",
   "variations": [],
   "requiredUserFields": [
     "npcId",
@@ -4489,7 +4536,7 @@
 }
   ],
   "requestTypes": {
-    "npc.animation.spritesheet":{"stageIds":["npc.animation.spritesheet.render"],"eligibleStageIds":["npc.animation.spritesheet.render"]},
+    "npc.animation.spritesheet":{"stageIds":["npc.animation.spritesheet.render","npc.animation.spritesheet.postprocess"],"eligibleStageIds":["npc.animation.spritesheet.render","npc.animation.spritesheet.postprocess"]},
     "npc.animation.i2v":{"stageIds":["npc.animation.i2v.render"],"eligibleStageIds":["npc.animation.i2v.render"]},
     "npc.animation.upscale": {"stageIds": ["npc.animation.scale-up"], "eligibleStageIds": ["npc.animation.scale-up"], "requestContract": {"kind": "npc-animation-scale-up"}},
     "npc.animation.downscale": {"stageIds": ["npc.animation.scale-down"], "eligibleStageIds": ["npc.animation.scale-down"], "requestContract": {"kind": "npc-animation-scale-down"}},

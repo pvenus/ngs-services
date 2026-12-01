@@ -1,4 +1,4 @@
-import {spriteType,spriteTask,spriteDirections,spriteKey,spriteResultRef,validateSprite} from './npc-spritesheet-contract.mjs';
+import {spriteType,spriteTask,spriteFinish,spriteDirections,spriteKey,spriteResultRef,validateSprite} from './npc-spritesheet-contract.mjs';
 import {npcI2vType,npcI2vKey,npcI2vTask,npcI2vResultRef,validateNpcI2v} from './npc-i2v-contract.mjs';
 import {ttsTypes,ttsSchema,ttsTask,ttsRef,ttsInvalid,validateTts,buildTtsPlan} from './audio-tts-envelope.mjs';
 import {npcScaleTypes,npcScaleDirections,canonicalNpcScale} from './npc-animation-scale-envelope.mjs';
@@ -101,12 +101,12 @@ export function buildPlan(row,{pixelPortraits=true,multiDependencies=false,split
 
 function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true){
  if(row.requestType===spriteType){
-  let dependsOn=null;
-  const tasks=spriteDirections.map(direction=>{
-   const key=spriteKey(direction),id='workflow.task.'+sha(canonical([row.officialRequestId,key]));
-   const step={id,key,type:spriteTask,workerType:'image',dependsOn,input:{...row.payload,direction}};
-   dependsOn=id;return step;
-  });
+  const id=key=>'workflow.task.'+sha(canonical([row.officialRequestId,key]));
+  const tasks=spriteDirections.flatMap(direction=>row.payload.variants.flatMap(variant=>{
+   const input={...row.payload,direction,variant},key=spriteKey(direction,variant),finish=spriteKey(direction,variant,true);
+   return [{id:id(key),key,type:spriteTask,workerType:'image',dependsOn:null,input},
+           {id:id(finish),key:finish,type:spriteFinish,workerType:'postprocess',dependsOn:id(key),input}];
+  }));
   return {payload,tasks};
  }
  if(row.requestType===npcI2vType)return {payload,tasks:[{id:'workflow.task.'+sha(canonical([row.officialRequestId,npcI2vKey])),key:npcI2vKey,type:npcI2vTask,workerType:'animation',dependsOn:null,input:row.payload}]};
@@ -629,10 +629,10 @@ export class PlannerStore{
    const evidence=this.db.prepare('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT ?');
    for(const row of candidates){
     if(row.request_type===spriteType){
-     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,9);
-     if(!plan||rows.length!==8)continue;
+     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,33);
+     if(!plan||rows.length!==plan.tasks.length)continue;
      const keyed=new Map(rows.map(r=>[r.task_id,r]));
-     if(plan.tasks.every(t=>exactStoredTask(keyed.get(t.id),t)&&keyed.get(t.id).result_ref===spriteResultRef(t.input.npcId,row.official_request_id,t.input.direction)))
+     if(plan.tasks.every(t=>exactStoredTask(keyed.get(t.id),t)&&(t.type===spriteTask?/^sprite\.transient\.[a-f0-9]{64}$/u.test(keyed.get(t.id).result_ref):keyed.get(t.id).result_ref===spriteResultRef(t.input.npcId,row.official_request_id,t.input.direction,t.input.variant))))
       result.push({official_request_id:row.official_request_id,publication:{family:spriteType,officialRequestId:row.official_request_id,resultRef:spriteResultRef(plan.tasks[0].input.npcId,row.official_request_id)}});
      continue;
     }

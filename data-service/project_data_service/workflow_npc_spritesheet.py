@@ -19,13 +19,13 @@ ROUTES=(PATH,PATH+'/read',PATH+'/asset',PATH+'/result')
 WRITER='/v1/workflow/npc-spritesheet'
 SLOTS=Path.home()/'Workspaces/Workers/runtime/image-worker-slots'
 MARKER='npc-spritesheet-ready.json'
-READY='workflow.npc-spritesheet-renderer-ready.v2'
+READY='workflow.npc-spritesheet-renderer-ready.v3'
 PROVIDER='codex-native-imagegen'
 FIELDS=('schemaVersion','projectId','npcId','name','portraitName','variants','motionPrompt')
 MAX_BODY=16*1024*1024
 MAX_PNG=5*1024*1024
 def sha(raw):return hashlib.sha256(raw).hexdigest()
-def resultref(oid,npc,d=None):return f'binari/npcs/{npc}/spritesheets/{oid}'+(f'/{d}/metadata.json' if d else '')
+def resultref(oid,npc,d=None,v=None):return f'binari/npcs/{npc}/spritesheets/{oid}'+(f'/{d}/{v}/metadata.json' if d else '')
 def checked_graph(db,oid):
  need(match(oid,OFFICIAL))
  run=db.execute('SELECT * FROM workflow_runs WHERE official_request_id=?',(oid,)).fetchone()
@@ -35,21 +35,29 @@ def checked_graph(db,oid):
  p=strict_json(raw)
  need(sha(raw)==run['payload_sha256'] and canonical(p)==raw and keys(p,FIELDS) and p['schemaVersion']==SCHEMA and p['projectId']=='binari'
       and match(p['npcId'],r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}') and match(p['portraitName'],r'(?:standard-(?:idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})'))
- rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 9',(oid,)).fetchall()
- need(len(rows)==8)
+ variants=p['variants']
+ need(type(variants)is list and 1<=len(variants)<=2 and all(v in ('quarter','pixel') for v in variants) and len(set(variants))==len(variants))
+ rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 33',(oid,)).fetchall()
+ need(len(rows)==16*len(variants))
  by_id={r['task_id']:r for r in rows}
  mapped={}
- prior=None
  for direction in DIRECTIONS:
-  key='npc_spritesheet_'+direction; task_id='workflow.task.'+sha(canonical([oid,key]))
-  row=by_id.get(task_id)
-  task_input={**p,'direction':direction}
-  need(row is not None and row['task_key']==key and row['task_type']==TASK and row['worker_type']=='image'
-       and row['depends_on_task_id']==prior and row['task_input']==canonical(task_input).decode()
-       and all(row[c] is None for c in row.keys() if c.startswith('depends_on_task_id_')))
-  if row['status']=='completed':need(row['result_ref']==resultref(oid,p['npcId'],direction))
-  mapped[task_id]=(row,task_input)
-  prior=task_id
+  for variant in variants:
+   prior=None
+   for finish in (False,True):
+    key=f'npc_spritesheet_{direction}_{variant}'+('_postprocess' if finish else '')
+    task_id='workflow.task.'+sha(canonical([oid,key]))
+    row=by_id.get(task_id)
+    task_input={**p,'direction':direction,'variant':variant}
+    need(row is not None and row['task_key']==key and row['task_type']==(FAMILY+'.postprocess' if finish else TASK)
+         and row['worker_type']==('postprocess' if finish else 'image') and row['depends_on_task_id']==prior
+         and row['task_input']==canonical(task_input).decode()
+         and all(row[c] is None for c in row.keys() if c.startswith('depends_on_task_id_')))
+    if row['status']=='completed':
+     need(row['result_ref']==resultref(oid,p['npcId'],direction,variant) if finish else
+          match(row['result_ref'],r'sprite\.transient\.[a-f0-9]{64}'))
+    mapped[task_id]=(row,task_input)
+    prior=task_id
  return run,mapped,p
 
 def available_renderer():
@@ -85,10 +93,12 @@ class WorkflowNpcSprite:
    with self.planner.snapshot() as db:
     _,mapped,p=checked_graph(db,oid)
     need(all(row['status']=='completed' for row,_ in mapped.values()))
-   summary=self.call('result',{'officialRequestId':oid,'npcId':p['npcId']})['directions']
-   need(type(summary)is list and len(summary)==8)
-   for direction,m in zip(DIRECTIONS,summary):
-    need(m['officialRequestId']==oid and m['direction']==direction and all(m[k]==p[k] for k in FIELDS if k!='schemaVersion'))
+   summary=self.call('result',{'officialRequestId':oid,'npcId':p['npcId'],'variants':p['variants']})['directions']
+   directions=[(d,v) for d in DIRECTIONS for v in p['variants']]
+   need(type(summary)is list and len(summary)==len(directions))
+   for (direction,variant),m in zip(directions,summary):
+    need(m['officialRequestId']==oid and m['direction']==direction and m['variants']==[variant]
+         and all(m[k]==p[k] for k in FIELDS if k not in ('schemaVersion','variants')))
    return {'ok':True,'resultRef':resultref(oid,p['npcId'])}
   need(op in ('read','asset','publish') and keys(packet,('claim','referenceSha256','artifacts') if op=='publish' else ('claim',)))
   c=packet['claim'];need(keys(c,CLAIM) and c['projectId']=='binari' and match(c['officialRequestId'],OFFICIAL)
@@ -103,16 +113,19 @@ class WorkflowNpcSprite:
    need(run['reason'] is None and run['payload_sha256']==c['payloadSha256'] and
       row['status']=='running' and row['result_ref'] is None and row['updated_at']==c['claimStamp']
       and 0<=run['registered_at']<=c['claimStamp'] and (prior is None or mapped[prior][0]['status']=='completed'))
+  variant=p.pop('variant')
+  p['variants']=[variant]
   if op in ('read','asset'):
+   need(row['worker_type']=='image')
    ref,raw=self.checked_source(p)
    if op=='asset':return raw
    return {**p,'reference':ref,'referenceSha256':ref['sha256']}
-  need(match(packet['referenceSha256'],HASH))
+  need(row['worker_type']=='postprocess' and match(packet['referenceSha256'],HASH))
   with optionally_save(self.planner,c,True,continuation=True):
    value=self.call('publish',{'npcId':p['npcId'],'officialRequestId':oid,'request':p,
     'referenceSha256':packet['referenceSha256'],'artifacts':packet['artifacts']})
    need(value['officialRequestId']==oid and value['direction']==p['direction'] and value['reference']['sha256']==packet['referenceSha256'])
-  return {'ok':True,'resultRef':resultref(oid,p['npcId'],p['direction'])}
+  return {'ok':True,'resultRef':resultref(oid,p['npcId'],p['direction'],variant)}
 
 def serve(handler):
  return serve_cinematic(handler,attribute='workflow_npc_spritesheet',path=PATH,capability=CAP,body_limits={PATH:MAX_BODY},implementation=WorkflowNpcSprite)

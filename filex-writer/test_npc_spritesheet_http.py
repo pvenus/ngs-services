@@ -17,7 +17,7 @@ def atlas(variant,raw):
          'width':1344,'height':1056,'columns':3,'rows':3,'frameCount':9}
 
 class NpcSpriteHttp(UnifiedFixture):
- def test_eight_serial_claims_pinned_sources_atomic_publish_and_terminal_readback(self):
+ def test_independent_claims_pinned_sources_and_terminal_readback(self):
   who='npc.fixture'; oid='request.official.'+'a'*64
   rid=self.data/'npcs'/who
   plate=png(b'\xca\x42\x05\xff',12,13)
@@ -45,42 +45,43 @@ s.acknowledge(oid);s.close();"""
   self.assertTrue(svc.ready())
   self.assertFalse(WorkflowNpcSprite(verifier,writer_factory=factory,readiness=lambda:False).ready())
   rawA=png(b'\x22\x15\x60\xff',1344,1056);rawB=png(b'\xe0\xa0\x60\xff',1344,1056)
-  artifacts=[atlas('quarter',rawA),atlas('pixel',rawB)]
-  def claim(d,stamp):
+  def claim(d,variant,stamp,finish=False):
+   key=f'npc_spritesheet_{d}_{variant}'+('_postprocess' if finish else '')
    with sqlite3.connect(db) as c:
-    item=c.execute('SELECT task_id FROM workflow_tasks WHERE task_key=?',('npc_spritesheet_'+d,)).fetchone()[0]
+    item=c.execute('SELECT task_id FROM workflow_tasks WHERE task_key=?',(key,)).fetchone()[0]
     c.execute("UPDATE workflow_tasks SET status='running',updated_at=? WHERE task_id=?",(stamp,item))
    return {'officialRequestId':oid,'projectId':'binari','taskId':item,'claimStamp':stamp,
            'payloadSha256':sha(json.dumps(request,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode())}
-  with self.assertRaises(ValueError):svc.operate('read',{'claim':claim('e',2)})
+  def complete(c,result):
+   with sqlite3.connect(db) as saved:saved.execute("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE task_id=?",(result,c['taskId']))
   with self.assertRaises(ValueError):svc.operate('result',{'officialRequestId':oid})
-  for i,d in enumerate(DIRECTIONS):
-   c=claim(d,3+i); r=svc.operate('read',{'claim':c})
-   self.assertEqual(r['direction'],d)
-   self.assertEqual(r['reference']['direction'],{'e':'se','w':'sw'}.get(d,d))
-   selected=prepared if d=='n' else plate
-   self.assertEqual(r['reference']['stage'],'sprite-quarter' if d=='n' else 'original')
-   self.assertEqual(svc.operate('asset',{'claim':c}),selected)
-   command={'claim':c,'referenceSha256':sha(selected),'artifacts':artifacts}
-   if d=='n':
-    source=svc.call('source',{'npcId':who,'portraitName':'named-combat','direction':'n','variants':['pixel']})
-    self.assertEqual(source['reference']['stage'],'sprite-pixel')
-    self.assertEqual(base64.b64decode(source['base64']),pix_prepared)
-   if d=='n':
-    with self.assertRaises(ValueError):svc.operate('publish',{**command,'artifacts':[artifacts[0],{**artifacts[1],'width':100}]})
-    with self.assertRaises(ValueError):svc.operate('publish',{**command,'referenceSha256':'d'*64})
-    with self.assertRaises(ValueError):svc.operate('publish',{**command,'artifacts':[{**a,'width':1600,'height':1280,'columns':5,'rows':4,'frameCount':20} for a in artifacts]})
-    self.assertFalse((rid/'spritesheets'/oid).exists())
-   out=svc.operate('publish',command)
-   self.assertEqual(out,svc.operate('publish',command))
-   self.assertEqual(out['resultRef'],resultref(oid,who,d))
-   folder=rid/'spritesheets'/oid/d
-   self.assertEqual(sorted(p.name for p in folder.iterdir()),['metadata.json','pixel.png','quarter.png'])
-   self.assertEqual((folder/'quarter.png').read_bytes(),rawA)
-   self.assertEqual((folder/'pixel.png').read_bytes(),rawB)
-   with sqlite3.connect(db) as saved:saved.execute("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE task_id=?",(out['resultRef'],c['taskId']))
+  for i,d in enumerate(reversed(DIRECTIONS)):
+   for v in ('pixel','quarter'):
+    c=claim(d,v,3+i)
+    r=svc.operate('read',{'claim':c})
+    self.assertEqual(r['variants'],[v])
+    self.assertEqual(r['direction'],d)
+    self.assertEqual(r['reference']['direction'],{'e':'se','w':'sw'}.get(d,d))
+    selected=(pix_prepared if v=='pixel' else prepared) if d=='n' else plate
+    self.assertEqual(svc.operate('asset',{'claim':c}),selected)
+    raw=rawA if v=='quarter' else rawB
+    command={'claim':c,'referenceSha256':sha(selected),'artifacts':[atlas(v,raw)]}
+    with self.assertRaises(ValueError):svc.operate('publish',command)
+    complete(c,'sprite.transient.'+'b'*64)
+    c=claim(d,v,30+i,True)
+    command['claim']=c
+    with self.assertRaises(ValueError):svc.operate('read',{'claim':c})
+    if i==0:
+     with self.assertRaises(ValueError):svc.operate('publish',{**command,'artifacts':[dict(atlas(v,raw),width=100)]})
+    out=svc.operate('publish',command)
+    self.assertEqual(out,svc.operate('publish',command))
+    self.assertEqual(out['resultRef'],resultref(oid,who,d,v))
+    folder=rid/'spritesheets'/oid/d/v
+    self.assertEqual(sorted(p.name for p in folder.iterdir()),['metadata.json',v+'.png'])
+    self.assertEqual((folder/(v+'.png')).read_bytes(),raw)
+    complete(c,out['resultRef'])
   self.assertEqual(svc.operate('result',{'officialRequestId':oid}),{'ok':True,'resultRef':resultref(oid,who)})
-  fn=rid/'spritesheets'/oid/'n'/'quarter.png'
+  fn=rid/'spritesheets'/oid/'n'/'quarter'/'quarter.png'
   fn.write_bytes(rawB)
   with self.assertRaises(ValueError):svc.operate('result',{'officialRequestId':oid})
   self.call('/v1/scopes/concept/workflow/npc-spritesheet/result','concept',{'npcId':who,'officialRequestId':oid},status=404)
