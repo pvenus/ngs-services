@@ -22,7 +22,10 @@ def checked_graph(db,oid):
  raw=r['payload'].encode()
  p=strict_json(raw)
  fields=('schemaVersion','projectId','npcId','name','portrait','motionPrompt')
- need((keys(p,fields) or keys(p,(*fields,'seed')) and type(p['seed']) is int and 0<=p['seed']<2**48) and p['projectId']=='binari' and p['schemaVersion']==SCHEMA and sha(raw)==r['payload_sha256'])
+ need(keys(p,(*fields,*(k for k in ('seed','fps','steps') if k in p))) and
+  ('seed' not in p or type(p['seed']) is int and 0<=p['seed']<2**48) and
+  ('fps' not in p or type(p['fps']) is int and p['fps'] in (16,24)) and
+  ('steps' not in p or type(p['steps']) is int and p['steps'] in (4,8,12,16,20)) and p['projectId']=='binari' and p['schemaVersion']==SCHEMA and sha(raw)==r['payload_sha256'])
  rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 2',(oid,)).fetchall()
  need(len(rows)==1)
  t=rows[0]
@@ -55,7 +58,7 @@ class WorkflowNpcI2v:
    ref=f'binari/npcs/{p["npcId"]}/i2v-animations/{oid}/metadata.json'
    need(t['result_ref']==ref)
    m=self.call('result',{'npcId':p['npcId'],'officialRequestId':oid})
-   need(m['officialRequestId']==oid and all(m.get(k)==p[k] for k in ('npcId','name','portrait','motionPrompt')) and ('seed' not in p or m.get('seed')==p['seed']))
+   need(m['officialRequestId']==oid and all(m.get(k)==p[k] for k in ('npcId','name','portrait','motionPrompt')) and all(k not in p or m.get(k)==p[k] for k in ('seed','fps','steps')))
    return {'ok':True,'resultRef':ref}
   need(op in ('read','asset','publish') and keys(packet,('claim','artifact') if op=='publish' else ('claim',)))
   with exact_claim(self.planner,packet['claim'],checked_graph) as (oid,p):
@@ -69,7 +72,7 @@ class WorkflowNpcI2v:
    with optionally_save(self.planner,packet['claim'],True,continuation=True):
     a=packet['artifact']
     m=self.call('publish',{'npcId':p['npcId'],'officialRequestId':oid,'request':p,'artifact':a})
-    need(m['officialRequestId']==oid and m['sha256']==a['sha256'] and all(m.get(k)==p[k] for k in ('npcId','name','portrait','motionPrompt')) and ('seed' not in p or m.get('seed')==p['seed']))
+    need(m['officialRequestId']==oid and m['sha256']==a['sha256'] and all(m.get(k)==p[k] for k in ('npcId','name','portrait','motionPrompt')) and all(k not in p or m.get(k)==p[k] for k in ('seed','fps','steps')))
    return {'ok':True,'resultRef':f'binari/npcs/{p["npcId"]}/i2v-animations/{oid}/metadata.json'}
 
 def serve(handler):

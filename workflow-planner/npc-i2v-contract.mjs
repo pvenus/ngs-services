@@ -1,5 +1,7 @@
 export const npcI2vType='npc.animation.i2v',npcI2vSchema='ngs.npc-animation-i2v.v1';
 export const npcI2vKey='npc_i2v_render',npcI2vTask='npc.animation.i2v.render';
+export const npcI2vFps=[16,24],npcI2vSteps=[4,8,12,16,20];
+export const npcI2vSettings=({fps=16,steps=4}={})=>({fps,steps,frameCount:fps+1});
 export const npcI2vSeedMax=2**48-1;
 export const validNpcI2vSeed=v=>Number.isSafeInteger(v)&&v>=0&&v<=npcI2vSeedMax;
 export const npcI2vStages=['original','quarter','pixel'];
@@ -20,7 +22,11 @@ export function npcI2vReferenceInfo(referencePath,npcId){
 }
 export function validateNpcI2v(p,project='binari'){
  const fields=['schemaVersion','projectId','npcId','name','portrait','motionPrompt'];
- if(!(keys(p,fields)||keys(p,[...fields,'seed'])&&validNpcI2vSeed(p.seed))||project!=='binari'||p.projectId!==project||
+ const optional=['seed','fps','steps'];
+ if(!keys(p,[...fields,...optional.filter(k=>p&&Object.hasOwn(p,k))])||
+  (Object.hasOwn(p,'seed')&&!validNpcI2vSeed(p.seed))||
+  (Object.hasOwn(p,'fps')&&!npcI2vFps.includes(p.fps))||
+  (Object.hasOwn(p,'steps')&&!npcI2vSteps.includes(p.steps))||project!=='binari'||p.projectId!==project||
   p.schemaVersion!==npcI2vSchema||!matches(p.npcId,npcI2vId)||!text(p.name,90)||/[\r\n\t]/u.test(p.name)||
   !keys(p.portrait,['referencePath','sha256'])||!npcI2vReferenceInfo(p.portrait.referencePath,p.npcId)||!matches(p.portrait.sha256,hash)||
   !text(p.motionPrompt,1000)||new TextEncoder().encode(p.motionPrompt).length>2000||/\bembedding:/iu.test(p.motionPrompt))
@@ -29,7 +35,7 @@ export function validateNpcI2v(p,project='binari'){
 }
 export const npcI2vPayloadSchema={type:'object',additionalProperties:false,
  required:['schemaVersion','projectId','npcId','name','portrait','motionPrompt'],
- properties:{seed:{type:'integer',minimum:0,maximum:npcI2vSeedMax},schemaVersion:{const:npcI2vSchema},projectId:{const:'binari'},npcId:{type:'string',pattern:npcI2vId.source},
+ properties:{fps:{enum:npcI2vFps},steps:{enum:npcI2vSteps},seed:{type:'integer',minimum:0,maximum:npcI2vSeedMax},schemaVersion:{const:npcI2vSchema},projectId:{const:'binari'},npcId:{type:'string',pattern:npcI2vId.source},
  name:{type:'string',minLength:1,maxLength:90},motionPrompt:{type:'string',minLength:1,maxLength:1000},
  portrait:{type:'object',additionalProperties:false,required:['referencePath','sha256'],
   properties:{referencePath:{type:'string',pattern:npcI2vReferencePath.source},sha256:{type:'string',pattern:hash.source}}}}};

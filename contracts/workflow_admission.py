@@ -24,7 +24,9 @@ def validate_aggregate(request,request_type):
   path_match=re.fullmatch(path_pattern,ref) if type(ref)is str else None
   new_pin=path_match is not None and set(pin)=={'referencePath','sha256'} and path_match[1]==request.get('npcId')
   name=request.get('name');prompt=request.get('motionPrompt')
-  if (schema!='ngs.npc-animation-i2v.v1' or (set(request)-{'seed'})!={'schemaVersion','projectId','npcId','name','portrait','motionPrompt'} or
+  if (schema!='ngs.npc-animation-i2v.v1' or (set(request)-{'seed','fps','steps'})!={'schemaVersion','projectId','npcId','name','portrait','motionPrompt'} or
+      ('fps' in request and (type(request['fps']) is not int or request['fps'] not in (16,24))) or
+      ('steps' in request and (type(request['steps']) is not int or request['steps'] not in (4,8,12,16,20))) or
       ('seed' in request and (type(request['seed']) is not int or not 0<=request['seed']<2**48)) or
       request.get('projectId')!='binari' or not match(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}',request.get('npcId')) or
       not new_pin or not match(r'[0-9a-f]{64}',pin['sha256']) or
