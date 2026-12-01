@@ -1,0 +1,71 @@
+export const storyTypes=Object.freeze(['story.generate','story.update']);
+export const storySchemas=Object.freeze(['ngs.story-generate.v1','ngs.story-update.v1']);
+export const storyTask='story_script';
+export const storyPds='/v1/stories/ownership/workflow-story';
+export const storyRef=id=>'binari/cinematics/stories/'+id+'/metadata.json';
+const slugPattern='^[a-z][a-z0-9_-]{0,63}$';
+const officialPattern='^request\\.official\\.[a-f0-9]{64}$',hashPattern='^[a-f0-9]{64}$';
+const slug=new RegExp(slugPattern,'u'),official=new RegExp(officialPattern,'u'),hash=new RegExp(hashPattern,'u');
+const exact=(v,ks)=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===ks.length&&ks.every(k=>Object.hasOwn(v,k));
+const txt=(v,max)=>typeof v==='string'&&v.length>0&&v.length<=max&&v===v.trim()&&!/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/u.test(v)&&v.isWellFormed();
+const ident=(v,re)=>typeof v==='string'&&v===v.trim()&&re.test(v);
+const canonical=value=>JSON.stringify(value,(_key,v)=>v!==null&&typeof v==='object'&&!Array.isArray(v)?
+ Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
+const size=v=>new TextEncoder().encode(v).length;
+export function validStoryScript(v){
+ if(!exact(v,['roles','beats'])||!Array.isArray(v.roles)||v.roles.length>32||!Array.isArray(v.beats)||v.beats.length<1||v.beats.length>128)return false;
+ const roles=new Set(),beats=new Set();
+ for(const r of v.roles){
+  if(!exact(r,['id','label','description'])||!ident(r.id,slug)||roles.has(r.id)||!txt(r.label,100)||!txt(r.description,1000))return false;
+  roles.add(r.id);
+ }
+ for(const b of v.beats){
+  if(!exact(b,['id','kind','roleId','text','direction'])||!ident(b.id,slug)||beats.has(b.id)||!['dialogue','direction','cinematic'].includes(b.kind)||
+   !txt(b.direction,1000)||!(b.kind==='dialogue'?roles.has(b.roleId)&&txt(b.text,4000):b.roleId===null&&b.text===''))return false;
+  beats.add(b.id);
+ }
+ return size(canonical(v))<=40*1024;
+}
+export function validStoryBindings(v,script){
+ if(!exact(v,['actors','cinematics','tts']))return false;
+ for(const [name,owner,ref,pattern,ids] of [
+  ['actors','roleId','actorId',official,script.roles.map(x=>x.id)],
+  ['cinematics','beatId','cinematicId',official,script.beats.filter(x=>x.kind==='cinematic').map(x=>x.id)],
+  ['tts','beatId','voiceId',official,script.beats.filter(x=>x.kind==='dialogue').map(x=>x.id)]]){
+  const rows=v[name], allowed=new Set(ids),seen=new Set();
+  if(!Array.isArray(rows)||rows.length>allowed.size)return false;
+  for(const row of rows){
+   if(!exact(row,name==='tts'?[owner,ref,'sha256']:[owner,ref])||!allowed.has(row[owner])||seen.has(row[owner])||
+      !ident(row[ref],pattern)||name==='tts'&&!ident(row.sha256,hash))return false;
+   seen.add(row[owner]);
+  }
+ }
+ return true;
+}
+export function validateStory(v,type){
+ const i=storyTypes.indexOf(type),base=['schemaVersion','projectId'];
+ if(i<0||!exact(v,i===0?[...base,'title','intent']:[...base,'storyId','expectedRevision','expectedOfficialRequestId','script','bindings'])||
+  v.schemaVersion!==storySchemas[i]||v.projectId!=='binari'||!(
+   i===0?txt(v.title,100)&&txt(v.intent,4000):ident(v.storyId,official)&&ident(v.expectedOfficialRequestId,official)&&
+    Number.isSafeInteger(v.expectedRevision)&&v.expectedRevision>=1&&v.expectedRevision<Number.MAX_SAFE_INTEGER&&
+    validStoryScript(v.script)&&validStoryBindings(v.bindings,v.script)))
+  throw Error('NGS_STORY_PAYLOAD_INVALID');
+ const raw=canonical(v);
+ if(size(raw)>44*1024)throw Error('NGS_STORY_PAYLOAD_INVALID');
+ return raw;
+}
+const obj=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false});
+const str=(minLength,maxLength)=>({type:'string',minLength,maxLength});
+const match=pattern=>({type:'string',pattern});
+const array=(items,minItems,maxItems)=>({type:'array',items,minItems,maxItems});
+const id=match(officialPattern),slugSchema=match(slugPattern);
+const dialogue=obj({id:slugSchema,kind:{const:'dialogue'},roleId:slugSchema,text:str(1,4000),direction:str(1,1000)});
+const cue=obj({id:slugSchema,kind:{enum:['direction','cinematic']},roleId:{type:'null'},text:{const:''},direction:str(1,1000)});
+export const storyScriptSchema=obj({roles:array(obj({id:slugSchema,label:str(1,100),description:str(1,1000)}),0,32),
+ beats:array({oneOf:[dialogue,cue]},1,128)});
+const bindingSchema=obj({actors:array(obj({roleId:slugSchema,actorId:id}),0,32),
+ cinematics:array(obj({beatId:slugSchema,cinematicId:id}),0,128),
+ tts:array(obj({beatId:slugSchema,voiceId:id,sha256:match(hashPattern)}),0,128)});
+export const storyPayloadSchemas=storySchemas.map((schema,i)=>obj({schemaVersion:{const:schema},projectId:{const:'binari'},
+ ...(i===0?{title:str(1,100),intent:str(1,4000)}:{storyId:id,expectedRevision:{type:'integer',minimum:1,maximum:Number.MAX_SAFE_INTEGER-1},
+ expectedOfficialRequestId:id,script:storyScriptSchema,bindings:bindingSchema})}));

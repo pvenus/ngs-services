@@ -95,6 +95,33 @@ class Tests(unittest.TestCase):
     def prepare(self, base=PIN):
         return m.prepare(self.gh, self.repo, self.control, base, self.backend)
 
+    def test_actor_and_story_unified_require_the_complete_bound_modules(self):
+        w = self.repo / 'filex-writer'
+        for name in m.STORY_UNIFIED_CLOSURE - m.CLOSURE:
+            (w / name).write_text('fixture = True\n')
+        (w / 'scopes.json').write_bytes((Path(__file__).resolve().parents[2]/'filex-writer/scopes.json').read_bytes())
+        (w / 'server.py').write_text('from map_store import fixture\nfrom assembly_store import fixture\n'
+            'from npc_i2v_store import fixture\nfrom actor_store import fixture\nfrom story_store import fixture\n')
+        (w / 'Dockerfile').write_bytes(m.dockerfile('python:3.12-slim',unified=True,map_workflow=True,
+            assembly_workflow=True,i2v_workflow=True,actor_workflow=True,story_workflow=True))
+        def snapshot(name):
+            m.git(self.repo,'add','.')
+            m.git(self.repo,'-c','user.name=fixture','-c','user.email=fixture@example.test',
+                  '-c','commit.gpgsign=false','commit','-qm',name)
+            return m.git(self.repo,'rev-parse','HEAD').decode().strip()
+        good=snapshot('full actor story closure')
+        _,blobs=m.closure(self.repo,good)
+        self.assertEqual(set(blobs),m.STORY_UNIFIED_CLOSURE)
+        self.assertTrue(set(m.ACTOR_FILES+m.STORY_FILES)<=set(blobs))
+        self.assertNotIn('ignored-material.txt',blobs)
+        smoke=m.unified_smoke([],assembly=True,actor=True,story=True)
+        compile(smoke,'fixture smoke','exec')
+        self.assertIn(b'/v1/scopes/cinematics/workflow/stories',smoke)
+        (w/'story_contract.py').unlink()
+        incomplete=snapshot('missing story contract')
+        with self.assertRaisesRegex(m.Refused,'FILEX_SOURCE_MISSING'):
+            m.closure(self.repo,incomplete)
+
     def test_preparation_only_exports_exact_committed_files_once(self):
         (self.repo / "filex-writer/server.py").write_text("uncommitted")
         out = self.prepare()

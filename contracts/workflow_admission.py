@@ -7,6 +7,9 @@ import unicodedata
 _actor_spec=importlib.util.spec_from_file_location('ngs_shared_actor_contract',Path(__file__).with_name('actor_contract.py'))
 _actor_contract=importlib.util.module_from_spec(_actor_spec)
 _actor_spec.loader.exec_module(_actor_contract)
+_story_spec=importlib.util.spec_from_file_location('ngs_shared_story_contract',Path(__file__).with_name('story_contract.py'))
+_story_contract=importlib.util.module_from_spec(_story_spec)
+_story_spec.loader.exec_module(_story_contract)
 
 def valid_portrait_direction_repair(request):
  def m(pattern,value):return type(value) is str and re.fullmatch(pattern,value) is not None
@@ -215,7 +218,9 @@ def validate_route_request(request, contract):
  def ident(v):return isinstance(v,str) and re.fullmatch(r'[A-Za-z0-9._:-]{1,128}',v) is not None
  def text(v,n=1):return isinstance(v,str) and n<=len(v.strip())<=4000
  if request.get('projectId')!='binari':fail()
- if kind in _actor_contract.REQUEST:
+ if kind in _story_contract.REQUEST:
+  if not _story_contract.request(request,kind):fail()
+ elif kind in _actor_contract.REQUEST:
   if not _actor_contract.request(request,kind):fail()
  elif kind in ('npc-animation-scale-up','npc-animation-scale-down'):
   pins=request.get('expected')

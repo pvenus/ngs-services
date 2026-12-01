@@ -195,7 +195,7 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                     if url.path==WRITER+'/read':return self.reply(200,workflow_props.read(body))
                     if not keys(body,('pin','assetId')):raise ValueError('prop asset input')
                     return self.reply(200,workflow_props.read(body['pin'],body['assetId']))
-                if url.path in ('/v1/workflow/audio-effect','/v1/workflow/audio-tts/voice','/v1/workflow/audio','/v1/workflow/audio/read','/v1/workflow/audio-import',
+                if url.path in ('/v1/workflow/audio-effect','/v1/workflow/audio-tts/voice','/v1/workflow/audio-tts/story-pin','/v1/workflow/audio','/v1/workflow/audio/read','/v1/workflow/audio-import',
                                 '/v1/workflow/audio-separate','/v1/workflow/audio-separate/read',
                                 '/v1/workflow/audio-separate/asset'):
                     from workflow_audio_store import AudioResult,Rejected,MAX_BODY,SEPARATE_PATH,IMPORT_PATH,EFFECT_PATH,EFFECT_LIMIT,TTS_VOICE_PATH
@@ -206,7 +206,7 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                         raise ValueError('workflow audio transport')
                     n=self.headers.get('Content-Length','')
                     reading=url.path.endswith('/read');asset=url.path.endswith('/asset')
-                    limit=4096 if reading or asset else ((EFFECT_LIMIT+2)//3)*4+8192 if url.path in (EFFECT_PATH,TTS_VOICE_PATH) else MAX_BODY
+                    limit=4096 if reading or asset or url.path.endswith('/story-pin') else ((EFFECT_LIMIT+2)//3)*4+8192 if url.path in (EFFECT_PATH,TTS_VOICE_PATH) else MAX_BODY
                     if not n.isdecimal() or len(n)>10 or not 0<int(n)<=limit:
                         raise ValueError('workflow audio body')
                     self.connection.settimeout(15)
@@ -216,6 +216,7 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                         value=json.loads(raw)
                         if url.path==EFFECT_PATH:result=workflow_audio.effect_publish(value)
                         elif url.path==TTS_VOICE_PATH:result=workflow_audio.tts_voice_publish(value)
+                        elif url.path=='/v1/workflow/audio-tts/story-pin':result=workflow_audio.tts_story_pin(value)
                         elif url.path==IMPORT_PATH:result=workflow_audio.import_publish(value)
                         elif url.path.startswith(SEPARATE_PATH):
                             result=(workflow_audio.separation_read(value,asset=asset) if reading or asset
@@ -601,12 +602,16 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                     if url.path in (ACTOR,ACTOR+'/result') and hasattr(store,'cinematic_source_generate'):
                         from actor_store import call as actor_call
                         routes.update({ACTOR:lambda p:actor_call(store,'publish',p),ACTOR+'/result':lambda p:actor_call(store,'result',p)})
+                    STORY='/v1/workflow/stories'
+                    if url.path in (STORY,STORY+'/result') and hasattr(store,'cinematic_source_generate'):
+                        from story_store import call as story_call
+                        routes.update({STORY:lambda p:story_call(store,'publish',p),STORY+'/result':lambda p:story_call(store,'result',p)})
                     action=routes.get(url.path)
                     if self.command!='POST' or action is None:return self.reply(404,{'error':'NOT_FOUND'})
                     n=self.headers.get('Content-Length','')
                     if (url.query or self.headers.get('Origin') is not None or self.headers.get('Transfer-Encoding') is not None or
                         self.headers.get('Content-Type')!='application/json' or not n.isascii() or not n.isdecimal() or
-                        len(n)>9 or not 0<int(n)<=(BACKGROUND_BODY if url.path==BACKGROUND_ROUTE else CINEMATIC_BODY if url.path in (CINEMATIC_ROUTE,SOURCE_ROUTE) else BACKGROUND_BODY if url.path==SEQUENCE_ROUTE+'/frame' else 64*1024 if url.path in (SEQUENCE_ROUTE,PLAYBACK_ROUTE,PLAYBACK_ROUTE+'/result',MAP_ROUTE,MAP_ROUTE+'/metadata-update',ASSEMBLY,ASSEMBLY+'/metadata-update',ACTOR) else 4096)):
+                        len(n)>9 or not 0<int(n)<=(BACKGROUND_BODY if url.path==BACKGROUND_ROUTE else CINEMATIC_BODY if url.path in (CINEMATIC_ROUTE,SOURCE_ROUTE) else BACKGROUND_BODY if url.path==SEQUENCE_ROUTE+'/frame' else 64*1024 if url.path in (SEQUENCE_ROUTE,PLAYBACK_ROUTE,PLAYBACK_ROUTE+'/result',MAP_ROUTE,MAP_ROUTE+'/metadata-update',ASSEMBLY,ASSEMBLY+'/metadata-update',ACTOR,STORY) else 4096)):
                         raise ValueError('cinematic transport')
                     def distinct(values):
                         out=dict(values)

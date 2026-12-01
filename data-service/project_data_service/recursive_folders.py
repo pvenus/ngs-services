@@ -279,7 +279,7 @@ _CINEMATIC_DIRECT=(_CINEMATIC,'@root')
 _BACKGROUND=(_CINEMATIC,'backgrounds')
 _BACKGROUND_DIRECT=(*_BACKGROUND,'@root')
 _DIRECT_ALIASES=(_CINEMATIC_DIRECT,_BACKGROUND_DIRECT)
-_CINEMATIC_GROUPS=('actors','assemblies','backgrounds','maps','meta','scene-index','sources','results','sequences')
+_CINEMATIC_GROUPS=('actors','stories','assemblies','backgrounds','maps','meta','scene-index','sources','results','sequences')
 _UI_GROUPS=('assets','titles')
 _CINEMATIC_ITEMS={'maps':'map','assemblies':'assembly'}
 _OFFICIAL_ITEM=re.compile(r'request\.official\.[a-f0-9]{64}')
@@ -403,7 +403,7 @@ def _discover_new_catalogs(folders,root,project,project_path,name,device,*,asset
         with _under(project,(name,)) as cinema:
             marker=_catalog_marker(cinema)
             if marker is None:return []
-            groups=_CINEMATIC_GROUPS if actor_scopes else tuple(g for g in _CINEMATIC_GROUPS if g!='actors')
+            groups=_CINEMATIC_GROUPS if actor_scopes else tuple(g for g in _CINEMATIC_GROUPS if g not in ('actors','stories'))
             children=[name+'/'+child for child in _child_dirs(cinema,device,groups)]
             try:
                 with _under(cinema,('scenes',)) as scenes:

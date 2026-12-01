@@ -1,0 +1,176 @@
+"""Request Service canonical intake -> Planner -> loopback PDS -> scoped Filex -> readback."""
+import json
+import os
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+import sqlite3
+import subprocess
+from threading import Thread
+from urllib.error import HTTPError
+from urllib.request import Request,urlopen
+from project_data_service.story_contract import PATH,CAP,wire
+from project_data_service.filex_cas_transport import FilexCASTransport
+from project_data_service.http_server import Handler
+from project_data_service.workflow_delete_claim import PrivatePlannerClaim
+from project_data_service.workflow_story import WorkflowStory
+from test_scope_registry import UnifiedFixture
+
+REPO=Path(__file__).resolve().parents[1]
+OID=lambda n:'request.official.'+n*64
+SCRIPT="""import {PlannerStore} from './workflow-planner/planner.mjs';
+import {validateOfficialSubmit} from './request-service/request-envelope.mjs';
+const [path,officialRequestId,body,requestType,claim]=process.argv.slice(1),payload=JSON.parse(body),s=new PlannerStore(path);
+const {schemaVersion,payloadSha256}=validateOfficialSubmit({sourceId:'local',idempotencyKey:officialRequestId,payload,requestType});
+s.stage({officialRequestId,requestType,projectId:'binari',schemaVersion,payload,payloadSha256,registeredAt:1,status:'registered'});
+s.acknowledge(officialRequestId);
+const task=s.db.prepare('SELECT * FROM workflow_tasks WHERE official_request_id=?').get(officialRequestId);
+if(task.task_key!=='story_script'||task.worker_type!=='document'||task.task_type!==requestType)throw Error('bad task binding');
+if(claim==='1')s.db.prepare("UPDATE workflow_tasks SET status='running',updated_at=11 WHERE task_id=?").run(task.task_id);
+console.log(JSON.stringify({officialRequestId,projectId:'binari',taskId:task.task_id,payloadSha256,claimStamp:11}));s.close();"""
+
+class StoryWorkflowFixture(UnifiedFixture):
+    def test_create_stale_update_and_independent_readback(self):
+        db=self.root/'story-planner.sqlite'
+        worker_root=Path(os.environ['NGS_STORY_E2E_WORKERS']) if os.environ.get('NGS_STORY_E2E_WORKERS') else None
+        script={'roles':[{'id':'guide','label':'서진','description':'길잡이'}],
+                'beats':[{'id':'entry','kind':'dialogue','roleId':'guide','text':'이쪽입니다.','direction':'차분하게'},
+                         {'id':'camera','kind':'cinematic','roleId':None,'text':'','direction':'마을을 비춘다.'}]}
+        create={'schemaVersion':'ngs.story-generate.v1','projectId':'binari','title':'첫 장면','intent':'마을로 들어선다.'}
+        def stage(char,p,kind='story.generate',claim=True):
+            return json.loads(subprocess.check_output(['node','--input-type=module','-e',SCRIPT,str(db),OID(char),
+                json.dumps(p),kind,str(int(claim))],cwd=REPO))
+        first=stage('a',create,claim=not worker_root)
+        db.chmod(0o600);st=db.stat()
+        planner=PrivatePlannerClaim(str(db),st.st_dev,st.st_ino)
+        def bind():
+            return FilexCASTransport({'schemaVersion':'pds-filex-cas.v1','projectId':'binari','enabled':True,'endpoint':self.origin,
+                'tokenFile':str(self.secret/'media'/'writer_token'),'writerScope':'cinematics'})
+        def audio_bind():
+            return FilexCASTransport({'schemaVersion':'pds-filex-cas.v1','projectId':'binari','enabled':True,'endpoint':self.origin,
+                'tokenFile':str(self.secret/'concept'/'writer_token'),'writerScope':'audio'})
+        app=ThreadingHTTPServer(('127.0.0.1',0),Handler)
+        app.workflow_story=WorkflowStory(planner,writer_factory=bind,audio_factory=audio_bind)
+        thread=Thread(target=app.serve_forever,daemon=True);thread.start()
+        def stop():app.shutdown();app.server_close();thread.join()
+        self.addCleanup(stop)
+        origin=f'http://127.0.0.1:{app.server_port}'
+        def call(route,packet=None,expect=200,extra=None):
+            req=Request(origin+route,data=None if packet is None else wire(packet),
+                headers={**({} if packet is None else {'Content-Type':'application/json'}),**(extra or {})})
+            try:
+                with urlopen(req,timeout=10) as r:self.assertEqual(r.status,expect);return json.load(r)
+            except HTTPError as e:
+                with e:self.assertEqual(e.code,expect);return json.load(e)
+        self.assertEqual(call(PATH),{'enabled':True,'schemaVersion':CAP})
+        notes={'script':script}
+        call(PATH,{'claim':first,'content':notes},403,{'Origin':'http://localhost'})
+        call(PATH,{'claim':{**first,'claimStamp':9},'content':notes},403)
+        call(PATH+'/result',{'officialRequestId':OID('a')},403)
+        if worker_root:
+            worker="""const [dbPath,officialRequestId,taskId,url,operation,notes]=process.argv.slice(1);
+const {runStoryFromPath}=await import('./workflow-production/document/story-worker.mjs');
+const publishStory=(claim,content)=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({claim,content})}).then(async r=>{if(r.ok)return r.json();throw Error(await r.text())});
+const result=await runStoryFromPath({dbPath,officialRequestId,taskId,operation,pds:{publishStory},render:async()=>JSON.parse(notes)});
+console.log(JSON.stringify(result));"""
+            worked=json.loads(subprocess.check_output(['node','--input-type=module','-e',worker,str(db),OID('a'),first['taskId'],origin+PATH,
+                'story.generate',json.dumps(notes)],cwd=worker_root))
+            self.assertEqual(worked['state'],'completed',worked)
+            published={'ok':True,'resultRef':worked['resultRef']}
+        else:
+            published=call(PATH,{'claim':first,'content':notes})
+        ref=f'binari/cinematics/stories/{OID("a")}/metadata.json'
+        self.assertEqual(published,{'ok':True,'resultRef':ref})
+        self.assertEqual(call(PATH+'/result',{'officialRequestId':OID('a')}),published)
+        self.call('/v1/scopes/ui/workflow/stories','media',{},status=404)
+        f=self.data/'cinematics'/'stories'/OID('a')/'metadata.json'
+        record=json.loads(f.read_bytes())
+        empty={'actors':[],'cinematics':[],'tts':[]}
+        self.assertEqual(record,{'schemaVersion':'ngs.story-metadata.v1','projectId':'binari','storyId':OID('a'),
+                         'officialRequestId':OID('a'),'revision':1,'title':create['title'],'intent':create['intent'],'bindings':empty,**notes})
+        revised={**script,'beats':[dict(script['beats'][0],text='이 길을 따라오세요.'),script['beats'][1]]}
+        from base64 import b64encode
+        from hashlib import sha256
+        from struct import pack
+        from concept_store import ConceptStore
+        from test_workflow_audio_http import wav
+        from test_workflow_native_media_http import image
+        from workflow_audio_store import AudioResult,wav_info
+        actor={'schemaVersion':'ngs.actor-metadata.v1','projectId':'binari','actorId':OID('f'),'officialRequestId':OID('f'),
+            'revision':1,'settings':{'name':'서진','npcId':'npc.seojin','tts':None,'motions':[]},'intent':'가이드','characterNotes':'마을 길잡이'}
+        self.call('/v1/scopes/cinematics/workflow/actors','media',{'expected':None,'state':actor})
+        root=self.data/'cinematics';still=image(32,32,37);source=sha256(still).hexdigest()
+        (root/'sources').mkdir()
+        (root/'sources'/f'{source}.png').write_bytes(still)
+        def box(kind,data):return pack('>I4s',len(data)+8,kind)+data
+        raw=box(b'ftyp',b'isom'+b'\0'*4)+box(b'moov',b'meta')+box(b'mdat',b'video')
+        clip={'schemaVersion':'ngs.cinematic-result.v1','projectId':'binari','officialRequestId':OID('e'),'sourceSha256':source,
+            'sha256':sha256(raw).hexdigest(),'bytes':len(raw),'mimeType':'video/mp4','width':512,'height':352,'fps':24,'frameCount':45}
+        self.call('/v1/scopes/cinematics/workflow/cinematics','media',{'manifest':clip,'base64':b64encode(raw).decode()})
+        audio=AudioResult(ConceptStore(self.data/'concept'),self.data/'audio',split={n:self.data/n for n in ('bgm','effect','tts')})
+        audio.migrate_layout()
+        voice=wav(1,24000,amplitude=200);voice_info=wav_info(voice,None,tts=True)
+        with audio.store.lock():
+            audio.publish_locked(self.data/'tts'/OID('9'),{'schemaVersion':'ngs.audio-tts-voice-result.v1','projectId':'binari',
+                'kind':'tts','ttsKind':'voice','officialRequestId':OID('9'),'audio':{'path':'audio.wav',**voice_info}},voice)
+        bindings={'actors':[{'roleId':'guide','actorId':OID('f')}],
+                  'cinematics':[{'beatId':'camera','cinematicId':OID('e')}],
+                  'tts':[{'beatId':'entry','voiceId':OID('9'),'sha256':voice_info['sha256']}]}
+        update={'schemaVersion':'ngs.story-update.v1','projectId':'binari','storyId':OID('a'),'expectedRevision':1,
+                'expectedOfficialRequestId':OID('a'),'script':revised,'bindings':bindings}
+        next_=stage('b',update,'story.update')
+        call(PATH,{'claim':next_,'content':notes},403)
+        self.assertEqual(json.loads(f.read_bytes()),record)
+        for idx,changed in [('6',{**bindings,'actors':[dict(bindings['actors'][0],actorId=OID('5'))]}),
+                            ('7',{**bindings,'cinematics':[dict(bindings['cinematics'][0],cinematicId=OID('5'))]}),
+                            ('8',{**bindings,'tts':[dict(bindings['tts'][0],sha256='6'*64)]})]:
+            bad=stage(idx,{**update,'bindings':changed},'story.update')
+            call(PATH,{'claim':bad,'content':{'script':revised}},409)
+            self.assertEqual(json.loads(f.read_bytes()),record)
+        next_=stage('c',update,'story.update')
+        self.assertEqual(call(PATH,{'claim':next_,'content':{'script':revised}}),published)
+        current=json.loads(f.read_bytes())
+        self.assertEqual(current,{**record,'revision':2,'officialRequestId':OID('c'),'script':revised,'bindings':bindings})
+        self.assertEqual(call(PATH+'/result',{'officialRequestId':OID('c')}),published)
+        self.assertEqual(call(PATH+'/result',{'officialRequestId':OID('a')}),published)
+        verify_planner="""import {PlannerStore} from './workflow-planner/planner.mjs';
+const [path,route]=process.argv.slice(1);
+const configured=await import('./workflow-planner/cinematic-readback.mjs');
+const original=globalThis.fetch;
+globalThis.fetch=(u,opts)=>original(route+new URL(u).pathname,opts);
+const s=new PlannerStore(path,{readCinematicPublication:configured.readCinematicPublication});
+const rows=s.terminalReady();
+console.log(JSON.stringify(await Promise.all(rows.map(async r=>[r.official_request_id,await s.verifyCompletion(r)]))));
+s.close();"""
+        settled=json.loads(subprocess.check_output(['node','--input-type=module','-e',verify_planner,str(db),origin],cwd=REPO))
+        self.assertEqual(sorted(settled),[[OID('a'),True],[OID('c'),True]])
+        stale=stage('d',update,'story.update')
+        call(PATH,{'claim':stale,'content':{'script':revised}},409)
+        self.assertEqual(json.loads(f.read_bytes()),current)
+        with sqlite3.connect(db) as q:
+            successful=q.execute("SELECT COUNT(*) FROM workflow_tasks WHERE task_key='story_script' AND status='completed' AND result_ref=?",(ref,)).fetchone()[0]
+        self.assertEqual(successful,2)
+
+
+    def test_recovers_exact_staged_script_before_accepting_a_regenerated_retry(self):
+        from unittest.mock import patch
+        from story_store import call as storage
+        from media_store import CinematicProjectStore
+        root=self.data/'cinematics';s=CinematicProjectStore(root)
+        sid=OID('a');head=root/'stories'/sid/'metadata.json';pending=root/'.story-pending'/(sid+'.json')
+        script={'roles':[],'beats':[{'id':'opening','kind':'direction','roleId':None,'text':'','direction':'문을 연다.'}]}
+        record={'schemaVersion':'ngs.story-metadata.v1','projectId':'binari','storyId':sid,'officialRequestId':sid,
+                'revision':1,'title':'첫 장면','intent':'길 안내','script':script,
+                'bindings':{'actors':[],'cinematics':[],'tts':[]}}
+        proof={'storyId':sid,'officialRequestId':sid,'revision':1}
+        write=s.write
+        def interrupted(path,value):
+            if path==head:raise OSError('fixture interrupted after durable Story proposal')
+            return write(path,value)
+        with patch.object(s,'write',side_effect=interrupted),self.assertRaises(OSError):
+            storage(s,'publish',{'expected':None,'state':record})
+        self.assertTrue(pending.is_file())
+        with self.assertRaises(FileNotFoundError):storage(s,'result',proof)
+        other={**script,'beats':[dict(script['beats'][0],direction='다른 화면')]}
+        self.assertEqual(storage(s,'publish',{'expected':None,'state':{**record,'script':other}}),record)
+        self.assertEqual(storage(s,'result',proof),record)
+        self.assertFalse(pending.exists())

@@ -1,0 +1,83 @@
+"""Strict Story requests, Codex scripts, and revision-guarded published metadata."""
+import json
+import re
+
+PATH='/v1/stories/ownership/workflow-story'
+CAP='workflow.story.v1'
+WRITER='/v1/workflow/stories'
+TASK='story_script'
+REQUEST=('story.generate','story.update')
+MAP={'story.generate':'ngs.story-generate.v1','story.update':'ngs.story-update.v1'}
+STATE='ngs.story-metadata.v1'
+OFFICIAL=r'request\.official\.[a-f0-9]{64}'
+SLUG=r'[a-z][a-z0-9_-]{0,63}'
+HASH=r'[a-f0-9]{64}'
+SAFE_INT=2**53-1
+LIMIT=64*1024
+TRIM='\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'
+
+def exact(v,fields):
+    return type(v)is dict and set(v)==set(fields)
+
+def match(v,pattern):
+    return type(v)is str and re.fullmatch(pattern,v) is not None
+
+def text(v,limit):
+    return (type(v)is str and bool(v) and len(v.encode('utf-16-le','surrogatepass'))<=limit*2 and
+            v==v.strip(TRIM) and not re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]',v))
+
+def revision(v,maximum=SAFE_INT):
+    return type(v)is int and 1<=v<=maximum
+
+def wire(v):
+    return json.dumps(v,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False).encode()
+
+def script(v):
+    if not (exact(v,('roles','beats')) and type(v['roles'])is list and len(v['roles'])<=32 and
+            type(v['beats'])is list and 1<=len(v['beats'])<=128):return False
+    roles=set()
+    for role in v['roles']:
+        if not (exact(role,('id','label','description')) and match(role['id'],SLUG) and role['id'] not in roles and
+                text(role['label'],100) and text(role['description'],1000)):return False
+        roles.add(role['id'])
+    beats=set()
+    for beat in v['beats']:
+        if not (exact(beat,('id','kind','roleId','text','direction')) and match(beat['id'],SLUG) and beat['id'] not in beats and
+                beat['kind'] in ('dialogue','direction','cinematic') and text(beat['direction'],1000)):return False
+        if beat['kind']=='dialogue':
+            if not (match(beat['roleId'],SLUG) and beat['roleId'] in roles and text(beat['text'],4000)):return False
+        elif beat['roleId'] is not None or beat['text']!='':return False
+        beats.add(beat['id'])
+    return len(wire(v))<=40*1024
+
+def empty_bindings():return {'actors':[],'cinematics':[],'tts':[]}
+
+def bindings(v,s):
+    if not exact(v,('actors','cinematics','tts')):return False
+    allowed={'actors':{x['id'] for x in s['roles']},
+             'cinematics':{x['id'] for x in s['beats'] if x['kind']=='cinematic'},
+             'tts':{x['id'] for x in s['beats'] if x['kind']=='dialogue'}}
+    for name,owner,ref,ref_pattern in [('actors','roleId','actorId',OFFICIAL),('cinematics','beatId','cinematicId',OFFICIAL),('tts','beatId','voiceId',OFFICIAL)]:
+        rows=v[name];extra=('sha256',) if name=='tts' else ();used=set()
+        if type(rows)is not list or len(rows)>len(allowed[name]):return False
+        for row in rows:
+            if not (exact(row,(owner,ref,*extra)) and match(row[owner],SLUG) and row[owner] in allowed[name] and
+                    row[owner] not in used and match(row[ref],ref_pattern) and (not extra or match(row['sha256'],HASH))):return False
+            used.add(row[owner])
+    return True
+
+def request(v,kind):
+    base=('schemaVersion','projectId')
+    extra=('title','intent') if kind==REQUEST[0] else ('storyId','expectedRevision','expectedOfficialRequestId','script','bindings')
+    return (kind in REQUEST and exact(v,base+extra) and v['schemaVersion']==MAP[kind] and v['projectId']=='binari' and
+            (text(v['title'],100) and text(v['intent'],4000) if kind==REQUEST[0] else match(v['storyId'],OFFICIAL) and
+             revision(v['expectedRevision'],SAFE_INT-1) and match(v['expectedOfficialRequestId'],OFFICIAL) and
+             script(v['script']) and bindings(v['bindings'],v['script'])) and len(wire(v))<=44*1024)
+
+def state(v):
+    return (exact(v,('schemaVersion','projectId','storyId','officialRequestId','revision','title','intent','script','bindings')) and
+         v['schemaVersion']==STATE and v['projectId']=='binari' and match(v['storyId'],OFFICIAL) and match(v['officialRequestId'],OFFICIAL) and
+         revision(v['revision']) and (v['revision']!=1 or v['storyId']==v['officialRequestId'] and v['bindings']==empty_bindings()) and
+         text(v['title'],100) and text(v['intent'],4000) and script(v['script']) and bindings(v['bindings'],v['script']) and len(wire(v))<LIMIT-1)
+
+def result_ref(sid):return f'binari/cinematics/stories/{sid}/metadata.json'

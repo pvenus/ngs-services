@@ -4804,9 +4804,92 @@
       "const": "binari"
     }
   }
-}
+},
+  {
+    "candidateCount": 1,
+    "dependsOn": [],
+    "description": "요청 목적과 제목을 바탕으로 Codex CLI가 역할과 순서 있는 대사·지문만 작성한다. 리소스 연결은 생성하지 않는다.",
+    "generationKind": "structure",
+    "id": "story.generate",
+    "inputs": [
+      "exact user Story title and generation intent"
+    ],
+    "modelCalls": 1,
+    "outputPolicy": {
+      "kind": "single-result",
+      "count": 1,
+      "selection": "none",
+      "apply": "authorized-mutation",
+      "authorization": "same-authorized-actor-target-and-action-or-fail"
+    },
+    "outputs": [
+      "published Story metadata"
+    ],
+    "provides": [
+      "story.metadata"
+    ],
+    "requires": [],
+    "selectable": true,
+    "workerId": "document",
+    "requiredUserFields": [
+      "title",
+      "intent"
+    ],
+    "requestRequirements": {
+      "schemaVersion": {
+        "type": "string",
+        "const": "ngs.story-generate.v1"
+      },
+      "projectId": {
+        "type": "string",
+        "const": "binari"
+      }
+    }
+  },
+  {
+    "candidateCount": 1,
+    "dependsOn": [],
+    "description": "사용자가 확정한 대본과 역할·영상·TTS 연결 정보를 잠근 스토리 리비전에 저장한다. Codex 및 미디어 생성을 실행하지 않는다.",
+    "generationKind": "structure",
+    "id": "story.update",
+    "inputs": [
+      "exact Story revision, script and binding pins"
+    ],
+    "modelCalls": 0,
+    "outputPolicy": {
+      "kind": "single-result",
+      "count": 1,
+      "selection": "none",
+      "apply": "authorized-mutation",
+      "authorization": "same-authorized-actor-target-and-action-or-fail"
+    },
+    "outputs": [
+      "published Story metadata"
+    ],
+    "provides": [
+      "story.metadata"
+    ],
+    "requires": [],
+    "selectable": true,
+    "workerId": "document",
+    "requiredUserFields": [
+      "storyId"
+    ],
+    "requestRequirements": {
+      "schemaVersion": {
+        "type": "string",
+        "const": "ngs.story-update.v1"
+      },
+      "projectId": {
+        "type": "string",
+        "const": "binari"
+      }
+    }
+  }
   ],
   "requestTypes": {
+    "story.generate":{"stageIds":["story.generate"],"eligibleStageIds":["story.generate"],"requestContract":{"kind":"story.generate"}},
+    "story.update":{"stageIds":["story.update"],"eligibleStageIds":["story.update"],"requestContract":{"kind":"story.update"}},
     "actor.generate":{"stageIds":["actor.generate"],"eligibleStageIds":["actor.generate"],"requestContract":{"kind":"actor.generate"}},
     "actor.update":{"stageIds":["actor.update"],"eligibleStageIds":["actor.update"],"requestContract":{"kind":"actor.update"}},
     "npc.animation.spritesheet":{"stageIds":["npc.animation.spritesheet.render","npc.animation.spritesheet.pixel","npc.animation.spritesheet.split"],"eligibleStageIds":["npc.animation.spritesheet.render","npc.animation.spritesheet.pixel","npc.animation.spritesheet.split"]},

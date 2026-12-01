@@ -1,3 +1,4 @@
+import {storyTypes,storySchemas,validateStory} from './story-contract.mjs';
 import {actorTypes,actorSchemas,validateActor} from './actor-contract.mjs';
 import {redrawType,redrawSchema,validateRedraw} from "./npc-spritesheet-redraw.mjs";
 import {spriteType,spriteSchema,validateSprite} from './npc-spritesheet-contract.mjs';
@@ -35,6 +36,7 @@ import {cinematicType,cinematicSchema,validateCinematic,cinematicSequenceType,ci
 
 const fields=['sourceId','requestType','idempotencyKey','payload'];
 const workflowFamilies=new Map([
+ ...storyTypes.map((type,i)=>[type,{schemas:[storySchemas[i]],validate:v=>validateStory(v,type)}]),
  ...actorTypes.map((type,i)=>[type,{schemas:[actorSchemas[i]],validate:v=>validateActor(v,type)}]),
  [redrawType,{schemas:[redrawSchema],validate:validateRedraw}],
  [spriteType,{schemas:[spriteSchema],validate:(p,project)=>canonical(validateSprite(p,project))}],
@@ -108,4 +110,4 @@ export const validateOfficialSubmit=value=>{
  return validateSubmit(value,'local',()=>true);
 };
 // This entry point receives only snapshots re-fetched by the configured Site reader.
-export const validateVerifiedSpaceSubmit=value=>validateSubmit(value,'space',type=>!(type===fileUpdateType&&value?.payload?.target?.root===spriteUpdateRoot)&&![redrawType,spriteType,namedPortraitType,eightType,directionRepairType,...ttsTypes.filter(kind=>kind!==ttsVoiceType),...npcScaleTypes].includes(type));
+export const validateVerifiedSpaceSubmit=value=>validateSubmit(value,'space',type=>!(type===fileUpdateType&&value?.payload?.target?.root===spriteUpdateRoot)&&![...storyTypes,redrawType,spriteType,namedPortraitType,eightType,directionRepairType,...ttsTypes.filter(kind=>kind!==ttsVoiceType),...npcScaleTypes].includes(type));
