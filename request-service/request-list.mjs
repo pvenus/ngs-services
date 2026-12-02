@@ -1,6 +1,6 @@
 import {spriteType} from './npc-spritesheet-contract.mjs';
 import {npcI2vType} from './npc-i2v-contract.mjs';
-import {ttsVoiceType} from './audio-tts-envelope.mjs';
+import {ttsVoiceType,ttsDialogueType} from './audio-tts-envelope.mjs';
 import {npcScaleTypes} from './npc-animation-scale-envelope.mjs';
 import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight} from './portrait-eight-contract.mjs';
 import {namedPortraitType,namedPortraitSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
@@ -51,7 +51,7 @@ const basic=`rowid AS internalRowId, official_request_id AS officialRequestId,
 const terminalReason=`(SELECT reason FROM official_request_terminal_reasons
  WHERE official_request_id=official_requests.official_request_id AND official_requests.state='failed')`;
 const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS failureReason,
-  CASE WHEN ${terminalReason}='${unsupportedReason}' THEN official_request_id
+  coalesce(CASE WHEN ${terminalReason}='${unsupportedReason}' THEN official_request_id
   ELSE CASE request_type WHEN '${conceptCategoryRequestType}' THEN json_extract(payload_json,'$.categoryId')
    WHEN '${npcPlanningUpdateType}' THEN json_extract(payload_json,'$.npcId')
    WHEN 'npc.portrait.regenerate-direction' THEN json_extract(payload_json,'$.npcId')
@@ -60,6 +60,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${npcPlanningAddType}' THEN json_extract(payload_json,'$.npcId')
    WHEN '${audioRequestType}' THEN json_extract(payload_json,'$.conceptId')
    WHEN '${ttsVoiceType}' THEN official_request_id
+   WHEN '${ttsDialogueType}' THEN json_extract(payload_json,'$.npcId')
    WHEN '${audioEffectType}' THEN official_request_id
    WHEN '${audioDeleteType}' THEN json_extract(payload_json,'$.officialRequestId')
    WHEN '${npcScaleTypes[0]}' THEN json_extract(payload_json,'$.npcId')
@@ -100,8 +101,8 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${mapTypes[1]}' THEN json_extract(payload_json,'$.mapId')
    WHEN '${redrawType}' THEN json_extract(payload_json,'$.target.path')
    WHEN '${fileUpdateType}' THEN json_extract(payload_json,'$.target.path')
-   ELSE json_extract(payload_json,'$.character.npcId') END END AS targetNpcId,
-  CASE WHEN ${terminalReason}='${unsupportedReason}' THEN '지원 종료 요청'
+   ELSE json_extract(payload_json,'$.character.npcId') END END,'') AS targetNpcId,
+  coalesce(CASE WHEN ${terminalReason}='${unsupportedReason}' THEN '지원 종료 요청'
   ELSE CASE request_type WHEN '${conceptCategoryRequestType}' THEN json_extract(payload_json,'$.title')
    WHEN '${npcPlanningUpdateType}' THEN json_extract(payload_json,'$.role')
    WHEN 'npc.portrait.regenerate-direction' THEN '포트레이트 방향 재생성'
@@ -109,6 +110,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${namedPortraitType}' THEN json_extract(payload_json,'$.name')
    WHEN '${npcPlanningAddType}' THEN json_extract(payload_json,'$.title')
    WHEN '${ttsVoiceType}' THEN json_extract(payload_json,'$.label')
+   WHEN '${ttsDialogueType}' THEN '대사 음성 생성'
    WHEN '${audioEffectType}' THEN json_extract(payload_json,'$.title')
    WHEN '${audioRequestType}' THEN json_extract(payload_json,'$.title')
    WHEN '${audioDeleteType}' THEN coalesce((SELECT json_extract(g.payload_json,'$.title') FROM official_requests g
@@ -122,6 +124,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${npcAnimationGenerateType}' THEN '애니메이션 신규 생성'
    WHEN '${npcAnimationRegenerateType}' THEN '애니메이션 생성'
    WHEN '${storyTypes[0]}' THEN json_extract(payload_json,'$.title')
+   WHEN '${storyTypes[1]}' THEN '스토리 수정'
    WHEN '${actorTypes[0]}' THEN json_extract(payload_json,'$.settings.name')
    WHEN '${actorTypes[1]}' THEN json_extract(payload_json,'$.settings.name')
    WHEN '${titleType}' THEN json_extract(payload_json,'$.title')
@@ -151,7 +154,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${propAnimationRemoveType}' THEN '프랍 애니메이션 삭제'
    WHEN '${propGenerateType}' THEN '프랍 패키지 생성'
    WHEN '${propImageType}' THEN '프랍 이미지 생성'
-   ELSE json_extract(payload_json,'$.character.name') END END AS targetName`;
+   ELSE json_extract(payload_json,'$.character.name') END END,'') AS targetName`;
 const workflowFields=`${basic}, payload_json AS payloadJson, payload_sha256 AS payloadSha256, source_id AS sourceId, idempotency_key AS sourceKey`;
 const commonKeys=['officialRequestId','projectId','requestType','schemaVersion'];
 function workflowProjection(r){

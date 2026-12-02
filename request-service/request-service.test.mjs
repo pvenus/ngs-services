@@ -334,6 +334,30 @@ test('request_list returns only the nine summary fields, reads both states, and 
  assert.deepEqual(read(files.path,"SELECT type,name,sql FROM sqlite_schema ORDER BY name"),schema);
 });
 
+test('Story editing and dialogue-only payloads do not break the operator list',async t=>{
+ const files=folder(t),inbox=openOfficialInbox(files.directory,{now:()=>1700000000000});
+ const id=char=>'request.official.'+char.repeat(64),base={sourceId:'local'},projectId='binari';
+ let story,dialogue;
+ try{
+  inbox.register(input('neighbor'));
+  story=inbox.register({...base,requestType:'story.update',idempotencyKey:'ops-story-update',payload:{
+   schemaVersion:'ngs.story-update.v1',projectId,storyId:id('1'),expectedOfficialRequestId:id('1'),expectedRevision:1,
+   script:{roles:[{id:'hero',label:'주인공',description:'굿터를 지키는 사람'}],
+    beats:[{id:'line',kind:'dialogue',roleId:'hero',text:'들어가자.',direction:'낮은 목소리로'}]},
+   bindings:{actors:[{roleId:'hero',actorId:id('2')}],cinematics:[],tts:[]}}});
+  dialogue=inbox.register({...base,requestType:'audio.tts.dialogue.generate',idempotencyKey:'ops-tts-dialogue',payload:{
+   schemaVersion:'ngs.audio-tts-dialogue.v1',projectId,mode:'direct',npcId:'npc.seojin',actorId:id('2'),
+   voice:{id:id('3'),sha256:'4'.repeat(64)},text:'들어가자.',direction:''}});
+ }finally{inbox.close();}
+ const {list}=await listener(t,files.directory);
+ const a=(await list({limit:25})).result;
+ assert.equal(a.isError,false);
+ assert.equal(a.structuredContent.requests.length,3);
+ const rows=Object.fromEntries(a.structuredContent.requests.map(r=>[r.officialRequestId,[r.targetNpcId,r.targetName]]));
+ assert.deepEqual(rows[story.officialRequestId],[id('1'),'스토리 수정']);
+ assert.deepEqual(rows[dialogue.officialRequestId],['npc.seojin','대사 음성 생성']);
+});
+
 test('official effect results appear with their own ID and do not break the OPS list',async t=>{
  const {directory}=folder(t);
  const {submit,list}=await listener(t,directory);
