@@ -537,7 +537,7 @@ const failurePolicies=new Map([
  ...actorTypes.map(type=>[type,hasExhaustedSingleTask]),
  ...mapTypes.map(type=>[type,hasExhaustedMapGraph]),
  ...assemblyTypes.map(type=>[type,hasExhaustedSingleTask]),
- ...extraCinematicTypes.map(type=>[type,hasExhaustedSingleTask]),
+ ...extraCinematicTypes.filter(type=>type!==backgroundPixelType).map(type=>[type,hasExhaustedSingleTask]),
  [backgroundAnimationType,(run,readTasks)=>{
   const outputs=backgroundAnimationRows(run,restoreStoredPlan(run),readTasks.all(run.official_request_id,8));
   if(!outputs||!outputs.some(o=>exhausted(o.row)))return false;

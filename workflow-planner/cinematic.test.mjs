@@ -208,6 +208,14 @@ test('current background graph derives spiritual and pixel draft independently f
  assert.deepEqual(ts.map(t=>t.key),['background_original','background_spiritual','background_pixel_generate','background_pixel_postprocess']);
  assert.deepEqual(ts.map(t=>t.dependsOn),[null,ts[0].id,ts[0].id,ts[2].id]);
  assert.ok(ts.every(t=>t.input.sourceSceneSha256===reference&&t.input.spiritualRequirements==='불꽃'));
+ const store=new PlannerStore(':memory:',{cinematicEnabled:true});
+ try{
+  store.stage({officialRequestId:parent,projectId:'binari',registeredAt:1,status:'registered',requestType:backgroundPixelType,schemaVersion:input.schemaVersion,payload:input,payloadSha256:sha(canonical(input))});
+  store.acknowledge(parent);
+  store.db.prepare("UPDATE workflow_tasks SET status='failed',retry_count=retry_limit WHERE task_id=?").run(ts[0].id);
+  assert.deepEqual(store.terminalFailures().map(row=>row.official_request_id),[parent]);
+ }finally{store.close();}
+
  const anim={schemaVersion:backgroundAnimationSpiritualSchema,projectId:'binari',backgroundSha256:reference,references:{spiritual:reference},
   motionPrompt:'Looping flame',playback:{durationFrames:84,speedCurve:[{frame:0,rate:1/6}],cameraCurve:[{frame:0,zoom:1,x:.5,y:.5}]}};
  assert.deepEqual(graph(backgroundAnimationType,anim).tasks.map(t=>t.key),['background_animation_spiritual_wan','background_animation_spiritual_upscale','background_animation_spiritual_publish']);
