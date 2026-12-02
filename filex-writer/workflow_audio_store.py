@@ -657,7 +657,9 @@ class AudioResult:
         def text(t,n):return type(t) is str and 0<len(t.encode('utf-8'))<=n and t.strip()==t and not re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]",t)
         direct=type(b) is dict and b.get('mode')=='direct'
         fields={'officialRequestId','taskId','projectId','payloadSha256','actorId','npcId','voice','title','spokenText','direction','cue','language'}
-        require(type(b) is dict and set(b)==fields|({'mode'} if direct else {'story','lineId','lineTextSha256'})
+        extra={'performanceRequest'} if not direct and type(b) is dict and 'performanceRequest' in b else set()
+        require(type(b) is dict and set(b)==fields|({'mode'} if direct else {'story','lineId','lineTextSha256'}|extra)
+                and (not extra or text(b['performanceRequest'],3200))
                 and b['projectId']=='binari' and b['language']=='ko' and match(b['officialRequestId'],OFFICIAL)
                 and match(b['payloadSha256'],SHA) and match(b['actorId'],OFFICIAL) and match(b['npcId'],CID)
                 and b['taskId']=='workflow.task.'+digest([b['officialRequestId'],'tts_dialogue_generate'])

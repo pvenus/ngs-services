@@ -61,9 +61,9 @@ class DialogueFixture(UnifiedFixture):
         }
         payload={'schemaVersion':'ngs.audio-tts-dialogue.v1','projectId':'binari','actorId':actor_id,'npcId':npc,
                  'story':{'id':story_id,'sha256':sha(files[story_path])},'lineId':'line-1',
-                 'lineTextSha256':sha(text.encode()),'voice':voice_pin}
+                 'lineTextSha256':sha(text.encode()),'voice':voice_pin,'performanceRequest':'더 낮게 속삭이고 끝을 천천히.'}
         if direct:
-            payload={k:v for k,v in payload.items() if k not in ('story','lineId','lineTextSha256')}
+            payload={k:v for k,v in payload.items() if k not in ('story','lineId','lineTextSha256','performanceRequest')}
             payload.update(mode='direct',text=text,direction='')
             del files[story_path]
         if stale:files[story_path]=published({**story,'revision':2,'title':'바뀐 굿판'})
@@ -101,7 +101,8 @@ const direct=mode==='direct';
 const target=nextAudioFromPath(dbPath,{generate:false,ttsDialogue:true});
 const pds=audioPorts({transport:options=>requestLocalJson({...options,port:Number(port)})});
 if(!await pds.capabilityTtsDialogue())throw Error('missing capability');
-const result=await runAudioFromPath({dbPath,...target,pds,composeDialogue:({text,direction,story,voice,selectedBeatId})=>{
+const result=await runAudioFromPath({dbPath,...target,pds,composeDialogue:({text,direction,story,voice,selectedBeatId,performanceRequest})=>{
+ if(performanceRequest!==(direct?undefined:'더 낮게 속삭이고 끝을 천천히.'))throw Error('wrong variation');
  if(text!=='먼저 소리를 들으십시오.'||direction!==(direct?'':'두려움을 누르고 상대를 안심시킨다.')||
     voice.actorName!=='주인공'||voice.characterNotes!=='침착하다.'||voice.referenceText!=='이리 오너라.')throw Error('wrong source');
  if(direct?(story!==null||selectedBeatId!==null):
@@ -134,6 +135,8 @@ console.log(JSON.stringify(result));"""
                 self.assertEqual(meta['mode'],'direct')
                 self.assertNotIn('story',meta)
                 self.assertNotIn('lineId',meta)
-            else:self.assertEqual(meta['story'],payload['story'])
+            else:
+                self.assertEqual(meta['story'],payload['story'])
+                self.assertEqual(meta['performanceRequest'],payload['performanceRequest'])
             self.assertEqual((folder/'audio.wav').read_bytes(),render)
             with sqlite3.connect(db) as q:self.assertEqual(q.execute('select status,result_ref from workflow_tasks').fetchone(),('completed',expected))

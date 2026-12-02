@@ -204,12 +204,14 @@ class AudioTtsDialogue:
         p=json.loads(row['payload'])
         fields={'schemaVersion','projectId','actorId','npcId','voice'}
         direct=type(p) is dict and p.get('mode')=='direct'
-        need(type(p) is dict and set(p)==fields|({'mode','text','direction'} if direct else {'story','lineId','lineTextSha256'})
+        extra={'performanceRequest'} if not direct and type(p) is dict and 'performanceRequest' in p else set()
+        need(type(p) is dict and set(p)==fields|({'mode','text','direction'} if direct else {'story','lineId','lineTextSha256'}|extra)
              and p['schemaVersion']==DIALOGUE_SCHEMA and p['projectId']=='binari' and match(p['actorId'],OFFICIAL)
              and type(p['npcId']) is str and re.fullmatch(ID,p['npcId']) and pin(p['voice'])
              and canonical(p).decode()==row['payload'] and digest(p)==c['payloadSha256'])
         if direct:need(line_text(p['text']) and re.search(r'[가-힣]',p['text']) and (p['direction']=='' or valid_text(p['direction'],3200)))
-        else:need(type(p['lineId']) is str and re.fullmatch(ID,p['lineId']) and match(p['lineTextSha256'],SHA) and pin(p['story']))
+        else:need(type(p['lineId']) is str and re.fullmatch(ID,p['lineId']) and match(p['lineTextSha256'],SHA) and pin(p['story'])
+                  and (not extra or valid_text(p['performanceRequest'],3200)))
         return p
 
     def source(self,claim,*,asset=False):
@@ -256,6 +258,7 @@ class AudioTtsDialogue:
                 return {'text':text,'direction':direction,'referenceText':voice['referenceText'],
                         'referenceBytes':a['bytes'],'title':title,'settings':p,
                         'context':{'selectedBeatId':p.get('lineId'),'story':story_context,
+                                   **({'performanceRequest':p['performanceRequest']} if 'performanceRequest' in p else {}),
                                    'voice':{**p['voice'],'actorId':aid,'npcId':p['npcId'],'actorName':actor['settings']['name'],
                                             'characterNotes':actor['characterNotes']}}}
         except (OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
@@ -277,6 +280,7 @@ class AudioTtsDialogue:
         binding={**{k:c[k] for k in ('officialRequestId','taskId','projectId','payloadSha256')},
                  **{k:p[k] for k in ('actorId','npcId','voice')},
                  **({'mode':'direct'} if p.get('mode')=='direct' else {k:p[k] for k in ('story','lineId','lineTextSha256')}),
+                 **({'performanceRequest':p['performanceRequest']} if 'performanceRequest' in p else {}),
                  'title':source['title'],'spokenText':source['text'],'direction':source['direction'],'cue':cue,'language':'ko'}
         expected={'ok':True,'resultRef':'canonical-files/binari/tts/'+c['officialRequestId']+'/metadata.json'}
         with save_handoff(self.verifier,c,require_reservation=True) as save:
