@@ -3,7 +3,13 @@
 This owner-local view binds only to `127.0.0.1:8090`. It does not start legacy
 consumers or submit or cancel requests. The request list reads the Request
 Service's MCP `request_list`; request detail reads the dedicated Workflow
-ledger without writing to it.
+ledger. Read-only routes never write. In **요청 진행 상세**, an exhausted
+task offers **횟수 초기화**, which zeros only that task and holds it. **재시작**
+separately releases it to normal worker claim and dependency handling. It also
+reopens a retry-exhausted official parent when required, atomically across
+the two owner-private rollback-journal ledgers. It does not rerun completed
+steps, submit a new request, or expose a LAN write route. Reload after a
+stale-state or ambiguous network response before trying again.
 
 The **알람** tab at `/alarms` shows only Workflow tasks whose status is
 `failed` and whose `retry_count` is at least 3, newest first (up to 200).

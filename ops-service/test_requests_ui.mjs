@@ -59,3 +59,35 @@ test('request details show actual retry count over the stored limit',()=>{
  assert.equal(api({retryCount:null,retryLimit:null}),'—');
  assert.match(readFileSync(new URL('./index.html',import.meta.url),'utf8'),/>재시도<\/th>/);
 });
+
+test('retry buttons are owner-loopback only and POST the selected row and revision',async()=>{
+ const hits=[],seen=[];
+ const node=()=>({addEventListener(key,fn){this[key]=fn;},setAttribute(){}});
+ const api=runInNewContext(code+'\n;({canControlRetry,retryButton,stateFor});',{
+  document:{getElementById(){return null;},createElement:node},
+  location:{hostname:'127.0.0.1'},AbortSignal,
+  fetch:async(url,arg)=>{const body=JSON.parse(arg.body);hits.push({url,body});
+   return Response.json({ok:true,taskKey:body.taskKey,retryCount:0,state:body.action==='reset'?'held':'pending'});}
+ });
+ const task={key:'npc_spritesheet_nw_pixel_split',status:'failed',updatedAt:100,retryCount:3,retryLimit:3};
+ assert.equal(api.canControlRetry(task),true);
+ assert.equal(api.canControlRetry({...task,retryCount:2}),false);
+ assert.equal(api.canControlRetry({...task,status:'running'}),false);
+ assert.equal(api.canControlRetry(task,'192.168.1.2'),false);
+ const id='request.official.'+'a'.repeat(64);
+ const reset=api.retryButton(id,task,()=>{},s=>seen.push(s));
+ assert.equal(reset.textContent,'횟수 초기화');
+ await reset.click();
+ assert.equal(hits.length,1,'reset never sends a restart');
+ const held={...task,retryHeld:true,retryCount:0,retryRevision:8000000000000200};
+ assert.equal(api.stateFor(held,new Map(),'failed'),'held');
+ assert.equal(api.canControlRetry(held),true);
+ const start=api.retryButton(id,held,()=>{},s=>seen.push(s));
+ assert.equal(start.textContent,'재시작');
+ await start.click();
+ assert.deepEqual(hits,[
+  {url:'/api/workflow-task-retry',body:{action:'reset',requestId:id,taskKey:task.key,revision:100}},
+  {url:'/api/workflow-task-retry',body:{action:'restart',requestId:id,taskKey:task.key,revision:held.retryRevision}},
+ ]);
+ assert.match(seen[0],/재시작을 누르기 전에는 실행되지 않습니다/);
+});

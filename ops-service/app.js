@@ -80,6 +80,7 @@ function motionFinalDependencies(task,keys){
  });
 }
 function stateFor(task,keys,state){
+ if(task.retryHeld)return 'held';
  if(task.status!=='pending')return task.status;
  if(state!=='planned')return 'pending';
  const finalParents=motionFinalDependencies(task,keys);
@@ -91,7 +92,7 @@ function stateFor(task,keys,state){
  if(parents.some(key=>keys.get(key)?.status==='failed'))return 'blocked';
  return parents.every(key=>keys.get(key)?.status==='completed')?'ready':'pending';
 }
-const progressLabels={completed:'완료',running:'진행 중',saving:'저장 중',ready:'인수 가능',pending:'대기',failed:'실패',blocked:'선행 실패'};
+const progressLabels={completed:'완료',running:'진행 중',saving:'저장 중',ready:'인수 가능',pending:'대기',failed:'실패',blocked:'선행 실패',held:'수동 재시작 대기'};
 const progressRowId=key=>'progress-task-'+encodeURIComponent(key);
 function dependencyCell(task,keys,selection){
  if(motionFinalDependencies(task,keys))return cell('8방향 MP4');
@@ -122,6 +123,35 @@ function retryLabel({retryCount,retryLimit}){
  if(!Number.isSafeInteger(retryCount)||retryCount<0)return '—';
  return Number.isSafeInteger(retryLimit)&&retryLimit>=0?retryCount+' / '+retryLimit:retryCount+'회';
 }
+function canControlRetry(task,hostname=globalThis.location?.hostname){
+ return hostname==='127.0.0.1'&&(task.retryHeld===true||task.status==='failed'&&
+  Number.isSafeInteger(task.retryLimit)&&task.retryLimit>0&&task.retryCount>=task.retryLimit);
+}
+function retryButton(requestId,task,after,notice){
+ const action=task.retryHeld?'restart':'reset';
+ const button=document.createElement('button');
+ button.type='button';button.className='workflow-retry';
+ button.textContent=action==='reset'?'횟수 초기화':'재시작';
+ button.setAttribute('aria-label',taskName(task.key)+' '+button.textContent);
+ button.addEventListener('click',async()=>{
+  if(button.disabled)return;
+  button.disabled=true;
+  try{
+   const response=await fetch('/api/workflow-task-retry',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({action,requestId,taskKey:task.key,revision:task.retryRevision??task.updatedAt}),
+    signal:AbortSignal.timeout(6500)});
+   const value=await response.json();
+   if(!response.ok||value?.ok!==true||value.taskKey!==task.key||value.retryCount!==0||
+      value.state!==(action==='reset'?'held':'pending'))throw Error(value?.error||'WORKFLOW_RETRY_UNAVAILABLE');
+   notice(action==='reset'?'횟수를 초기화했습니다. 재시작을 누르기 전에는 실행되지 않습니다.':'이 작업을 다시 대기열에 넣었습니다.');
+   await after();
+  }catch(error){
+   notice(error.message.startsWith('WORKFLOW_RETRY_')?'작업 상태가 바뀌었거나 처리할 수 없습니다. 상태를 다시 확인해 주세요.':'재시도 상태를 확인할 수 없습니다. 새로고침 후 확인해 주세요.',true);
+   button.disabled=false;
+  }
+ });
+ return button;
+}
 function drawProgress(data){
  const selection=progressSelection;
  const signature=JSON.stringify([data.workflowState,data.tasks]);
@@ -140,13 +170,25 @@ function drawProgress(data){
   row.classList.toggle('dependency-target',task.key===selection.highlighted);
   const badge=cell(progressLabels[state]||task.status);badge.className='progress-state';
   const label=cell(taskName(task.key));label.title=task.key;
-  row.append(label,cell(workerNames[task.workerType]||task.workerType),badge,cell(retryLabel(task)),dependencyCell(task,keys,selection),cell(task.updatedAt==null?'—':date(task.updatedAt)));
+  const retries=cell(retryLabel(task));
+  if(canControlRetry(task)){
+   retries.append(retryButton(selection.id,task,async()=>{
+    if(progressSelection!==selection)return;
+    progressFetch?.abort();progressFetch=null;
+    await checkProgress();
+    if(task.retryHeld)void load();
+   },(message,error=false)=>{
+    const notice=$('progress-retry-notice');
+    if(progressSelection===selection&&notice){notice.textContent=message;notice.className=error?'error':'';}
+   }));
+  }
+  row.append(label,cell(workerNames[task.workerType]||task.workerType),badge,retries,dependencyCell(task,keys,selection),cell(task.updatedAt==null?'—':date(task.updatedAt)));
   return row;
  });
  summary.className='';
  const nextSummary=tasks.length
  ? '전체 '+tasks.length+'건 · 완료 '+(counts.completed||0)+' · 진행 중 '+(counts.running||0)
-   +' · 인수 가능 '+(counts.ready||0)+' · 대기 '+(counts.pending||0)+((counts.failed||counts.blocked)?' · 실패 '+(counts.failed||0)+' · 선행 실패 '+(counts.blocked||0):'')
+   +' · 인수 가능 '+(counts.ready||0)+' · 대기 '+(counts.pending||0)+(counts.held?' · 수동 재시작 대기 '+counts.held:'')+((counts.failed||counts.blocked)?' · 실패 '+(counts.failed||0)+' · 선행 실패 '+(counts.blocked||0):'')
  : '이 요청에는 저장된 하위 작업이 없습니다.';
  if(summary.textContent!==nextSummary)summary.textContent=nextSummary;
  $('progress-list').hidden=!rows.length;
@@ -168,7 +210,7 @@ async function checkProgress(){
   const res=await fetch('/api/request-progress?'+query,{cache:'no-store',signal:AbortSignal.any([flight.signal,AbortSignal.timeout(5500)])});
   if(!res.ok)throw Error('PROGRESS_UNAVAILABLE');
   const data=await res.json();
-  if(progressSelection===selected)drawProgress(data);
+  if(progressSelection===selected&&!flight.signal.aborted)drawProgress(data);
  }catch{
   if(progressSelection===selected&&!flight.signal.aborted){
    $('progress-summary').className='error';
@@ -183,6 +225,7 @@ function openProgress(row){
  $('progress-target').textContent=(row.targetName||row.targetNpcId||'공식 요청')+' · '+id.slice(0,8)+'…'+id.slice(-6);
  $('progress-target').title=row.officialRequestId;
  $('progress-rows').replaceChildren();$('progress-list').hidden=true;$('progress-updated').textContent='';
+ if($('progress-retry-notice'))$('progress-retry-notice').textContent='';
  $('progress-summary').className='';$('progress-summary').textContent='하위 작업을 불러오는 중…';
  modal.showModal();
  void checkProgress();

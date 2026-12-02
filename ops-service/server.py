@@ -2,6 +2,7 @@
 import http.client
 import json
 import os
+import sqlite3
 import threading
 from http.cookies import SimpleCookie, CookieError
 import re
@@ -14,6 +15,8 @@ from ngs_source_compare import NgsSourceCompare
 from space_publish_api import METHODS as SPACE_PUBLISH_TOOLS, SpacePublisher
 from space_publish_queue import QueueRejected
 from request_progress import ProgressUnavailable, query_id, read_alarms, read_progress
+
+from workflow_retry import RetryConflict, workflow_retry
 
 HOST, PORT, MCP_PORT = '127.0.0.1', 8090, 8770
 MAX_REPLY = 1024 * 1024
@@ -177,6 +180,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send(200,(Path(__file__).parent/name).read_bytes(),media)
 
     def do_POST(self):
+        if self.path=='/api/workflow-task-retry':
+            return self.workflow_retry_api()
         if self.path in ('/api/deployments','/api/deployments/session'):
             return self.deploy_api('session' if self.path.endswith('/session') else 'wake')
         if self.path not in ('/mcp','/api/service-heartbeat'):
@@ -205,6 +210,34 @@ class Handler(BaseHTTPRequestHandler):
         except ValueError:
             return self.send(400,{'error':'INVALID_HEARTBEAT'})
         return self.send(200,{'ok':True})
+
+    def workflow_retry_api(self):
+        host=f'{HOST}:{self.server.server_port}'
+        if (self.client_address[0]!=HOST or self.headers.get_all('Host')!=[host]
+            or self.headers.get_all('Origin')!=['http://'+host]
+            or self.headers.get_all('Sec-Fetch-Site')!=['same-origin']):
+            return self.send(403,{'error':'LOCAL_ORIGIN_REQUIRED'})
+        try:
+            sizes=self.headers.get_all('Content-Length',[])
+            if (len(sizes)!=1 or not re.fullmatch(r'[1-9][0-9]{0,2}',sizes[0]) or int(sizes[0])>512
+                or self.headers.get_all('Content-Type')!=['application/json']
+                or self.headers.get_all('Transfer-Encoding') or self.headers.get_all('Content-Encoding')):
+                raise ValueError()
+            self.connection.settimeout(3)
+            def unique(pairs):
+                result=dict(pairs)
+                if len(result)!=len(pairs): raise ValueError()
+                return result
+            raw=self.rfile.read(int(sizes[0]))
+            if len(raw)!=int(sizes[0]): raise ValueError()
+            value=json.loads(raw.decode('utf-8'),object_pairs_hook=unique)
+            return self.send(200,self.server.workflow_retry(value))
+        except ValueError:
+            return self.send(400,{'error':'INVALID_RETRY_REQUEST'})
+        except RetryConflict as exc:
+            return self.send(409,{'error':str(exc)})
+        except (ProgressUnavailable,OSError,sqlite3.Error):
+            return self.send(503,{'error':'WORKFLOW_RETRY_UNAVAILABLE'})
 
     def active_control(self):
         control=self.server.deploy_control
@@ -394,10 +427,11 @@ class Handler(BaseHTTPRequestHandler):
                                'content':[{'type':'text','text':'{"ok":true}'}]})
 
 
-def server(port=PORT,list_requests=request_list,heartbeats=None,request_progress=read_progress,alarms=read_alarms,deploy_control=None,native_deployment_discovery=False,space_candidate=None):
+def server(port=PORT,list_requests=request_list,heartbeats=None,request_progress=read_progress,alarms=read_alarms,deploy_control=None,native_deployment_discovery=False,space_candidate=None,task_retry=workflow_retry):
     http=ThreadingHTTPServer((HOST,port),Handler)
     http.list_requests=list_requests
     http.request_progress=request_progress
+    http.workflow_retry=task_retry
     http.alarms=alarms
     http.deploy_control=deploy_control
     http.native_deployment_discovery=native_deployment_discovery

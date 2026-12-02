@@ -8,6 +8,10 @@ import sqlite3
 import stat
 
 WORKFLOW_DB = Path.home() / 'Workspaces/Workers/data/workflow-planner/workflow.sqlite'
+# Retry eligibility for failed tasks is constrained by updated_at <= now - cooldown.
+# A hold stamp leaves older workers unable to claim a zero-count row. The
+# original display time and a stale-form revision are projected separately.
+RETRY_HOLD = 8_000_000_000_000_000
 REQUEST_ID = re.compile(r'request\.official\.[a-f0-9]{64}')
 TASK_LABEL = re.compile(r'[a-z0-9][a-z0-9._-]{0,99}')
 RUN_STATES = {'awaiting_rs', 'planned', 'failed', 'not_claimable'}
@@ -106,6 +110,8 @@ def read_progress(request_id, path=WORKFLOW_DB):
                     tasks.append({'key':key, 'type':task_type, 'workerType':worker,
                                   'status':status, 'dependsOn':labels[ids[0]] if ids else None,
                                   'updatedAt':updated_at,'retryCount':count, 'retryLimit':retry_limit})
+                    if status=='failed' and count==0 and updated_at>=RETRY_HOLD:
+                        tasks[-1].update(retryHeld=True,retryRevision=updated_at,updatedAt=updated_at-RETRY_HOLD)
                     if len(ids)>1:
                         tasks[-1]['dependencies']=[labels[parent] for parent in ids]
                 payload = {'workflowState':run[0], 'tasks':tasks}

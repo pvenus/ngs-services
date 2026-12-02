@@ -88,3 +88,6 @@ tr[data-deploy-state=failed] .deploy-state{color:#983b35}
 .ngs-observation-version{overflow-wrap:anywhere}
 
 .deploy-space-candidate{overflow-wrap:anywhere}
+
+.workflow-retry { margin-inline-start: .5rem; white-space: nowrap; }
+#progress-retry-notice:empty { display: none; }
