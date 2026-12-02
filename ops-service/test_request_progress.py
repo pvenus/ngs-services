@@ -66,6 +66,21 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual(self.db.stat().st_mtime_ns,mtime)
         self.assertEqual(list(self.db.parent.iterdir()),[self.db])
 
+    def test_blocked_badge_requires_explicit_evidence_for_current_document_or_image_failure(self):
+        with sqlite3.connect(self.db) as db:
+            db.execute('ALTER TABLE workflow_tasks ADD COLUMN blocked_at INTEGER')
+            db.execute("UPDATE workflow_tasks SET status='failed',blocked_at=updated_at")
+            db.execute("UPDATE workflow_tasks SET blocked_at=updated_at-1 WHERE task_key='planning_representative'")
+            db.execute("""INSERT INTO workflow_tasks
+                (task_id,official_request_id,task_key,task_type,worker_type,status,updated_at,blocked_at)
+                VALUES ('a.img',?,'portrait','npc.image','image','failed',55,55),
+                       ('a.run',?,'image_running','npc.image','image','running',60,60)""",(A,A))
+        tasks={t['key']:t for t in self.reader(A)['tasks']}
+        self.assertEqual({key for key,task in tasks.items() if task.get('displayStatus')=='blocked'},
+                         {'preset','portrait'})
+        self.assertEqual(tasks['portrait']['status'],'failed')
+        self.assertNotIn('blocked_at',tasks['portrait'])
+
     def test_audio_workflow_is_projected_without_revealing_payload(self):
         with sqlite3.connect(self.db) as db:
             db.execute("INSERT INTO workflow_runs VALUES (?,?,?)",(UNKNOWN,'planned','PRIVATE SOUND BRIEF'))

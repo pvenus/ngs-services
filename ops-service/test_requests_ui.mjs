@@ -91,3 +91,17 @@ test('retry buttons are owner-loopback only and POST the selected row and revisi
  ]);
  assert.match(seen[0],/재시작을 누르기 전에는 실행되지 않습니다/);
 });
+
+test('only document and image provider blocks show a Blocked badge; failure handling stays identical',()=>{
+ const api=runInNewContext(code+'\n;({progressLabel,stateFor,canControlRetry});',{
+  document:{getElementById(){return null;},addEventListener(){}},location:{hostname:'127.0.0.1'}
+ });
+ for(const workerType of ['document','image','animation','postprocess','file','audio']){
+  const task={status:'failed',displayStatus:'blocked',workerType,retryCount:30,retryLimit:30};
+  const state=api.stateFor(task,new Map(),'planned');
+  assert.equal(state,'failed');assert.equal(api.canControlRetry(task),true);
+  assert.equal(api.progressLabel(task,state),['document','image'].includes(workerType)?'Blocked':'실패');
+  assert.equal(api.progressLabel(task,'blocked'),'선행 실패');
+  assert.equal(api.progressLabel(task,'held'),'수동 재시작 대기');
+ }
+});

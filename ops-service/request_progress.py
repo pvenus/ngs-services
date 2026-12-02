@@ -82,11 +82,12 @@ def read_progress(request_id, path=WORKFLOW_DB):
                 retry = 't.retry_count' if 'retry_count' in fields else 'NULL'
                 limit = 't.retry_limit' if 'retry_limit' in fields else '3' if 'retry_count' in fields else 'NULL'
                 saving = "CASE WHEN t.status='running' AND t.save_started_at IS NOT NULL THEN 'saving' ELSE t.status END" if 'save_started_at' in fields else 't.status'
+                blocked = 't.blocked_at' if 'blocked_at' in fields else 'NULL'
                 extra = ','.join(f't.depends_on_task_id_{n}' if f'depends_on_task_id_{n}' in fields else 'NULL'
                                  for n in range(2,6))
                 rows = db.execute(f'''
                     SELECT t.task_id,t.task_key,t.task_type,t.worker_type,{saving},t.updated_at,
-                           {retry},{limit},t.depends_on_task_id,{extra}
+                           {retry},{limit},{blocked},t.depends_on_task_id,{extra}
                     FROM workflow_tasks AS t
                     WHERE t.official_request_id=?
                     ORDER BY t.rowid
@@ -96,7 +97,7 @@ def read_progress(request_id, path=WORKFLOW_DB):
                     raise ProgressUnavailable()
                 tasks = []
                 labels = {row[0]: row[1] for row in rows}
-                for task_id, key, task_type, worker, status, updated_at, count, retry_limit, *parents in rows:
+                for task_id, key, task_type, worker, status, updated_at, count, retry_limit, blocked_at, *parents in rows:
                     ids = [p for p in parents if p is not None]
                     if (any(not isinstance(v, str) or not TASK_LABEL.fullmatch(v) for v in (key, task_type))
                         or [*ids, *([None]*(5-len(ids)))] != parents
@@ -112,6 +113,9 @@ def read_progress(request_id, path=WORKFLOW_DB):
                                   'updatedAt':updated_at,'retryCount':count, 'retryLimit':retry_limit})
                     if status=='failed' and count==0 and updated_at>=RETRY_HOLD:
                         tasks[-1].update(retryHeld=True,retryRevision=updated_at,updatedAt=updated_at-RETRY_HOLD)
+                    if (status=='failed' and worker in {'document','image'} and
+                        type(blocked_at) is int and blocked_at==updated_at and not tasks[-1].get('retryHeld')):
+                        tasks[-1]['displayStatus']='blocked'
                     if len(ids)>1:
                         tasks[-1]['dependencies']=[labels[parent] for parent in ids]
                 payload = {'workflowState':run[0], 'tasks':tasks}

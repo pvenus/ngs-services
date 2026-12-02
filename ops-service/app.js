@@ -93,6 +93,10 @@ function stateFor(task,keys,state){
  return parents.every(key=>keys.get(key)?.status==='completed')?'ready':'pending';
 }
 const progressLabels={completed:'완료',running:'진행 중',saving:'저장 중',ready:'인수 가능',pending:'대기',failed:'실패',blocked:'선행 실패',held:'수동 재시작 대기'};
+function progressLabel(task,state){
+ if(state==='failed'&&['document','image'].includes(task.workerType)&&task.displayStatus==='blocked')return 'Blocked';
+ return progressLabels[state]||task.status;
+}
 const progressRowId=key=>'progress-task-'+encodeURIComponent(key);
 function dependencyCell(task,keys,selection){
  if(motionFinalDependencies(task,keys))return cell('8방향 MP4');
@@ -168,7 +172,7 @@ function drawProgress(data){
   const row=document.createElement('tr');row.dataset.taskState=state;
   row.id=progressRowId(task.key);row.tabIndex=-1;
   row.classList.toggle('dependency-target',task.key===selection.highlighted);
-  const badge=cell(progressLabels[state]||task.status);badge.className='progress-state';
+  const badge=cell(progressLabel(task,state));badge.className='progress-state';
   const label=cell(taskName(task.key));label.title=task.key;
   const retries=cell(retryLabel(task));
   if(canControlRetry(task)){
