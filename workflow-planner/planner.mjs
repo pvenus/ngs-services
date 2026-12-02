@@ -220,7 +220,8 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
      ['background_pixel_generate','image','background_original'],['background_pixel_postprocess','postprocess','background_pixel_generate']]:
     [['background_cinematic_source','image',null],['background_pixel_generate','image','background_cinematic_source'],['background_pixel_postprocess','postprocess','background_pixel_generate']];
    const id=key=>'workflow.task.'+sha(canonical([row.officialRequestId,key]));
-   const stageInput=v2?{...input,sourceSceneSha256:row.payload.sourceSceneSha256??null}:input;
+   const stageInput=v2?{...input,sourceSceneSha256:row.payload.sourceSceneSha256??null,
+    ...(Object.hasOwn(row.payload,'spiritualRequirements')?{spiritualRequirements:row.payload.spiritualRequirements}:{})}:input;
    return {payload,tasks:stages.map(([key,workerType,depends])=>({id:id(key),key,type:row.requestType,workerType,
     dependsOn:depends?id(depends):null,input:stageInput}))};
   }

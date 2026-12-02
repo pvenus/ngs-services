@@ -202,12 +202,12 @@ test('Planner reads exact QHD only for the grouped compact background frame proo
 test('current background graph derives spiritual and pixel draft independently from one untouched original',async()=>{
  const {backgroundPixelType,backgroundPixelStageSchema,backgroundAnimationType,backgroundAnimationSpiritualSchema}=await import('./cinematic-envelope.mjs');
  const parent='request.official.'+'b'.repeat(64),reference='b'.repeat(64);
- const input={schemaVersion:backgroundPixelStageSchema,projectId:'binari',title:'장면',timeOfDay:'저녁',season:'초가을',mood:'고요',color:'검정',location:'한옥',requirements:'불꽃',additionalNotes:'',sourceSceneSha256:reference};
+ const input={schemaVersion:backgroundPixelStageSchema,projectId:'binari',title:'장면',timeOfDay:'저녁',season:'초가을',mood:'고요',color:'검정',location:'한옥',requirements:'물웅덩이',additionalNotes:'',spiritualRequirements:'불꽃',sourceSceneSha256:reference};
  const graph=(type,payload)=>buildPlan({officialRequestId:parent,projectId:'binari',registeredAt:1,status:'registered',requestType:type,schemaVersion:payload.schemaVersion,payload,payloadSha256:sha(canonical(payload))},{cinematicEnabled:true});
  const ts=graph(backgroundPixelType,input).tasks;
  assert.deepEqual(ts.map(t=>t.key),['background_original','background_spiritual','background_pixel_generate','background_pixel_postprocess']);
  assert.deepEqual(ts.map(t=>t.dependsOn),[null,ts[0].id,ts[0].id,ts[2].id]);
- assert.ok(ts.every(t=>t.input.sourceSceneSha256===reference));
+ assert.ok(ts.every(t=>t.input.sourceSceneSha256===reference&&t.input.spiritualRequirements==='불꽃'));
  const anim={schemaVersion:backgroundAnimationSpiritualSchema,projectId:'binari',backgroundSha256:reference,references:{spiritual:reference},
   motionPrompt:'Looping flame',playback:{durationFrames:84,speedCurve:[{frame:0,rate:1/6}],cameraCurve:[{frame:0,zoom:1,x:.5,y:.5}]}};
  assert.deepEqual(graph(backgroundAnimationType,anim).tasks.map(t=>t.key),['background_animation_spiritual_wan','background_animation_spiritual_upscale','background_animation_spiritual_publish']);

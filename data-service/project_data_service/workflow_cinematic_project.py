@@ -66,7 +66,9 @@ def clean(v,chars,bytes_max):
 
 
 def validate_input(mode,v,v2=False):
-    need(keys(v,(*CONFIG[mode]['input'],'sourceSceneSha256') if v2 else CONFIG[mode]['input']))
+    split=v2 and type(v) is dict and 'spiritualRequirements' in v
+    need(keys(v,(*CONFIG[mode]['input'],'sourceSceneSha256',*(('spiritualRequirements',) if split else ())) if v2 else CONFIG[mode]['input']))
+    if split:need(clean(v['spiritualRequirements'],900,3600))
     if v2:need(v['sourceSceneSha256'] is None or match(v['sourceSceneSha256'],HASH))
     if mode==SOURCE:need(clean(v['title'],120,480) and clean(v['prompt'],2000,4000))
     elif mode==CROP:
@@ -94,12 +96,13 @@ def graph(mode,db,oid):
     need(mode in modes and (v2 or r['schema_version']==c['schema']))
     raw=r['payload'].encode('utf8');p=strict_json(raw)
     fields=('schemaVersion','projectId',*c['input'])
-    need(keys(p,(*fields,'sourceSceneSha256') if v2 and 'sourceSceneSha256' in p else fields) and
+    need(keys(p,(*fields,*(k for k in ('sourceSceneSha256','spiritualRequirements') if k in p)) if v2 else fields) and
          p['schemaVersion']==r['schema_version'] and p['projectId']=='binari' and sha256(raw).hexdigest()==r['payload_sha256'])
     inp={k:p[k] for k in c['input']}
     if v2:
         need('sourceSceneSha256' not in p or match(p['sourceSceneSha256'],HASH))
         inp['sourceSceneSha256']=p.get('sourceSceneSha256')
+        if 'spiritualRequirements' in p:inp['spiritualRequirements']=p['spiritualRequirements']
     validate_input(mode,inp,v2)
     tasks=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 5',(oid,)).fetchall()
     need(len(tasks)==len(modes))

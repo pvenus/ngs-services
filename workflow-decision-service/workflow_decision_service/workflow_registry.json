@@ -3511,7 +3511,7 @@
       "candidateCount": 1,
       "modelCalls": 1,
       "dependsOn": [],
-      "description": "Publish the exact clean environment original as hidden working input; optional hash pins an existing background for a changed event, never just style imitation.",
+      "description": "Publish the exact clean environment original as hidden working input; use ordinary scene requirements only, never spiritual requirements. Optional hash pins an existing background for a changed event, never just style imitation.",
       "inputs": [
         "pinned scene requirements"
       ],
@@ -3559,7 +3559,7 @@
       "dependsOn": [
         "background.original"
       ],
-      "description": "Use the same exact original and the published background spiritual master concept; change overall palette, lighting, and spiritual atmosphere without changing room arrangement or camera.",
+      "description": "Use the same exact original and the published background spiritual master concept; apply only spiritualRequirements when supplied, changing palette, lighting, and spiritual atmosphere without changing room arrangement or camera.",
       "inputs": [
         "exact same-parent predecessor PNG"
       ],
@@ -3609,7 +3609,7 @@
       "dependsOn": [
         "background.original"
       ],
-      "description": "Use the same hidden original PNG, independently of spiritual generation, as the sole image basis for the gameplay pixel draft.",
+      "description": "Use the same hidden original PNG, independently of spiritual generation, as the sole image basis for the gameplay pixel draft. For split requests, do not reinterpret either field; preserve the source scene content.",
       "inputs": [
         "exact same-parent predecessor PNG"
       ],

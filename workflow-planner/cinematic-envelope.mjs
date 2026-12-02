@@ -204,7 +204,7 @@ export const extraCinematicTypes=Object.freeze(Object.keys(extraCinematicRequest
 export const allCinematicTypes=Object.freeze([cinematicType,cinematicSequenceType,cinematicPlaybackType,...extraCinematicTypes.filter(type=>!uiAssetTypes.includes(type))]);
 export function currentBackgroundRequestSchema(type){
  const cfg=extraCinematicRequests[type].payload,properties=cfg.properties;
- if(type===backgroundPixelType)return {...cfg,properties:{...properties,schemaVersion:{const:backgroundPixelStageSchema},sourceSceneSha256:hashSchema}};
+ if(type===backgroundPixelType)return {...cfg,properties:{...properties,schemaVersion:{const:backgroundPixelStageSchema},sourceSceneSha256:hashSchema,spiritualRequirements:{type:'string',minLength:1,maxLength:900}}};
  if(type===backgroundAnimationType)return {...cfg,properties:{...properties,schemaVersion:{const:backgroundAnimationSpiritualSchema},
    references:{...properties.references,properties:{spiritual:hashSchema,pixel:hashSchema}}}};
  return cfg;
@@ -214,9 +214,10 @@ export function validateExtraCinematic(payload,projectId,type){
  const bgV2=type===backgroundPixelType&&payload?.schemaVersion===backgroundPixelStageSchema;
  const animV3=type===backgroundAnimationType&&payload?.schemaVersion===backgroundAnimationSpiritualSchema;
  const fields=cfg?.payload.required??[];
- if(!cfg||!exact(payload,bgV2&&Object.hasOwn(payload,'sourceSceneSha256')?[...fields,'sourceSceneSha256']:fields)||
+ if(!cfg||!exact(payload,bgV2?[...fields,...['sourceSceneSha256','spiritualRequirements'].filter(k=>Object.hasOwn(payload,k))]:fields)||
    projectId!=='binari'||payload.projectId!==projectId||
    (payload.schemaVersion!==cfg.schema&&!bgV2&&!animV3&&!(type===backgroundAnimationType&&payload.schemaVersion===backgroundAnimationStageSchema))||!cfg.valid(payload)||
+   (bgV2&&Object.hasOwn(payload,'spiritualRequirements')&&!cleanText(payload.spiritualRequirements,900,3600))||
    (bgV2&&Object.hasOwn(payload,'sourceSceneSha256')&&!validHash(payload.sourceSceneSha256))||
    (type===backgroundAnimationType&&Object.keys(payload.references).some(k=>k!=='pixel'&&k!==(animV3?'spiritual':'cinematic'))))
   throw Error(cinematicInvalid);

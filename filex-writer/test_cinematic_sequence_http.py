@@ -355,7 +355,7 @@ console.log(payloadSha256);s.close();"""
         import base64
         from project_data_service.filex_read import digest,canonical
         root,db,_,call,prior,_=self.sequence(background=True)
-        p={**prior,'schemaVersion':'ngs.background-pixel-workflow.v2'}
+        p={**prior,'schemaVersion':'ngs.background-pixel-workflow.v2','spiritualRequirements':'붉은 안개만 추가'}
         lead='request.official.'+'2'*64
         old_job='request.official.'+'3'*64
         # Exact already published background, not style. An unrelated cinematic
@@ -387,6 +387,7 @@ s.acknowledge(oid);s.db.prepare("UPDATE workflow_tasks SET status='running',upda
         read=lambda mode,status=200:call('/read',tickets[mode],status,base=PROJECT_ORIGIN+mode)
         read(SPIRITUAL,403);read(DRAFT,403)
         self.assertEqual(base64.b64decode(read(ORIGINAL)['sceneReference']['base64']),sample)
+        self.assertEqual(read(ORIGINAL)['spiritualRequirements'],p['spiritualRequirements'])
         results={}
         # Deliberately publish corrected pixel before spiritual to prove no
         # branch dependency and that final verification waits for both.
