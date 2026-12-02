@@ -10,7 +10,7 @@ import sqlite3
 import unicodedata
 
 from .filex_cas_transport import AudioPrewriteRejected
-from .filex_read import canonical,digest
+from .filex_read import TTS_GUIDE_BODY,TTS_GUIDE_ID,TTS_GUIDE_INDEX,canonical,digest
 from .filex_writer_binding import AUDIO_NAMESPACE
 from .workflow_audio import OFFICIAL,SHA,match,need,Rejected
 from .workflow_delete_claim import ClaimDenied
@@ -176,8 +176,6 @@ DIRECTION_CUE=re.compile(r"[A-Za-z][A-Za-z ,.'-]{0,94}[A-Za-z.]")
 def line_text(v):
     return valid_text(v,3200) and '[' not in v and ']' not in v and '\n' not in v and '\r' not in v and '\t' not in v
 
-TTS_GUIDE_ID='category.add.0adcca8b3609488a9bb0c7caeb03a7d6'
-TTS_GUIDE_ROOT='canonical-files/binari/concept/'
 INLINE_TAG=re.compile(r'\[([A-Za-z]+(?:[ -][A-Za-z]+){0,3})\] ')
 
 def checked_inline(text,tagged):
@@ -278,12 +276,12 @@ class AudioTtsDialogue:
     def acting_guide(self):
         try:
             with self.source_reader() as src:
-                index=json.loads(src.get(TTS_GUIDE_ROOT+'meta/content.json',256*1024))
+                index=json.loads(src.get(TTS_GUIDE_INDEX,256*1024))
                 summary=index['_markdownSections'][TTS_GUIDE_ID]
                 hierarchy=index['document']['hierarchy']
                 need(TTS_GUIDE_ID in index['sectionIds'] and TTS_GUIDE_ID not in hierarchy['archivedCategoryIds']
                      and summary.get('mode')=='authored' and summary.get('title')=='TTS 연기 가이드')
-                raw=src.get(TTS_GUIDE_ROOT+TTS_GUIDE_ID+'/content.md',12000)
+                raw=src.get(TTS_GUIDE_BODY,12000)
                 digest=hashlib.sha256(raw).hexdigest()
                 need(summary['sha256']==digest)
                 content=raw.decode('utf-8').strip()

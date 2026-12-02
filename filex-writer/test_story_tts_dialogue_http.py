@@ -1,6 +1,7 @@
 """Isolated Story TTS readiness, exact source pins, queue claim and Filex publish."""
 import hashlib,json,os,sqlite3,subprocess
 from contextlib import contextmanager
+from urllib.parse import parse_qs,urlsplit
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
@@ -8,9 +9,9 @@ from unittest import skipUnless
 from urllib.request import urlopen
 from concept_store import ConceptStore
 from project_data_service.filex_cas_transport import FilexCASTransport
-from project_data_service.filex_read import canonical
+from project_data_service.filex_read import FilexRead,TTS_GUIDE_ID,TTS_GUIDE_ROOT,canonical
 from project_data_service.http_server import Handler
-from project_data_service.workflow_audio_tts import AudioTtsDialogue,DIALOGUE_PATH,DIALOGUE_CAP,TTS_GUIDE_ROOT,TTS_GUIDE_ID,checked_inline
+from project_data_service.workflow_audio_tts import AudioTtsDialogue,DIALOGUE_PATH,DIALOGUE_CAP,checked_inline
 from project_data_service.workflow_delete_claim import PrivatePlannerClaim
 from test_scope_registry import UnifiedFixture
 from test_workflow_audio_http import wav
@@ -27,6 +28,18 @@ class DialogueFixture(UnifiedFixture):
         self.formal(True)
         self.formal(False,direct=True)
         self.formal(False,guided=True)
+
+    def test_filex_reader_allows_only_the_two_tts_concept_paths(self):
+        reader=FilexRead.__new__(FilexRead)
+        reader.prefix=''
+        reader.call=lambda method,path,limit: parse_qs(urlsplit(path).query)['path'][0]
+        allowed=[TTS_GUIDE_ROOT+'meta/content.json',TTS_GUIDE_ROOT+TTS_GUIDE_ID+'/content.md']
+        for path in allowed:
+            with self.subTest(path=path):self.assertEqual(reader.get(path,12000),path)
+        for path in (TTS_GUIDE_ROOT+'other/content.md',TTS_GUIDE_ROOT+TTS_GUIDE_ID+'/extra.md',
+                     TTS_GUIDE_ROOT+'meta/other.json',TTS_GUIDE_ROOT+'../concept/meta/content.json'):
+            with self.subTest(path=path),self.assertRaisesRegex(ValueError,'FILEX_READ_KEY'):
+                reader.get(path,12000)
 
     def formal(self,stale,direct=False,guided=False):
         # Stale test runs after a separately pinned successful output; writes
@@ -86,9 +99,10 @@ store.stage({officialRequestId,projectId,requestType,schemaVersion:payload.schem
         def bind():
             return FilexCASTransport({'schemaVersion':'pds-filex-cas.v1','projectId':'binari','enabled':True,
                 'endpoint':self.origin,'tokenFile':str(self.secret/'concept'/'writer_token'),'writerScope':'audio'})
-        class Reader:
-            def get(self,path,limit):
-                raw=files[path]
+        class Reader(FilexRead):
+            def __init__(self):self.prefix=""
+            def call(self,method,path,body=None,limit=None):
+                raw=files[parse_qs(urlsplit(path).query)["path"][0]]
                 if len(raw)>limit:raise ValueError('bounded fixture')
                 return raw
         @contextmanager
