@@ -117,6 +117,18 @@ class Tests(unittest.TestCase):
         smoke=m.unified_smoke([],assembly=True,actor=True,story=True)
         compile(smoke,'fixture smoke','exec')
         self.assertIn(b'/v1/scopes/cinematics/workflow/stories',smoke)
+        (w/'npc_i2v_store.py').write_text('from npc_spritesheet_redraw_store import fixture\n')
+        missing=snapshot('lazy SpriteSheet import missing from package')
+        with self.assertRaisesRegex(m.Refused,'FILEX_SPRITESHEET_REDRAW_SOURCE_MISSING'):
+            m.closure(self.repo,missing)
+        (w/'npc_spritesheet_redraw_store.py').write_text('fixture = True\n')
+        (w/'Dockerfile').write_bytes(m.dockerfile('python:3.12-slim',unified=True,map_workflow=True,
+            assembly_workflow=True,i2v_workflow=True,actor_workflow=True,story_workflow=True,sprite_redraw=True))
+        shipped=snapshot('SpriteSheet dependency in complete closure')
+        self.assertEqual(set(m.closure(self.repo,shipped)[1]),m.SPRITE_UNIFIED_CLOSURE)
+        smoke=m.unified_smoke([],sprite_redraw=True)
+        compile(smoke,'fixture smoke','exec')
+        self.assertIn(b'/v1/scopes/npc/workflow/npc-spritesheet/source',smoke)
         (w/'story_contract.py').unlink()
         incomplete=snapshot('missing story contract')
         with self.assertRaisesRegex(m.Refused,'FILEX_SOURCE_MISSING'):
