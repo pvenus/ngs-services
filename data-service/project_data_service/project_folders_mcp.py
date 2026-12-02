@@ -82,7 +82,13 @@ def _call(handler,id,folders,name,args):
         return _error(handler,id,-32602,'Invalid tool arguments')
     try:
         if name==_LIST:value={'projects':folders.projects()}
-        elif name==_SYNC_FOLDERS:value=files.sync_folders(folders,args['scope'],motion_preset_scopes=args.get('motionPresetScopes',False),catalog_scopes=args.get('catalogScopes',False),actor_scopes=args.get('actorScopes',False))
+        elif name==_SYNC_FOLDERS:
+            value=files.sync_folders(folders,args['scope'],motion_preset_scopes=args.get('motionPresetScopes',False),
+                                     catalog_scopes=args.get('catalogScopes',False),actor_scopes=args.get('actorScopes',False))
+            # Echo the negotiated capability only for v3 opt-in. Senders
+            # deliberately skip Actor/Story unless both peers acknowledge it.
+            if args.get('catalogScopes')==3 and args.get('actorScopes') is True:
+                value.update(catalogScopes=3,actorScopes=True)
         elif name==_COMPARE:value=files.compare(folders,args,operation='mcp_compare')
         else:
             with files.fetch_capacity(args['scope']).hold('mcp_file_chunk',args['scope']):

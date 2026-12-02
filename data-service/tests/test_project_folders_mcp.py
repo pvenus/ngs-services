@@ -173,7 +173,13 @@ class Tests(unittest.TestCase):
         active=self.value('npc_project_sync_folders',scope='binari',catalogScopes=True)['folders']
         self.assertNotIn('cinematics/actors',active)
         self.assertNotIn('cinematics/stories',active)
-        self.assertEqual(set(self.value('npc_project_sync_folders',scope='binari',catalogScopes=3,actorScopes=True)['folders']),set(active)|{'cinematics/actors','cinematics/stories'})
+        legacy=self.value('npc_project_sync_folders',scope='binari',catalogScopes=3)
+        self.assertEqual(set(legacy),{'scope','folders'})
+        self.assertNotIn('cinematics/actors',legacy['folders'])
+        negotiated=self.value('npc_project_sync_folders',scope='binari',catalogScopes=3,actorScopes=True)
+        self.assertEqual({key:value for key,value in negotiated.items() if key!='folders'},
+                         {'scope':'binari','catalogScopes':3,'actorScopes':True})
+        self.assertEqual(set(negotiated['folders']),set(active)|{'cinematics/actors','cinematics/stories'})
         self.assertEqual(set(active),set(roots+['cinematics/@root','cinematics/backgrounds','cinematics/maps',
             'cinematics/meta','cinematics/scenes/scene1','ui/assets','ui/assets/asset1','ui/assets/meta','ui/titles']))
         source=configured(project.parent,'127.0.0.1')
