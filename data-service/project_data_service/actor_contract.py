@@ -51,8 +51,10 @@ def settings(v):
     def slots(lane):
         return exact(lane,DIRECTIONS) and all(pin is None or exact(pin,('folderPath',)) and valid_folder(pin['folderPath'],v['npcId']) for pin in lane.values())
     for row in m:
-        if not ((exact(row,('key','slots')) and slots(row['slots']) or
-            exact(row,('key','variants')) and exact(row['variants'],('pixel','quarter')) and all(slots(lane) for lane in row['variants'].values()))
+        extra=('framePercent',) if isinstance(row,dict) and 'framePercent' in row else ()
+        if extra and (type(row['framePercent']) is not int or not 0<=row['framePercent']<=100):return False
+        if not ((exact(row,('key','slots',*extra)) and slots(row['slots']) or
+            exact(row,('key','variants',*extra)) and exact(row['variants'],('pixel','quarter')) and all(slots(lane) for lane in row['variants'].values()))
                 and match(row['key'],r'[a-zA-Z][a-zA-Z0-9_-]{0,63}')):return False
         key=row['key'].lower()
         if key in used:return False

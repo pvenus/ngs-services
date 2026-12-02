@@ -31,7 +31,10 @@ export function validActorSettings(v){
  const keys=new Set();
  return v.motions.every(m=>{
   const slots=s=>exact(s,actorDirections)&&actorDirections.every(d=>s[d]===null||exact(s[d],['folderPath'])&&validFolder(s[d].folderPath,v.npcId));
-  if(!(exact(m,['key','slots'])&&slots(m.slots)||exact(m,['key','variants'])&&exact(m.variants,actorVariants)&&actorVariants.every(k=>slots(m.variants[k])))||
+  const hasPercent=m!==null&&typeof m==='object'&&Object.hasOwn(m,'framePercent');
+  const extra=hasPercent?['framePercent']:[];
+  if(hasPercent&&(!Number.isSafeInteger(m.framePercent)||m.framePercent<0||m.framePercent>100))return false;
+  if(!(exact(m,['key','slots',...extra])&&slots(m.slots)||exact(m,['key','variants',...extra])&&exact(m.variants,actorVariants)&&actorVariants.every(k=>slots(m.variants[k])))||
     !ident(m.key,motionKey)||keys.has(m.key.toLowerCase()))return false;
   keys.add(m.key.toLowerCase());return true;
  });
@@ -55,8 +58,10 @@ const matching=pattern=>({type:'string',pattern});
 const id=matching(officialPattern),nullable=v=>({anyOf:[{type:'null'},v]});
 const slots=obj(Object.fromEntries(actorDirections.map(d=>[d,nullable(obj({folderPath:string(1,700)}))])));
 const key=matching(motionKeyPattern);
+const framePercent={type:'integer',minimum:0,maximum:100};
+const motion=(p)=>({...obj({...p,framePercent}),required:Object.keys(p)});
 const settings=obj({name:string(1,100),npcId:matching(safeIdPattern),tts:nullable(obj({id:matching(safeIdPattern),sha256:matching('^[a-f0-9]{64}$')})),
- motions:{type:'array',maxItems:24,items:{anyOf:[obj({key,slots}),obj({key,variants:obj(Object.fromEntries(actorVariants.map(v=>[v,slots])))})]}}});
+ motions:{type:'array',maxItems:24,items:{anyOf:[motion({key,slots}),motion({key,variants:obj(Object.fromEntries(actorVariants.map(v=>[v,slots])))})]}}});
 export const actorPayloadSchemas=actorSchemas.map((schema,i)=>obj({schemaVersion:{const:schema},projectId:{const:'binari'},settings,
  ...(i===0?{intent:string(1,4000)}:{actorId:id,expectedRevision:{type:'integer',minimum:1,maximum:Number.MAX_SAFE_INTEGER-1},
  expectedOfficialRequestId:id,characterNotes:string(1,4000)})}));

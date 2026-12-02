@@ -33,7 +33,7 @@ class ActorWorkflowFixture(UnifiedFixture):
         db=self.root/'actor-planner.sqlite'
         worker_root=Path(os.environ['NGS_ACTOR_E2E_WORKERS']) if os.environ.get('NGS_ACTOR_E2E_WORKERS') else None
         npc='npc.seojin';path=f'npcs/{npc}/spritesheets/{OID("f")}/se/pixel/frames'
-        settings={'name':'서진','npcId':npc,'tts':None,'motions':[{'key':'run','variants':{lane:{k:None if k!='e' else {'folderPath':path} for k in DIRECTIONS} for lane in ('pixel','quarter')}}]}
+        settings={'name':'서진','npcId':npc,'tts':None,'motions':[{'key':'run','framePercent':30,'variants':{lane:{k:None if k!='e' else {'folderPath':path} for k in DIRECTIONS} for lane in ('pixel','quarter')}}]}
         create={'schemaVersion':'ngs.actor-generate.v1','projectId':'binari','settings':settings,'intent':'달리는 Actor 구성'}
         def stage(char,p,kind='actor.generate',claim=True):
             return json.loads(subprocess.check_output(['node','--input-type=module','-e',SCRIPT,str(db),OID(char),

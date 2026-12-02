@@ -4777,7 +4777,7 @@
   "generationKind": "structure",
   "id": "actor.generate",
   "inputs": [
-    "authorized actor settings: each motion key has separate pixel and quarter eight-direction folder pins; legacy single-lane settings remain readable",
+    "authorized actor settings: each motion key has separate pixel and quarter eight-direction folder pins and an optional shared framePercent integer from 0 to 100, passed unchanged; legacy single-lane settings remain readable",
     "actor generation intent"
   ],
   "modelCalls": 1,
@@ -4818,7 +4818,7 @@
   "generationKind": "structure",
   "id": "actor.update",
   "inputs": [
-    "authorized actor settings: each motion key has separate pixel and quarter eight-direction folder pins; legacy single-lane settings remain readable",
+    "authorized actor settings: each motion key has separate pixel and quarter eight-direction folder pins and an optional shared framePercent integer from 0 to 100, passed unchanged; legacy single-lane settings remain readable",
     "expected actor revision and explicit character notes"
   ],
   "modelCalls": 0,
