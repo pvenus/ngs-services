@@ -26,6 +26,29 @@ def valid_portrait_direction_repair(request):
 def validate_aggregate(request,request_type):
  schema=request.get('schemaVersion')
 
+ if request_type=='cinematic.source.generate':
+  def m(pattern,value):return type(value)is str and re.fullmatch(pattern,value) is not None
+  def clean(v,n,k):return (type(v)is str and 1<=len(v)<=n and v.strip()==v and
+       not re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]|\bembedding:',v,re.I) and len(v.encode())<=k)
+  if (schema!='ngs.cinematic-source-generate.v1' or request.get('projectId')!='binari' or
+      set(request)-{'references'}!={'schemaVersion','projectId','title','prompt'} or
+      not clean(request['title'],120,480) or not clean(request['prompt'],2000,4000)):
+   raise ValueError('NGS_CINEMATIC_PAYLOAD_INVALID')
+  if 'references' not in request:return
+  v=request['references']; H=r'[a-f0-9]{64}'
+  if type(v)is not dict or set(v)!={'backgroundSha256','characters','story'}:raise ValueError('NGS_CINEMATIC_PAYLOAD_INVALID')
+  bg,chars,story=v['backgroundSha256'],v['characters'],v['story']
+  if (bg is not None and not m(H,bg) or type(chars)is not list or len(chars)>4 or
+      not all(type(c)is dict and set(c)=={'npcId','portraitSha256'} and m(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}',c['npcId'])
+              and m(H,c['portraitSha256']) for c in chars) or len({c['npcId'] for c in chars})!=len(chars) or
+      bg is None and not chars and story is None):
+   raise ValueError('NGS_CINEMATIC_PAYLOAD_INVALID')
+  if story is not None and (type(story)is not dict or set(story)!={'storyId','revision','beatIds'} or
+      not m(r'request\.official\.[a-f0-9]{64}',story['storyId']) or type(story['revision'])is not int or not 1<=story['revision']<2**53 or
+      type(story['beatIds'])is not list or len(story['beatIds'])>24 or not all(m(r'[a-z][a-z0-9_-]{0,63}',b) for b in story['beatIds']) or
+      len(set(story['beatIds']))!=len(story['beatIds'])):raise ValueError('NGS_CINEMATIC_PAYLOAD_INVALID')
+  return
+
  if request_type=='npc.animation.spritesheet':
   def match(pattern,value):return type(value)is str and re.fullmatch(pattern,value) is not None
   name=request.get('name');prompt=request.get('motionPrompt');variants=request.get('variants')

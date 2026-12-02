@@ -244,3 +244,18 @@ test('background upscale uses one animation job and rejects publication with wro
  assert.equal(proof({...manifest,upscale:{...manifest.upscale,sourceSequenceId:oid}}),false);
  assert.equal(proof({...manifest,group:{...manifest.group,requestId:sequenceId}}),false);
 });
+
+test('cinematic references are pinned in exactly one image task, with legacy input unchanged',async()=>{
+ const {cinematicSourceType,cinematicSourceRequestSchema,validateExtraCinematic}=await import('./cinematic-envelope.mjs');
+ const core={schemaVersion:cinematicSourceRequestSchema,projectId:'binari',title:'젖지 않은 발자국',prompt:'그릇 옆 좁은 물길.'};
+ const references={backgroundSha256:'b'.repeat(64),characters:[{npcId:'npc.seojin',portraitSha256:'c'.repeat(64)}],
+  story:{storyId:oid,revision:1,beatIds:['water-trace']}};
+ const build=payload=>buildPlan({...request(payload),requestType:cinematicSourceType,schemaVersion:cinematicSourceRequestSchema,
+  payloadSha256:sha(validateExtraCinematic(payload,'binari',cinematicSourceType))}).tasks;
+ const [one]=build({...core,references});assert.equal(one.workerType,'image');assert.deepEqual(one.input,{title:core.title,prompt:core.prompt,references});
+ assert.equal(build({...core,references}).length,1);
+ assert.deepEqual(build(core)[0].input,{title:core.title,prompt:core.prompt});
+ for(const invalid of [{...references,sourceUrl:'https://example.invalid/'},{...references,characters:[references.characters[0],references.characters[0]]},
+  {...references,story:{...references.story,revision:0}},{...references,story:{...references.story,beatIds:['water-trace','water-trace']}},
+  {characters:[],backgroundSha256:null,story:null}])assert.throws(()=>build({...core,references:invalid}),/NGS_CINEMATIC_PAYLOAD_INVALID/);
+});

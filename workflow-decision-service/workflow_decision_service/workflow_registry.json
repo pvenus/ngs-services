@@ -3951,6 +3951,49 @@
     }
 ,
   {
+    "id": "cinematic.source.generate",
+    "workerId": "image",
+    "candidateCount": 1,
+    "modelCalls": 1,
+    "dependsOn": [],
+    "description": "Generate one cinematic still from a scene brief. Optional references pin one published background, representative NPC PNGs and an exact Story revision with selected beats. Story and NPC notes are creative context; no automatic sequence request or image alteration.",
+    "inputs": [
+      "title",
+      "prompt",
+      "optional references.backgroundSha256, references.characters and references.story"
+    ],
+    "outputs": [
+      "one original cinematic PNG and publication metadata"
+    ],
+    "requires": [],
+    "provides": [
+      "cinematic.source.original"
+    ],
+    "generationKind": "generative",
+    "variations": [],
+    "requiredUserFields": [
+      "title",
+      "prompt"
+    ],
+    "requestRequirements": {
+      "schemaVersion": {
+        "type": "string",
+        "const": "ngs.cinematic-source-generate.v1"
+      },
+      "projectId": {
+        "type": "string",
+        "const": "binari"
+      }
+    },
+    "outputPolicy": {
+      "kind": "single-result",
+      "count": 1,
+      "selection": "none",
+      "apply": "authorized-mutation",
+      "authorization": "same-authorized-actor-target-and-action-or-fail"
+    }
+  },
+  {
     "id": "cinematic.source.crop",
     "workerId": "postprocess",
     "candidateCount": 1,
@@ -4998,6 +5041,7 @@
     "npc.animation.spritesheet.frame.redraw":{"stageIds":["npc.animation.spritesheet.frame.redraw.render"],"requestContract":{"kind":"npc-spritesheet-frame-redraw"}},
     "file.update":{"stageIds":["file.update"],"eligibleStageIds":["file.update","npc.animation.spritesheet.edit"],"spriteSheetAction":"npc.animation.spritesheet.edit","spriteSheetBatchStages":["npc.animation.spritesheet.frames.position", "npc.animation.spritesheet.frames.reorder", "npc.animation.spritesheet.frames.delete-renumber"]},
     "map.update":{"stageIds":["map.update"],"eligibleStageIds":["map.update"]},
+  "cinematic.source.generate": {"stageIds":["cinematic.source.generate"],"eligibleStageIds":["cinematic.source.generate"]},
   "cinematic.source.crop": {"stageIds":["cinematic.source.crop"],"eligibleStageIds":["cinematic.source.crop"]},
   "cinematic.sequence.generate": {"stageIds":["cinematic.sequence.generate"],"eligibleStageIds":["cinematic.sequence.generate"]},
   "background.animation.upscale": {"stageIds":["background.animation.upscale"],"eligibleStageIds":["background.animation.upscale"]},

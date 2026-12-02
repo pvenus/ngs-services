@@ -202,6 +202,7 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
  }
  if(extraCinematicTypes.includes(row.requestType)){
   const cfg=extraCinematicRequests[row.requestType],input=Object.fromEntries(cfg.fields.map(k=>[k,row.payload[k]]));
+  if(row.requestType===cinematicSourceType&&Object.hasOwn(row.payload,'references'))input.references=row.payload.references;
   if(row.requestType===backgroundAnimationType&&[backgroundAnimationStageSchema,backgroundAnimationSpiritualSchema].includes(row.schemaVersion)){
    const id=key=>'workflow.task.'+sha(canonical([row.officialRequestId,key]));
    return {payload,tasks:Object.entries(backgroundAnimationKeys).filter(([variant])=>Object.hasOwn(input.references,variant)).flatMap(([variant,base])=>

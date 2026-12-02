@@ -123,6 +123,28 @@ const slugRE=/^[a-z0-9]+(?:[-._][a-z0-9]+)*$/u;
 const slugSchema={type:'string',minLength:2,maxLength:80,pattern:slugRE.source};
 const validSlug=s=>typeof s==='string'&&s.length>=2&&s.length<=80&&s.trim()===s&&slugRE.test(s);
 const validHash=s=>typeof s==='string'&&s.length===64&&digest.test(s);
+const referenceNpc=/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
+const referenceBeat=/^[a-z][a-z0-9_-]{0,63}$/u;
+const nullable=schema=>({anyOf:[schema,{type:'null'}]});
+const strictObject=properties=>({type:'object',additionalProperties:false,required:Object.keys(properties),properties});
+const cinematicReferencesSchema=strictObject({
+ backgroundSha256:nullable(hashSchema),
+ characters:{type:'array',maxItems:4,items:strictObject({npcId:{type:'string',pattern:referenceNpc.source},portraitSha256:hashSchema})},
+ story:nullable(strictObject({storyId:{type:'string',pattern:sequenceId.source},revision:{type:'integer',minimum:1,maximum:Number.MAX_SAFE_INTEGER},
+  beatIds:{type:'array',maxItems:24,uniqueItems:true,items:{type:'string',pattern:referenceBeat.source}}})),
+});
+export function validCinematicReferences(v){
+ if(!exact(v,['backgroundSha256','characters','story'])||!(v.backgroundSha256===null||validHash(v.backgroundSha256))||
+    !Array.isArray(v.characters)||v.characters.length>4||!v.characters.every(c=>exact(c,['npcId','portraitSha256'])&&
+      typeof c.npcId==='string'&&referenceNpc.test(c.npcId)&&validHash(c.portraitSha256))||
+    new Set(v.characters.map(c=>c.npcId)).size!==v.characters.length)return false;
+ const t=v.story;
+ return (v.backgroundSha256!==null||v.characters.length>0||t!==null)&&
+  (t===null||exact(t,['storyId','revision','beatIds'])&&typeof t.storyId==='string'&&sequenceId.test(t.storyId)&&
+   integer(t.revision,1,Number.MAX_SAFE_INTEGER)&&Array.isArray(t.beatIds)&&t.beatIds.length<=24&&
+   t.beatIds.every(b=>typeof b==='string'&&referenceBeat.test(b))&&new Set(t.beatIds).size===t.beatIds.length);
+}
+
 const cleanText=(s,chars,bytes)=>typeof s==='string'&&s.isWellFormed()&&s===s.trim()&&
  [...s].length>=1&&[...s].length<=chars&&Buffer.byteLength(s)<=bytes&&
  !/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]|\bembedding:/iu.test(s);
@@ -210,6 +232,7 @@ export const extraCinematicTypes=Object.freeze(Object.keys(extraCinematicRequest
 export const allCinematicTypes=Object.freeze([cinematicType,cinematicSequenceType,cinematicPlaybackType,...extraCinematicTypes.filter(type=>!uiAssetTypes.includes(type))]);
 export function currentBackgroundRequestSchema(type){
  const cfg=extraCinematicRequests[type].payload,properties=cfg.properties;
+ if(type===cinematicSourceType)return {...cfg,properties:{...properties,references:cinematicReferencesSchema}};
  if(type===backgroundPixelType)return {...cfg,properties:{...properties,schemaVersion:{const:backgroundPixelStageSchema},sourceSceneSha256:hashSchema,spiritualRequirements:{type:'string',minLength:1,maxLength:900}}};
  if(type===backgroundAnimationType)return {...cfg,properties:{...properties,schemaVersion:{const:backgroundAnimationSpiritualSchema},
    references:{...properties.references,properties:{spiritual:hashSchema,pixel:hashSchema}}}};
@@ -219,11 +242,13 @@ export function validateExtraCinematic(payload,projectId,type){
  const cfg=Object.hasOwn(extraCinematicRequests,type)?extraCinematicRequests[type]:null;
  const bgV2=type===backgroundPixelType&&payload?.schemaVersion===backgroundPixelStageSchema;
  const animV3=type===backgroundAnimationType&&payload?.schemaVersion===backgroundAnimationSpiritualSchema;
- const fields=cfg?.payload.required??[];
+ const sourceRefs=type===cinematicSourceType&&Object.hasOwn(payload??{},'references');
+ const fields=[...(cfg?.payload.required??[]),...(sourceRefs?['references']:[])];
  if(!cfg||!exact(payload,bgV2?[...fields,...['sourceSceneSha256','spiritualRequirements'].filter(k=>Object.hasOwn(payload,k))]:fields)||
    projectId!=='binari'||payload.projectId!==projectId||
    (payload.schemaVersion!==cfg.schema&&!bgV2&&!animV3&&!(type===backgroundAnimationType&&payload.schemaVersion===backgroundAnimationStageSchema))||!cfg.valid(payload)||
    (bgV2&&Object.hasOwn(payload,'spiritualRequirements')&&!cleanText(payload.spiritualRequirements,900,3600))||
+   (sourceRefs&&!validCinematicReferences(payload.references))||
    (bgV2&&Object.hasOwn(payload,'sourceSceneSha256')&&!validHash(payload.sourceSceneSha256))||
    (type===backgroundAnimationType&&Object.keys(payload.references).some(k=>k!=='pixel'&&k!==(animV3?'spiritual':'cinematic'))))
   throw Error(cinematicInvalid);

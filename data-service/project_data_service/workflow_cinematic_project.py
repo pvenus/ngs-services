@@ -1,10 +1,13 @@
 """Scoped source-image publication and non-destructive sequence removal."""
 import base64
 import struct
+import json
 from hashlib import sha256
 from .workflow_save_reservation import optionally_save, save_handoff
-from .filex_read import digest
-from .workflow_cinematic import (WorkflowCinematic, BAD_TEXT, JS_ENDS, HASH, OFFICIAL, need, keys, match,
+from .filex_read import digest, FilexRead, STORY_NPC_ROOT, STORY_NPC_INDEX
+from .story_contract import NPC, SLUG, revision, state as story_state, LIMIT as STORY_LIMIT
+from .workflow_story import WorkflowStory
+from .workflow_cinematic import (WorkflowCinematic, CinematicConflict, Denied, BAD_TEXT, JS_ENDS, HASH, OFFICIAL, need, keys, match,
                                  serve as serve_cinematic)
 from .workflow_cinematic_sequence import exact_claim, strict_json, sequence_graph, ref as sequence_ref
 
@@ -65,9 +68,26 @@ def clean(v,chars,bytes_max):
             v.strip(JS_ENDS)==v and BAD_TEXT.search(v) is None)
 
 
+REFERENCE_IMAGE_MAX=5*1024*1024
+REFERENCE_TOTAL_MAX=22*1024*1024
+
+def valid_references(v):
+    if not keys(v,('backgroundSha256','characters','story')):return False
+    bg,chars,story=v['backgroundSha256'],v['characters'],v['story']
+    if (bg is not None and not match(bg,HASH) or type(chars)is not list or len(chars)>4 or
+        not all(keys(c,('npcId','portraitSha256')) and match(c['npcId'],NPC) and match(c['portraitSha256'],HASH) for c in chars) or
+        len({c['npcId'] for c in chars})!=len(chars)):return False
+    if story is not None:
+        if not (keys(story,('storyId','revision','beatIds')) and match(story['storyId'],OFFICIAL) and revision(story['revision']) and
+                type(story['beatIds'])is list and len(story['beatIds'])<=24 and
+                all(match(b,SLUG) for b in story['beatIds']) and len(set(story['beatIds']))==len(story['beatIds'])):return False
+    return bg is not None or bool(chars) or story is not None
+
 def validate_input(mode,v,v2=False):
     split=v2 and type(v) is dict and 'spiritualRequirements' in v
-    need(keys(v,(*CONFIG[mode]['input'],'sourceSceneSha256',*(('spiritualRequirements',) if split else ())) if v2 else CONFIG[mode]['input']))
+    refs=mode==SOURCE and type(v) is dict and 'references' in v
+    need(keys(v,(*CONFIG[mode]['input'],'sourceSceneSha256',*(('spiritualRequirements',) if split else ())) if v2 else (*CONFIG[mode]['input'],*(('references',) if refs else ()))))
+    if refs:need(valid_references(v['references']))
     if split:need(clean(v['spiritualRequirements'],900,3600))
     if v2:need(v['sourceSceneSha256'] is None or match(v['sourceSceneSha256'],HASH))
     if mode==SOURCE:need(clean(v['title'],120,480) and clean(v['prompt'],2000,4000))
@@ -95,10 +115,11 @@ def graph(mode,db,oid):
     modes=V2_MODES if v2 else PIXEL_MODES if mode in ALL_PIXEL_MODES else (mode,)
     need(mode in modes and (v2 or r['schema_version']==c['schema']))
     raw=r['payload'].encode('utf8');p=strict_json(raw)
-    fields=('schemaVersion','projectId',*c['input'])
+    input_fields=(*c['input'],*(('references',) if mode==SOURCE and 'references' in p else ()))
+    fields=('schemaVersion','projectId',*input_fields)
     need(keys(p,(*fields,*(k for k in ('sourceSceneSha256','spiritualRequirements') if k in p)) if v2 else fields) and
          p['schemaVersion']==r['schema_version'] and p['projectId']=='binari' and sha256(raw).hexdigest()==r['payload_sha256'])
-    inp={k:p[k] for k in c['input']}
+    inp={k:p[k] for k in input_fields}
     if v2:
         need('sourceSceneSha256' not in p or match(p['sourceSceneSha256'],HASH))
         inp['sourceSceneSha256']=p.get('sourceSceneSha256')
@@ -138,10 +159,11 @@ def source_result(m,oid,title,mode=SOURCE,*,parent=None,source=None):
 
 
 class WorkflowCinematicProject(WorkflowCinematic):
-    def __init__(self,planner,mode,*,writer_factory=None):
+    def __init__(self,planner,mode,*,writer_factory=None,source_reader=FilexRead):
         need(mode in CONFIG)
         super().__init__(planner,writer_factory=writer_factory)
         self.mode=mode
+        self.source_reader=source_reader
     def ready(self):
         with self.planner.snapshot():pass
         with self.writer_factory() as tx:
@@ -193,6 +215,56 @@ class WorkflowCinematicProject(WorkflowCinematic):
                     item,original_id,old_inp['title']+PIXEL_SUFFIX[ORIGINAL],ORIGINAL,
                     parent=parent,source=old_inp['sourceSceneSha256']))
         if include_bytes:return {'sha256':digest,'base64':base64.b64encode(self.pixel_source(digest,True)).decode('ascii')}
+    def source_reference_context(self,references):
+        """Resolve only published scoped assets; keep storage authority inside PDS."""
+        images=[];characters=[];story=None;size=0
+        def add(kind,pin,raw,label):
+            nonlocal size
+            if not (33<=len(raw)<=REFERENCE_IMAGE_MAX and raw[:8]==b'\x89PNG\r\n\x1a\n' and
+                    sha256(raw).hexdigest()==pin and size+len(raw)<=REFERENCE_TOTAL_MAX):
+                raise CinematicConflict('CINEMATIC_REFERENCE_IMAGE_MISMATCH_OR_TOO_LARGE')
+            size+=len(raw)
+            images.append({'kind':kind,'sha256':pin,'base64':base64.b64encode(raw).decode('ascii'),'label':label})
+        bg=references['backgroundSha256']
+        if bg is not None:
+            try:
+                row=self.scene_reference(bg)
+                add('background',bg,base64.b64decode(row['base64'],validate=True),'배경 참조')
+            except (Denied,FileNotFoundError,KeyError,ValueError) as exc:
+                raise CinematicConflict('CINEMATIC_BACKGROUND_REFERENCE_UNAVAILABLE') from exc
+        picks=references['characters']
+        if picks:
+            info=WorkflowStory(self.planner,source_reader=self.source_reader).npc_context(picks)
+            with self.source_reader() as fs:
+                for pin,context in zip(picks,info,strict=True):
+                    npc=pin['npcId'];image_sha=pin['portraitSha256']
+                    prefix=STORY_NPC_ROOT+npc+'/'
+                    record=strict_json(fs.get(prefix+'metadata.json',1024*1024))
+                    asset=image_sha+'.png'
+                    try:
+                        need(context['npcId']==npc and record['id']==npc and record['portraitSets']['representative']['portraitAssetId']==asset and
+                             any(p.get('assetId')==asset for p in record['portraits']))
+                        name=record['name'];need(clean(name,120,480))
+                        raw=fs.get(prefix+'assets/portraits/representative/portrait.png',REFERENCE_IMAGE_MAX)
+                    except (Denied,FileNotFoundError,KeyError,TypeError,ValueError) as exc:
+                        raise CinematicConflict('CINEMATIC_NPC_PORTRAIT_REFERENCE_UNAVAILABLE') from exc
+                    add('character',image_sha,raw,name)
+                    planning=json.dumps({'profile':context['profile'],'overview':context.get('overview','')},ensure_ascii=False,separators=(',',':'))
+                    characters.append({'npcId':npc,'name':name,'planning':planning.encode()[:16384].decode('utf-8','ignore')})
+        pin=references['story']
+        if pin is not None:
+            try:
+                with self.source_reader() as fs:
+                    data=strict_json(fs.get('canonical-files/binari/cinematics/stories/'+pin['storyId']+'/metadata.json',STORY_LIMIT))
+                need(story_state(data) and data['storyId']==pin['storyId'] and data['revision']==pin['revision'])
+                selected=set(pin['beatIds'])
+                beats=[b for b in data['script']['beats'] if not selected or b['id'] in selected]
+                need(not selected or len(beats)==len(selected))
+                story={'title':data['title'],'beats':beats}
+            except (Denied,FileNotFoundError,KeyError,TypeError,ValueError) as exc:
+                raise CinematicConflict('CINEMATIC_STORY_REFERENCE_REVISION_OR_BEATS_UNAVAILABLE') from exc
+        return {'images':images,'story':story,'characters':characters}
+
     def pixel_source(self,digest,include_bytes=False):
         with self.writer_factory() as tx:
             row=tx.call('POST',WRITER+BACKGROUND+('/asset' if include_bytes else '/source-status'),{'sourceSha256':digest},missing=True)
@@ -242,6 +314,8 @@ class WorkflowCinematicProject(WorkflowCinematic):
                              if saving and self.mode==CROP else optionally_save(self.planner,p['claim'],saving))
         with exact_claim(self.planner,p['claim'],self.graph) as (oid,inp), reservation_context as reservation:
             if op=='read':
+                if self.mode==SOURCE and 'references' in inp:
+                    return {**inp,'referenceContext':self.source_reference_context(inp['references'])}
                 if self.mode==ORIGINAL:
                     selected=inp['sourceSceneSha256']
                     return {**inp,**({'sceneReference':self.scene_reference(selected)} if selected is not None else {})}

@@ -113,3 +113,14 @@ test('only official UI generation is advertised and submitted without a cinemati
  const {validateVerifiedSpaceSubmit}=await import('./request-envelope.mjs');
  assert.throws(()=>validateVerifiedSpaceSubmit({sourceId:'space',requestType:'ui.asset.import',idempotencyKey:'retired-ui-import',payload:importPayload}),/REQUEST_SUBMIT_INVALID/);
 });
+
+test('cinematic source reference pins are advertised as optional and accepted in formal payloads',async()=>{
+ const {cinematicSourceType,cinematicSourceRequestSchema,currentBackgroundRequestSchema,validateExtraCinematic}=await import('./cinematic-envelope.mjs');
+ const published={schemaVersion:cinematicSourceRequestSchema,projectId:'binari',title:'촛불',prompt:'등불이 한 번 떨린다.'};
+ const references={backgroundSha256:'a'.repeat(64),characters:[{npcId:'npc.test',portraitSha256:'b'.repeat(64)}],story:null};
+ assert.equal(currentBackgroundRequestSchema(cinematicSourceType).required.includes('references'),false);
+ assert.ok(currentBackgroundRequestSchema(cinematicSourceType).properties.references);
+ assert.deepEqual(JSON.parse(validateExtraCinematic({...published,references},'binari',cinematicSourceType)),{...published,references});
+ assert.deepEqual(JSON.parse(validateExtraCinematic(published,'binari',cinematicSourceType)),published);
+ assert.throws(()=>validateExtraCinematic({...published,references:{...references,backgroundSha256:'../another.png'}},'binari',cinematicSourceType),/NGS_CINEMATIC_PAYLOAD_INVALID/);
+});
