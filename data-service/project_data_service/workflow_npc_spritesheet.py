@@ -1,11 +1,15 @@
 """Local claim-bound SpriteSheet references, atomic publish and complete readback."""
 import base64
 import hashlib
+import logging
+import re
+from http.client import HTTPException
 import os
 from pathlib import Path
 
 from .filex_writer_binding import writer
-from .workflow_cinematic import CLAIM,HASH,OFFICIAL,SAFE_INT,canonical,keys,match,need,serve as serve_cinematic,strict_json
+from .filex_cas_transport import SpriteFilexRefusal
+from .workflow_cinematic import CinematicConflict,Denied,CLAIM,HASH,OFFICIAL,SAFE_INT,canonical,keys,match,need,serve as serve_cinematic,strict_json
 from .prop_animation_ready import renderer_ready
 from .workflow_save_reservation import optionally_save
 
@@ -22,6 +26,7 @@ MARKER='npc-spritesheet-ready.json'
 READY='workflow.npc-spritesheet-renderer-ready.v3'
 PROVIDER='codex-native-imagegen'
 FIELDS=('schemaVersion','projectId','npcId','name','portraitName','variants','motionPrompt')
+LOG=logging.getLogger(__name__)
 MAX_BODY=16*1024*1024
 MAX_PNG=5*1024*1024
 def sha(raw):return hashlib.sha256(raw).hexdigest()
@@ -124,10 +129,20 @@ class WorkflowNpcSprite:
    return {**p,'reference':ref,'referenceSha256':ref['sha256']}
   need(row['task_type'] in (FAMILY+'.postprocess',FAMILY+'.split') and match(packet['referenceSha256'],HASH))
   need(all(('frames' in a)==(row['task_type']==FAMILY+'.split') for a in packet['artifacts']))
-  with optionally_save(self.planner,c,True,continuation=True):
-   value=self.call('publish',{'npcId':p['npcId'],'officialRequestId':oid,'request':p,
-    'referenceSha256':packet['referenceSha256'],'artifacts':packet['artifacts']})
-   need(value['officialRequestId']==oid and value['direction']==p['direction'] and value['reference']['sha256']==packet['referenceSha256'])
+  try:
+   with optionally_save(self.planner,c,True,continuation=True):
+    value=self.call('publish',{'npcId':p['npcId'],'officialRequestId':oid,'request':p,
+     'referenceSha256':packet['referenceSha256'],'artifacts':packet['artifacts']})
+    need(value['officialRequestId']==oid and value['direction']==p['direction'] and value['reference']['sha256']==packet['referenceSha256'])
+  except SpriteFilexRefusal as exc:
+   LOG.warning('sprite publish rejected: task=%s reason=%s',c['taskId'],exc)
+   raise CinematicConflict(str(exc)) from exc
+  except Denied:raise
+  except (OSError,ValueError,HTTPException) as exc:
+   code=str(exc)
+   if not re.fullmatch(r'FILEX_CAS_(?:HTTP_[1-5][0-9]{2}|HTTP_ERROR|RESPONSE_LIMIT|REDIRECT_DENIED)',code):code='STORAGE_OR_RECEIPT_UNCONFIRMED'
+   LOG.warning('sprite publish unconfirmed: task=%s reason=%s',c['taskId'],code)
+   raise ValueError('WORKFLOW_SPRITESHEET_STORAGE_UNCONFIRMED') from exc
   return {'ok':True,'resultRef':resultref(oid,p['npcId'],p['direction'],variant)}
 
 def serve(handler):

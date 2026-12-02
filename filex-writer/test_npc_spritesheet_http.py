@@ -77,7 +77,9 @@ s.acknowledge(oid);s.close();"""
     command['claim']=c
     with self.assertRaises(ValueError):svc.operate('read',{'claim':c})
     if i==0:
-     with self.assertRaises(ValueError):svc.operate('publish',{**command,'artifacts':[dict(atlas(v,raw),width=100)]})
+     from project_data_service.workflow_cinematic import CinematicConflict
+     with self.assertRaisesRegex(CinematicConflict,'WORKFLOW_SPRITESHEET_ARTIFACT_INVALID'):
+      svc.operate('publish',{**command,'artifacts':[dict(atlas(v,raw),width=100)]})
     out=svc.operate('publish',command)
     self.assertEqual(out,svc.operate('publish',command))
     self.assertEqual(out['resultRef'],resultref(oid,who,d,v))

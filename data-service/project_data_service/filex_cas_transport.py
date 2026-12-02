@@ -7,6 +7,15 @@ from .filex_read import private_read,canonical,require
 from .filex_writer_binding import scoped_path
 CONFIG=Path.home()/'Library/Application Support/NPCGen/pds-filex-cas.json'
 class AudioPrewriteRejected(ValueError):pass
+class SpriteFilexRefusal(ValueError):pass
+SPRITE_PUBLISH='/v1/workflow/npc-spritesheet/publish'
+SPRITE_REFUSALS={
+ (400,'INVALID_REQUEST'):'WORKFLOW_SPRITESHEET_ARTIFACT_INVALID',
+ (403,'DENIED'):'WORKFLOW_SPRITESHEET_FILEX_DENIED',
+ (404,'NOT_FOUND'):'WORKFLOW_SPRITESHEET_FILEX_NOT_FOUND',
+ (409,'CONFLICT'):'WORKFLOW_SPRITESHEET_FILEX_CONFLICT',
+ (503,'FILEX_WRITE_BUSY'):'WORKFLOW_SPRITESHEET_FILEX_BUSY',
+}
 class PresetPrewriteRejected(ValueError):pass
 class PinnedDeleteRejected(ValueError):pass
 class PortraitPrewriteBusy(ValueError):pass
@@ -39,6 +48,13 @@ class FilexCASTransport:
     limit=24*1024*1024 if method=='POST' and path in ('/v1/workflow/props/asset','/v1/workflow/cinematics-background/asset','/v1/workflow/cinematics-sequence/upscale-input') else 16*1024*1024
     raw=r.read()if asset_read else r.read(limit+1)
   except urllib.error.HTTPError as e:
+   if method=='POST' and path==SPRITE_PUBLISH:
+    try:
+     problem=json.loads(e.read(513))
+     key=problem.get('error') if type(problem) is dict and set(problem)=={'error'} else None
+     code=SPRITE_REFUSALS.get((e.code,key)) if isinstance(key,str) else None
+    except (ValueError,OSError,HTTPException):code=None
+    if code:raise SpriteFilexRefusal(code) from None
    if missing and e.code==404:return None
    if e.code==422 and method=='POST' and path in ('/v1/workflow/audio-effect','/v1/workflow/audio-tts/voice','/v1/workflow/audio','/v1/workflow/audio/read','/v1/workflow/audio-import',
           '/v1/workflow/audio-separate','/v1/workflow/audio-separate/read','/v1/workflow/audio-separate/asset'):
