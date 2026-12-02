@@ -126,16 +126,26 @@ def keychain_actions_token():
 def github_receipt(head):
     require(type(head) is str and re.fullmatch(SHA,head),'CANONICAL_HEAD_INVALID')
     query=urllib.parse.urlencode({'event':'push','branch':'main','head_sha':head,'per_page':20})
-    url='https://api.github.com/repos/'+REPO+'/actions/workflows/prepare-ops-release.yml/runs?'+query
+    base='https://api.github.com/repos/'+REPO+'/actions/workflows/prepare-ops-release.yml/runs?'
     # No ambient proxy, redirects or SSLKEYLOGFILE. Git canonical ref checks
     # stay on the existing credential-free Git subprocess, not this transport.
-    request=urllib.request.Request(url,method='GET',headers={'Accept':'application/vnd.github+json',
-          'User-Agent':'ngs-ops-local-release','X-GitHub-Api-Version':'2022-11-28'})
-    request.add_unredirected_header('Authorization','Bearer '+keychain_actions_token())
     tls=ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
     tls.load_default_certs()
     opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect(),
                                        urllib.request.HTTPSHandler(context=tls))
+    token=keychain_actions_token()
+    rows=github_run_list(base+query,opener,token)
+    if rows.get('workflow_runs')==[] and rows.get('total_count',0)==0:
+        rows=github_run_list(base+'per_page=10',opener,token)
+        runs=rows.get('workflow_runs')
+        if type(runs) is not list or len(runs)>10:return None
+    return verify_workflow(rows,head)
+
+
+def github_run_list(url,opener,token):
+    request=urllib.request.Request(url,method='GET',headers={'Accept':'application/vnd.github+json',
+          'User-Agent':'ngs-ops-local-release','X-GitHub-Api-Version':'2022-11-28'})
+    request.add_unredirected_header('Authorization','Bearer '+token)
     try:
         with opener.open(request,timeout=10) as response:
             require(response.status==200 and response.geturl()==url,'GITHUB_ACTIONS_RESPONSE_INVALID')
@@ -157,7 +167,7 @@ def github_receipt(head):
     try:
         rows=json.loads(raw)
         require(type(rows) is dict,'GITHUB_ACTIONS_RECEIPT_INVALID')
-        return verify_workflow(rows,head)
+        return rows
     except (AttributeError,TypeError,ValueError,RecursionError):
         raise RuntimeError('GITHUB_ACTIONS_RECEIPT_INVALID') from None
 

@@ -95,6 +95,19 @@ class Tests(unittest.TestCase):
     def prepare(self, base=PIN):
         return m.prepare(self.gh, self.repo, self.control, base, self.backend)
 
+    def test_empty_filtered_index_preserves_exact_filex_source_proof(self):
+        old=self.gh.metadata
+        recent=[]
+        def metadata(route):
+            if 'head_sha=' in route:return {'total_count':0,'workflow_runs':[]}
+            if route.endswith('/runs?per_page=10'):
+                recent.append(route)
+                return {'workflow_runs':[{**self.gh.run,'id':9,'head_sha':'f'*40},self.gh.run]}
+            return old(route)
+        self.gh.metadata=metadata
+        self.assertEqual(m.acquire(self.gh,self.repo)[0],self.gh.proof)
+        self.assertEqual(len(recent),2)
+
     def test_actor_and_story_unified_require_the_complete_bound_modules(self):
         w = self.repo / 'filex-writer'
         for name in m.STORY_UNIFIED_CLOSURE - m.CLOSURE:

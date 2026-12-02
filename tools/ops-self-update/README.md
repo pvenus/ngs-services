@@ -23,7 +23,9 @@ The token remains in process memory and is not passed to Git, redirected,
 printed, or written. Canonical head checks remain credential-free Git HTTPS.
 Missing or rejected auth, rate limits, unavailable GitHub, changed history,
 or mismatched proof leave the existing OPS deployment untouched. There is no
-anonymous Actions fallback.
+anonymous Actions fallback. If the SHA-filtered list is empty, query at
+most ten runs from the same workflow using the same credential and match
+the requested SHA, branch, event, repository and workflow locally.
 
 Source publication alone does not replace the detached installed script.
 An approved operator must compare the installed selector/script digest,

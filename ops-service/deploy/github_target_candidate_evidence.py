@@ -7,7 +7,7 @@ from github_actions_keychain import (
     API, FINE_GRAINED, ID, SHA as SHA_TEXT, KeychainGitHubEvidence,
     artifact_location, git_public_main, keychain_token, public_main_metadata,
 )
-from prepare_ngs_release import DIGEST, REF, SHA, Refused, json_load, matches, need, number, shape
+from prepare_ngs_release import DIGEST, REF, SHA, Refused, discover_exact_runs, json_load, matches, need, number, shape
 from prepare_service_targets import LIMIT, WORKERS, SERVICES, WORKFLOWS, verify_target_artifact
 
 MAIN = 'git/ref/heads/main'
@@ -36,7 +36,7 @@ def _route(route):
     if ARTIFACT_DOWNLOAD.fullmatch(path):
         return 'archive'
     allowed = re.fullmatch(
-        rf'actions/(?:workflows/(?:prepare-{stem}\.yml|{ID}/runs\?branch=main&event=push&head_sha={SHA_TEXT}&per_page=1)'
+        rf'actions/(?:workflows/(?:prepare-{stem}\.yml|{ID}/runs\?(?:branch=main&event=push&head_sha={SHA_TEXT}&per_page=1|per_page=10))'
         rf'|runs/{ID}(?:/artifacts\?name={stem}-{SHA_TEXT}-{ID}&per_page=2)?|artifacts/{ID})',path)
     need(allowed,'GITHUB_TARGET_ROUTE_DENIED')
     return 'actions'
@@ -105,7 +105,7 @@ class FilexGitHubEvidence(TargetGitHubEvidence):
         if ARTIFACT_DOWNLOAD.fullmatch(path):
             return 'archive'
         allowed = re.fullmatch(
-            rf'actions/(?:workflows/(?:prepare-filex-writer\.yml|{ID}/runs\?branch=main&event=push&head_sha={SHA_TEXT}&per_page=1)'
+            rf'actions/(?:workflows/(?:prepare-filex-writer\.yml|{ID}/runs\?(?:branch=main&event=push&head_sha={SHA_TEXT}&per_page=1|per_page=10))'
             rf'|runs/{ID}(?:/artifacts\?name=filex-concept-writer-{SHA_TEXT}-{ID}&per_page=2)?|artifacts/{ID})',path)
         need(allowed,'GITHUB_TARGET_ROUTE_DENIED')
         return 'actions'
@@ -171,7 +171,7 @@ def acquire_target_candidate(repo_name, *, transport=None, known=None):
         workflow_id = number(workflow['id'])
         query = urlencode(dict(branch='main',event='push',head_sha=head,per_page=1))
         runs_route = f'actions/workflows/{workflow_id}/runs?{query}'
-        listed = meta(runs_route)
+        listed = discover_exact_runs(meta,runs_route,head)
         runs = listed['workflow_runs']
         need(type(listed['total_count']) is int and listed['total_count']>0 and type(runs) is list
              and len(runs)==1,'GITHUB_TARGET_RUN_NOT_READY')
@@ -192,7 +192,7 @@ def acquire_target_candidate(repo_name, *, transport=None, known=None):
         if not unchanged:
             raw = transport.archive(prefix+f'actions/artifacts/{aid}/zip',size)
             verified = verify_target_artifact(head,workflow,run,artifact,raw,repo=repo)
-        latest = meta(runs_route)
+        latest = discover_exact_runs(meta,runs_route,head)
         recent = latest['workflow_runs']
         need(type(recent) is list and len(recent)==1 and number(recent[0]['id'])==rid
              and number(recent[0]['run_attempt'])==attempt

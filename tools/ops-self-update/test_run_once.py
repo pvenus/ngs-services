@@ -88,6 +88,23 @@ class Evidence(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError,'CANONICAL_HEAD_INVALID'):R.github_receipt('not-a-sha')
             token.assert_not_called()
 
+    def test_empty_index_uses_only_bounded_authenticated_workflow_list(self):
+        seen=[]
+        class Response(io.BytesIO):
+            status=200
+            def geturl(self):return seen[-1].full_url
+        class Opener:
+            def open(self,request,timeout):
+                seen.append(request)
+                rows=[] if len(seen)==1 else [{**result(),'id':90,'head_sha':P},result()]
+                return Response(json.dumps({'total_count':len(rows),'workflow_runs':rows}).encode())
+        with patch.object(R,'keychain_actions_token',return_value='fixture'), \
+             patch.object(R.urllib.request,'build_opener',return_value=Opener()):
+            self.assertEqual(R.github_receipt(N),{'runId':'12','runAttempt':'1'})
+        self.assertEqual(len(seen),2)
+        self.assertEqual(seen[-1].full_url,seen[0].full_url.split('?')[0]+'?per_page=10')
+        self.assertTrue(all(r.unredirected_hdrs['Authorization']=='Bearer fixture' for r in seen))
+
     def test_safe_http_failure_single_request_no_anonymous_fallback(self):
         dummy='github_pat_'+'Z'*60
         cases=[(401,{},'READ_DENIED'),(403,{'X-RateLimit-Remaining':'0'},'RATE_LIMITED'),

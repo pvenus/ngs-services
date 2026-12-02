@@ -15,7 +15,7 @@ from urllib.parse import urlencode
 import zipfile
 
 from prepare_ngs_release import (
-    REF, SHA, Refused, atomic_write, digest, json_bytes, json_load, matches, need,
+    REF, SHA, Refused, atomic_write, digest, discover_exact_runs, json_bytes, json_load, matches, need,
     number, private_directory, private_file,
 )
 
@@ -181,7 +181,7 @@ def acquire(github, repo):
     need(workflow.get("path") == WORKFLOW, "FILEX_WORKFLOW_MISMATCH")
     runs_route = prefix + f"actions/workflows/{wid}/runs?" + urlencode(
         {"branch": "main", "event": "push", "head_sha": head, "per_page": 1})
-    runs = github.metadata(runs_route).get("workflow_runs")
+    runs = discover_exact_runs(github.metadata,runs_route,head).get("workflow_runs")
     need(type(runs) is list and len(runs) == 1, "FILEX_WORKFLOW_NOT_READY")
     rid, attempt = number(runs[0].get("id")), number(runs[0].get("run_attempt"))
     run = github.metadata(prefix + f"actions/runs/{rid}")
@@ -219,7 +219,7 @@ def acquire(github, repo):
              and not members[0].flag_bits & 1, "FILEX_ARTIFACT_SCOPE_INVALID")
         proof = json_load(archive.read(members[0]))
     need(proof == source_proof(repo, head, rid, attempt), "FILEX_GIT_PROOF_MISMATCH")
-    latest = github.metadata(runs_route).get("workflow_runs")
+    latest = discover_exact_runs(github.metadata,runs_route,head).get("workflow_runs")
     need(type(latest) is list and len(latest) == 1 and number(latest[0].get("id")) == rid
          and number(latest[0].get("run_attempt")) == attempt and latest[0].get("status") == "completed"
          and latest[0].get("conclusion") == "success", "FILEX_WORKFLOW_NOT_READY")

@@ -31,6 +31,24 @@ ARCHIVE_PATH = re.compile(
 )
 
 
+UNFILTERED_RUNS_QUERY = "per_page=10"
+
+
+def discover_exact_runs(metadata, route, head):
+    """Use the bounded Actions list if GitHub's filter index has no match."""
+    response = metadata(route)
+    rows = response.get("workflow_runs")
+    if rows != [] or response.get("total_count", 0) != 0:
+        return response
+    base = route.split("?", 1)[0]
+    recent = metadata(base + "?" + UNFILTERED_RUNS_QUERY).get("workflow_runs")
+    if type(recent) is not list or len(recent) > 10 or any(type(r) is not dict for r in recent):
+        return {"total_count": 0, "workflow_runs": []}
+    exact = [r for r in recent if r.get("head_sha") == head
+             and r.get("head_branch") == "main" and r.get("event") == "push"]
+    return {"total_count": len(exact), "workflow_runs": exact}
+
+
 class Refused(ValueError):
     pass
 

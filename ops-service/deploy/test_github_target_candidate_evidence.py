@@ -92,6 +92,29 @@ class EvidenceTests(unittest.TestCase):
                 self.assertEqual(fx.calls.count(fx.head_route),2)
                 self.assertEqual(fx.calls.count(fx.download),1)
 
+    def test_empty_index_falls_back_and_rechecks_same_exact_attempt(self):
+        fx=EvidenceFixture(p.SERVICES)
+        recent=fx.base+'actions/workflows/5/runs?per_page=10'
+        fx.routes[fx.list_route]=dict(total_count=0,workflow_runs=[])
+        fx.routes[recent]=dict(total_count=81,workflow_runs=[
+            {**fx.run,'id':99,'head_sha':'c'*40}, {**fx.run,'id':98,'event':'pull_request'}, dict(fx.run)])
+        result=candidate.acquire_target_candidate(fx.repo,transport=fx)
+        self.assertEqual(result['verified']['proof'],fx.proof)
+        self.assertEqual(fx.calls.count(recent),2)
+        candidate.TargetGitHubEvidence.route_kind(recent)
+        candidate.FilexGitHubEvidence.route_kind(recent)
+        for bad in (recent.replace('10','100'), recent+'&page=2'):
+            with self.assertRaisesRegex(Refused,'ROUTE_DENIED'):
+                candidate.TargetGitHubEvidence.route_kind(bad)
+        original=fx.archive
+        def move(route,size):
+            raw=original(route,size)
+            fx.routes[recent]['workflow_runs'][-1]['run_attempt']=3
+            return raw
+        fx.archive=move
+        with self.assertRaisesRegex(Refused,'GITHUB_TARGET_RUN_MOVED'):
+            candidate.acquire_target_candidate(fx.repo,transport=fx)
+
     def test_noop_binds_exact_attempt_and_digest_without_zip(self):
         fx=EvidenceFixture()
         self.assertIsNone(candidate.acquire_target_candidate(fx.repo,transport=fx,known=fx.identity))

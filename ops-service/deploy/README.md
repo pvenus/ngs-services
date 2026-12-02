@@ -306,6 +306,11 @@ directory), starts every 300 seconds, and does not provision itself. Do not
 install or load it until the services, worker, evidence and UI/manual-only
 guard changes are integrated and the designated owner approves rollout.
 
+If the SHA-filtered workflow list returns no runs, the service/worker and
+Filex preparers check at most ten unfiltered runs from the same workflow,
+keep only exact main/push/SHA matches, and leave direct run, artifact digest,
+attempt, and canonical-main rechecks unchanged.
+
 The existing read-only Actions Keychain item is reused. Metadata and CI claims
 come only from the fixed canonical repositories. Each run uses a clean temporary
 bare Git object database with disabled hooks, credentials, system/user
