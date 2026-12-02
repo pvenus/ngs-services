@@ -94,7 +94,7 @@ console.log(JSON.stringify(result));"""
         from concept_store import ConceptStore
         from test_workflow_audio_http import wav
         from test_workflow_native_media_http import image
-        from workflow_audio_store import AudioResult,wav_info
+        from workflow_audio_store import AudioResult,wav_info,digest
         actor={'schemaVersion':'ngs.actor-metadata.v1','projectId':'binari','actorId':OID('f'),'officialRequestId':OID('f'),
             'revision':1,'settings':{'name':'서진','npcId':'npc.seojin','tts':None,'motions':[]},'intent':'가이드','characterNotes':'마을 길잡이'}
         self.call('/v1/scopes/cinematics/workflow/actors','media',{'expected':None,'state':actor})
@@ -112,9 +112,19 @@ console.log(JSON.stringify(result));"""
         with audio.store.lock():
             audio.publish_locked(self.data/'tts'/OID('9'),{'schemaVersion':'ngs.audio-tts-voice-result.v1','projectId':'binari',
                 'kind':'tts','ttsKind':'voice','officialRequestId':OID('9'),'audio':{'path':'audio.wav',**voice_info}},voice)
+        spoken=revised['beats'][0]['text']
+        direction=revised['beats'][0]['direction']
+        generated=wav(.8,24000,amplitude=600);generated_sha=sha256(generated).hexdigest()
+        dialogue={'officialRequestId':OID('0'),'taskId':'workflow.task.'+digest([OID('0'),'tts_dialogue_generate']),
+                  'projectId':'binari','payloadSha256':'1'*64,'title':'굿판 · entry','language':'ko',
+                  'actorId':OID('f'),'npcId':'npc.seojin','story':{'id':OID('a'),'sha256':sha256(f.read_bytes()).hexdigest()},
+                  'lineId':'entry','lineTextSha256':sha256(spoken.encode()).hexdigest(),'spokenText':spoken,
+                  'direction':direction,'cue':'calm reassurance','voice':{'id':OID('9'),'sha256':voice_info['sha256']}}
+        audio.tts_dialogue_publish({'binding':dialogue,'artifact':{'mimeType':'audio/wav','sha256':generated_sha,
+                                   'bytes':len(generated),'base64':b64encode(generated).decode()}})
         bindings={'actors':[{'roleId':'guide','actorId':OID('f')}],
                   'cinematics':[{'beatId':'camera','cinematicId':OID('e')}],
-                  'tts':[{'beatId':'entry','voiceId':OID('9'),'sha256':voice_info['sha256']}]}
+                  'tts':[{'beatId':'entry','voiceId':OID('0'),'sha256':generated_sha}]}
         update={'schemaVersion':'ngs.story-update.v1','projectId':'binari','storyId':OID('a'),'expectedRevision':1,
                 'expectedOfficialRequestId':OID('a'),'script':revised,'bindings':bindings}
         next_=stage('b',update,'story.update')
@@ -125,6 +135,14 @@ console.log(JSON.stringify(result));"""
                             ('8',{**bindings,'tts':[dict(bindings['tts'][0],sha256='6'*64)]})]:
             bad=stage(idx,{**update,'bindings':changed},'story.update')
             call(PATH,{'claim':bad,'content':{'script':revised}},409)
+            self.assertEqual(json.loads(f.read_bytes()),record)
+        for idx,changes in [('2',{'bindings':{**bindings,'tts':[dict(bindings['tts'][0],voiceId=OID('9'),sha256=voice_info['sha256'])]}}),
+                            ('3',{'script':{**revised,'beats':[dict(revised['beats'][0],text='저쪽입니다.'),revised['beats'][1]]}}),
+                            ('4',{'script':{**revised,'beats':[dict(revised['beats'][0],direction='다급하게'),revised['beats'][1]]}}),
+                            ('5',{'bindings':{**bindings,'actors':[]}})]:
+            bad_update={**update,**changes}
+            claim=stage(idx,bad_update,'story.update')
+            call(PATH,{'claim':claim,'content':{'script':bad_update['script']}},409)
             self.assertEqual(json.loads(f.read_bytes()),record)
         next_=stage('c',update,'story.update')
         self.assertEqual(call(PATH,{'claim':next_,'content':{'script':revised}}),published)

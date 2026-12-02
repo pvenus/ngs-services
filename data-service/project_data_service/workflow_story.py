@@ -28,12 +28,21 @@ class WorkflowStory(WorkflowCinematic):
         super().__init__(planner,writer_factory=writer_factory or (lambda:connect('cinematics')))
         self.audio_factory=audio_factory or (lambda:connect('audio'))
 
-    def verify_voices(self,bindings):
-        pins={(pin['voiceId'],pin['sha256']) for pin in bindings['tts']}
-        if not pins:return
+    def verify_dialogues(self,story):
+        bindings=story['bindings']
+        if not bindings['tts']:return
+        lines={beat['id']:beat for beat in story['script']['beats']}
+        actors={pin['roleId']:pin['actorId'] for pin in bindings['actors']}
         with self.audio_factory() as tx:
-            for oid,sha in sorted(pins):
-                try:result=tx.call('POST','/v1/workflow/audio-tts/story-pin',{'voiceId':oid,'sha256':sha},missing=True)
+            for pin in bindings['tts']:
+                line=lines[pin['beatId']]
+                actor=actors.get(line['roleId'])
+                if actor is None:raise CinematicConflict('STORY_TTS_PIN_UNAVAILABLE')
+                # Whole Story revision changes on binding save; match the exact line and actor.
+                proof={'voiceId':pin['voiceId'],'sha256':pin['sha256'],'storyId':story['storyId'],
+                       'lineId':line['id'],'lineTextSha256':hashlib.sha256(line['text'].encode()).hexdigest(),
+                       'directionSha256':hashlib.sha256(line['direction'].encode()).hexdigest(),'actorId':actor}
+                try:result=tx.call('POST','/v1/workflow/audio-tts/story-pin',proof,missing=True)
                 except ValueError as e:
                     raise CinematicConflict('STORY_TTS_PIN_UNAVAILABLE') from e
                 if result!={'ok':True}:raise CinematicConflict('STORY_TTS_PIN_UNAVAILABLE')
@@ -76,7 +85,7 @@ class WorkflowStory(WorkflowCinematic):
                 proposed={'schemaVersion':STATE,'projectId':'binari','storyId':sid,'officialRequestId':oid,
                           'revision':p.get('expectedRevision',0)+1,'title':title,'intent':intent,'script':packet['content']['script'],'bindings':bindings}
                 need(state(proposed))
-                self.verify_voices(bindings)
+                self.verify_dialogues(proposed)
                 published=self.storage('',{'expected':expect,'state':proposed})
                 self.verify(p,oid,published)
                 need(published['title']==title and published['intent']==intent)

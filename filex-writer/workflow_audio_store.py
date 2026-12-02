@@ -607,19 +607,24 @@ class AudioResult:
             return self.split_ready('tts')
 
     def tts_story_pin(self,value):
-        require(type(value)is dict and set(value)=={'voiceId','sha256'} and match(value['voiceId'],OFFICIAL) and match(value['sha256'],SHA))
+        require(type(value)is dict and set(value)=={'voiceId','sha256','storyId','lineId','lineTextSha256','directionSha256','actorId'}
+                and all(match(value[k],OFFICIAL) for k in ('voiceId','storyId','actorId'))
+                and all(match(value[k],SHA) for k in ('sha256','lineTextSha256','directionSha256'))
+                and match(value['lineId'],CID))
         oid=value['voiceId']
         with self.store.lock():
             self.check_root()
             require(self._split_catalog_enabled('tts'))
             self._recover_split('tts')
             row=self._catalog('tts')['entries'].get(oid)
-            if row is None:raise FileNotFoundError('story TTS voice not published')
+            if row is None:raise FileNotFoundError('story dialogue TTS not published')
             path=self._split_root('tts')/oid
             require(self._package_head(path,'tts',oid,verify=True)==row['sha256'])
             meta=json.loads(bytes_of(path/'metadata.json',32768))
-            require(meta.get('schemaVersion')=='ngs.audio-tts-voice-result.v1' and meta.get('ttsKind')=='voice' and
-                    meta['audio']['sha256']==value['sha256'])
+            require(meta.get('schemaVersion')=='ngs.audio-tts-dialogue-result.v1' and meta.get('ttsKind')=='dialogue' and
+                    meta['audio']['sha256']==value['sha256'] and meta.get('story',{}).get('id')==value['storyId'] and
+                    all(meta.get(k)==value[k] for k in ('lineId','lineTextSha256','actorId')) and
+                    type(meta.get('direction')) is str and sha(meta['direction'].encode())==value['directionSha256'])
             return {'ok':True}
 
     def tts_voice_publish(self,value):
