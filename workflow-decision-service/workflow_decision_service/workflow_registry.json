@@ -4583,11 +4583,11 @@
 {
   "id": "audio.tts.dialogue.generate",
   "workerId": "audio",
-  "description": "지정된 스토리 대사 본문은 유지하고 연기 지시만 Codex CLI가 작성한다. 선택한 Actor의 레퍼런스 음성으로 합성해 PDS에 넘긴다.",
+  "description": "직접 입력 또는 고정된 스토리 대사의 문구를 그대로 유지한다. 스토리 전문(선택 시)과 지문으로 Codex CLI가 해당 대사의 감정만 잡고, 선택된 Actor의 음성으로 한 줄만 합성한다.",
   "generationKind": "candidate",
   "inputs": [
-    "pinned canonical story dialogue and direction",
-    "published Actor bound to the dialogue role",
+    "typed direct dialogue and optional direction or pinned full canonical script and chosen line",
+    "published Actor and, for story mode, verified binding to the dialogue role",
     "pinned reference voice and transcript"
   ],
   "outputs": [
@@ -4611,9 +4611,6 @@
   "requiredUserFields": [
     "actorId",
     "npcId",
-    "story",
-    "lineId",
-    "lineTextSha256",
     "voice"
   ],
   "requestRequirements": {

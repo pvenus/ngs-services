@@ -169,7 +169,7 @@ DIALOGUE_WRITER='/v1/workflow/audio-tts/dialogue'
 DIALOGUE_KIND='audio.tts.dialogue.generate'
 DIALOGUE_KEY='tts_dialogue_generate'
 DIALOGUE_SCHEMA='ngs.audio-tts-dialogue.v1'
-DIALOGUE_CAP='workflow.audio-tts-dialogue-write.v1'
+DIALOGUE_CAP='workflow.audio-tts-dialogue-write.v2'
 DIRECTION_CUE=re.compile(r"[A-Za-z][A-Za-z ,.'-]{0,94}[A-Za-z.]")
 
 def line_text(v):
@@ -183,7 +183,7 @@ class AudioTtsDialogue:
         with self.verifier.snapshot():pass
         with self.writer_factory() as writer:
             c=writer.capabilities()
-        need(c.get('namespace')==AUDIO_NAMESPACE and c.get('workflowAudioTtsDialogueV1') is True)
+        need(c.get('namespace')==AUDIO_NAMESPACE and c.get('workflowAudioTtsDialogueV2') is True)
         return {'enabled':True,'schemaVersion':DIALOGUE_CAP}
 
     def selected(self,c):
@@ -202,33 +202,45 @@ class AudioTtsDialogue:
                 c['taskId'],DIALOGUE_KEY,DIALOGUE_KIND,c['claimStamp'])).fetchone()
             need(row is not None and 0<=row['registered_at']<=c['claimStamp'])
         p=json.loads(row['payload'])
-        need(type(p) is dict and set(p)=={'schemaVersion','projectId','actorId','npcId','story','lineId','lineTextSha256','voice'}
+        fields={'schemaVersion','projectId','actorId','npcId','voice'}
+        direct=type(p) is dict and p.get('mode')=='direct'
+        need(type(p) is dict and set(p)==fields|({'mode','text','direction'} if direct else {'story','lineId','lineTextSha256'})
              and p['schemaVersion']==DIALOGUE_SCHEMA and p['projectId']=='binari' and match(p['actorId'],OFFICIAL)
-             and type(p['npcId']) is str and re.fullmatch(ID,p['npcId']) and type(p['lineId']) is str and re.fullmatch(ID,p['lineId']) and match(p['lineTextSha256'],SHA)
-             and pin(p['story']) and pin(p['voice']) and canonical(p).decode()==row['payload'] and digest(p)==c['payloadSha256'])
+             and type(p['npcId']) is str and re.fullmatch(ID,p['npcId']) and pin(p['voice'])
+             and canonical(p).decode()==row['payload'] and digest(p)==c['payloadSha256'])
+        if direct:need(line_text(p['text']) and re.search(r'[가-힣]',p['text']) and (p['direction']=='' or valid_text(p['direction'],3200)))
+        else:need(type(p['lineId']) is str and re.fullmatch(ID,p['lineId']) and match(p['lineTextSha256'],SHA) and pin(p['story']))
         return p
 
     def source(self,claim,*,asset=False):
         from hashlib import sha256
         from .actor_contract import state as valid_actor
+        from .story_contract import state as valid_story
         p=self.selected(claim)
-        aid,sid,vid=p['actorId'],p['story']['id'],p['voice']['id']
+        aid,vid=p['actorId'],p['voice']['id']
+        direct=p.get('mode')=='direct'
         try:
             with self.source_reader() as src:
                 actor=json.loads(src.get('canonical-files/binari/cinematics/actors/'+aid+'/metadata.json',65536))
-                story_raw=src.get('canonical-files/binari/cinematics/stories/'+sid+'/metadata.json',128*1024)
-                story=json.loads(story_raw)
                 voice=json.loads(src.get('canonical-files/binari/tts/'+vid+'/metadata.json',65536))
                 need(valid_actor(actor) and actor['actorId']==aid and actor['settings']['npcId']==p['npcId']
                      and actor['settings']['tts']==p['voice'])
-                need(story.get('schemaVersion')=='ngs.story-metadata.v1' and story.get('projectId')=='binari'
-                     and story.get('storyId')==sid and sha256(story_raw).hexdigest()==p['story']['sha256'])
-                lines=[line for line in story['script']['beats'] if line['id']==p['lineId'] and line['kind']=='dialogue']
-                need(len(lines)==1);line=lines[0]
-                need(line_text(line['text']) and valid_text(line['direction'],12000)
-                     and sha256(line['text'].encode()).hexdigest()==p['lineTextSha256'])
-                bindings=[bind for bind in story['bindings']['actors'] if bind['roleId']==line['roleId']]
-                need(bindings==[{'roleId':line['roleId'],'actorId':aid}])
+                if direct:
+                    text,direction=p['text'],p['direction']; story_context=None
+                    title=actor['settings']['name']+' · 직접 입력 대사'
+                else:
+                    sid=p['story']['id']
+                    story_raw=src.get('canonical-files/binari/cinematics/stories/'+sid+'/metadata.json',128*1024)
+                    story=json.loads(story_raw)
+                    need(valid_story(story) and story['storyId']==sid and sha256(story_raw).hexdigest()==p['story']['sha256'])
+                    lines=[line for line in story['script']['beats'] if line['id']==p['lineId'] and line['kind']=='dialogue']
+                    need(len(lines)==1);line=lines[0]
+                    text,direction=line['text'],line['direction']
+                    need(line_text(text) and valid_text(direction,12000) and sha256(text.encode()).hexdigest()==p['lineTextSha256'])
+                    bindings=[bind for bind in story['bindings']['actors'] if bind['roleId']==line['roleId']]
+                    need(bindings==[{'roleId':line['roleId'],'actorId':aid}])
+                    story_context={**p['story'],**{k:story[k] for k in ('title','intent','script')}}
+                    title=story['title']+' · '+p['lineId']
                 a=voice.get('audio',{})
                 need(voice.get('schemaVersion')=='ngs.audio-tts-voice-result.v1' and voice.get('projectId')=='binari'
                      and voice.get('ttsKind')=='voice' and voice.get('officialRequestId')==vid and voice.get('npcId')==p['npcId']
@@ -239,10 +251,13 @@ class AudioTtsDialogue:
                     raw=src.get('canonical-files/binari/tts/'+vid+'/audio.wav',4*1024*1024)
                     need(len(raw)==a['bytes'] and sha256(raw).hexdigest()==a['sha256'])
                     return raw
-                title=(str(story.get('title','')).strip()+' · '+p['lineId']).encode('utf-8')[:160].decode('utf-8','ignore').strip()
+                title=' '.join(title.split()).encode('utf-8')[:160].decode('utf-8','ignore').strip()
                 need(valid_text(title,160))
-                return {'text':line['text'],'direction':line['direction'],'referenceText':voice['referenceText'],
-                        'referenceBytes':a['bytes'],'title':title,'settings':p}
+                return {'text':text,'direction':direction,'referenceText':voice['referenceText'],
+                        'referenceBytes':a['bytes'],'title':title,'settings':p,
+                        'context':{'selectedBeatId':p.get('lineId'),'story':story_context,
+                                   'voice':{**p['voice'],'actorId':aid,'npcId':p['npcId'],'actorName':actor['settings']['name'],
+                                            'characterNotes':actor['characterNotes']}}}
         except (OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
             raise Rejected('tts dialogue pinned source invalid') from exc
 
@@ -250,7 +265,7 @@ class AudioTtsDialogue:
         need(type(body) is dict and set(body)=={'claim'})
         base=self.source(body['claim'],asset=asset)
         if asset:return base
-        return {k:base[k] for k in ('text','direction','referenceText','referenceBytes')}
+        return {k:base[k] for k in ('text','direction','referenceText','referenceBytes','context')}
 
     def publish(self,body,started):
         need(type(body) is dict and set(body)=={'claim','artifact','cue'})
@@ -260,7 +275,8 @@ class AudioTtsDialogue:
         _,hz,align,frames=decode_pcm(a)
         need(align==2 and .25<=frames/hz<=60)
         binding={**{k:c[k] for k in ('officialRequestId','taskId','projectId','payloadSha256')},
-                 **{k:p[k] for k in ('actorId','npcId','story','lineId','lineTextSha256','voice')},
+                 **{k:p[k] for k in ('actorId','npcId','voice')},
+                 **({'mode':'direct'} if p.get('mode')=='direct' else {k:p[k] for k in ('story','lineId','lineTextSha256')}),
                  'title':source['title'],'spokenText':source['text'],'direction':source['direction'],'cue':cue,'language':'ko'}
         expected={'ok':True,'resultRef':'canonical-files/binari/tts/'+c['officialRequestId']+'/metadata.json'}
         with save_handoff(self.verifier,c,require_reservation=True) as save:

@@ -24,12 +24,18 @@ const pinSchema=object({id:{type:'string',pattern:publishedId},sha256:SHA});
 const schema=(type,properties)=>object({schemaVersion:{const:ttsSchema[type]},projectId:{const:'binari'},...properties});
 export const ttsPayload={
  [ttsVoiceType]:schema(ttsVoiceType,{npcId:ID,label:{type:'string',minLength:1,maxLength:160},voiceDirection:{type:'string',minLength:1,maxLength:3200}}),
- [ttsDialogueType]:schema(ttsDialogueType,{actorId:{type:'string',pattern:publishedId},npcId:ID,story:pinSchema,lineId:ID,lineTextSha256:SHA,voice:pinSchema}),
+ [ttsDialogueType]:{oneOf:[
+  schema(ttsDialogueType,{actorId:{type:'string',pattern:publishedId},npcId:ID,story:pinSchema,lineId:ID,lineTextSha256:SHA,voice:pinSchema}),
+  schema(ttsDialogueType,{mode:{const:'direct'},actorId:{type:'string',pattern:publishedId},npcId:ID,text:{type:'string',minLength:1,maxLength:3200},direction:{type:'string',maxLength:3200},voice:pinSchema}),
+ ]},
 };
 export function validateTts(v,project,type){
- if(!ttsTypes.includes(type)||!exact(v,ttsPayload[type].required)||v.projectId!==project||project!=='binari'||v.schemaVersion!==ttsSchema[type]||
+ const wire=type===ttsDialogueType?ttsPayload[type].oneOf[v?.mode==='direct'?1:0]:ttsPayload[type];
+ if(!wire||!exact(v,wire.required)||v.projectId!==project||project!=='binari'||v.schemaVersion!==ttsSchema[type]||
   !(type===ttsVoiceType?matches(v.npcId,idPattern)&&text(v.label,160)&&text(v.voiceDirection,3200):
-   matches(v.actorId,publishedId)&&[v.npcId,v.lineId].every(x=>matches(x,idPattern))&&pin(v.story)&&pin(v.voice)&&matches(v.lineTextSha256,shaPattern)))
+   matches(v.actorId,publishedId)&&matches(v.npcId,idPattern)&&pin(v.voice)&&(v.mode==='direct'?
+    text(v.text,3200)&&/[가-힣]/u.test(v.text)&&!/[\[\]\r\n\t]/u.test(v.text)&&(v.direction===''||text(v.direction,3200)):
+    matches(v.lineId,idPattern)&&pin(v.story)&&matches(v.lineTextSha256,shaPattern))))
   throw Error(ttsInvalid);
  return canonical(v);
 }

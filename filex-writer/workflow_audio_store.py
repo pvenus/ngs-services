@@ -655,17 +655,20 @@ class AudioResult:
         b,a=value['binding'],value['artifact']
         def pin(p):return type(p) is dict and set(p)=={'id','sha256'} and match(p['id'],OFFICIAL) and match(p['sha256'],SHA)
         def text(t,n):return type(t) is str and 0<len(t.encode('utf-8'))<=n and t.strip()==t and not re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]",t)
-        require(type(b) is dict and set(b)=={'officialRequestId','taskId','projectId','payloadSha256','actorId','npcId','story','lineId','lineTextSha256','voice','title','spokenText','direction','cue','language'}
+        direct=type(b) is dict and b.get('mode')=='direct'
+        fields={'officialRequestId','taskId','projectId','payloadSha256','actorId','npcId','voice','title','spokenText','direction','cue','language'}
+        require(type(b) is dict and set(b)==fields|({'mode'} if direct else {'story','lineId','lineTextSha256'})
                 and b['projectId']=='binari' and b['language']=='ko' and match(b['officialRequestId'],OFFICIAL)
                 and match(b['payloadSha256'],SHA) and match(b['actorId'],OFFICIAL) and match(b['npcId'],CID)
                 and b['taskId']=='workflow.task.'+digest([b['officialRequestId'],'tts_dialogue_generate'])
-                and pin(b['story']) and pin(b['voice']) and match(b['lineId'],CID)
-                and text(b['title'],160) and text(b['spokenText'],3200) and text(b['direction'],12000)
-                and not re.search(r"[\[\]\n\r\t]",b['spokenText']) and sha(b['spokenText'].encode())==b['lineTextSha256']
+                and pin(b['voice']) and text(b['title'],160) and text(b['spokenText'],3200)
+                and not re.search(r"[\[\]\n\r\t]",b['spokenText'])
+                and (re.search(r'[가-힣]',b['spokenText']) and (b['direction']=='' or text(b['direction'],3200)) if direct else
+                     pin(b['story']) and match(b['lineId'],CID) and text(b['direction'],12000) and sha(b['spokenText'].encode())==b['lineTextSha256'])
                 and type(b['cue']) is str and re.fullmatch(r"[A-Za-z][A-Za-z ,.'-]{0,94}[A-Za-z.]",b['cue']))
         require(type(a) is dict and set(a)=={'mimeType','sha256','bytes','base64'} and type(a['bytes']) is int and a['bytes']<=EFFECT_LIMIT)
         raw,info=wav_artifact(a,None,tts=True)
-        meta={'schemaVersion':'ngs.audio-tts-dialogue-result.v1','kind':'tts','ttsKind':'dialogue',**b,
+        meta={'schemaVersion':'ngs.audio-tts-dialogue-result.v1','kind':'tts','ttsKind':'dialogue-direct' if direct else 'dialogue',**b,
               'audio':{'path':'audio.wav',**info}}
         with self.store.lock():
             self.check_root()
