@@ -1,4 +1,5 @@
 """Local voice design publication. Only PDS can complete the exact audio task."""
+import hashlib
 import json
 import os
 import platform
@@ -175,6 +176,16 @@ DIRECTION_CUE=re.compile(r"[A-Za-z][A-Za-z ,.'-]{0,94}[A-Za-z.]")
 def line_text(v):
     return valid_text(v,3200) and '[' not in v and ']' not in v and '\n' not in v and '\r' not in v and '\t' not in v
 
+TTS_GUIDE_ID='category.add.0adcca8b3609488a9bb0c7caeb03a7d6'
+TTS_GUIDE_ROOT='canonical-files/binari/concept/'
+INLINE_TAG=re.compile(r'\[([A-Za-z]+(?:[ -][A-Za-z]+){0,3})\] ')
+
+def checked_inline(text,tagged):
+    need(type(tagged) is str and len(tagged.encode())<=3400)
+    tags=INLINE_TAG.findall(tagged)
+    need(1<=len(tags)<=4 and all(len(t)<=32 for t in tags) and INLINE_TAG.sub('',tagged)==text)
+    return tags[0]
+
 class AudioTtsDialogue:
     def __init__(self,verifier,writer_factory,source_reader):
         self.verifier,self.writer_factory,self.source_reader=verifier,writer_factory,source_reader
@@ -264,23 +275,49 @@ class AudioTtsDialogue:
         except (OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
             raise Rejected('tts dialogue pinned source invalid') from exc
 
+    def acting_guide(self):
+        try:
+            with self.source_reader() as src:
+                index=json.loads(src.get(TTS_GUIDE_ROOT+'meta/content.json',256*1024))
+                summary=index['_markdownSections'][TTS_GUIDE_ID]
+                hierarchy=index['document']['hierarchy']
+                need(TTS_GUIDE_ID in index['sectionIds'] and TTS_GUIDE_ID not in hierarchy['archivedCategoryIds']
+                     and summary.get('mode')=='authored' and summary.get('title')=='TTS 연기 가이드')
+                raw=src.get(TTS_GUIDE_ROOT+TTS_GUIDE_ID+'/content.md',12000)
+                digest=hashlib.sha256(raw).hexdigest()
+                need(summary['sha256']==digest)
+                content=raw.decode('utf-8').strip()
+                need(bool(content))
+                return {'sha256':digest,'markdown':content}
+        except (OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
+            raise Rejected('tts acting guide unavailable') from exc
+
     def read(self,body,*,asset=False):
-        need(type(body) is dict and set(body)=={'claim'})
+        guided=not asset and type(body) is dict and set(body)=={'claim','guide'} and body['guide'] is True
+        need(guided or type(body) is dict and set(body)=={'claim'})
         base=self.source(body['claim'],asset=asset)
         if asset:return base
-        return {k:base[k] for k in ('text','direction','referenceText','referenceBytes','context')}
+        return {**{k:base[k] for k in ('text','direction','referenceText','referenceBytes','context')},
+                **({'guide':self.acting_guide()} if guided else {})}
 
     def publish(self,body,started):
-        need(type(body) is dict and set(body)=={'claim','artifact','cue'})
-        c,a,cue=body['claim'],body['artifact'],body['cue']
-        need(type(cue) is str and DIRECTION_CUE.fullmatch(cue))
+        guided=type(body) is dict and set(body)=={'claim','artifact','performanceText','guideSha256'}
+        need(guided or type(body) is dict and set(body)=={'claim','artifact','cue'})
+        c,a=body['claim'],body['artifact']
         source=self.source(c);p=source['settings']
+        if guided:
+            cue=checked_inline(source['text'],body['performanceText'])
+            need(body['guideSha256']==self.acting_guide()['sha256'])
+        else:
+            cue=body['cue']
+            need(type(cue) is str and DIRECTION_CUE.fullmatch(cue))
         _,hz,align,frames=decode_pcm(a)
         need(align==2 and .25<=frames/hz<=60)
         binding={**{k:c[k] for k in ('officialRequestId','taskId','projectId','payloadSha256')},
                  **{k:p[k] for k in ('actorId','npcId','voice')},
                  **({'mode':'direct'} if p.get('mode')=='direct' else {k:p[k] for k in ('story','lineId','lineTextSha256')}),
                  **({'performanceRequest':p['performanceRequest']} if 'performanceRequest' in p else {}),
+                 **({k:body[k] for k in ('performanceText','guideSha256')} if guided else {}),
                  'title':source['title'],'spokenText':source['text'],'direction':source['direction'],'cue':cue,'language':'ko'}
         expected={'ok':True,'resultRef':'canonical-files/binari/tts/'+c['officialRequestId']+'/metadata.json'}
         with save_handoff(self.verifier,c,require_reservation=True) as save:

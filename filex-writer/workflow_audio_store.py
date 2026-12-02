@@ -657,6 +657,8 @@ class AudioResult:
         def text(t,n):return type(t) is str and 0<len(t.encode('utf-8'))<=n and t.strip()==t and not re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]",t)
         direct=type(b) is dict and b.get('mode')=='direct'
         fields={'officialRequestId','taskId','projectId','payloadSha256','actorId','npcId','voice','title','spokenText','direction','cue','language'}
+        guided=type(b) is dict and ('performanceText' in b or 'guideSha256' in b)
+        if guided:fields|={'performanceText','guideSha256'}
         extra={'performanceRequest'} if not direct and type(b) is dict and 'performanceRequest' in b else set()
         require(type(b) is dict and set(b)==fields|({'mode'} if direct else {'story','lineId','lineTextSha256'}|extra)
                 and (not extra or text(b['performanceRequest'],3200))
@@ -669,6 +671,13 @@ class AudioResult:
                      pin(b['story']) and match(b['lineId'],CID) and text(b['direction'],12000) and sha(b['spokenText'].encode())==b['lineTextSha256'])
                 and type(b['cue']) is str and re.fullmatch(r"[A-Za-z][A-Za-z ,.'-]{0,94}[A-Za-z.]",b['cue']))
         require(type(a) is dict and set(a)=={'mimeType','sha256','bytes','base64'} and type(a['bytes']) is int and a['bytes']<=EFFECT_LIMIT)
+        if guided:
+            tag=re.compile(r'\[([A-Za-z]+(?:[ -][A-Za-z]+){0,3})\] ')
+            performance=b['performanceText']
+            require(text(performance,3400) and match(b['guideSha256'],SHA))
+            tags=tag.findall(performance)
+            require(1<=len(tags)<=4 and all(len(t)<=32 for t in tags) and tags[0]==b['cue']
+                    and tag.sub('',performance)==b['spokenText'])
         raw,info=wav_artifact(a,None,tts=True)
         meta={'schemaVersion':'ngs.audio-tts-dialogue-result.v1','kind':'tts','ttsKind':'dialogue-direct' if direct else 'dialogue',**b,
               'audio':{'path':'audio.wav',**info}}
