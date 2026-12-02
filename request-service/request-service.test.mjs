@@ -1313,12 +1313,13 @@ test('Actor MCP intake preserves exact settings, idempotency, and editable Actor
  const {directory}=folder(t),api=await listener(t,directory);
  const path='npcs/npc.seojin/spritesheets/request.official.'+'a'.repeat(64)+'/n/pixel/frames';
  const slots=Object.fromEntries(['n','ne','e','se','s','sw','w','nw'].map(d=>[d,d==='sw'?{folderPath:path}:null]));
- const settings={name:'서진 Actor',npcId:'npc.seojin',tts:null,motions:[{key:'run',slots}]};
+ const quarter=Object.fromEntries(Object.entries(slots).map(([k,v])=>[k,v?{folderPath:path.replace('/pixel/','/quarter/')}:null]));
+ const settings={name:'서진 Actor',npcId:'npc.seojin',tts:null,motions:[{key:'run',variants:{pixel:slots,quarter}}]};
  const actor={sourceId:'local',idempotencyKey:'actor-create-fixture',requestType:'actor.generate',
   payload:{schemaVersion:'ngs.actor-generate.v1',projectId:'binari',settings,intent:'동작 사용 범위를 메타에 설명'}};
  const submit=async a=>(await api.submit(a)).result.structuredContent;
  for(const folderPath of [path.replace('npc.seojin','npc.other'),path+'/clip.mp4','../npcs/npc.seojin','/tmp/fixture'])
-  assert.deepEqual(await submit({...actor,payload:{...actor.payload,settings:{...settings,motions:[{key:'run',slots:{...slots,sw:{folderPath}}}]}}}),
+  assert.deepEqual(await submit({...actor,payload:{...actor.payload,settings:{...settings,motions:[{key:'run',variants:{pixel:{...slots,sw:{folderPath}},quarter}}]}}}),
    {error:'NGS_ACTOR_PAYLOAD_INVALID',status:400});
  const created=await submit(actor);
  assert.equal(created.status,'registered');

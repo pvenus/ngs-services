@@ -48,12 +48,15 @@ def settings(v):
     if t is not None and not (exact(t,('id','sha256')) and match(t['id'],SAFE_ID) and match(t['sha256'],r'[a-f0-9]{64}')):return False
     if type(m)is not list or len(m)>24:return False
     used=set()
+    def slots(lane):
+        return exact(lane,DIRECTIONS) and all(pin is None or exact(pin,('folderPath',)) and valid_folder(pin['folderPath'],v['npcId']) for pin in lane.values())
     for row in m:
-        if not exact(row,('key','slots')) or not match(row['key'],r'[a-zA-Z][a-zA-Z0-9_-]{0,63}') or not exact(row['slots'],DIRECTIONS):return False
+        if not ((exact(row,('key','slots')) and slots(row['slots']) or
+            exact(row,('key','variants')) and exact(row['variants'],('pixel','quarter')) and all(slots(lane) for lane in row['variants'].values()))
+                and match(row['key'],r'[a-zA-Z][a-zA-Z0-9_-]{0,63}')):return False
         key=row['key'].lower()
         if key in used:return False
         used.add(key)
-        if not all(pin is None or exact(pin,('folderPath',)) and valid_folder(pin['folderPath'],v['npcId']) for pin in row['slots'].values()):return False
     return True
 
 def request(v,kind):
