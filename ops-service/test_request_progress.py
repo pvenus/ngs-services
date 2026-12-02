@@ -69,17 +69,23 @@ class ProgressTests(unittest.TestCase):
     def test_blocked_badge_requires_explicit_evidence_for_current_document_or_image_failure(self):
         with sqlite3.connect(self.db) as db:
             db.execute('ALTER TABLE workflow_tasks ADD COLUMN blocked_at INTEGER')
+            db.execute('ALTER TABLE workflow_tasks ADD COLUMN blocked_detail TEXT')
             db.execute("UPDATE workflow_tasks SET status='failed',blocked_at=updated_at")
             db.execute("UPDATE workflow_tasks SET blocked_at=updated_at-1 WHERE task_key='planning_representative'")
             db.execute("""INSERT INTO workflow_tasks
                 (task_id,official_request_id,task_key,task_type,worker_type,status,updated_at,blocked_at)
                 VALUES ('a.img',?,'portrait','npc.image','image','failed',55,55),
                        ('a.run',?,'image_running','npc.image','image','running',60,60)""",(A,A))
+            db.execute("UPDATE workflow_tasks SET blocked_detail='55:tool_denied' WHERE task_key='portrait'")
+            db.execute("UPDATE workflow_tasks SET blocked_detail='0:policy_blocked' WHERE task_key='preset'")
         tasks={t['key']:t for t in self.reader(A)['tasks']}
         self.assertEqual({key for key,task in tasks.items() if task.get('displayStatus')=='blocked'},
                          {'preset','portrait'})
         self.assertEqual(tasks['portrait']['status'],'failed')
         self.assertNotIn('blocked_at',tasks['portrait'])
+        self.assertEqual(tasks['portrait']['blockedReason'],'tool_denied')
+        self.assertEqual(tasks['preset']['blockedReason'],'unspecified')
+        self.assertNotIn('blockedReason',tasks['image_running'])
 
     def test_audio_workflow_is_projected_without_revealing_payload(self):
         with sqlite3.connect(self.db) as db:

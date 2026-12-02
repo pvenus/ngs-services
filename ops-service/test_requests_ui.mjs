@@ -93,7 +93,7 @@ test('retry buttons are owner-loopback only and POST the selected row and revisi
 });
 
 test('only document and image provider blocks show a Blocked badge; failure handling stays identical',()=>{
- const api=runInNewContext(code+'\n;({progressLabel,stateFor,canControlRetry});',{
+ const api=runInNewContext(code+'\n;({progressLabel,blockedReasonLabel,stateFor,canControlRetry});',{
   document:{getElementById(){return null;},addEventListener(){}},location:{hostname:'127.0.0.1'}
  });
  for(const workerType of ['document','image','animation','postprocess','file','audio']){
@@ -103,5 +103,8 @@ test('only document and image provider blocks show a Blocked badge; failure hand
   assert.equal(api.progressLabel(task,state),['document','image'].includes(workerType)?'Blocked':'실패');
   assert.equal(api.progressLabel(task,'blocked'),'선행 실패');
   assert.equal(api.progressLabel(task,'held'),'수동 재시작 대기');
+  assert.equal(api.blockedReasonLabel({...task,blockedReason:'tool_denied'},state),
+    ['document','image'].includes(workerType)?'CLI 보고: 이미지 도구 호출이 거절됨':null);
+  assert.equal(api.blockedReasonLabel(task,'running'),null);
  }
 });

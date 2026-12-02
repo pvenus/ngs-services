@@ -97,6 +97,18 @@ function progressLabel(task,state){
  if(state==='failed'&&['document','image'].includes(task.workerType)&&task.displayStatus==='blocked')return 'Blocked';
  return progressLabels[state]||task.status;
 }
+const blockedReasonLabels={
+ source_conflict:'CLI 보고: 원본과 요청 지시가 충돌함',
+ tool_unavailable:'CLI 보고: 이미지 도구를 사용할 수 없음',
+ tool_denied:'CLI 보고: 이미지 도구 호출이 거절됨',
+ output_unverified:'CLI 보고: 이미지 결과를 확인할 수 없음',
+ policy_blocked:'CLI 보고: 정책 차단',
+ unspecified:'구체적인 사유가 기록되지 않음',
+};
+function blockedReasonLabel(task,state){
+ return progressLabel(task,state)==='Blocked'?
+  (Object.hasOwn(blockedReasonLabels,task.blockedReason)?blockedReasonLabels[task.blockedReason]:blockedReasonLabels.unspecified):null;
+}
 const progressRowId=key=>'progress-task-'+encodeURIComponent(key);
 function dependencyCell(task,keys,selection){
  if(motionFinalDependencies(task,keys))return cell('8방향 MP4');
@@ -173,6 +185,9 @@ function drawProgress(data){
   row.id=progressRowId(task.key);row.tabIndex=-1;
   row.classList.toggle('dependency-target',task.key===selection.highlighted);
   const badge=cell(progressLabel(task,state));badge.className='progress-state';
+  const blockedReason=blockedReasonLabel(task,state);
+  if(blockedReason){const reason=document.createElement('div');reason.className='progress-block-reason';
+   reason.textContent=blockedReason;badge.append(reason);}
   const label=cell(taskName(task.key));label.title=task.key;
   const retries=cell(retryLabel(task));
   if(canControlRetry(task)){
