@@ -1,7 +1,7 @@
-import {propDeleteRoot,npcDeleteRoot,backgroundDeleteRoot,cinematicDeleteRoot,mapDeleteRoot,assemblyDeleteRoot,motionPresetDeleteRoot,uiDeleteRoot,titleDeleteRoot,npcAnimationItemDeleteRoot,npcPortraitGroupDeleteRoot} from './file-delete-envelope.mjs';
+import {propDeleteRoot,npcDeleteRoot,backgroundDeleteRoot,cinematicDeleteRoot,mapDeleteRoot,assemblyDeleteRoot,actorDeleteRoot,motionPresetDeleteRoot,uiDeleteRoot,titleDeleteRoot,npcAnimationItemDeleteRoot,npcPortraitGroupDeleteRoot} from './file-delete-envelope.mjs';
 const endpoints=new Map([
  [propDeleteRoot,''],[npcDeleteRoot,'/npc-standalone'],[npcPortraitGroupDeleteRoot,'/npc-portrait-group'],[npcAnimationItemDeleteRoot,'/npc-animation-item'],[backgroundDeleteRoot,'/background'],
- [cinematicDeleteRoot,'/cinematic'],[mapDeleteRoot,'/map'],[assemblyDeleteRoot,'/assembly'],
+ [cinematicDeleteRoot,'/cinematic'],[mapDeleteRoot,'/map'],[assemblyDeleteRoot,'/assembly'],[actorDeleteRoot,'/actor'],
  [motionPresetDeleteRoot,'/motion-preset'],[uiDeleteRoot,'/ui'],[titleDeleteRoot,'/title'],
 ]);
 export async function fileDeleteReady(root=propDeleteRoot,fetcher=fetch){

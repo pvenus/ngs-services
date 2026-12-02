@@ -25,6 +25,7 @@ MOTION_ROOT='canonical-files/binari/motion-presets'
 MOTION_ID=r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}'
 BACKGROUND_ROOT='canonical-files/binari/cinematics/backgrounds'
 MAP_ROOT='canonical-files/binari/cinematics/maps'
+ACTOR_ROOT='canonical-files/binari/cinematics/actors'
 ASSEMBLY_ROOT='canonical-files/binari/cinematics/assemblies'
 MAP_ID=r'request\.official\.[a-f0-9]{64}'
 NPC_ID=r'(?:character|npc|entity|enemy)\.[a-z0-9._-]{2,80}'
@@ -164,7 +165,7 @@ def authorize_for(planner,root):
             need((target['kind']=='directory' and re.fullmatch(r'[a-f0-9]{64}',target['path']) or
                   target['kind']=='file' and re.fullmatch(r'[a-f0-9]{64}\.(?:png|json)',target['path'])) and keys(expected,('sourceRequestId',))
                  and type(expected['sourceRequestId']) is str and re.fullmatch(r'request\.official\.[a-f0-9]{64}',expected['sourceRequestId']))
-        elif root in (MAP_ROOT,ASSEMBLY_ROOT):
+        elif root in (MAP_ROOT,ASSEMBLY_ROOT,ACTOR_ROOT):
             need(target['kind']=='directory' and re.fullmatch(MAP_ID,target['path']) and
                  keys(expected,('revision','officialRequestId')) and type(expected['revision']) is int and
                  1<=expected['revision']<2**53 and type(expected['officialRequestId']) is str and

@@ -58,8 +58,9 @@ def finish_pending(store,path,pending,packet,aid):
     return v
 
 def require_cinematic_bindings(store,data):
-    from actor_store import read as actor_read,receipt as actor_receipt
+    from actor_store import read as actor_read,receipt as actor_receipt,retirement as actor_retirement
     for aid in {row['actorId'] for row in data['actors']}:
+        if actor_retirement(store,aid).exists():raise Conflict('story actor retired')
         actor=actor_read(store,store.layout_path(f'actors/{aid}/metadata.json'),aid)
         if actor is None:raise Conflict('story actor not published')
         _,stored=actor_receipt(store,aid,actor['officialRequestId'],actor['revision'])

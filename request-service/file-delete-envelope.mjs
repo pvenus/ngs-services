@@ -12,6 +12,7 @@ export const motionPresetDeleteRoot='canonical-files/binari/motion-presets';
 export const uiDeleteRoot='canonical-files/binari/ui/assets';
 export const titleDeleteRoot='canonical-files/binari/ui/titles';
 export const effectDeleteRoot='canonical-files/binari/effect';
+export const actorDeleteRoot='canonical-files/binari/cinematics/actors';
 export const assemblyDeleteRoot='canonical-files/binari/cinematics/assemblies';
 export const mapDeleteRoot='canonical-files/binari/cinematics/maps';
 export const backgroundDeleteRoot='canonical-files/binari/cinematics/backgrounds';
@@ -75,7 +76,7 @@ export function validateFileDelete(value,projectId){
  if(common&&t.root===cinematicDeleteRoot&&exact(p,['sourceSha256','sequenceId'])&&typeof p.sourceSha256==='string'&&
     p.sourceSha256.length===64&&sha.test(p.sourceSha256)&&cinematicSequenceDeleteTarget(t.path,t.kind,p.sourceSha256,p.sequenceId))
   expected={sequenceId:p.sequenceId,sourceSha256:p.sourceSha256};
- if(common&&t.kind==='directory'&&[mapDeleteRoot,assemblyDeleteRoot].includes(t.root)&&source.test(t.path)&&
+ if(common&&t.kind==='directory'&&[mapDeleteRoot,assemblyDeleteRoot,actorDeleteRoot].includes(t.root)&&source.test(t.path)&&
     exact(p,['revision','officialRequestId'])&&Number.isSafeInteger(p.revision)&&p.revision>=1&&
     typeof p.officialRequestId==='string'&&source.test(p.officialRequestId))
   expected={officialRequestId:p.officialRequestId,revision:p.revision};

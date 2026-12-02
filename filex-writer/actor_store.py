@@ -1,6 +1,8 @@
 """Scoped Actor canonical JSON writes with an atomic head and exact publication proof."""
 import json
 import os
+from types import SimpleNamespace
+from single_target_delete import PinnedDeleteRejected,SingleTargetDelete,validate_target
 from actor_contract import LIMIT,OFFICIAL,exact,match,revision,state,wire
 from server import Conflict
 
@@ -57,6 +59,62 @@ def finish_pending(store,path,pending,packet,aid):
     finally:os.close(fd)
     return v
 
+ACTOR_DELETE_ROOT='canonical-files/binari/cinematics/actors'
+
+def retirement(store,aid):
+    need(match(aid,OFFICIAL))
+    return store.layout_path(f'.actor-deleted/{aid}.json')
+
+def check_story_references(store,aid):
+    # Story publication uses this same cinematic writer lock. Include durable
+    # in-flight Story journals so later recovery cannot create a dangling pin.
+    from story_store import read as story_read,packet_ok as story_packet
+    from story_contract import LIMIT as story_limit
+    for folder,journal in [('stories',False),('.story-pending',True)]:
+        root=store.layout_path(folder)
+        if not root.exists():continue
+        for path in root.iterdir():
+            sid=path.stem if journal and path.suffix=='.json' else path.name if not journal else ''
+            if not match(sid,OFFICIAL):continue
+            if journal:
+                packet=canonical_read(store,store.layout_path(f'{folder}/{sid}.json'),story_limit+1024)
+                if packet is None:continue
+                need(story_packet(packet) and packet['state']['storyId']==sid)
+                record=packet['state']
+            else:
+                record=story_read(store,store.layout_path(f'{folder}/{sid}/metadata.json'),sid)
+                if record is None:continue
+            if any(row['actorId']==aid for row in record['bindings']['actors']):
+                raise PinnedDeleteRejected('Actor is referenced by a published or staged Story')
+
+def remove_actor_folder(store,command):
+    try:
+        need(exact(command,('operationId','target','expected')))
+        target=validate_target(command['target']);aid=target['path'];expected=command['expected']
+        need(target['root']==ACTOR_DELETE_ROOT and target['kind']=='directory' and match(aid,OFFICIAL) and
+             match(command['operationId'],r'workflow\.task\.[a-f0-9]{64}') and expected_pin(expected))
+    except (KeyError,TypeError,ValueError) as exc:raise PinnedDeleteRejected('Actor delete binding') from exc
+    with store.lock():
+        try:
+            folder=store.layout_path(f'actors/{aid}')
+            marker=retirement(store,aid)
+            frozen=canonical_read(store,marker,4096)
+            if frozen is not None:need(frozen==command)
+            if folder.exists():
+                pending=store.layout_path(f'.actor-pending/{aid}.json')
+                need(not pending.exists())
+                current=read(store,store.layout_path(f'actors/{aid}/metadata.json'),aid)
+                need(current is not None and all(current[k]==v for k,v in expected.items()))
+                _,published=receipt(store,aid,current['officialRequestId'],current['revision'])
+                need(published==current)
+                check_story_references(store,aid)
+            else:need(frozen==command)
+            if frozen is None:store.write(marker,wire(command)+b'\n')
+        except (FileNotFoundError,NotADirectoryError,ValueError) as exc:
+            raise PinnedDeleteRejected('Actor revision no longer matches') from exc
+        return SingleTargetDelete(SimpleNamespace(root=folder.parent),ACTOR_DELETE_ROOT).remove_locked(
+            {'operationId':command['operationId'],'target':target})
+
 def call(store,operation,packet):
     if operation=='result':
         need(exact(packet,('actorId','officialRequestId','revision')) and match(packet['actorId'],OFFICIAL) and
@@ -71,6 +129,7 @@ def call(store,operation,packet):
     need(operation=='publish' and packet_ok(packet))
     expect=packet['expected'];v=packet['state'];aid,oid,n=v['actorId'],v['officialRequestId'],v['revision']
     with store.lock():
+        if retirement(store,aid).exists():raise Conflict('Actor retired')
         path=store.layout_path(f'actors/{aid}/metadata.json')
         pending=store.layout_path(f'.actor-pending/{aid}.json')
         journal=canonical_read(store,pending,LIMIT+1024)
