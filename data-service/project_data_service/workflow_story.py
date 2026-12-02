@@ -1,13 +1,13 @@
 """PDS-owned Story publication, tied to the exact planned document claim."""
 import hashlib
 from .story_contract import PATH,CAP,WRITER,TASK,REQUEST,MAP,STATE,OFFICIAL,LIMIT,exact,match,request,state,script,empty_bindings,result_ref
-from .filex_read import digest
+from .filex_read import FilexRead, STORY_GUIDE_BODY, STORY_GUIDE_ID, TTS_GUIDE_INDEX, digest
 from .filex_writer_binding import writer as connect
 from .workflow_cinematic import WorkflowCinematic,CinematicConflict,need,serve as serve_workflow
 from .workflow_cinematic_sequence import exact_claim,strict_json
 from .workflow_save_reservation import save_handoff
 
-ROUTES=PATH,PATH+'/result'
+ROUTES=PATH,PATH+'/result',PATH+'/guide'
 
 def planned(db,oid):
     need(match(oid,OFFICIAL))
@@ -24,9 +24,26 @@ def planned(db,oid):
     return r,t,p
 
 class WorkflowStory(WorkflowCinematic):
-    def __init__(self,planner,*,writer_factory=None,audio_factory=None):
+    def __init__(self,planner,*,writer_factory=None,audio_factory=None,source_reader=FilexRead):
         super().__init__(planner,writer_factory=writer_factory or (lambda:connect('cinematics')))
         self.audio_factory=audio_factory or (lambda:connect('audio'))
+        self.source_reader=source_reader
+
+    def authoring_guide(self):
+        with self.source_reader() as source:
+            index=strict_json(source.get(TTS_GUIDE_INDEX,256*1024))
+            try:
+                summary=index['_markdownSections'][STORY_GUIDE_ID]
+                hierarchy=index['document']['hierarchy']
+                need(STORY_GUIDE_ID in index['sectionIds'] and STORY_GUIDE_ID not in hierarchy['archivedCategoryIds'] and
+                     summary.get('mode')=='authored' and summary.get('title')=='스토리 작성 가이드')
+                raw=source.get(STORY_GUIDE_BODY,12000)
+                sha=hashlib.sha256(raw).hexdigest()
+                markdown=raw.decode('utf-8')
+                need(summary['sha256']==sha and bool(markdown.strip()))
+            except (KeyError,TypeError,ValueError,AttributeError) as exc:
+                raise CinematicConflict('STORY_AUTHORING_GUIDE_UNAVAILABLE') from exc
+        return {'sha256':sha,'markdown':markdown}
 
     def verify_dialogues(self,story):
         bindings=story['bindings']
@@ -61,6 +78,12 @@ class WorkflowStory(WorkflowCinematic):
                 raise
 
     def operate(self,op,packet):
+        if op=='guide':
+            need(exact(packet,('claim',)))
+            with exact_claim(self.planner,packet['claim'],planned) as (_,p):
+                need(p['schemaVersion']==MAP['story.generate'])
+                # Filex I/O is outside the planner snapshot.
+                return self.authoring_guide()
         if op=='result':
             need(exact(packet,('officialRequestId',)));oid=packet['officialRequestId']
             with self.planner.snapshot() as db:
