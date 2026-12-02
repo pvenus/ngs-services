@@ -354,7 +354,7 @@ test('Story editing and dialogue-only payloads do not break the operator list',a
  assert.equal(a.isError,false);
  assert.equal(a.structuredContent.requests.length,3);
  const rows=Object.fromEntries(a.structuredContent.requests.map(r=>[r.officialRequestId,[r.targetNpcId,r.targetName]]));
- assert.deepEqual(rows[story.officialRequestId],[id('1'),'스토리 수정']);
+ assert.deepEqual(rows[story.officialRequestId],[id('1'),'스토리 메타 수정']);
  assert.deepEqual(rows[dialogue.officialRequestId],['npc.seojin','대사 음성 생성']);
 });
 
@@ -520,7 +520,7 @@ const conceptExisting=(operation,categoryId='concept.test-fixture')=>({...legacy
 test('exact concept envelopes reject mismatched families, unsafe placement, legacy extras and malformed text',async t=>{
  const {directory,path}=folder(t),{submit,rpc}=await listener(t,directory);
  const schema=(await rpc('tools/list',{})).result.tools[0].inputSchema;
- assert.deepEqual(schema.properties.requestType.enum,['npc.workflow','concept.category.workflow','npc.planning.update','npc.planning.add','npc.portrait.add','npc.portrait.eight-way','npc.portrait.regenerate-direction','audio.generate','audio.effect.generate','audio.delete','audio.separate','motion-preset.convert-2d','npc.animation.regenerate','npc.animation.generate-named','map.generate','map.update','assembly.generate','assembly.update','file.update','title.generate','actor.generate','actor.update','story.generate','story.update']);
+ assert.deepEqual(schema.properties.requestType.enum,['npc.workflow','concept.category.workflow','npc.planning.update','npc.planning.add','npc.portrait.add','npc.portrait.eight-way','npc.portrait.regenerate-direction','audio.generate','audio.effect.generate','audio.delete','audio.separate','motion-preset.convert-2d','npc.animation.regenerate','npc.animation.generate-named','map.generate','map.update','assembly.generate','assembly.update','file.update','title.generate','actor.generate','actor.update','story.generate','story.update','story.revise']);
  assert.deepEqual(schema.oneOf[1].properties.payload.required,['schemaVersion','projectId','operation','categoryId','groupId','title','outline','requirements']);
  const expected={error:'NGS_CONCEPT_CATEGORY_PAYLOAD_INVALID',status:400};
  for(const bad of [

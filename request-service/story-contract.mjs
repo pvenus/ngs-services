@@ -1,5 +1,5 @@
-export const storyTypes=Object.freeze(['story.generate','story.update']);
-export const storySchemas=Object.freeze(['ngs.story-generate.v1','ngs.story-update.v1']);
+export const storyTypes=Object.freeze(['story.generate','story.update','story.revise']);
+export const storySchemas=Object.freeze(['ngs.story-generate.v1','ngs.story-update.v1','ngs.story-revise.v1']);
 export const storyTask='story_script';
 export const storyPds='/v1/stories/ownership/workflow-story';
 export const storyRef=id=>'binari/cinematics/stories/'+id+'/metadata.json';
@@ -12,6 +12,14 @@ const ident=(v,re)=>typeof v==='string'&&v===v.trim()&&re.test(v);
 const canonical=value=>JSON.stringify(value,(_key,v)=>v!==null&&typeof v==='object'&&!Array.isArray(v)?
  Object.fromEntries(Object.keys(v).sort().map(k=>[k,v[k]])):v);
 const size=v=>new TextEncoder().encode(v).length;
+const castRoleId=x=>ident(x,slug);
+export const storyNpcId=v=>typeof v==='string'&&/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$/u.test(v);
+export function validStoryCast(v){
+ if(!Array.isArray(v)||v.length>16)return false;
+ const ids=new Set();
+ return v.every(r=>exact(r,['id','label','description','npcId'])&&castRoleId(r.id)&&!ids.has(r.id)&&
+  Boolean(ids.add(r.id))&&txt(r.label,100)&&txt(r.description,300)&&(r.npcId===null||storyNpcId(r.npcId)));
+}
 export function validStoryScript(v){
  if(!exact(v,['roles','beats'])||!Array.isArray(v.roles)||v.roles.length>32||!Array.isArray(v.beats)||v.beats.length<1||v.beats.length>128)return false;
  const roles=new Set(),beats=new Set();
@@ -43,12 +51,14 @@ export function validStoryBindings(v,script){
  return true;
 }
 export function validateStory(v,type){
- const i=storyTypes.indexOf(type),base=['schemaVersion','projectId'];
- if(i<0||!exact(v,i===0?[...base,'title','intent']:[...base,'storyId','expectedRevision','expectedOfficialRequestId','script','bindings'])||
+ const i=storyTypes.indexOf(type),base=['schemaVersion','projectId'],pin=['storyId','expectedRevision','expectedOfficialRequestId'];
+ const hasCast=v!==null&&typeof v==='object'&&Object.hasOwn(v,'cast');
+ if(i<0||!exact(v,i===0?[...base,'title','intent',...(hasCast?['cast']:[])]:i===1?[...base,...pin,'script','bindings']:[...base,...pin,'instructions','cast'])||
   v.schemaVersion!==storySchemas[i]||v.projectId!=='binari'||!(
-   i===0?txt(v.title,100)&&txt(v.intent,4000):ident(v.storyId,official)&&ident(v.expectedOfficialRequestId,official)&&
+   i===0?txt(v.title,100)&&txt(v.intent,4000)&&(!hasCast||validStoryCast(v.cast)):
+   ident(v.storyId,official)&&ident(v.expectedOfficialRequestId,official)&&
     Number.isSafeInteger(v.expectedRevision)&&v.expectedRevision>=1&&v.expectedRevision<Number.MAX_SAFE_INTEGER&&
-    validStoryScript(v.script)&&validStoryBindings(v.bindings,v.script)))
+    (i===1?validStoryScript(v.script)&&validStoryBindings(v.bindings,v.script):txt(v.instructions,4000)&&validStoryCast(v.cast))))
   throw Error('NGS_STORY_PAYLOAD_INVALID');
  const raw=canonical(v);
  if(size(raw)>44*1024)throw Error('NGS_STORY_PAYLOAD_INVALID');
@@ -66,6 +76,11 @@ export const storyScriptSchema=obj({roles:array(obj({id:slugSchema,label:str(1,1
 const bindingSchema=obj({actors:array(obj({roleId:slugSchema,actorId:id}),0,32),
  cinematics:array(obj({beatId:slugSchema,cinematicId:id}),0,128),
  tts:array(obj({beatId:slugSchema,voiceId:id,sha256:match(hashPattern)}),0,128)});
-export const storyPayloadSchemas=storySchemas.map((schema,i)=>obj({schemaVersion:{const:schema},projectId:{const:'binari'},
- ...(i===0?{title:str(1,100),intent:str(1,4000)}:{storyId:id,expectedRevision:{type:'integer',minimum:1,maximum:Number.MAX_SAFE_INTEGER-1},
- expectedOfficialRequestId:id,script:storyScriptSchema,bindings:bindingSchema})}));
+const castSchema=array(obj({id:slugSchema,label:str(1,100),description:str(1,300),
+ npcId:{oneOf:[match('^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$'),{type:'null'}]}}),0,16);
+const envelope=(i,fields)=>obj({schemaVersion:{const:storySchemas[i]},projectId:{const:'binari'},...fields});
+const primary={title:str(1,100),intent:str(1,4000)};
+const pin={storyId:id,expectedRevision:{type:'integer',minimum:1,maximum:Number.MAX_SAFE_INTEGER-1},expectedOfficialRequestId:id};
+export const storyPayloadSchemas=[{oneOf:[envelope(0,primary),envelope(0,{...primary,cast:castSchema})]},
+ envelope(1,{...pin,script:storyScriptSchema,bindings:bindingSchema}),
+ envelope(2,{...pin,instructions:str(1,4000),cast:castSchema})];

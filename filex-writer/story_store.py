@@ -1,4 +1,5 @@
 """Scoped Story canonical JSON writes with an atomic head and exact publication proof."""
+import hashlib
 import json
 import os
 from story_contract import LIMIT,OFFICIAL,exact,match,revision,state,wire
@@ -19,11 +20,17 @@ def read(store,path,aid):
     need(record is None or state(record) and record['storyId']==aid)
     return record
 
+def publication_proof(value):
+    return {'storyId':value['storyId'],'officialRequestId':value['officialRequestId'],
+            'revision':value['revision'],'sha256':hashlib.sha256(wire(value)+b'\n').hexdigest()}
+
 def receipt(store,aid,oid,revision_num):
     path=store.layout_path(f'.story-receipts/{aid}/{oid}.json')
-    value=read(store,path,aid)
-    need(value is None or value['officialRequestId']==oid and value['revision']==revision_num)
-    return path,value
+    value=canonical_read(store,path,LIMIT)
+    if value is None:return path,None
+    need(state(value) or exact(value,('storyId','officialRequestId','revision','sha256')) and match(value['sha256'],r'[a-f0-9]{64}'))
+    need(value['storyId']==aid and value['officialRequestId']==oid and value['revision']==revision_num)
+    return path,publication_proof(value) if state(value) else value
 
 def expected_pin(expect):
     return exact(expect,('revision','officialRequestId')) and revision(expect['revision']) and match(expect['officialRequestId'],OFFICIAL)
@@ -49,8 +56,9 @@ def finish_pending(store,path,pending,packet,aid):
         store.write(path,wire(v)+b'\n')
     need(read(store,path,aid)==v)
     stored_path,stored=receipt(store,aid,v['officialRequestId'],v['revision'])
-    need(stored is None or stored==v)
-    if stored is None:store.write(stored_path,wire(v)+b'\n')
+    proof=publication_proof(v)
+    need(stored is None or stored==proof)
+    if stored is None:store.write(stored_path,wire(proof)+b'\n')
     pending.unlink()
     fd=os.open(pending.parent,os.O_RDONLY|os.O_NOFOLLOW|os.O_DIRECTORY)
     try:os.fsync(fd)
@@ -76,14 +84,19 @@ def require_cinematic_bindings(store,data):
 
 def call(store,operation,packet):
     if operation=='result':
-        need(exact(packet,('storyId','officialRequestId','revision')) and match(packet['storyId'],OFFICIAL) and
+        head=type(packet)is dict and packet.get('current') is True
+        need(exact(packet,('storyId','officialRequestId','revision')+(('current',) if head else ())) and match(packet['storyId'],OFFICIAL) and
              match(packet['officialRequestId'],OFFICIAL) and revision(packet['revision']))
         aid,oid,n=packet['storyId'],packet['officialRequestId'],packet['revision']
         with store.lock():
             current=read(store,store.layout_path(f'stories/{aid}/metadata.json'),aid)
             _,saved=receipt(store,aid,oid,n)
-            if current is None or saved is None or current['revision']<n or current['revision']==n and current!=saved:
+            if current is None or saved is None or current['revision']<n:
                 raise FileNotFoundError('story not published')
+            if current['revision']==n:
+                need(saved==publication_proof(current))
+                return current
+            if head:raise FileNotFoundError('story is not the current revision')
             return saved
     need(operation=='publish' and packet_ok(packet))
     expect=packet['expected'];v=packet['state'];aid,oid,n=v['storyId'],v['officialRequestId'],v['revision']
@@ -97,11 +110,13 @@ def call(store,operation,packet):
         current=read(store,path,aid)
         _,saved=receipt(store,aid,oid,n)
         if saved is not None:
-            # The first valid result of one admitted generation wins its retry.
-            same=all(saved[k]==v[k] for k in v if k!='script' or n!=1)
-            if not same:raise Conflict('story retry changed input')
-            need(current is not None and (current['revision']>n or current==saved))
-            return saved
+            # There is only one full Story file. Replays for a superseded
+            # request can use their read-only proof, but cannot republish.
+            if current is None or current['revision']!=n or publication_proof(current)!=saved:
+                raise Conflict('story revision changed')
+            same=all(current.get(k)==v[k] for k in v if k!='script' or n!=1)
+            if set(current)!=set(v) or not same:raise Conflict('story retry changed input')
+            return current
         require_base(current,v,expect)
         require_cinematic_bindings(store,v['bindings'])
         store.write(pending,wire(packet)+b'\n')

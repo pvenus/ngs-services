@@ -49,7 +49,24 @@ class StoryWorkflowFixture(UnifiedFixture):
             return FilexCASTransport({'schemaVersion':'pds-filex-cas.v1','projectId':'binari','enabled':True,'endpoint':self.origin,
                 'tokenFile':str(self.secret/'concept'/'writer_token'),'writerScope':'audio'})
         app=ThreadingHTTPServer(('127.0.0.1',0),Handler)
-        app.workflow_story=WorkflowStory(planner,writer_factory=bind,audio_factory=audio_bind)
+        from project_data_service.filex_read import FilexRead, STORY_NPC_INDEX, STORY_NPC_ROOT, STORY_GUIDE_ID, STORY_GUIDE_BODY, TTS_GUIDE_INDEX
+        class NPCReader(FilexRead):
+            def __init__(self):self.prefix='Files://fixture/'
+            def __enter__(self):return self
+            def __exit__(self,*args):pass
+            def call(self,method,path,body=None,limit=None):
+                from urllib.parse import urlsplit,parse_qs
+                key=parse_qs(urlsplit(path).query)['path'][0].removeprefix(self.prefix)
+                from hashlib import sha256
+                guide='단서를 남기고 의미를 설명하지 않는다.'.encode()
+                if key==STORY_GUIDE_BODY:return guide
+                if key==TTS_GUIDE_INDEX:return wire({'sectionIds':[STORY_GUIDE_ID],'document':{'hierarchy':{'archivedCategoryIds':[]}},
+                    '_markdownSections':{STORY_GUIDE_ID:{'mode':'authored','title':'스토리 작성 가이드','sha256':sha256(guide).hexdigest()}}})
+                return wire({STORY_NPC_INDEX:{'characterOrder':['npc.seojin']},
+                    STORY_NPC_ROOT+'npc.seojin/metadata.json':{'id':'npc.seojin','name':'서진','voice':'필요한 말만 한다.',
+                       'planningCategoryOrder':['overview-fixture']},
+                    STORY_NPC_ROOT+'npc.seojin/planning/overview-fixture.json':{'id':'overview-fixture','planningRole':'overview','content':'위험 앞에서도 딸을 먼저 생각한다.'}}[key])
+        app.workflow_story=WorkflowStory(planner,writer_factory=bind,audio_factory=audio_bind,source_reader=NPCReader)
         thread=Thread(target=app.serve_forever,daemon=True);thread.start()
         def stop():app.shutdown();app.server_close();thread.join()
         self.addCleanup(stop)
@@ -69,8 +86,9 @@ class StoryWorkflowFixture(UnifiedFixture):
         if worker_root:
             worker="""const [dbPath,officialRequestId,taskId,url,operation,notes]=process.argv.slice(1);
 const {runStoryFromPath}=await import('./workflow-production/document/story-worker.mjs');
-const publishStory=(claim,content)=>fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({claim,content})}).then(async r=>{if(r.ok)return r.json();throw Error(await r.text())});
-const result=await runStoryFromPath({dbPath,officialRequestId,taskId,operation,pds:{publishStory},render:async()=>JSON.parse(notes)});
+const call=(suffix,body)=>fetch(url+suffix,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}).then(async r=>{if(r.ok)return r.json();throw Error(await r.text())});
+const pds={publishStory:(claim,content)=>call('',{claim,content}),readStoryGuide:claim=>call('/guide',{claim})};
+const result=await runStoryFromPath({dbPath,officialRequestId,taskId,operation,pds,render:async()=>JSON.parse(notes)});
 console.log(JSON.stringify(result));"""
             worked=json.loads(subprocess.check_output(['node','--input-type=module','-e',worker,str(db),OID('a'),first['taskId'],origin+PATH,
                 'story.generate',json.dumps(notes)],cwd=worker_root))
@@ -164,9 +182,27 @@ s.close();"""
         stale=stage('d',update,'story.update')
         call(PATH,{'claim':stale,'content':{'script':revised}},409)
         self.assertEqual(json.loads(f.read_bytes()),current)
+        new_cast=[{'id':'guide','label':'서진','description':'먼저 위험을 살핀다.','npcId':'npc.seojin'}]
+        request={'schemaVersion':'ngs.story-revise.v1','projectId':'binari','storyId':OID('a'),'expectedRevision':2,
+                 'expectedOfficialRequestId':OID('c'),'instructions':'더 짧고 무거운 말투로 바꾼다.','cast':new_cast}
+        claim=stage('e',request,'story.revise')
+        ctx=call(PATH+'/context',{'claim':claim})
+        self.assertEqual(ctx['priorScript'],revised)
+        self.assertEqual(ctx['npcs'][0]['profile']['voice'],'필요한 말만 한다.')
+        self.assertIn('딸을 먼저',ctx['npcs'][0]['overview'])
+        replacement={**revised,'beats':[dict(revised['beats'][0],text='이쪽이다.'),revised['beats'][1]]}
+        self.assertEqual(call(PATH,{'claim':claim,'content':{'script':replacement}}),published)
+        latest=json.loads(f.read_bytes())
+        self.assertEqual((latest['storyId'],latest['revision'],latest['cast'],latest['script']),(OID('a'),3,new_cast,replacement))
+        self.assertEqual(latest['bindings'],{**bindings,'tts':[]})
+        self.assertEqual(list(f.parent.iterdir()),[f])
+        for saved in (self.data/'cinematics'/'.story-receipts'/OID('a')).glob('*.json'):
+            self.assertEqual(set(json.loads(saved.read_bytes())),{'storyId','officialRequestId','revision','sha256'})
+        call(PATH+'/result',{'officialRequestId':OID('c')})
+        call(PATH+'/result',{'officialRequestId':OID('e')})
         with sqlite3.connect(db) as q:
             successful=q.execute("SELECT COUNT(*) FROM workflow_tasks WHERE task_key='story_script' AND status='completed' AND result_ref=?",(ref,)).fetchone()[0]
-        self.assertEqual(successful,2)
+        self.assertEqual(successful,3)
 
 
     def test_recovers_exact_staged_script_before_accepting_a_regenerated_retry(self):

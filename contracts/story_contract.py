@@ -6,8 +6,8 @@ PATH='/v1/stories/ownership/workflow-story'
 CAP='workflow.story.v1'
 WRITER='/v1/workflow/stories'
 TASK='story_script'
-REQUEST=('story.generate','story.update')
-MAP={'story.generate':'ngs.story-generate.v1','story.update':'ngs.story-update.v1'}
+REQUEST=('story.generate','story.update','story.revise')
+MAP={'story.generate':'ngs.story-generate.v1','story.update':'ngs.story-update.v1','story.revise':'ngs.story-revise.v1'}
 STATE='ngs.story-metadata.v1'
 OFFICIAL=r'request\.official\.[a-f0-9]{64}'
 SLUG=r'[a-z][a-z0-9_-]{0,63}'
@@ -66,18 +66,35 @@ def bindings(v,s):
             used.add(row[owner])
     return True
 
+NPC=r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}'
+
+def cast(v):
+    if type(v)is not list or len(v)>16:return False
+    ids=set()
+    for row in v:
+        if not (exact(row,('id','label','description','npcId')) and match(row['id'],SLUG) and row['id'] not in ids
+                and text(row['label'],100) and text(row['description'],300) and
+                (row['npcId'] is None or match(row['npcId'],NPC))):return False
+        ids.add(row['id'])
+    return True
+
 def request(v,kind):
+    if type(v)is not dict or kind not in REQUEST:return False
     base=('schemaVersion','projectId')
-    extra=('title','intent') if kind==REQUEST[0] else ('storyId','expectedRevision','expectedOfficialRequestId','script','bindings')
-    return (kind in REQUEST and exact(v,base+extra) and v['schemaVersion']==MAP[kind] and v['projectId']=='binari' and
-            (text(v['title'],100) and text(v['intent'],4000) if kind==REQUEST[0] else match(v['storyId'],OFFICIAL) and
-             revision(v['expectedRevision'],SAFE_INT-1) and match(v['expectedOfficialRequestId'],OFFICIAL) and
-             script(v['script']) and bindings(v['bindings'],v['script'])) and len(wire(v))<=44*1024)
+    pin=('storyId','expectedRevision','expectedOfficialRequestId')
+    extra=(('title','intent')+(('cast',) if 'cast' in v else ())) if kind==REQUEST[0] else pin+(('script','bindings') if kind==REQUEST[1] else ('instructions','cast'))
+    if not (exact(v,base+extra) and v['schemaVersion']==MAP[kind] and v['projectId']=='binari'):return False
+    if kind==REQUEST[0]:
+        ok=text(v['title'],100) and text(v['intent'],4000) and ('cast' not in v or cast(v['cast']))
+    else:
+        ok=match(v['storyId'],OFFICIAL) and revision(v['expectedRevision'],SAFE_INT-1) and match(v['expectedOfficialRequestId'],OFFICIAL)
+        ok=ok and (script(v['script']) and bindings(v['bindings'],v['script']) if kind==REQUEST[1] else text(v['instructions'],4000) and cast(v['cast']))
+    return ok and len(wire(v))<=44*1024
 
 def state(v):
-    return (exact(v,('schemaVersion','projectId','storyId','officialRequestId','revision','title','intent','script','bindings')) and
+    return (exact(v,('schemaVersion','projectId','storyId','officialRequestId','revision','title','intent','script','bindings')+(('cast',) if type(v)is dict and 'cast' in v else ())) and
          v['schemaVersion']==STATE and v['projectId']=='binari' and match(v['storyId'],OFFICIAL) and match(v['officialRequestId'],OFFICIAL) and
          revision(v['revision']) and (v['revision']!=1 or v['storyId']==v['officialRequestId'] and v['bindings']==empty_bindings()) and
-         text(v['title'],100) and text(v['intent'],4000) and script(v['script']) and bindings(v['bindings'],v['script']) and len(wire(v))<LIMIT-1)
+         text(v['title'],100) and text(v['intent'],4000) and script(v['script']) and bindings(v['bindings'],v['script']) and ('cast' not in v or cast(v['cast']) and {r['id'] for r in v['cast']}<={r['id'] for r in v['script']['roles']}) and len(wire(v))<LIMIT-1)
 
 def result_ref(sid):return f'binari/cinematics/stories/{sid}/metadata.json'

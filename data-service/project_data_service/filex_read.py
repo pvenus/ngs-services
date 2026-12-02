@@ -12,6 +12,9 @@ TTS_GUIDE_INDEX=TTS_GUIDE_ROOT+'meta/content.json'
 TTS_GUIDE_BODY=TTS_GUIDE_ROOT+TTS_GUIDE_ID+'/content.md'
 STORY_GUIDE_ID='category.add.1d5ca97eb9ef44f4a442631af787469b'
 STORY_GUIDE_BODY=TTS_GUIDE_ROOT+STORY_GUIDE_ID+'/content.md'
+STORY_NPC_ROOT='canonical-files/binari/npcs/'
+STORY_NPC_INDEX=STORY_NPC_ROOT+'meta/content.json'
+STORY_NPC_READ=re.compile(re.escape(STORY_NPC_ROOT)+r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}/(?:metadata\.json|planning/[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}(?:\.json|/content\.md))')
 
 def canonical(value):return json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False).encode()
 def digest(value):return hashlib.sha256(canonical(value)).hexdigest()
@@ -53,5 +56,5 @@ class FilexRead:
    if self.token:self.call('POST','/api/auth/logout',b'{}')
   finally:self.token=None;self.jar.clear()
  def get(self,key,limit=None):
-  require((key in (TTS_GUIDE_INDEX,TTS_GUIDE_BODY,STORY_GUIDE_BODY) or key.startswith((PREFIX,'canonical-files/binari/knowledge/')) or re.fullmatch(r'canonical-files/binari/(?:(?:cinematics/(?:actors|stories))/request\.official\.[a-f0-9]{64}/metadata\.json|tts/request\.official\.[a-f0-9]{64}/(?:metadata\.json|audio\.wav))',key)) and all(re.fullmatch('[A-Za-z0-9][A-Za-z0-9._-]*',p) and p not in ('.','..') for p in key.split('/')),'FILEX_READ_KEY')
+  require((key in (TTS_GUIDE_INDEX,TTS_GUIDE_BODY,STORY_GUIDE_BODY,STORY_NPC_INDEX) or STORY_NPC_READ.fullmatch(key) or key.startswith((PREFIX,'canonical-files/binari/knowledge/')) or re.fullmatch(r'canonical-files/binari/(?:(?:cinematics/(?:actors|stories))/request\.official\.[a-f0-9]{64}/metadata\.json|tts/request\.official\.[a-f0-9]{64}/(?:metadata\.json|audio\.wav))',key)) and all(re.fullmatch('[A-Za-z0-9][A-Za-z0-9._-]*',p) and p not in ('.','..') for p in key.split('/')),'FILEX_READ_KEY')
   return self.call('GET','/api/files/manager?'+urllib.parse.urlencode({'action':'download','path':self.prefix+key}),limit=limit)

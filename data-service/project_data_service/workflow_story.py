@@ -1,13 +1,13 @@
 """PDS-owned Story publication, tied to the exact planned document claim."""
 import hashlib
-from .story_contract import PATH,CAP,WRITER,TASK,REQUEST,MAP,STATE,OFFICIAL,LIMIT,exact,match,request,state,script,empty_bindings,result_ref
-from .filex_read import FilexRead, STORY_GUIDE_BODY, STORY_GUIDE_ID, TTS_GUIDE_INDEX, digest
+from .story_contract import PATH,CAP,WRITER,TASK,REQUEST,MAP,STATE,OFFICIAL,LIMIT,NPC,exact,match,request,state,script,empty_bindings,result_ref
+from .filex_read import FilexRead, STORY_GUIDE_BODY, STORY_GUIDE_ID, TTS_GUIDE_INDEX, STORY_NPC_ROOT, STORY_NPC_INDEX, digest
 from .filex_writer_binding import writer as connect
 from .workflow_cinematic import WorkflowCinematic,CinematicConflict,need,serve as serve_workflow
 from .workflow_cinematic_sequence import exact_claim,strict_json
 from .workflow_save_reservation import save_handoff
 
-ROUTES=PATH,PATH+'/result',PATH+'/guide'
+ROUTES=PATH,PATH+'/result',PATH+'/guide',PATH+'/context'
 
 def planned(db,oid):
     need(match(oid,OFFICIAL))
@@ -45,6 +45,58 @@ class WorkflowStory(WorkflowCinematic):
                 raise CinematicConflict('STORY_AUTHORING_GUIDE_UNAVAILABLE') from exc
         return {'sha256':sha,'markdown':markdown}
 
+    def npc_context(self,cast):
+        ids=list(dict.fromkeys(r['npcId'] for r in cast if r['npcId'] is not None))
+        if not ids:return []
+        try:
+            with self.source_reader() as source:
+                root=strict_json(source.get(STORY_NPC_INDEX,1024*1024))
+                order=root['characterOrder']
+                need(type(order)is list and all(npc in order and match(npc,NPC) for npc in ids))
+                result=[]
+                for npc in ids:
+                    base=STORY_NPC_ROOT+npc+'/'
+                    record=strict_json(source.get(base+'metadata.json',1024*1024))
+                    need(record.get('id')==npc and type(record.get('name'))is str and record.get('status') not in ('deleted','archived'))
+                    fields=('name','role','summary','publicFace','actualTruth','desire','fear','values','belief','behavior','voice','arc','relationships')
+                    profile={k:record[k][:600] for k in fields if type(record.get(k))is str and record[k].strip()}
+                    category_ids=record.get('planningCategoryOrder',[])
+                    need(type(category_ids)is list and len(category_ids)<=128)
+                    # Overview usually comes first; never read other planning markdown or media.
+                    overview=None
+                    for cid in category_ids:
+                        need(match(cid,NPC))
+                        row=strict_json(source.get(base+'planning/'+cid+'.json',128*1024))
+                        if row.get('id')!=cid or row.get('planningRole')!='overview' or row.get('lifecycleState')=='deleted':continue
+                        if row.get('contentFormat')=='markdown.v1':
+                            raw=source.get(base+'planning/'+cid+'/content.md',64000)
+                            need(hashlib.sha256(raw).hexdigest()==row.get('contentSha256'))
+                            overview=raw.decode('utf-8')
+                        else:overview=row.get('content')
+                        need(type(overview)is str and bool(overview.strip()))
+                        break
+                    result.append({'npcId':npc,'profile':profile,**({'overview':overview[:3200]} if overview else {})})
+                return result
+        except (OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
+            raise CinematicConflict('STORY_NPC_PLAN_UNAVAILABLE') from exc
+
+    def current_base(self,p):
+        expected={'revision':p['expectedRevision'],'officialRequestId':p['expectedOfficialRequestId']}
+        prior=self.storage('result',{'storyId':p['storyId'],**expected,'current':True},missing=True)
+        if not state(prior) or prior['storyId']!=p['storyId'] or any(prior[k]!=v for k,v in expected.items()):
+            raise CinematicConflict('STORY_REVISION_OR_PIN_CONFLICT')
+        return expected,prior
+
+    @staticmethod
+    def revised_bindings(prior,updated):
+        roles={r['id'] for r in updated['roles']}
+        before={b['id']:b for b in prior['script']['beats']}
+        after={b['id']:b for b in updated['beats']}
+        old=prior['bindings']
+        return {'actors':[pin for pin in old['actors'] if pin['roleId'] in roles],
+                'cinematics':[pin for pin in old['cinematics'] if after.get(pin['beatId'],{}).get('kind')=='cinematic'],
+                'tts':[pin for pin in old['tts'] if before[pin['beatId']]==after.get(pin['beatId'])]}
+
     def verify_dialogues(self,story):
         bindings=story['bindings']
         if not bindings['tts']:return
@@ -81,9 +133,21 @@ class WorkflowStory(WorkflowCinematic):
         if op=='guide':
             need(exact(packet,('claim',)))
             with exact_claim(self.planner,packet['claim'],planned) as (_,p):
-                need(p['schemaVersion']==MAP['story.generate'])
+                need(p['schemaVersion'] in (MAP['story.generate'],MAP['story.revise']))
                 # Filex I/O is outside the planner snapshot.
                 return self.authoring_guide()
+        if op=='context':
+            need(exact(packet,('claim',)))
+            with exact_claim(self.planner,packet['claim'],planned) as (_,p):
+                revise=p['schemaVersion']==MAP['story.revise']
+                need(revise or p['schemaVersion']==MAP['story.generate'] and 'cast' in p)
+                context={'npcs':self.npc_context(p['cast'])}
+                if revise:
+                    _,prior=self.current_base(p)
+                    context['priorScript']=prior['script']
+                    context['title']=prior['title']
+                    context['intent']=prior['intent']
+                return context
         if op=='result':
             need(exact(packet,('officialRequestId',)));oid=packet['officialRequestId']
             with self.planner.snapshot() as db:
@@ -92,21 +156,30 @@ class WorkflowStory(WorkflowCinematic):
                 need(task['status']=='completed' and task['result_ref']==result_ref(sid))
             published=self.storage('result',{'storyId':sid,'officialRequestId':oid,'revision':p.get('expectedRevision',0)+1},missing=True)
             if published is None:raise FileNotFoundError('Story publication not found')
-            self.verify(p,oid,published)
+            if exact(published,('storyId','officialRequestId','revision','sha256')):
+                need(published['storyId']==sid and published['officialRequestId']==oid and
+                     published['revision']==p.get('expectedRevision',0)+1 and match(published['sha256'],r'[a-f0-9]{64}'))
+            else:self.verify(p,oid,published)
         else:
             need(op=='publish' and exact(packet,('claim','content')) and exact(packet['content'],('script',)) and script(packet['content']['script']))
             with exact_claim(self.planner,packet['claim'],planned) as (oid,p), save_handoff(self.planner,packet['claim'],require_reservation=True) as reserved:
                 sid=p.get('storyId',oid)
                 expect=None;intent=p.get('intent');title=p.get('title');bindings=empty_bindings()
+                authored=packet['content']['script'];cast=p.get('cast')
                 if 'storyId' in p:
-                    expect={'revision':p['expectedRevision'],'officialRequestId':p['expectedOfficialRequestId']}
-                    need(packet['content']['script']==p['script'])
-                    prior=self.storage('result',{'storyId':sid,**expect},missing=True)
-                    if prior is None:raise CinematicConflict('STORY_REVISION_OR_PIN_CONFLICT')
-                    need(state(prior) and prior['storyId']==sid and all(prior[k]==v for k,v in expect.items()))
-                    intent=prior['intent'];title=prior['title'];bindings=p['bindings']
+                    expect,prior=self.current_base(p)
+                    intent=prior['intent'];title=prior['title']
+                    if p['schemaVersion']==MAP['story.update']:
+                        need(authored==p['script'])
+                        bindings=p['bindings']
+                        if 'cast' in prior:
+                            roles={r['id'] for r in authored['roles']}
+                            cast=[line for line in prior['cast'] if line['id'] in roles]
+                    else:
+                        bindings=self.revised_bindings(prior,authored)
                 proposed={'schemaVersion':STATE,'projectId':'binari','storyId':sid,'officialRequestId':oid,
-                          'revision':p.get('expectedRevision',0)+1,'title':title,'intent':intent,'script':packet['content']['script'],'bindings':bindings}
+                          'revision':p.get('expectedRevision',0)+1,'title':title,'intent':intent,'script':authored,'bindings':bindings}
+                if cast is not None:proposed['cast']=cast
                 need(state(proposed))
                 self.verify_dialogues(proposed)
                 published=self.storage('',{'expected':expect,'state':proposed})
@@ -119,8 +192,9 @@ class WorkflowStory(WorkflowCinematic):
     def verify(p,oid,v):
         need(state(v) and v['storyId']==p.get('storyId',oid) and v['officialRequestId']==oid and
              v['revision']==p.get('expectedRevision',0)+1 and
-             (v['script']==p['script'] and v['bindings']==p['bindings'] if 'storyId' in p else
-              v['title']==p['title'] and v['intent']==p['intent'] and v['bindings']==empty_bindings()))
+             ('cast' not in p or v.get('cast')==p['cast']) and
+             (v['script']==p['script'] and v['bindings']==p['bindings'] if p['schemaVersion']==MAP['story.update'] else
+              'storyId' in p or v['title']==p['title'] and v['intent']==p['intent'] and v['bindings']==empty_bindings()))
 
 def serve(handler):
     return serve_workflow(handler,attribute='workflow_story',path=PATH,capability=CAP,body_limits={PATH:LIMIT})

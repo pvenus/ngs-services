@@ -92,6 +92,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${npcAnimationRegenerateType}' THEN json_extract(payload_json,'$.npcId')
    WHEN '${storyTypes[0]}' THEN official_request_id
    WHEN '${storyTypes[1]}' THEN json_extract(payload_json,'$.storyId')
+   WHEN '${storyTypes[2]}' THEN json_extract(payload_json,'$.storyId')
    WHEN '${actorTypes[0]}' THEN official_request_id
    WHEN '${actorTypes[1]}' THEN json_extract(payload_json,'$.actorId')
    WHEN '${titleType}' THEN official_request_id
@@ -124,7 +125,8 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${npcAnimationGenerateType}' THEN '애니메이션 신규 생성'
    WHEN '${npcAnimationRegenerateType}' THEN '애니메이션 생성'
    WHEN '${storyTypes[0]}' THEN json_extract(payload_json,'$.title')
-   WHEN '${storyTypes[1]}' THEN '스토리 수정'
+   WHEN '${storyTypes[1]}' THEN '스토리 메타 수정'
+   WHEN '${storyTypes[2]}' THEN '스토리 대본 수정 요청'
    WHEN '${actorTypes[0]}' THEN json_extract(payload_json,'$.settings.name')
    WHEN '${actorTypes[1]}' THEN json_extract(payload_json,'$.settings.name')
    WHEN '${titleType}' THEN json_extract(payload_json,'$.title')
