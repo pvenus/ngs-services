@@ -63,3 +63,21 @@ test('unknown worker check or unexpected attached schema fails transaction witho
   assert.deepEqual(rows(db),before);assert.deepEqual(db.prepare('SELECT * FROM sqlite_schema').all(),schema);
  }
 });
+
+test('Planner restarts with exact worker Blocked diagnostics and retains reason and unrelated task fields',t=>{
+ const {db,path}=fixture(t);db.close();
+ let s=new PlannerStore(path);
+ s.db.exec("ALTER TABLE workflow_tasks ADD COLUMN blocked_at INTEGER; UPDATE workflow_tasks SET blocked_at=12 WHERE task_id='c';");
+ s.close();
+ s=new PlannerStore(path);
+ assert.equal(rows(s.db).at(-1).blocked_at,12);
+ s.db.exec("ALTER TABLE workflow_tasks ADD COLUMN blocked_detail TEXT; UPDATE workflow_tasks SET blocked_detail='12:source_conflict' WHERE task_id='c';");
+ const before=rows(s.db),beforeRuns=runRows(s.db);s.close();
+ s=new PlannerStore(path);
+ assert.deepEqual(rows(s.db),before);
+ assert.deepEqual(runRows(s.db),beforeRuns);
+ assert.deepEqual(s.db.prepare('PRAGMA foreign_key_check').all(),[]);
+ s.db.exec('ALTER TABLE workflow_tasks ADD COLUMN unknown_diagnostic TEXT');
+ s.close();
+ assert.throws(()=>new PlannerStore(path),/WORKFLOW_AUDIO_TASK_SCHEMA_UNKNOWN/);
+});

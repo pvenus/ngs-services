@@ -44,11 +44,17 @@ const withMapPart=dependencySchemas.at(-1).replace('UNIQUE(official_request_id,t
  normal(mapPartColumn)+',UNIQUE(official_request_id,task_key)');
 const saveStartedColumn="save_started_at INTEGER CHECK(save_started_at IS NULL OR (status='running' AND result_ref IS NULL AND save_started_at>=updated_at))";
 const withSaveStage=withMapPart.replace('UNIQUE(official_request_id,task_key)',normal(saveStartedColumn)+',UNIQUE(official_request_id,task_key)');
+// Image/document workers add these nullable diagnostics after save-stage setup.
+const withBlockedAt=withSaveStage.replace('UNIQUE(official_request_id,task_key)',
+ 'blocked_atINTEGER,UNIQUE(official_request_id,task_key)');
+const withBlockedDetail=withBlockedAt.replace('UNIQUE(official_request_id,task_key)',
+ 'blocked_detailTEXT,UNIQUE(official_request_id,task_key)');
+const saveStageSchemas=[withSaveStage,withBlockedAt,withBlockedDetail];
 export function migrateWorkflowSaveStage(db){
  db.exec('BEGIN IMMEDIATE');
  try{
   const sql=normal(db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?").get(live)?.sql);
-  if(sql!==withSaveStage){
+  if(!saveStageSchemas.includes(sql)){
    if(sql!==withMapPart)throw Error('WORKFLOW_SAVE_SCHEMA_UNKNOWN');
    db.exec(`ALTER TABLE ${live} ADD COLUMN ${saveStartedColumn}`);
   }
@@ -70,10 +76,10 @@ export function migrateWorkflowDependencies(db){
  db.exec('BEGIN IMMEDIATE');
  try{
   const sql=normal(db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?").get(live)?.sql);
-  const index=[withMapPart,withSaveStage].includes(sql)?dependencyColumns.length-1:dependencySchemas.indexOf(sql);
+  const index=[withMapPart,...saveStageSchemas].includes(sql)?dependencyColumns.length-1:dependencySchemas.indexOf(sql);
   if(index<0&&sql!==withRetryPolicy)throw Error('WORKFLOW_DEPENDENCY_SCHEMA_UNKNOWN');
   for(const column of dependencyColumns.slice(index+1))db.exec(`ALTER TABLE ${live} ADD COLUMN ${column}`);
-  if(![withMapPart,withSaveStage].includes(sql))db.exec(`ALTER TABLE ${live} ADD COLUMN ${mapPartColumn}`);
+  if(![withMapPart,...saveStageSchemas].includes(sql))db.exec(`ALTER TABLE ${live} ADD COLUMN ${mapPartColumn}`);
   // SQLite ADD COLUMN cannot attach a compound (request, parent) foreign key.
   // Explicit guards preserve its same-request and target-existence guarantees
   // without replacing the live table or adding another table.
@@ -101,7 +107,7 @@ export function migrateWorkflowAudioTask(db){
  db.exec('BEGIN IMMEDIATE');
  try{
   const sql=db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?").get(live)?.sql;
-  if(normal(sql)===current||normal(sql)===withPortraitReadOwner||normal(sql)===withRetryPolicy||dependencySchemas.includes(normal(sql))||normal(sql)===withMapPart||normal(sql)===withSaveStage){db.exec('COMMIT');return false;}
+  if(normal(sql)===current||normal(sql)===withPortraitReadOwner||normal(sql)===withRetryPolicy||dependencySchemas.includes(normal(sql))||normal(sql)===withMapPart||saveStageSchemas.includes(normal(sql))){db.exec('COMMIT');return false;}
   if(normal(sql)!==legacy||
      db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE (type IN ('index','trigger') AND tbl_name=? AND sql IS NOT NULL) OR type='view'").get(live).n!==0||
      db.prepare(`PRAGMA foreign_key_check(${live})`).all().length)throw failure();
@@ -127,7 +133,7 @@ export function migrateWorkflowRetryPolicy(db) {
  db.exec('BEGIN IMMEDIATE');
  try {
   const sql=normal(db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?").get(live)?.sql);
-  if(sql===withRetryPolicy||dependencySchemas.includes(sql)||sql===withMapPart||sql===withSaveStage){db.exec('COMMIT');return false;}
+  if(sql===withRetryPolicy||dependencySchemas.includes(sql)||sql===withMapPart||saveStageSchemas.includes(sql)){db.exec('COMMIT');return false;}
   if(sql!==withPortraitReadOwner||
      db.prepare("SELECT count(*) AS n FROM sqlite_schema WHERE (type IN ('index','trigger') AND tbl_name=? AND sql IS NOT NULL) OR type='view'").get(live).n||
      db.prepare(`PRAGMA foreign_key_check(${live})`).all().length)throw Error('WORKFLOW_RETRY_POLICY_SCHEMA_UNKNOWN');
