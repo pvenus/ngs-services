@@ -19,6 +19,33 @@ class ScopedNpcLayout(unittest.TestCase):
             self.assertTrue((root/'.locks'/'meta.lock').is_file())
             self.assertFalse((root/'.writer.lock').exists())
 
+    def test_snapshot_follows_catalog_and_indexed_documents_without_opening_independent_media(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root=Path(folder).resolve()
+            store=ScopedNPCStore(root)
+            catalog={'characterOrder':['npc.source','npc.second']}
+            store.write(root/'meta'/'content.json',encoded(catalog))
+            meta={'id':'npc.source','planningCategoryOrder':['overview'],'poseViewKeys':['idle/portrait/ne']}
+            store.write(root/'npc.source'/'metadata.json',encoded(meta))
+            store.write(root/'npc.second'/'metadata.json',encoded({'id':'npc.second'}))
+            store.write(root/'npc.source'/'planning'/'overview.json',encoded({'id':'overview','content':'fixture'}))
+            store.write(root/'npc.source'/'pose-views'/'idle'/'portrait'/'ne.json',encoded({'fixture':True}))
+            native='npc.source/animation-sequences/idle/walk/ne.json'
+            store.write(root/native,encoded({'fixture':True}))
+            extras=('npc.source/i2v-animations/fixture/metadata.json',
+                    'npc.source/spritesheets/fixture/ne/pixel/metadata.json',
+                    'npc.source/planning/not-indexed.json','npc.unindexed/metadata.json')
+            for rel in extras:store.write(root/rel,b'not a JSON document')
+            snapshot=store.documents_snapshot()
+            self.assertEqual(set(snapshot['documents']),{'metadata.json','npc.source/metadata.json','npc.second/metadata.json',
+                'npc.source/planning/overview.json','npc.source/pose-views/idle/portrait/ne.json',native})
+            self.assertEqual(set(store.documents_unlocked('npc.second')),{'metadata.json','npc.second/metadata.json'})
+            for rel in extras:
+                store.write(root/rel,b'changed separately')
+            self.assertEqual(store.documents_snapshot()['sourceVersion'],snapshot['sourceVersion'])
+            store.write(root/'npc.source'/'planning'/'overview.json',encoded({'id':'overview','content':'changed'}))
+            self.assertNotEqual(store.documents_snapshot()['sourceVersion'],snapshot['sourceVersion'])
+
     def test_refuses_write_reads_until_old_physical_catalog_is_moved(self):
         with tempfile.TemporaryDirectory() as folder:
             root=Path(folder).resolve()

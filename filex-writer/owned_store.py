@@ -9,7 +9,7 @@ from contextlib import contextmanager
 from npc_store import NPCStore,NPC_PREFIX,encoded,digest
 from server import Store,Conflict
 from ownership_plan import plan as ownership_plan
-from npc_document import decode
+from npc_document import decode, ID, POSE_VIEW_KEY, FRAME_SET_KEY, ANIMATION_KEY
 import native_pixel_direction as directional
 from npc_planning_markdown import planning_projection,PLANNING,markdown_path
 
@@ -63,17 +63,65 @@ class OwnedNPCStore(NPCStore):
             if not p.exists():self.write(p,data)
             return {'assetId':asset_id,'sha256':asset_id.split('.')[0],'bytes':len(data),'staged':True}
     def documents_unlocked(self,owner=None):
-        documents={}
-        paths=self.root.rglob('*.json') if owner is None else (
-            self.safe('metadata.json'),*self.safe(owner).rglob('*.json'))
-        for p in sorted(paths):
-            rel=self.logical_relative(p.relative_to(self.root).as_posix())
-            if rel is None:continue
-            if any(x.startswith('.') for x in rel.split('/')):continue
-            self.path(NPC_PREFIX+rel);value=json.loads(p.read_bytes())
+        # The public catalog and each indexed owner's metadata are the
+        # authority for the aggregate NPC document. I2V and SpriteSheet have
+        # independent readers and must not enter this snapshot or its CAS hash.
+        def read(rel):
+            value=json.loads(self.path(NPC_PREFIX+rel).read_bytes())
             if PLANNING.fullmatch(rel) and 'contentFormat' not in value and self.safe(markdown_path(rel)).exists():
                 raise Conflict('NPC_PLANNING_UNBOUND_MARKDOWN')
-            documents[rel]=planning_projection(rel,value,lambda key:self.safe(key).read_bytes())
+            return planning_projection(rel,value,lambda key:self.safe(key).read_bytes())
+
+        def keys(value,pattern,label):
+            if (not isinstance(value,list) or
+                any(not isinstance(key,str) or not pattern.fullmatch(key) for key in value) or len(set(value))!=len(value)):
+                raise ValueError(label)
+            return value
+
+        try:catalog=read('metadata.json')
+        except FileNotFoundError:return {}  # An uninitialized scope has an empty snapshot.
+        if not isinstance(catalog,dict):raise ValueError('NPC_ORDER_INVALID')
+        order=keys(catalog.get('characterOrder'),ID,'NPC_ORDER_INVALID')
+        documents={'metadata.json':catalog}
+        fields=(
+            ('planningCategoryOrder','planning',ID),
+            ('poseViewKeys','pose-views',POSE_VIEW_KEY),
+            ('animationSlotKeys','animations',ANIMATION_KEY),
+            ('animationFrameSetKeys','animation-frames',FRAME_SET_KEY),
+            ('animationExperimentKeys','animation-experiments',re.compile(r'eight-up-run-4x2(?:-matched-reference)?')),
+        )
+        # Native V2V manifests predate per-owner indexes. Keep those exact
+        # namespaces for existing CAS/ownership users without a recursive walk.
+        legacy_patterns=(
+            'animation-sequences/*/*/*.json','animation-alpha/*/*/*.json',
+            'animation-processed/*/*.json','animation-processed-directions/*/*/*.json',
+        )
+        for npc in order if owner is None else ([owner] if owner in order else []):
+            prefix=npc+'/'
+            meta=read(prefix+'metadata.json')
+            if not isinstance(meta,dict) or meta.get('id')!=npc:raise ValueError('NPC_FILE_ID_MISMATCH')
+            documents[prefix+'metadata.json']=meta
+            for field,folder,pattern in fields:
+                for key in keys(meta.get(field,[]),pattern,field):
+                    rel=f'{prefix}{folder}/{key}.json'
+                    documents[rel]=read(rel)
+            npc_folder=self.safe(npc)
+            for pattern in legacy_patterns:
+                for path in sorted(npc_folder.glob(pattern)):
+                    rel=path.relative_to(self.root).as_posix()
+                    if not any(part.startswith('.') for part in rel.split('/')):
+                        documents[rel]=read(rel)
+            groups=meta.get('animationItems',{})
+            if not isinstance(groups,dict):raise ValueError('NPC_ANIMATION_ITEMS_INVALID')
+            for item,info in groups.items():
+                base=f'{prefix}animation-items/{item}/'
+                rel=base+'metadata.json'
+                documents[rel]=read(rel)
+                directions=info.get('directions') if isinstance(info,dict) else None
+                if not isinstance(directions,dict):raise ValueError('NPC_ANIMATION_ITEM_DIRECTIONS_INVALID')
+                for direction in directions:
+                    rel=base+f'raw/{direction}.json'
+                    documents[rel]=read(rel)
         return documents
     def documents_snapshot_unlocked(self):
         documents=self.documents_unlocked()
