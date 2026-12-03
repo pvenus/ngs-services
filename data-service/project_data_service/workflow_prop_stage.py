@@ -1,9 +1,12 @@
 """Existing PDS loopback boundary for prop-only, claim-bound intermediate receipts."""
 import base64
+import logging
+import sqlite3
+import time
 from contextlib import contextmanager
 from urllib.parse import urlsplit
 
-from .workflow_save_reservation import save_handoff,inspect_save,SaveCheckBusy
+from .workflow_save_reservation import save_handoff,inspect_save,SaveCheckBusy,SaveReservation
 from .filex_read import digest
 from .workflow_delete_claim import ClaimDenied
 from .prop_package_contract import sha,all_media
@@ -19,9 +22,11 @@ from .workflow_prop_package import Denied,Stale,WRITER,keys,need
 
 STAGE='/v1/props/ownership/workflow-stage'
 DESIGN_ROUTE='/v1/props/ownership/workflow-design'
-ROUTES=(STAGE,STAGE+'/read',STAGE+'/asset',STAGE+'/receipt',DESIGN_ROUTE,DESIGN_ROUTE+'/read')
+ROUTES=(STAGE,STAGE+'/read',STAGE+'/asset',STAGE+'/receipt',STAGE+'/reconcile-absent',DESIGN_ROUTE,DESIGN_ROUTE+'/read')
 MAX_BODY=57*1024*1024
 MAX_IMAGE_REFERENCE=8*1024*1024
+ORPHAN_MIN_AGE_MS=10*60_000
+LOG=logging.getLogger(__name__)
 
 class Waiting(ValueError):pass
 class ReceiptUncertain(ValueError):pass
@@ -364,6 +369,42 @@ class RealPropAuthority:
             if key==DESIGN:return {'context':self.context(p,run['request_type']), 'input':strict_json(rows[key]['task_input'].encode())}
             return self.details(run,p,rows,key)
 
+    def _require_stage_absence(self,oid,task,row):
+        target=self.staging._closed_path(oid,task)
+        if 'save_started_at' not in row or row['save_started_at'] is not None:
+            raise ReceiptUncertain()
+        try:
+            target.lstat()
+        except FileNotFoundError:
+            if target.parent.is_dir() and any(target.parent.glob('.pending-*')):
+                raise ReceiptUncertain()
+            return
+        raise ReceiptUncertain()
+
+    def reconcile_absent_derivative(self,claim):
+        # Operator action only: a stale, unpublished derivative with a
+        # live exact identity can stop without disturbing its dependencies.
+        with self.planner.selected(claim,DERIVATION_STAGES):pass
+        now=int(time.time()*1000)
+        if now-claim['claimStamp']<ORPHAN_MIN_AGE_MS:
+            raise ReceiptUncertain()
+        with inspect_save(claim['taskId']), self.planner.selected(claim,DERIVATION_STAGES) as (run,_,rows,key):
+            oid,task=run['official_request_id'],claim['taskId']
+            self._require_stage_absence(oid,task,rows[key])
+            writer=SaveReservation(self.planner.claim,claim)
+            changed=writer._change("""UPDATE workflow_tasks
+                SET status='failed',retry_count=retry_limit,updated_at=?
+                WHERE task_id=? AND official_request_id=? AND task_key=? AND worker_type='postprocess'
+                  AND status='running' AND updated_at=? AND result_ref IS NULL AND save_started_at IS NULL
+                  AND EXISTS (SELECT 1 FROM workflow_runs r WHERE r.official_request_id=workflow_tasks.official_request_id
+                    AND r.project_id='binari' AND r.state='planned' AND r.reason IS NULL AND r.payload_sha256=?)""",
+                (now,task,oid,key,claim['claimStamp'],claim['payloadSha256']))
+            if changed!=1:
+                raise ReceiptUncertain()
+            LOG.warning('prop stage reconciled request=%s task=%s key=%s at=%s cause=confirmed_unpublished_orphan',
+                        oid,task,key,now)
+            return {'status':'failed','reason':'confirmed_unpublished_orphan','taskId':task,'revision':now}
+
     def stage_receipt(self,claim,result_ref):
         # An initial claim check bounds the mutex key to an exact active task.
         with self.planner.selected(claim,DERIVATION_STAGES):pass
@@ -374,12 +415,7 @@ class RealPropAuthority:
             try:
                 target.lstat()
             except FileNotFoundError:
-                # A writer with a persistent reservation (including after
-                # crash/restart) or any pending directory is not proof of absence.
-                if 'save_started_at' not in rows[key] or rows[key]['save_started_at'] is not None:
-                    raise ReceiptUncertain()
-                if target.parent.is_dir() and any(target.parent.glob('.pending-*')):
-                    raise ReceiptUncertain()
+                self._require_stage_absence(oid,task,rows[key])
                 return {'status':'absent'}
             try:
                 self.staging.bytes(oid,task,key,result_ref)
@@ -465,6 +501,9 @@ def serve(handler):
         handler.connection.settimeout(20);raw=handler.rfile.read(int(n))
         if len(raw)!=int(n):return handler.respond(400,{'error':'WORKFLOW_PROP_STAGE_BAD_BODY'})
         packet=strict_json(raw)
+        if p.path==STAGE+'/reconcile-absent':
+            need(keys(packet,('claim','action')) and packet['action']=='abandon-unpublished-derivative')
+            return handler.respond(200,service.reconcile_absent_derivative(packet['claim']))
         if p.path==STAGE+'/receipt':
             need(keys(packet,('claim','resultRef')))
             return handler.respond(200,service.stage_receipt(packet['claim'],packet['resultRef']))
@@ -482,4 +521,4 @@ def serve(handler):
     except Stale:return handler.respond(409,{'error':'WORKFLOW_PROP_STAGE_SOURCE_CHANGED'})
     except Waiting:return handler.respond(409,{'error':'WORKFLOW_PROP_STAGE_INPUT_PENDING'})
     except (Denied,ClaimDenied):return handler.respond(403,{'error':'WORKFLOW_PROP_STAGE_DENIED'})
-    except (FileNotFoundError,ValueError,OSError):return handler.respond(503,{'error':'WORKFLOW_PROP_STAGE_UNAVAILABLE'})
+    except (FileNotFoundError,ValueError,OSError,sqlite3.Error):return handler.respond(503,{'error':'WORKFLOW_PROP_STAGE_UNAVAILABLE'})

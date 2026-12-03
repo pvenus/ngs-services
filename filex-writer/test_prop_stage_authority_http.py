@@ -216,6 +216,42 @@ console.log(JSON.stringify(JSON.parse(arg).map(([requestType,payload])=>buildPla
             db.execute("UPDATE workflow_tasks SET task_input='{}' WHERE task_key='prop_base'")
         self.api('/read',self.pin(pack),expected=403)
 
+    def test_operator_reconciliation_exhausts_one_absent_orphan_only(self):
+        base,original=artifact_store(32,32,15)
+        d=self.mark('prop_design',2)
+        doc={'schemaVersion':'ngs.prop-design-spec.v1','propId':PROP,'designContextSha256':DESIGN_HASH,
+             'title':'등롱','appearancePrompt':'종이와 나무로 만든 등롱','motion':'still','motionPrompt':None,
+             'interaction':{'pixelOpen':None,'detailTrigger':None}}
+        self.mark('prop_design',2,self.stage(DESIGN_ROUTE,'',{'claim':d,'artifact':doc})['resultRef'])
+        src=self.mark('prop_base',3)
+        base_record={k:base[k] for k in ('sha256','bytes','width','height','mediaType')}
+        self.mark('prop_base',3,self.stage(STAGE,'',{'claim':src,'artifact':{'media':base_record,'base64':base64.b64encode(original).decode()}})['resultRef'])
+        st=self.mark('prop_detail',4)
+        pkt={'claim':st,'action':'abandon-unpublished-derivative'}
+        with patch('project_data_service.workflow_prop_stage.time.time',return_value=.005):
+            self.stage(STAGE,'/reconcile-absent',pkt,409)
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE workflow_tasks SET save_started_at=4 WHERE task_id=?",(st['taskId'],))
+        self.stage(STAGE,'/reconcile-absent',pkt,409)
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE workflow_tasks SET save_started_at=NULL WHERE task_id=?",(st['taskId'],))
+        target=self.actual.staging.root/self.oid/st['taskId']
+        target.mkdir(mode=0o700)
+        self.stage(STAGE,'/reconcile-absent',pkt,409)
+        target.rmdir()
+        self.stage(STAGE,'/reconcile-absent',{**pkt,'claim':{**st,'claimStamp':5}},403)
+        from project_data_service.workflow_save_reservation import inspect_save
+        with inspect_save(st['taskId']):
+            self.stage(STAGE,'/reconcile-absent',pkt,409)
+        out=self.stage(STAGE,'/reconcile-absent',pkt)
+        self.assertEqual((out['status'],out['reason']),('failed','confirmed_unpublished_orphan'))
+        self.stage(STAGE,'/reconcile-absent',pkt,403)
+        with sqlite3.connect(self.db) as db:
+            self.assertEqual(db.execute("SELECT status,retry_count,retry_limit,updated_at FROM workflow_tasks WHERE task_id=?",(st['taskId'],)).fetchone(),
+                             ('failed',3,3,out['revision']))
+            self.assertEqual(dict(db.execute("SELECT task_key,status FROM workflow_tasks")),
+                             {'prop_design':'completed','prop_base':'completed','prop_detail':'failed','prop_pixel':'pending','prop_pack_publish':'pending'})
+
     def test_spirit_v1_static_assets(self):
         self.exercise_three_static_assets('spirit-v1')
 
