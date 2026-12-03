@@ -252,9 +252,11 @@ class AudioTtsDialogue:
                     need(bindings==[{'roleId':line['roleId'],'actorId':aid}])
                     story_context={**p['story'],**{k:story[k] for k in ('title','intent','script')}}
                     title=story['title']+' · '+p['lineId']
+                # The Actor's exact saved pin authorizes using this project voice.
+                # The voice NPC is the provenance, not the Actor's speaking form.
                 a=voice.get('audio',{})
                 need(voice.get('schemaVersion')=='ngs.audio-tts-voice-result.v1' and voice.get('projectId')=='binari'
-                     and voice.get('ttsKind')=='voice' and voice.get('officialRequestId')==vid and voice.get('npcId')==p['npcId']
+                     and voice.get('ttsKind')=='voice' and voice.get('officialRequestId')==vid
                      and valid_text(voice.get('referenceText'),3200) and a.get('path')=='audio.wav'
                      and a.get('mimeType')=='audio/wav' and a.get('sha256')==p['voice']['sha256']
                      and type(a.get('bytes')) is int and 46<=a['bytes']<=4*1024*1024)

@@ -27,6 +27,7 @@ class DialogueFixture(UnifiedFixture):
         self.formal(False)
         self.formal(True)
         self.formal(False,direct=True)
+        self.formal(False,direct=True,reused=True)
         self.formal(False,guided=True)
 
     def test_filex_reader_allows_only_the_two_tts_concept_paths(self):
@@ -41,15 +42,15 @@ class DialogueFixture(UnifiedFixture):
             with self.subTest(path=path),self.assertRaisesRegex(ValueError,'FILEX_READ_KEY'):
                 reader.get(path,12000)
 
-    def formal(self,stale,direct=False,guided=False):
+    def formal(self,stale,direct=False,guided=False,reused=False):
         # Stale test runs after a separately pinned successful output; writes
         # should not mutate the prior result or authorize a second identity.
         store=AudioResult(ConceptStore(self.data/'concept'),self.data/'audio',split={n:self.data/n for n in ('bgm','effect','tts')})
         store.migrate_layout()
-        db=self.root/('guided.sqlite' if guided else 'direct.sqlite' if direct else 'stale.sqlite' if stale else 'dialogue.sqlite')
+        db=self.root/('reused.sqlite' if reused else 'guided.sqlite' if guided else 'direct.sqlite' if direct else 'stale.sqlite' if stale else 'dialogue.sqlite')
         fixture=self.root/'render.wav'
         source_wav=wav(1.25,24000,amplitude=2048);render=wav(.85,24000,amplitude=1024);fixture.write_bytes(render)
-        actor_id,story_id,voice_id,request_id=oid('a'),oid('b'),oid('c'),oid('9' if guided else 'f' if direct else 'e' if stale else 'd')
+        actor_id,story_id,voice_id,request_id=oid('a'),oid('b'),oid('c'),oid('7' if reused else '9' if guided else 'f' if direct else 'e' if stale else 'd')
         npc='npc.seojin';text='먼저 소리를 들으십시오.';direction='두려움을 누르고 상대를 안심시킨다.'
         reference_text='이리 오너라.'
         voice_pin={'id':voice_id,'sha256':sha(source_wav)}
@@ -63,7 +64,7 @@ class DialogueFixture(UnifiedFixture):
                          {'id':'after','kind':'dialogue','roleId':'lead','text':'그쪽을 보세요.','direction':'점점 긴박해진다.'}]},
                'bindings':{'actors':[{'roleId':'lead','actorId':actor_id}],'cinematics':[],'tts':[]}}
         voice={'schemaVersion':'ngs.audio-tts-voice-result.v1','projectId':'binari','officialRequestId':voice_id,
-               'ttsKind':'voice','npcId':npc,'referenceText':reference_text,
+               'ttsKind':'voice','npcId':'npc.original-design' if reused else npc,'referenceText':reference_text,
                'audio':{'path':'audio.wav','mimeType':'audio/wav','sha256':sha(source_wav),'bytes':len(source_wav)}}
         story_path='canonical-files/binari/cinematics/stories/'+story_id+'/metadata.json'
         published=lambda v:canonical(v)+b'\n'
