@@ -1,6 +1,6 @@
 """Atomic assembly publication on the existing cinematic store and lock."""
 import json
-from assembly_contract import LIMIT,OID,V3,V4,SPIRIT_TYPE,payload,definitions_preserved,int_range,keys,match,playable,state,wire,MAX_REV,puzzles,story_targets,affected_conditions_exist,condition_index
+from assembly_contract import LIMIT,OID,V3,V4,SPIRIT_TYPE,payload,definitions_preserved,int_range,keys,match,playable,state,wire,MAX_REV,puzzles,story_targets,affected_conditions_exist,condition_index,milestone_index
 from map_store import map_base,read_revision,REVISION,deletion_marker
 from server import Conflict
 from media_store import cinematic_item_get_catalog as get_catalog,cinematic_item_latest_only as latest_only,cinematic_item_updating as updating
@@ -157,10 +157,12 @@ def call(store,operation,body):
                     raise Conflict('assembly spirit edits require file.update')
                 if condition_index(previous['puzzles'])!=condition_index(body['puzzles']):
                     raise Conflict('assembly portal conditions require file.update')
+                if milestone_index(previous['puzzles'])!=milestone_index(body['puzzles']):
+                    raise Conflict('assembly milestone edits require file.update')
             elif not affected_conditions_exist(previous['puzzles'],body['puzzles'],m['graph']):
                 raise Conflict('assembly portal condition target changed')
         else:
-            need(puzzles(body['puzzles'],well_only=generation is None) and not condition_index(body['puzzles']))
+            need(puzzles(body['puzzles'],well_only=generation is None) and not condition_index(body['puzzles']) and not milestone_index(body['puzzles']))
             need(body['assemblyId']==body['officialRequestId'] and (generation is not None or
                  all('definition' not in x for x in body['puzzles'])))
             m=map_state(store,{'mapId':body['map']['mapId']})

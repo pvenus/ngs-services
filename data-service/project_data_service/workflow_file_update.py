@@ -108,7 +108,12 @@ class AssemblyMetadata:
         if not playable(graph,rows):raise CinematicConflict('FILE_UPDATE_ASSEMBLY_ROUTE_NOT_PLAYABLE')
         flow=content.get('storyFlow',prior.get('storyFlow'))
         if not story_targets(flow,graph,rows):raise CinematicConflict('ASSEMBLY_STORY_TRIGGER_TARGET_MISSING')
-        if flow is not None and flow!=prior.get('storyFlow'):
+        def reveal_ids(puzzles):
+            return ({p['trail']['afterTriggerId'] for p in puzzles if 'trail' in p}|
+                    {p['trail']['epilogue']['afterTriggerId'] for p in puzzles if 'epilogue' in p.get('trail',{})})
+        trails=reveal_ids(rows)
+        prior_trails=reveal_ids(prior['puzzles'])
+        if flow is not None and (flow!=prior.get('storyFlow') or trails!=prior_trails):
             from .story_contract import WRITER as STORY_WRITER,state as story_state
             try:
                 story=provider.storage(STORY_WRITER+'/result',{'storyId':flow['storyId'],'revision':flow['storyRevision'],
@@ -119,12 +124,27 @@ class AssemblyMetadata:
             if not story_state(story):raise CinematicConflict('ASSEMBLY_STORY_PIN_STALE')
             by_beat={b['id']:i for i,b in enumerate(story['script']['beats'])}
             last=-1
+            cinematic_beats={by_beat[t['beatId']] for t in story['bindings']['cinematics']}
             for t in flow['triggers']:
                 start,end=by_beat.get(t['fromBeatId'],-1),by_beat.get(t['toBeatId'],-1)
                 if start<=last or end<start:raise CinematicConflict('ASSEMBLY_STORY_BEAT_RANGE_INVALID')
+                if t['id'] in trails and not any(start<=beat<=end for beat in cinematic_beats):
+                    raise CinematicConflict('ASSEMBLY_TRAIL_REVEAL_CINEMATIC_MISSING')
                 last=end
         unique={tuple(sorted(pin.items())):pin for x in rows if x['type']!=SPIRIT_TYPE for pin in x['bindings'].values()}
         provider.verify_prop_pins(list(unique.values()))
+        sprinkle_pins={tuple(sorted(pin.items())):pin for p in rows if 'sprinkle' in p for pin in (p['sprinkle']['binding'],)}
+        if sprinkle_pins:
+            provider.verify_prop_pins(list(sprinkle_pins.values()),unavailable='FILE_UPDATE_ASSEMBLY_SPRINKLE_PROP_UNAVAILABLE')
+        trail_pins={}
+        for p in rows:
+            trail=p.get('trail',{})
+            for pt in trail.get('points',[])+([trail['epilogue']] if 'epilogue' in trail else []):
+                pin=pt['binding']
+                trail_pins[tuple(sorted(pin.items()))]=pin
+        trail_pins=list(trail_pins.values())
+        for start in range(0,len(trail_pins),128):
+            provider.verify_prop_pins(trail_pins[start:start+128],unavailable='FILE_UPDATE_ASSEMBLY_TRAIL_PROP_UNAVAILABLE')
         prior_spirit={x['id']:x['bindings']['spirit'] for x in prior['puzzles'] if x['type']==SPIRIT_TYPE}
         changed={tuple(sorted(x['bindings']['spirit'].items())):x['bindings']['spirit'] for x in rows
                  if x['type']==SPIRIT_TYPE and prior_spirit.get(x['id'])!=x['bindings']['spirit']}

@@ -4,7 +4,7 @@ from .filex_read import canonical,digest
 from .filex_writer_binding import writer as connect
 from .workflow_cinematic import WorkflowCinematic,CinematicConflict,need,serve as serve_workflow
 from .workflow_cinematic_sequence import exact_claim,strict_json
-from .assembly_contract import KINDS,V2,V3,V4,TYPE,SPIRIT_TYPE,definitions_preserved,OID,keys,match,payload,state,graph_reaches,playable
+from .assembly_contract import KINDS,V2,V3,V4,TYPE,SPIRIT_TYPE,definitions_preserved,OID,keys,match,payload,state,graph_reaches,playable,milestone_index
 
 PATH='/v1/assemblies/ownership/workflow-assembly'
 CAP='workflow.assembly.v1'
@@ -92,6 +92,8 @@ class WorkflowAssembly(WorkflowCinematic):
             title=prior['title'];mapping=prior['map'];rows=p['puzzles']
             if not definitions_preserved(prior['puzzles'],rows):
                 raise CinematicConflict('ASSEMBLY_DEFINITION_IMMUTABLE')
+            if milestone_index(prior['puzzles'])!=milestone_index(rows):
+                raise CinematicConflict('ASSEMBLY_SPRINKLE_REQUIRES_FILE_UPDATE')
             # The stored revision is publication provenance, not the live map dependency.
             m=self.cine('map',{'mapId':mapping['mapId']})
             if not playable(m['graph'],rows):raise CinematicConflict('ASSEMBLY_ROUTE_NOT_PLAYABLE')

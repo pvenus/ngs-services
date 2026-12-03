@@ -104,19 +104,61 @@ def definitions_preserved(prior,next_puzzles):
 
 def valid_z_order(v,roles):
     return type(v)is dict and bool(v) and all(k in roles and int_range(z,-1000,1000) for k,z in v.items())
+def sprinkle(v):
+    return (keys(v,('id','layout','binding')) and match(v['id'],r'[a-z][a-z0-9-]{0,63}') and
+            station(v['layout']) and pin(v['binding']))
+
+def epilogue(v):
+    return (keys(v,('id','layout','binding','afterTriggerId')) and match(v['afterTriggerId'],r'[a-z][a-z0-9-]{0,63}') and
+            sprinkle({k:v[k] for k in ('id','layout','binding')}))
+
+def trail(v):
+    extra=('epilogue',) if type(v) is dict and 'epilogue' in v else ()
+    return (keys(v,('afterTriggerId','points')+extra) and match(v['afterTriggerId'],r'[a-z][a-z0-9-]{0,63}') and
+            type(v['points']) is list and 2<=len(v['points'])<=8 and all(sprinkle(x) for x in v['points']) and
+            (not extra or epilogue(v['epilogue'])))
+
+def milestone_index(rows):
+    return {p['id']:{k:p[k] for k in ('sprinkle','trail') if k in p} for p in rows if 'sprinkle' in p or 'trail' in p}
+
+def trail_links(flow,rows):
+    cues=[] if flow is None else flow['triggers']
+    by_id={t['id']:i for i,t in enumerate(cues)}
+    for p in rows:
+        if 'trail' not in p:continue
+        follow=p['trail']
+        i=by_id.get(follow['afterTriggerId'])
+        if i is None or cues[i]['kind']!='puzzle.completed' or cues[i]['targetId']!=p['sprinkle']['id']:return False
+        final=follow['points'][-1]['id']
+        if any(t['kind']=='puzzle.completed' and t['targetId']==final for t in cues[:i]):return False
+        if 'epilogue' in follow:
+            ep=follow['epilogue'];j=by_id.get(ep['afterTriggerId'])
+            if j is None or j<=i or cues[j]['kind']!='puzzle.completed' or cues[j]['targetId']!=final:return False
+            if any(t['kind']=='puzzle.completed' and t['targetId']==ep['id'] for t in cues[:j]):return False
+    return True
+
 def puzzles(v,well_only=False):
     if type(v)is not list or not 0<=len(v)<=32:return False
     ids=set()
     fields=('id','type','layout','attachments','bindings')
     for p in v:
-        optional=tuple(k for k in ('scale','portalConditions','definition','zOrder') if type(p)is dict and k in p)
+        optional=tuple(k for k in ('scale','portalConditions','definition','zOrder','sprinkle','trail') if type(p)is dict and k in p)
         if not (keys(p,fields+optional) and slug(p['id']) and p['id'] not in ids):return False
         if p['type']==SPIRIT_TYPE and not well_only:
-            if 'portalConditions' in optional or 'definition' in optional:return False
+            if any(k in optional for k in ('portalConditions','definition','sprinkle','trail')):return False
             if not (keys(p['layout'],('spirit',)) and station(p['layout']['spirit']) and
                     keys(p['attachments'],()) and keys(p['bindings'],('spirit',)) and binding_pin(p['bindings']['spirit']) and
                     ('scale' not in optional or keys(p['scale'],('spirit',)) and int_range(p['scale']['spirit'],10,300))):return False
         else:
+            if 'sprinkle' in optional:
+                step=p['sprinkle']
+                if not sprinkle(step) or step['id'] in ids or step['id']==p['id']:return False
+                ids.add(step['id'])
+            if 'trail' in optional:
+                if 'sprinkle' not in optional or not trail(p['trail']):return False
+                for pt in p['trail']['points']+([p['trail']['epilogue']] if 'epilogue' in p['trail'] else []):
+                    if pt['id'] in ids or pt['id']==p['id']:return False
+                    ids.add(pt['id'])
             if 'definition' in optional and not valid_definition(p['definition']):return False
             if 'scale' in optional and not (keys(p['scale'],ROLES) and all(int_range(x,10,300) for x in p['scale'].values())):return False
             if 'portalConditions' in optional and not valid_conditions(p['portalConditions']):return False
@@ -129,35 +171,89 @@ def puzzles(v,well_only=False):
         ids.add(p['id'])
     return True
 
+def story_warp(v):
+    return (keys(v,('regionId','x','y','facing')) and match(v['regionId'],REGION) and xy(v,0,100) and
+            v['facing'] in ('n','ne','e','se','s','sw','w','nw'))
+
+SCENE_KEY=r'[a-z][a-z0-9-]{0,63}'
+PROP_EVENT_TARGET=r'[a-z0-9][a-z0-9-]{0,63}:[a-z][a-z0-9-]{0,63}'
+def scene_flags(v):
+    return type(v) is list and 1<=len(v)<=16 and all(match(x,SCENE_KEY) for x in v) and len(set(v))==len(v)
+
+def scene_state(v,cues):
+    if (not keys(v,('rules','waypoints')) or type(v['rules']) is not list or len(v['rules'])>64 or
+        type(v['waypoints']) is not list or len(v['waypoints'])>32):return False
+    cue_ids={c['id'] for c in cues}
+    events,flags,portals=set(),set(),set()
+    for rule in v['rules']:
+        prop=type(rule) is dict and rule.get('event')=='prop.state'
+        if (not keys(rule,('event','targetId','set')+(('state',) if prop else ())) or
+            rule['event'] not in ('prop.state','puzzle.completed','story.completed') or
+            not scene_flags(rule['set']) or not match(rule['targetId'],PROP_EVENT_TARGET if prop else SCENE_KEY) or
+            (prop and not match(rule['state'],SCENE_KEY)) or
+            (rule['event']=='story.completed' and rule['targetId'] not in cue_ids)):return False
+        key=(rule['event'],rule['targetId'],rule.get('state'))
+        if key in events:return False
+        events.add(key);flags.update(rule['set'])
+    for w in v['waypoints']:
+        if (not keys(w,('portalId','requires')) or not match(w['portalId'],REGION) or w['portalId'] in portals or
+            not scene_flags(w['requires']) or not set(w['requires'])<=flags):return False
+        portals.add(w['portalId'])
+    return True
+
+def completion_ids(rows):
+    return ({r['id'] for r in rows}|{r['sprinkle']['id'] for r in rows if 'sprinkle' in r}|
+            {r['trail']['points'][-1]['id'] for r in rows if 'trail' in r}|
+            {r['trail']['epilogue']['id'] for r in rows if 'epilogue' in r.get('trail',{})})
+
+def scene_state_targets(flow,rows,graph=None):
+    if not flow or 'sceneState' not in flow:return True
+    config=flow['sceneState']
+    origins={r['id'] for r in rows}
+    complete=completion_ids(rows)
+    if any((r['targetId'].split(':',1)[0] not in origins if r['event']=='prop.state' else
+            r['event']=='puzzle.completed' and r['targetId'] not in complete) for r in config['rules']):return False
+    if graph is not None:
+        portals={c.get('id') for c in graph['connections']}
+        if any(w['portalId'] not in portals for w in config['waypoints']):return False
+    return True
+
 def story_flow(v):
     if v is None:return True
-    if not keys(v,('storyId','storyRevision','storyOfficialId','triggers')) or not all(match(v[k],OID) for k in ('storyId','storyOfficialId')) or not int_range(v['storyRevision'],1,MAX_REV):return False
+    scene=('sceneState',) if type(v)is dict and 'sceneState' in v else ()
+    if not keys(v,('storyId','storyRevision','storyOfficialId','triggers')+scene) or not all(match(v[k],OID) for k in ('storyId','storyOfficialId')) or not int_range(v['storyRevision'],1,MAX_REV):return False
     if type(v['triggers']) is not list or not 1<=len(v['triggers'])<=32:return False
     seen=set()
     pat=r'[a-z][a-z0-9-]{0,63}'
     for t in v['triggers']:
         area=type(t) is dict and t.get('kind')=='area.enter'
-        if not keys(t,('id','kind','targetId','fromBeatId','toBeatId')+(('area',) if area else ())) or t['kind'] not in ('region.enter','area.enter','puzzle.completed') or not all(match(t[k],pat) for k in ('id','targetId','fromBeatId','toBeatId')) or t['id'] in seen:return False
+        optional=tuple(k for k in ('warp','lockControls','playbackRate') if type(t) is dict and k in t)
+        if not keys(t,('id','kind','targetId','fromBeatId','toBeatId')+(('area',) if area else ())+optional) or t['kind'] not in ('region.enter','area.enter','puzzle.completed') or not all(match(t[k],pat) for k in ('id','targetId','fromBeatId','toBeatId')) or t['id'] in seen:return False
         if area and (not keys(t['area'],('x','y','radius')) or not all(int_range(t['area'][k],0,100) for k in ('x','y')) or not int_range(t['area']['radius'],1,35)):return False
+        if 'warp' in optional and not story_warp(t['warp']):return False
+        if 'lockControls' in optional and type(t['lockControls']) is not bool:return False
+        if 'playbackRate' in optional and (type(t['playbackRate']) not in (int,float) or not 0.1<=t['playbackRate']<=2):return False
         seen.add(t['id'])
-    return True
+    return not scene or scene_state(v['sceneState'],v['triggers'])
 
 def story_targets(flow,graph,rows):
+    if not trail_links(flow,rows) or not scene_state_targets(flow,rows,graph):return False
     if flow is None:return True
     regions={r['id'] for r in graph['regions']}
-    puzzles_ids={r['id'] for r in rows}
-    return all(t['targetId'] in (puzzles_ids if t['kind']=='puzzle.completed' else regions) for t in flow['triggers'])
+    puzzles_ids=completion_ids(rows)
+    return all(t['targetId'] in (puzzles_ids if t['kind']=='puzzle.completed' else regions) and
+               ('warp' not in t or t['warp']['regionId'] in regions) for t in flow['triggers'])
 
 def bgm_pin(v):
     return v is None or (keys(v,('id','sha256')) and match(v['id'],r'(?:request[.]official|audio[.]import)[.][a-f0-9]{64}') and match(v['sha256'],r'[a-f0-9]{64}'))
 def content(v):
-    return keys(v,('title','mapId','puzzles')+tuple(k for k in ('storyFlow','bgm') if type(v)is dict and k in v)) and bgm_pin(v.get('bgm')) and story_flow(v.get('storyFlow')) and clean(v['title'],100) and match(v['mapId'],OID) and puzzles(v['puzzles'])
+    return keys(v,('title','mapId','puzzles')+tuple(k for k in ('storyFlow','bgm') if type(v)is dict and k in v)) and bgm_pin(v.get('bgm')) and story_flow(v.get('storyFlow')) and clean(v['title'],100) and match(v['mapId'],OID) and puzzles(v['puzzles']) and ('storyFlow' not in v or (trail_links(v['storyFlow'],v['puzzles']) and scene_state_targets(v['storyFlow'],v['puzzles'])))
 def state(v):
     return (keys(v,FIELDS+tuple(k for k in ('storyFlow','bgm') if type(v)is dict and k in v)) and bgm_pin(v.get('bgm')) and story_flow(v.get('storyFlow')) and v['schemaVersion']==STATE and v['projectId']=='binari' and
             all(match(v[k],OID) for k in ('assemblyId','officialRequestId')) and int_range(v['revision'],1,MAX_REV) and
             int_range(v['updatedAt'],1,2**53-1) and clean(v['title'],100) and
             keys(v['map'],('mapId','revision','officialRequestId')) and
-            all(match(v['map'][k],OID) for k in ('mapId','officialRequestId')) and int_range(v['map']['revision'],1,MAX_REV) and puzzles(v['puzzles']))
+            all(match(v['map'][k],OID) for k in ('mapId','officialRequestId')) and int_range(v['map']['revision'],1,MAX_REV) and puzzles(v['puzzles']) and trail_links(v.get('storyFlow'),v['puzzles']) and scene_state_targets(v.get('storyFlow'),v['puzzles']))
 def puzzle_plan(v,allow_spirit=False):
     if type(v)is not list or not 1<=len(v)<=8:return False
     ids=set()
@@ -196,5 +292,10 @@ def playable(graph,rows):
             continue
         a,w=(p['layout'][k]['regionId'] for k in ('altar','well'))
         if a not in ids or w not in ids or a not in visit or w not in visit or w not in graph_reaches(graph,a) or a not in graph_reaches(graph,w):return False
+        progression=([p['sprinkle']['layout']['regionId']] if 'sprinkle' in p else [])+[pt['layout']['regionId'] for pt in p.get('trail',{}).get('points',[])]
+        if 'epilogue' in p.get('trail',{}):progression.append(p['trail']['epilogue']['layout']['regionId'])
+        for target in progression:
+            if target not in ids & graph_reaches(graph,w):return False
+            w=target
     return True
 def wire(v):return json.dumps(v,ensure_ascii=False,separators=(',',':'),sort_keys=True,allow_nan=False).encode()
