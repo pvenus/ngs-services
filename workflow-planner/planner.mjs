@@ -236,9 +236,10 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
    key:cinematicPlaybackTask,type:cinematicPlaybackType,workerType:'file',dependsOn:null,input:{sequenceId,expectedRevision,playback}}]};
  }
  if(row.requestType===cinematicSequenceType){
-  const {sourceSha256,motionPrompt,playback,title}=row.payload;
+  const {sourceSha256,motionPrompt,playback,title,fps,steps,frameCount}=row.payload;
+  const settings=frameCount===undefined?{}:{fps,steps,frameCount};
   return {payload,tasks:[{id:'workflow.task.'+sha(canonical([row.officialRequestId,cinematicSequenceTask])),
-   key:cinematicSequenceTask,type:cinematicSequenceTaskType,workerType:'animation',dependsOn:null,input:{sourceSha256,motionPrompt,playback:playback??nativeCinematicPlayback(row.payload.schemaVersion),...(title===undefined?{}:{title})}}]};
+   key:cinematicSequenceTask,type:cinematicSequenceTaskType,workerType:'animation',dependsOn:null,input:{sourceSha256,motionPrompt,playback:playback??{...nativeCinematicPlayback(row.payload.schemaVersion),...(frameCount===undefined?{}:{durationFrames:frameCount})},...settings,...(title===undefined?{}:{title})}}]};
  }
  if(row.requestType===cinematicType){
   const {sourceSha256,motionPrompt}=row.payload;
@@ -831,7 +832,7 @@ export class PlannerStore{
      if(!plan||rows.length!==1||!exactStoredTask(rows[0],plan.tasks[0])||rows[0].result_ref!==resultRef)continue;
      result.push({official_request_id:row.official_request_id,publication:{
       family:sequence?'cinematic-sequence':'cinematic',officialRequestId:row.official_request_id,resultRef,sourceSha256:plan.tasks[0].input.sourceSha256,
-      ...(sequence?{...(row.schema_version==='ngs.cinematic-sequence-generate.v3'?{native81:true}:{}),playback:plan.tasks[0].input.playback,...(plan.tasks[0].input.title===undefined?{}:{title:plan.tasks[0].input.title})}:{})}});
+      ...(sequence?{...(row.schema_version==='ngs.cinematic-sequence-generate.v3'?{native81:true}:{}),...(plan.tasks[0].input.frameCount===undefined?{}:{frameCount:plan.tasks[0].input.frameCount,fps:plan.tasks[0].input.fps}),playback:plan.tasks[0].input.playback,...(plan.tasks[0].input.title===undefined?{}:{title:plan.tasks[0].input.title})}:{})}});
      continue;
     }
     if(propTypes.includes(row.request_type)){

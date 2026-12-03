@@ -4073,7 +4073,7 @@
     "requestRequirements": {
       "schemaVersion": {
         "type": "string",
-        "enum": ["ngs.cinematic-sequence-generate.v2", "ngs.cinematic-sequence-generate.v3"]
+        "enum": ["ngs.cinematic-sequence-generate.v2", "ngs.cinematic-sequence-generate.v3", "ngs.cinematic-sequence-generate.v4"]
       },
       "projectId": {
         "type": "string",

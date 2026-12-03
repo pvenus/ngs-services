@@ -32,7 +32,7 @@ import {npcAnimationRegenerateType,npcAnimationRegenerateSchemas,validateNpcAnim
 import {propGenerateType,propGenerateSchema,validatePropGenerate,propRegenerateType,propRegenerateRetired,propRegenerateSchema,validatePropRegenerate,propAnimationType,propAnimationSchema,validatePropAnimation,propScaleType,propScaleSchema,validatePropScale} from './prop-generate-envelope.mjs';
 import {propImageType,propImageSchema,validatePropImage} from './prop-image-envelope.mjs';
 
-import {cinematicType,cinematicSchema,validateCinematic,cinematicSequenceType,cinematicSequenceSchema,cinematicSequenceNamedSchema,cinematicSequence81Schema,validateCinematicSequence,cinematicPlaybackType,cinematicPlaybackRequestSchema,validateCinematicPlaybackUpdate,backgroundAnimationType,backgroundAnimationStageSchema,backgroundAnimationSpiritualSchema,backgroundPixelType,backgroundPixelStageSchema,uiAssetImportType,extraCinematicTypes,extraCinematicRequests,validateExtraCinematic} from './cinematic-envelope.mjs';
+import {cinematicType,cinematicSchema,validateCinematic,cinematicSequenceType,cinematicSequenceSchema,cinematicSequenceNamedSchema,cinematicSequence81Schema,cinematicSequenceSettingsSchema,validateCinematicSequence,cinematicPlaybackType,cinematicPlaybackRequestSchema,validateCinematicPlaybackUpdate,backgroundAnimationType,backgroundAnimationStageSchema,backgroundAnimationSpiritualSchema,backgroundPixelType,backgroundPixelStageSchema,uiAssetImportType,extraCinematicTypes,extraCinematicRequests,validateExtraCinematic} from './cinematic-envelope.mjs';
 
 const fields=['sourceId','requestType','idempotencyKey','payload'];
 const workflowFamilies=new Map([
@@ -55,7 +55,7 @@ const workflowFamilies=new Map([
   validate:(payload,project)=>validateExtraCinematic(payload,project,type)}]),
  [cinematicPlaybackType,{schemas:[cinematicPlaybackRequestSchema],validate:validateCinematicPlaybackUpdate}],
  [cinematicType,{schemas:[cinematicSchema],validate:validateCinematic}],
- [cinematicSequenceType,{schemas:[cinematicSequenceSchema,cinematicSequenceNamedSchema,cinematicSequence81Schema],validate:validateCinematicSequence}],
+ [cinematicSequenceType,{schemas:[cinematicSequenceSchema,cinematicSequenceNamedSchema,cinematicSequence81Schema,cinematicSequenceSettingsSchema],validate:validateCinematicSequence}],
  [propRegenerateType,{schemas:[propRegenerateSchema],validate:validatePropRegenerate}],
  [propScaleType,{schemas:[propScaleSchema],validate:validatePropScale}],
  [propAnimationType,{schemas:[propAnimationSchema],validate:validatePropAnimation}],

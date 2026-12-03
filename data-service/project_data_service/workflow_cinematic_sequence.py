@@ -147,9 +147,13 @@ def background_derive_manifest(m,oid,inp,group,original=None):
 def verify_manifest(m,oid,inp,group=None,original=None,stored_derivative=False,*,native81=None):
     upscale=type(m)is dict and 'upscale' in m
     compact=group is not None and short_background(inp['playback'])
-    if native81 is None:
-        native81=group is None and (original.get('masterFps') if original is not None else m.get('masterFps') if type(m)is dict else None)==16
-    count=8 if compact else CINEMATIC_COUNT if native81 else COUNT
+    fps=24;count=8 if compact else COUNT
+    if group is None:
+        if 'fps' in inp:fps,count=inp['fps'],inp['frameCount']
+        elif original is not None:fps,count=original['masterFps'],original['frameCount']
+        elif native81 is True:fps,count=16,CINEMATIC_COUNT
+        elif native81 is None and type(m)is dict:fps,count=m.get('masterFps'),m.get('frameCount')
+        need(type(fps)is int and type(count)is int and fps in (16,24) and count in range(17,82,4))
     need((not upscale or group is not None or original is not None) and (not compact or upscale) and (original is None or upscale))
     fields=MANIFEST if group is None else MANIFEST|{'group'}
     if upscale:fields=fields|{'upscale'}
@@ -174,7 +178,7 @@ def verify_manifest(m,oid,inp,group=None,original=None,stored_derivative=False,*
     need(keys(m,fields) and
          (group is None or m['group']==group) and m['schemaVersion']=='ngs.cinematic-sequence-result.v1' and
          m['projectId']=='binari' and m['officialRequestId']==oid and m['sourceSha256']==inp['sourceSha256'] and
-         type(m['masterFps'])is int and m['masterFps']==(16 if native81 else 24) and type(m['frameCount'])is int and m['frameCount']==count and
+         type(m['masterFps'])is int and m['masterFps']==fps and type(m['frameCount'])is int and m['frameCount']==count and
          all(type(m[k])is int for k in ('width','height')) and
          (upscale_proof(m,compact) if upscale else all(128<=m[k]<=512 and m[k]%32==0 for k in ('width','height'))) and
          type(m['frames'])is list and len(m['frames'])==count and playback(m['playback'])==inp['playback'])
@@ -203,6 +207,8 @@ def upscale_graph(db,oid):
 
 NAMED_SCHEMA='ngs.cinematic-sequence-generate.v2'
 NATIVE_81_SCHEMA='ngs.cinematic-sequence-generate.v3'
+SETTINGS_SCHEMA='ngs.cinematic-sequence-generate.v4'
+SETTINGS_FIELDS=('fps','steps','frameCount')
 NATIVE_PLAYBACK={'durationFrames':45,'speedCurve':[{'frame':0,'rate':1}],
                  'cameraCurve':[{'frame':0,'zoom':1,'x':.5,'y':.5}]}
 
@@ -213,17 +219,23 @@ def valid_title(t):
 def sequence_graph(db,oid):
     need(match(oid,OFFICIAL))
     r=db.execute('SELECT * FROM workflow_runs WHERE official_request_id=?',(oid,)).fetchone()
-    need(r is not None and r['request_type']==TYPE and r['schema_version'] in (SCHEMA,NAMED_SCHEMA,NATIVE_81_SCHEMA) and r['project_id']=='binari' and
+    need(r is not None and r['request_type']==TYPE and r['schema_version'] in (SCHEMA,NAMED_SCHEMA,NATIVE_81_SCHEMA,SETTINGS_SCHEMA) and r['project_id']=='binari' and
          r['state']=='planned' and r['reason'] in (None,'RS_COMPLETED'))
     payload=r['payload'].encode('utf-8')
     # Bind the exact Planner bytes. Python and JS spell some IEEE doubles
     # differently (e.g. small exponent values); validate semantics separately.
     p=strict_json(payload)
-    named=r['schema_version'] in (NAMED_SCHEMA,NATIVE_81_SCHEMA)
-    need(keys(p,('schemaVersion','projectId','sourceSha256','motionPrompt','title' if named else 'playback')) and p['schemaVersion']==r['schema_version'] and
+    custom=r['schema_version']==SETTINGS_SCHEMA
+    named=custom or r['schema_version'] in (NAMED_SCHEMA,NATIVE_81_SCHEMA)
+    need(keys(p,('schemaVersion','projectId','sourceSha256','motionPrompt','title' if named else 'playback',*(SETTINGS_FIELDS if custom else ()))) and p['schemaVersion']==r['schema_version'] and
          p['projectId']=='binari' and match(p['sourceSha256'],HASH) and sha256(payload).hexdigest()==r['payload_sha256'])
     inp={k:p[k] for k in ('sourceSha256','motionPrompt')}
     inp['playback']={**NATIVE_PLAYBACK,'durationFrames':CINEMATIC_COUNT} if r['schema_version']==NATIVE_81_SCHEMA else NATIVE_PLAYBACK if named else p['playback']
+    if custom:
+        need(all(type(p[k]) is int for k in SETTINGS_FIELDS) and p['fps'] in (16,24) and p['steps'] in (4,8,12,16,20) and
+             p['frameCount'] in range(17,82,4))
+        inp.update({k:p[k] for k in SETTINGS_FIELDS})
+        inp['playback']={**NATIVE_PLAYBACK,'durationFrames':p['frameCount']}
     if named:
         need(valid_title(p['title']))
         inp['title']=p['title']
@@ -416,7 +428,8 @@ class WorkflowCinematicSequence(WorkflowCinematic):
             if op=='read':return {'input':inp,'original':self.upscale_source(inp,background)}
             if op=='upscale-input-frame':
                 i=packet['index'];need(type(i)is int and 0<=i<CINEMATIC_COUNT)
-                if i>=COUNT:need(not background and self.upscale_source(inp,False)['frameCount']==CINEMATIC_COUNT)
+                if not background:need(i<self.upscale_source(inp,False)['frameCount'])
+                else:need(i<COUNT)
                 return self.seq_call('/upscale-input',{'sequenceId':inp['sequenceId'],'expectedRevision':inp['expectedRevision'],'index':i,**({'background':True} if background else {})},missing=True)
             if op=='frame':
                 f=packet['frame']
@@ -504,7 +517,7 @@ class WorkflowCinematicSequence(WorkflowCinematic):
         # The original was verified at publication. Do not invalidate an already
         # published derivative if the user edits the original's playback later.
         u=m.get('upscale',{})
-        original={'officialRequestId':inp['sequenceId'],'width':u.get('sourceWidth'),'height':u.get('sourceHeight'),'masterFps':m.get('masterFps')} if derived else None
+        original={'officialRequestId':inp['sequenceId'],'width':u.get('sourceWidth'),'height':u.get('sourceHeight'),'masterFps':m.get('masterFps'),'frameCount':m.get('frameCount')} if derived else None
         if background:background_derive_manifest(m,oid,inp,m.get('group'))
         else:verify_manifest(m,oid,inp,original=original,stored_derivative=derived,native81=None if derived else r['schema_version']==NATIVE_81_SCHEMA)
         return {'ok':True,'resultRef':ref(oid),'manifest':m}

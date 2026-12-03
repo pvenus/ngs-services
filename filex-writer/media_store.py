@@ -426,9 +426,10 @@ def seq_manifest(m):
     title.strip()==title and not any(ord(c)<32 or ord(c)==127 for c in title),'sequence title')
  playback=sequence_playback(m['playback'])
  compact='group' in m and playback['durationFrames']==84 and len(playback['speedCurve'])==1 and playback['speedCurve'][0]['rate']==1/6
- native81=m['masterFps']==16
- require(not native81 or 'group' not in m,'sequence rate')
- count=8 if compact else CINEMATIC_FRAME_COUNT if native81 else SEQUENCE_FRAME_COUNT
+ grouped='group' in m
+ require(not grouped or m['masterFps']==24,'sequence rate')
+ count=(8 if compact else SEQUENCE_FRAME_COUNT) if grouped else m['frameCount']
+ require(grouped or count in range(17,CINEMATIC_FRAME_COUNT+1,4),'cinematic frame grid')
  require(m['frameCount']==count and len(m['frames'])==count and (not compact or 'upscale' in m),'sequence frame count')
  qhd=False
  bg_derived='group' in m and type(m.get('upscale'))is dict and 'sourceSequenceId' in m['upscale']
@@ -1966,7 +1967,7 @@ def title_verify_pins(store,content):
         manifest=json.loads(title_pinned_bytes(store,path,p,65536))
         title_need(type(manifest)is dict and manifest.get('schemaVersion')=='ngs.cinematic-sequence-result.v1' and
              manifest.get('projectId')=='binari' and manifest.get('officialRequestId')==oid and
-             'group' not in manifest and (manifest.get('masterFps')==24 or (manifest.get('masterFps'),manifest.get('frameCount'))==(16,CINEMATIC_FRAME_COUNT)) and
+             'group' not in manifest and manifest.get('masterFps') in (16,24) and
              title_integer(manifest.get('frameCount'),1,2000) and type(manifest.get('frames'))is list and
              len(manifest['frames'])==manifest['frameCount'] and type(manifest.get('playback'))is dict and
              title_integer(manifest['playback'].get('durationFrames'),1,1440) and

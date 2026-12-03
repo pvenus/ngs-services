@@ -292,7 +292,7 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
   elif worker=='animation' and action['id']=='cinematic.sequence.generate':
    ident=action['id']
    if (action.get('modelCalls')!=1 or action.get('dependsOn')!=[] or
-       action.get('requestRequirements',{}).get('schemaVersion',{}).get('enum')!=['ngs.cinematic-sequence-generate.v2','ngs.cinematic-sequence-generate.v3'] or
+       action.get('requestRequirements',{}).get('schemaVersion',{}).get('enum')!=['ngs.cinematic-sequence-generate.v2','ngs.cinematic-sequence-generate.v3','ngs.cinematic-sequence-generate.v4'] or
        registry['requestTypes'].get(ident,{}).get('stageIds')!=[ident] or
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
