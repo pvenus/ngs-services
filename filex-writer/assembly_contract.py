@@ -108,6 +108,12 @@ def sprinkle(v):
     return (keys(v,('id','layout','binding')) and match(v['id'],r'[a-z][a-z0-9-]{0,63}') and
             station(v['layout']) and pin(v['binding']))
 
+def sprinkle_step(v):
+    if type(v) is not dict or 'afterOfferingTriggerId' not in v:return sprinkle(v)
+    return (keys(v,('id','layout','binding','afterOfferingTriggerId')) and
+            match(v['afterOfferingTriggerId'],r'[a-z][a-z0-9-]{0,63}') and
+            sprinkle({k:v[k] for k in ('id','layout','binding')}))
+
 def epilogue(v):
     return (keys(v,('id','layout','binding','afterTriggerId')) and match(v['afterTriggerId'],r'[a-z][a-z0-9-]{0,63}') and
             sprinkle({k:v[k] for k in ('id','layout','binding')}))
@@ -125,6 +131,12 @@ def trail_links(flow,rows):
     cues=[] if flow is None else flow['triggers']
     by_id={t['id']:i for i,t in enumerate(cues)}
     for p in rows:
+        unlock=p.get('sprinkle',{}).get('afterOfferingTriggerId')
+        if unlock:
+            oi=by_id.get(unlock)
+            if oi is None or cues[oi]['kind']!='puzzle.completed' or cues[oi]['targetId']!=p['id']:return False
+            def after_sprinkle(t):return t['kind']=='puzzle.completed' and t['targetId']==p['sprinkle']['id']
+            if not any(map(after_sprinkle,cues[oi+1:])) or any(map(after_sprinkle,cues[:oi])):return False
         if 'trail' not in p:continue
         follow=p['trail']
         i=by_id.get(follow['afterTriggerId'])
@@ -152,7 +164,7 @@ def puzzles(v,well_only=False):
         else:
             if 'sprinkle' in optional:
                 step=p['sprinkle']
-                if not sprinkle(step) or step['id'] in ids or step['id']==p['id']:return False
+                if not sprinkle_step(step) or step['id'] in ids or step['id']==p['id']:return False
                 ids.add(step['id'])
             if 'trail' in optional:
                 if 'sprinkle' not in optional or not trail(p['trail']):return False
@@ -301,7 +313,7 @@ def playable(graph,rows):
         progression=([p['sprinkle']['layout']['regionId']] if 'sprinkle' in p else [])+[pt['layout']['regionId'] for pt in p.get('trail',{}).get('points',[])]
         if 'epilogue' in p.get('trail',{}):progression.append(p['trail']['epilogue']['layout']['regionId'])
         for target in progression:
-            if target not in ids & graph_reaches(graph,w):return False
+            if target not in ids & graph_reaches(graph,a if p.get('sprinkle',{}).get('afterOfferingTriggerId') else w):return False
             w=target
     return True
 def wire(v):return json.dumps(v,ensure_ascii=False,separators=(',',':'),sort_keys=True,allow_nan=False).encode()

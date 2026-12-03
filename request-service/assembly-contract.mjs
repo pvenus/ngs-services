@@ -84,6 +84,13 @@ const uniqueAssemblyIds=puzzles=>{
 export function validAssemblyTrailLinks(puzzles,flow){
  const triggers=flow?.triggers??[],cueIndexes=new Map(triggers.map((t,i)=>[t.id,i]));
  return puzzles.every(p=>{
+  const unlock=p.sprinkle?.afterOfferingTriggerId;
+  if(unlock){
+   const oi=cueIndexes.get(unlock),offer=triggers[oi];
+   if(offer?.kind!=='puzzle.completed'||offer.targetId!==p.id||
+    !triggers.slice(oi+1).some(t=>t.kind==='puzzle.completed'&&t.targetId===p.sprinkle.id)||
+    triggers.slice(0,oi).some(t=>t.kind==='puzzle.completed'&&t.targetId===p.sprinkle.id))return false;
+  }
   if(!p.trail)return true;
   const i=cueIndexes.get(p.trail.afterTriggerId),cue=triggers[i],final=p.trail.points.at(-1).id;
   if(cue?.kind!=='puzzle.completed'||cue.targetId!==p.sprinkle.id||
@@ -96,6 +103,9 @@ export function validAssemblyTrailLinks(puzzles,flow){
  });
 }
 const validSprinkle=v=>mapFields(v,['id','layout','binding'])&&sprinkleId(v.id)&&station(v.layout)&&pin(v.binding);
+const validSprinkleStep=v=>!Object.hasOwn(v??{},'afterOfferingTriggerId')?validSprinkle(v):
+ mapFields(v,['id','layout','binding','afterOfferingTriggerId'])&&sprinkleId(v.afterOfferingTriggerId)&&
+ validSprinkle({id:v.id,layout:v.layout,binding:v.binding});
 const validEpilogue=v=>mapFields(v,['id','layout','binding','afterTriggerId'])&&sprinkleId(v.afterTriggerId)&&
  validSprinkle({id:v.id,layout:v.layout,binding:v.binding});
 const validTrail=v=>mapFields(v,['afterTriggerId','points',...(Object.hasOwn(v??{},'epilogue')?['epilogue']:[])])&&sprinkleId(v.afterTriggerId)&&
@@ -105,7 +115,7 @@ const validWellPuzzle=p=>
  mapFields(p,[...puzzleFields,...optionalPuzzleFields.filter(k=>Object.hasOwn(p??{},k))])&&
  (!Object.hasOwn(p,'zOrder')||validRoleZOrder(p.zOrder,roles))&&
  (!Object.hasOwn(p,'definition')||validPuzzleDefinition(p.definition))&&
- (!Object.hasOwn(p,'sprinkle')||validSprinkle(p.sprinkle))&&
+ (!Object.hasOwn(p,'sprinkle')||validSprinkleStep(p.sprinkle))&&
  (!Object.hasOwn(p,'trail')||Boolean(p.sprinkle)&&validTrail(p.trail))&&
  (!Object.hasOwn(p,'scale')||validScale(p.scale))&&(!Object.hasOwn(p,'portalConditions')||validConditions(p.portalConditions))&&ident(p.id)&&p.type===assemblyKind&&
  mapFields(p.layout,['altar','well'])&&station(p.layout.altar)&&station(p.layout.well)&&

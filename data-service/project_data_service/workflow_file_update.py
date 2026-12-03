@@ -108,11 +108,15 @@ class AssemblyMetadata:
         if not playable(graph,rows):raise CinematicConflict('FILE_UPDATE_ASSEMBLY_ROUTE_NOT_PLAYABLE')
         flow=content.get('storyFlow',prior.get('storyFlow'))
         if not story_targets(flow,graph,rows):raise CinematicConflict('ASSEMBLY_STORY_TRIGGER_TARGET_MISSING')
-        def reveal_ids(puzzles):
+        def reveal_ids(puzzles,story_flow):
+            sprinkle_milestones={p['sprinkle']['id'] for p in puzzles
+                                 if p.get('sprinkle',{}).get('afterOfferingTriggerId')}
             return ({p['trail']['afterTriggerId'] for p in puzzles if 'trail' in p}|
-                    {p['trail']['epilogue']['afterTriggerId'] for p in puzzles if 'epilogue' in p.get('trail',{})})
-        trails=reveal_ids(rows)
-        prior_trails=reveal_ids(prior['puzzles'])
+                    {p['trail']['epilogue']['afterTriggerId'] for p in puzzles if 'epilogue' in p.get('trail',{})}|
+                    {t['id'] for t in (story_flow or {}).get('triggers',[]) if t['kind']=='puzzle.completed' and
+                     t['targetId'] in sprinkle_milestones})
+        trails=reveal_ids(rows,flow)
+        prior_trails=reveal_ids(prior['puzzles'],prior.get('storyFlow'))
         if flow is not None and (flow!=prior.get('storyFlow') or trails!=prior_trails):
             from .story_contract import WRITER as STORY_WRITER,state as story_state
             try:
