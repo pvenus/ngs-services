@@ -1350,7 +1350,13 @@ test('Actor MCP intake preserves exact settings, idempotency, and editable Actor
  assert.deepEqual(await submit(actor),created);
  const update={sourceId:'local',idempotencyKey:'actor-update-fixture',requestType:'actor.update',payload:{
   schemaVersion:'ngs.actor-update.v1',projectId:'binari',actorId:created.officialRequestId,expectedOfficialRequestId:created.officialRequestId,
-  expectedRevision:1,settings:{...settings,name:'서진 수정'},characterNotes:'사람이 검토한 최종 설명'}};
+  expectedRevision:1,settings:{...settings,name:'서진 수정',movement:{walkSpeed:130,runSpeed:230},
+   motions:[{...settings.motions[0],durationMs:1000}]},characterNotes:'사람이 검토한 최종 설명'}};
+ for(const invalid of [
+  {...update.payload.settings,movement:{walkSpeed:130,runSpeed:129}},
+  {...update.payload.settings,motions:[{...settings.motions[0],durationMs:0}]},
+ ])assert.deepEqual(await submit({...update,payload:{...update.payload,settings:invalid}}),
+  {error:'NGS_ACTOR_PAYLOAD_INVALID',status:400});
  assert.equal((await submit(update)).status,'registered');
  const rows=(await api.list({limit:10})).result.structuredContent.requests;
  assert.deepEqual(rows.map(r=>r.targetName).sort(),['서진 Actor','서진 수정'].sort());

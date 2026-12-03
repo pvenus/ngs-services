@@ -33,7 +33,7 @@ class ActorWorkflowFixture(UnifiedFixture):
         db=self.root/'actor-planner.sqlite'
         worker_root=Path(os.environ['NGS_ACTOR_E2E_WORKERS']) if os.environ.get('NGS_ACTOR_E2E_WORKERS') else None
         npc='npc.seojin';path=f'npcs/{npc}/spritesheets/{OID("f")}/se/pixel/frames'
-        settings={'name':'서진','npcId':npc,'tts':None,'motions':[{'key':'run','framePercent':30,'variants':{lane:{k:None if k!='e' else {'folderPath':path} for k in DIRECTIONS} for lane in ('pixel','quarter')}}]}
+        settings={'name':'서진','npcId':npc,'tts':None,'motions':[{'key':'run','framePercent':30,'durationMs':1250,'variants':{lane:{k:None if k!='e' else {'folderPath':path} for k in DIRECTIONS} for lane in ('pixel','quarter')}}]}
         create={'schemaVersion':'ngs.actor-generate.v1','projectId':'binari','settings':settings,'intent':'달리는 Actor 구성'}
         def stage(char,p,kind='actor.generate',claim=True):
             return json.loads(subprocess.check_output(['node','--input-type=module','-e',SCRIPT,str(db),OID(char),
@@ -82,7 +82,7 @@ console.log(JSON.stringify(result));"""
         record=json.loads(f.read_bytes())
         self.assertEqual(record,{'schemaVersion':'ngs.actor-metadata.v1','projectId':'binari','actorId':OID('a'),
                          'officialRequestId':OID('a'),'revision':1,'settings':settings,'intent':create['intent'],**notes})
-        update={'schemaVersion':'ngs.actor-update.v1','projectId':'binari','settings':{**settings,'name':'서진 수정'},
+        update={'schemaVersion':'ngs.actor-update.v1','projectId':'binari','settings':{**settings,'name':'서진 수정','movement':{'walkSpeed':80,'runSpeed':160},'displayScalePercent':75},
                 'actorId':OID('a'),'expectedRevision':1,'expectedOfficialRequestId':OID('a'),'characterNotes':'확정 설명'}
         next_=stage('b',update,'actor.update')
         call(PATH,{'claim':next_,'content':notes},403)

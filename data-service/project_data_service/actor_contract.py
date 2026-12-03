@@ -43,7 +43,17 @@ def valid_folder(v,npc):
     return p[2]=='assets' and p[3] in ('animation-sequences','animation-alpha','animation-processed-directions','animation-frames') and p[4] in ('idle','combat','representative')
 
 def settings(v):
-    if not exact(v,('name','npcId','tts','motions')) or not text(v['name'],100) or not match(v['npcId'],SAFE_ID):return False
+    has_movement=type(v)is dict and 'movement' in v
+    extra=tuple(key for key in ('movement','displayScalePercent') if type(v)is dict and key in v)
+    if not exact(v,('name','npcId','tts','motions',*extra)) or not text(v['name'],100) or not match(v['npcId'],SAFE_ID):return False
+    if 'displayScalePercent' in v:
+        scale=v['displayScalePercent']
+        if type(scale) not in (int,float) or not 1<=scale<=400 or int(scale)!=scale:return False
+    if has_movement:
+        movement=v['movement']
+        if (not exact(movement,('walkSpeed','runSpeed')) or
+                not all(type(n) in (int,float) and 1<=n<=2000 and int(n)==n for n in movement.values()) or
+                movement['runSpeed']<movement['walkSpeed']):return False
     t=v['tts'];m=v['motions']
     if t is not None and not (exact(t,('id','sha256')) and match(t['id'],SAFE_ID) and match(t['sha256'],r'[a-f0-9]{64}')):return False
     if type(m)is not list or len(m)>24:return False
@@ -51,8 +61,11 @@ def settings(v):
     def slots(lane):
         return exact(lane,DIRECTIONS) and all(pin is None or exact(pin,('folderPath',)) and valid_folder(pin['folderPath'],v['npcId']) for pin in lane.values())
     for row in m:
-        extra=('framePercent',) if isinstance(row,dict) and 'framePercent' in row else ()
-        if extra and (type(row['framePercent']) is not int or not 0<=row['framePercent']<=100):return False
+        extra=tuple(key for key in ('framePercent','durationMs') if type(row)is dict and key in row)
+        if 'framePercent' in extra and (type(row['framePercent']) is not int or not 0<=row['framePercent']<=100):return False
+        if 'durationMs' in extra:
+            ms=row['durationMs']
+            if type(ms) not in (int,float) or not 100<=ms<=10000 or int(ms)!=ms:return False
         if not ((exact(row,('key','slots',*extra)) and slots(row['slots']) or
             exact(row,('key','variants',*extra)) and exact(row['variants'],('pixel','quarter')) and all(slots(lane) for lane in row['variants'].values()))
                 and match(row['key'],r'[a-zA-Z][a-zA-Z0-9_-]{0,63}')):return False

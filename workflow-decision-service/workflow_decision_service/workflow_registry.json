@@ -4817,7 +4817,7 @@
   "generationKind": "structure",
   "id": "actor.generate",
   "inputs": [
-    "authorized actor settings: each motion key has separate pixel and quarter eight-direction folder pins and an optional shared framePercent integer from 0 to 100, passed unchanged; legacy single-lane settings remain readable",
+    "authorized actor settings: each motion key has separate pixel and quarter eight-direction folder pins and optional shared framePercent (0-100) and durationMs (100-10000); actor-wide movement optionally sets integer walkSpeed and runSpeed (1-2000, run not below walk) and optional QHD displayScalePercent (1-400, default 100); settings pass unchanged and legacy records remain readable",
     "actor generation intent"
   ],
   "modelCalls": 1,
@@ -4858,7 +4858,7 @@
   "generationKind": "structure",
   "id": "actor.update",
   "inputs": [
-    "authorized actor settings: each motion key has separate pixel and quarter eight-direction folder pins and an optional shared framePercent integer from 0 to 100, passed unchanged; legacy single-lane settings remain readable",
+    "authorized actor settings: each motion key has separate pixel and quarter eight-direction folder pins and optional shared framePercent (0-100) and durationMs (100-10000); actor-wide movement optionally sets integer walkSpeed and runSpeed (1-2000, run not below walk) and optional QHD displayScalePercent (1-400, default 100); settings pass unchanged and legacy records remain readable",
     "expected actor revision and explicit character notes"
   ],
   "modelCalls": 0,

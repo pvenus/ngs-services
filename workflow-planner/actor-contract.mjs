@@ -25,14 +25,22 @@ function validFolder(v,npc){
   ['idle','combat','representative'].includes(p[4]);
 }
 export function validActorSettings(v){
- if(!exact(v,['name','npcId','tts','motions'])||!txt(v.name,100)||!ident(v.npcId,safeId)||
+ const hasMovement=v!==null&&typeof v==='object'&&Object.hasOwn(v,'movement');
+ const hasScale=v!==null&&typeof v==='object'&&Object.hasOwn(v,'displayScalePercent');
+ if(!exact(v,['name','npcId','tts','motions',...(hasMovement?['movement']:[]),...(hasScale?['displayScalePercent']:[])])||
+    hasScale&&(!Number.isSafeInteger(v.displayScalePercent)||v.displayScalePercent<1||v.displayScalePercent>400)||
+    hasMovement&&(!exact(v.movement,['walkSpeed','runSpeed'])||
+      !Object.values(v.movement).every(n=>Number.isSafeInteger(n)&&n>=1&&n<=2000)||
+      v.movement.runSpeed<v.movement.walkSpeed)||!txt(v.name,100)||!ident(v.npcId,safeId)||
     v.tts!==null&&(!exact(v.tts,['id','sha256'])||!ident(v.tts.id,safeId)||!ident(v.tts.sha256,hash))||
     !Array.isArray(v.motions)||v.motions.length>24)return false;
  const keys=new Set();
  return v.motions.every(m=>{
   const slots=s=>exact(s,actorDirections)&&actorDirections.every(d=>s[d]===null||exact(s[d],['folderPath'])&&validFolder(s[d].folderPath,v.npcId));
   const hasPercent=m!==null&&typeof m==='object'&&Object.hasOwn(m,'framePercent');
-  const extra=hasPercent?['framePercent']:[];
+  const hasDuration=m!==null&&typeof m==='object'&&Object.hasOwn(m,'durationMs');
+  const extra=[...(hasPercent?['framePercent']:[]),...(hasDuration?['durationMs']:[])];
+  if(hasDuration&&(!Number.isSafeInteger(m.durationMs)||m.durationMs<100||m.durationMs>10000))return false;
   if(hasPercent&&(!Number.isSafeInteger(m.framePercent)||m.framePercent<0||m.framePercent>100))return false;
   if(!(exact(m,['key','slots',...extra])&&slots(m.slots)||exact(m,['key','variants',...extra])&&exact(m.variants,actorVariants)&&actorVariants.every(k=>slots(m.variants[k])))||
     !ident(m.key,motionKey)||keys.has(m.key.toLowerCase()))return false;
