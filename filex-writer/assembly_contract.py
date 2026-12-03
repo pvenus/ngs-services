@@ -227,12 +227,18 @@ def story_flow(v):
     pat=r'[a-z][a-z0-9-]{0,63}'
     for t in v['triggers']:
         area=type(t) is dict and t.get('kind')=='area.enter'
-        optional=tuple(k for k in ('warp','lockControls','playbackRate') if type(t) is dict and k in t)
+        optional=tuple(k for k in ('warp','lockControls','playbackRate','cinematicFades') if type(t) is dict and k in t)
         if not keys(t,('id','kind','targetId','fromBeatId','toBeatId')+(('area',) if area else ())+optional) or t['kind'] not in ('region.enter','area.enter','puzzle.completed') or not all(match(t[k],pat) for k in ('id','targetId','fromBeatId','toBeatId')) or t['id'] in seen:return False
         if area and (not keys(t['area'],('x','y','radius')) or not all(int_range(t['area'][k],0,100) for k in ('x','y')) or not int_range(t['area']['radius'],1,35)):return False
         if 'warp' in optional and not story_warp(t['warp']):return False
         if 'lockControls' in optional and type(t['lockControls']) is not bool:return False
         if 'playbackRate' in optional and (type(t['playbackRate']) not in (int,float) or not 0.1<=t['playbackRate']<=2):return False
+        if 'cinematicFades' in optional:
+            cuts=t['cinematicFades']
+            if type(cuts) is not dict or not 1<=len(cuts)<=32:return False
+            if any(not match(beat,pat) or not keys(cut,('inMs','outMs','overlap')) or
+                   not int_range(cut['inMs'],0,10000) or not int_range(cut['outMs'],0,10000) or
+                   type(cut['overlap']) is not bool for beat,cut in cuts.items()):return False
         seen.add(t['id'])
     return not scene or scene_state(v['sceneState'],v['triggers'])
 

@@ -199,11 +199,14 @@ export function validStoryFlow(v){
  const sceneState=Object.hasOwn(v??{},'sceneState');
  if(!fields(v,['storyId','storyRevision','storyOfficialId','triggers',...(sceneState?['sceneState']:[])])||!oid(v.storyId)||!oid(v.storyOfficialId)||
     !Number.isSafeInteger(v.storyRevision)||v.storyRevision<1||!Array.isArray(v.triggers)||!v.triggers.length||v.triggers.length>32||sceneState&&!validAssemblySceneState(v.sceneState,v.triggers))return false;
+ const validFades=v=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length>=1&&Object.keys(v).length<=32&&
+  Object.entries(v).every(([id,f])=>key(id)&&fields(f,['inMs','outMs','overlap'])&&bounded(f.inMs,0,10000)&&bounded(f.outMs,0,10000)&&typeof f.overlap==='boolean');
  const seen=new Set();
  return v.triggers.every(t=>{
   const area=t?.kind==='area.enter';
-  const warp=Object.hasOwn(t??{},'warp'),lock=Object.hasOwn(t??{},'lockControls'),rate=Object.hasOwn(t??{},'playbackRate');
-  if(!fields(t,['id','kind','targetId','fromBeatId','toBeatId',...(area?['area']:[]),...(warp?['warp']:[]),...(lock?['lockControls']:[]),...(rate?['playbackRate']:[])])||
+  const warp=Object.hasOwn(t??{},'warp'),lock=Object.hasOwn(t??{},'lockControls'),rate=Object.hasOwn(t??{},'playbackRate'),fades=Object.hasOwn(t??{},'cinematicFades');
+  if(!fields(t,['id','kind','targetId','fromBeatId','toBeatId',...(area?['area']:[]),...(warp?['warp']:[]),...(lock?['lockControls']:[]),...(rate?['playbackRate']:[]),...(fades?['cinematicFades']:[])])||
+     fades&&!validFades(t.cinematicFades)||
      warp&&!validStoryWarp(t.warp)||lock&&typeof t.lockControls!=='boolean'||rate&&!validStoryPlaybackRate(t.playbackRate)||
      !['region.enter','area.enter','puzzle.completed'].includes(t.kind)||!['id','targetId','fromBeatId','toBeatId'].every(k=>key(t[k]))||seen.has(t.id)||
      area&&(!fields(t.area,['x','y','radius'])||!bounded(t.area.x,0,100)||!bounded(t.area.y,0,100)||!bounded(t.area.radius,1,35)))return false;
