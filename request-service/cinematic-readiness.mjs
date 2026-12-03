@@ -65,9 +65,9 @@ export async function cinematicOperationReady(type,fetcher=fetch){
  }catch{return false;}
 }
 
-export async function backgroundAnimationReferencesReady({backgroundSha256,references,schemaVersion},fetcher=fetch){
+export async function backgroundAnimationReferencesReady({backgroundSha256,references,schemaVersion,playback},fetcher=fetch){
  try{
-  const v=await probe('/background-status',{backgroundSha256,references,...(schemaVersion===backgroundAnimationSpiritualSchema?{schemaVersion}:{})},fetcher,sequenceOrigin);
+  const v=await probe('/background-status',{backgroundSha256,references,...(schemaVersion===backgroundAnimationSpiritualSchema?{schemaVersion,...(playback?.durationFrames===17?{nativeShort:true}:{})}:{})},fetcher,sequenceOrigin);
   if(v===null)return null;
   return v&&Object.keys(v).join(',')==='ok'&&v.ok===true;
  }catch{return false;}

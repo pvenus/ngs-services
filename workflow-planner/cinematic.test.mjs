@@ -259,3 +259,18 @@ test('cinematic references are pinned in exactly one image task, with legacy inp
   {...references,story:{...references.story,revision:0}},{...references,story:{...references.story,beatIds:['water-trace','water-trace']}},
   {characters:[],backgroundSha256:null,story:null}])assert.throws(()=>build({...core,references:invalid}),/NGS_CINEMATIC_PAYLOAD_INVALID/);
 });
+
+test('new short background result proves native 17 frames at 16fps',async()=>{
+ const {verifyCinematicSequenceReadback}=await import('./cinematic-readback.mjs');
+ const playback={durationFrames:17,speedCurve:[{frame:0,rate:1}],cameraCurve:[{frame:0,zoom:1,x:.5,y:.5}]};
+ const group={requestId:'request.official.'+'b'.repeat(64),variant:'spiritual',backgroundSha256:'a'.repeat(64)};
+ const resultRef='binari/cinematics/sequences/'+oid+'/manifest.json';
+ const candidate={officialRequestId:oid,resultRef,sourceSha256,playback,group};
+ const upscale={model:'seedvr2-7b-fp16',scale:2,sourceWidth:512,sourceHeight:288,
+  finalGeometry:{method:'uniform-resize-v1',width:2560,height:1440}};
+ const manifest={schemaVersion:'ngs.cinematic-sequence-result.v1',projectId:'binari',officialRequestId:oid,sourceSha256,playback,group,
+  upscale,masterFps:16,frameCount:17,width:2560,height:1440,frames:Array.from({length:17},(_,index)=>({index,sha256:'e'.repeat(64),bytes:10000}))};
+ assert.equal(verifyCinematicSequenceReadback(candidate,{ok:true,resultRef,manifest}),true);
+ assert.equal(verifyCinematicSequenceReadback(candidate,{ok:true,resultRef,manifest:{...manifest,masterFps:24}}),false);
+ assert.equal(verifyCinematicSequenceReadback(candidate,{ok:true,resultRef,manifest:{...manifest,frames:manifest.frames.slice(0,-1)}}),false);
+});

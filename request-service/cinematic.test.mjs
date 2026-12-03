@@ -124,3 +124,13 @@ test('cinematic source reference pins are advertised as optional and accepted in
  assert.deepEqual(JSON.parse(validateExtraCinematic(published,'binari',cinematicSourceType)),published);
  assert.throws(()=>validateExtraCinematic({...published,references:{...references,backgroundSha256:'../another.png'}},'binari',cinematicSourceType),/NGS_CINEMATIC_PAYLOAD_INVALID/);
 });
+
+test('native short background admits exact 17 ticks in v3 and keeps old profiles compatible',async()=>{
+ const {validBackgroundAnimationLoop,backgroundAnimationSpiritualSchema:schema}=await import('./cinematic-envelope.mjs');
+ const payload={schemaVersion:schema,motionPrompt:'Continuous seamless ambient loop, static camera. Only leaves sway.',
+  playback:{durationFrames:17,speedCurve:[{frame:0,rate:1}],cameraCurve:[{frame:0,x:.5,y:.5,zoom:1}]}};
+ assert.equal(validBackgroundAnimationLoop(payload),true);
+ assert.equal(validBackgroundAnimationLoop({...payload,schemaVersion:'ngs.background-animation-workflow.v2'}),false);
+ assert.equal(validBackgroundAnimationLoop({...payload,playback:{...payload.playback,durationFrames:18}}),false);
+ assert.equal(validBackgroundAnimationLoop({...payload,playback:{...payload.playback,durationFrames:84,speedCurve:[{frame:0,rate:1/6}]}}),true);
+});

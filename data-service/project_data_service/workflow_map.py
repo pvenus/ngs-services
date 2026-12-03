@@ -67,6 +67,11 @@ def decoration_design(v):
              row['prop']['propId'] not in found)
         found.add(row['prop']['propId'])
 
+def valid_background_playback(v):
+    return (keys(v,('framePercent','pixel','spiritual')) and type(v['framePercent'])is int and
+            1<=v['framePercent']<=100 and all(v[k] is None or match(v[k],OFFICIAL) for k in ('pixel','spiritual')) and v['pixel']!=v['spiritual'])
+
+
 def graph_valid(v,partial=False):
     fields=('title','startRegionId','regions','connections')
     if type(v)is dict and 'startPoint' in v:
@@ -81,7 +86,10 @@ def graph_valid(v,partial=False):
     bg=set()
     for r in regions:
         region_fields=('id','name','description','backgroundId','imageSha256')
-        need((keys(r,region_fields) or not partial and keys(r,(*region_fields,'perspective')) and valid_perspective(r['perspective'])) and match(r['id'],r'[a-z][a-z0-9-]{0,31}') and
+        optional=tuple(k for k in ('perspective','backgroundPlayback') if not partial and type(r)is dict and k in r)
+        need(keys(r,(*region_fields,*optional)) and ('perspective' not in optional or valid_perspective(r['perspective'])) and
+             ('backgroundPlayback' not in optional or valid_background_playback(r['backgroundPlayback'])) and
+             match(r['id'],r'[a-z][a-z0-9-]{0,31}') and
              r['id'] not in bg and text(r['name'],100) and text(r['description'],1000) and
              match(r['backgroundId'],BG) and match(r['imageSha256'],r'[a-f0-9]{64}'))
         bg.add(r['id'])

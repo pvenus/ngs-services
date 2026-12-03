@@ -85,6 +85,10 @@ def frame_meta(row,index=None,*,qhd=False):
     return row
 
 
+def native_short_background(p):
+    return p['durationFrames']==17 and p['speedCurve']==[{'frame':0,'rate':1}] and p['cameraCurve']==[{'frame':0,'zoom':1,'x':.5,'y':.5}]
+
+
 def short_background(p):
     return p['durationFrames']==84 and len(p['speedCurve'])==1 and p['speedCurve'][0]['rate']==1/6
 
@@ -127,7 +131,7 @@ def upscale_title_matches(title,original):
 def background_derive_manifest(m,oid,inp,group,original=None):
     need(keys(m,MANIFEST|{'group','upscale'}) and keys(group,('requestId','variant','backgroundSha256')) and
          group['requestId']==oid and group['variant'] in BACKGROUND_KEYS and match(group['backgroundSha256'],HASH))
-    u=m['upscale'];count=8 if short_background(inp['playback']) else COUNT
+    u=m['upscale'];native_short=native_short_background(inp['playback']);count=17 if native_short else 8 if short_background(inp['playback']) else COUNT
     need(keys(u,('model','scale','sourceWidth','sourceHeight','sourceSequenceId')) and
          u['model']=='seedvr2-7b-fp16' and type(u['scale'])is int and u['scale']==2 and
          u['sourceSequenceId']==inp['sequenceId'] and oid!=inp['sequenceId'] and
@@ -139,15 +143,16 @@ def background_derive_manifest(m,oid,inp,group,original=None):
              group=={**original['group'],'requestId':oid})
     need(m['schemaVersion']=='ngs.cinematic-sequence-result.v1' and m['projectId']=='binari' and
          m['officialRequestId']==oid and m['sourceSha256']==inp['sourceSha256'] and
-         type(m['masterFps'])is int and m['masterFps']==24 and type(m['frameCount'])is int and m['frameCount']==count and
+         type(m['masterFps'])is int and m['masterFps']==(16 if native_short else 24) and type(m['frameCount'])is int and m['frameCount']==count and
          playback(m['playback'])==inp['playback'] and type(m['frames'])is list and len(m['frames'])==count)
     need(sum(frame_meta(row,i,qhd=True)['bytes'] for i,row in enumerate(m['frames']))<=2*MAX_TOTAL)
 
 
 def verify_manifest(m,oid,inp,group=None,original=None,stored_derivative=False,*,native81=None):
     upscale=type(m)is dict and 'upscale' in m
-    compact=group is not None and short_background(inp['playback'])
-    fps=24;count=8 if compact else COUNT
+    native_short=group is not None and native_short_background(inp['playback'])
+    compact=group is not None and (short_background(inp['playback']) or native_short)
+    fps=16 if native_short else 24;count=17 if native_short else 8 if compact else COUNT
     if group is None:
         if 'fps' in inp:fps,count=inp['fps'],inp['frameCount']
         elif original is not None:fps,count=original['masterFps'],original['frameCount']
@@ -357,19 +362,23 @@ class WorkflowCinematicSequence(WorkflowCinematic):
         return r
 
     def background_status(self,p):
-        v3=keys(p,('backgroundSha256','references','schemaVersion'))
-        need(keys(p,('backgroundSha256','references')) or v3 and p['schemaVersion']==BACKGROUND_SPIRITUAL_SCHEMA)
+        fields=('backgroundSha256','references')
+        native=keys(p,(*fields,'schemaVersion','nativeShort')) and p['nativeShort'] is True
+        v3=native or keys(p,(*fields,'schemaVersion'))
+        need(keys(p,fields) or v3 and p['schemaVersion']==BACKGROUND_SPIRITUAL_SCHEMA)
         anchor=p['backgroundSha256'];refs=p['references'];validate_references(anchor,refs)
         identity=self.background_call('/identity',{'sourceSha256':anchor})
         title=identity['title']
         if v3:need(identity.get('schemaVersion')=='ngs.background-source-result.v2')
         if identity.get('schemaVersion')=='ngs.background-source-result.v2':
             parent=identity.get('parentRequestId')
+            need(not native or (identity['width'],identity['height'])==QHD)
             need(identity.get('variant') in ('spiritual','pixel') and identity.get('sha256')==anchor and
                  match(parent,OFFICIAL) and set(refs)<={'spiritual','pixel'})
             for variant,source in refs.items():
                 if source==anchor:linked=identity
                 else:linked=self.background_call('/identity',{'sourceSha256':source})
+                need(not native or (linked['width'],linked['height'])==QHD)
                 need(linked.get('schemaVersion')=='ngs.background-source-result.v2' and linked.get('parentRequestId')==parent and
                      linked.get('variant')==variant and linked.get('sha256')==source)
             return {'ok':True}
@@ -403,7 +412,8 @@ class WorkflowCinematicSequence(WorkflowCinematic):
         if group is not None and r['schema_version']==BACKGROUND_SPIRITUAL_SCHEMA:
             # Check anchor and selected own stage before either input reading or a final write.
             # Pixel-only v3 cannot be smuggled through the legacy title-based branch.
-            self.background_status({'backgroundSha256':group['backgroundSha256'],'references':refs,'schemaVersion':BACKGROUND_SPIRITUAL_SCHEMA})
+            self.background_status({'backgroundSha256':group['backgroundSha256'],'references':refs,'schemaVersion':BACKGROUND_SPIRITUAL_SCHEMA,
+                                    **({'nativeShort':True} if native_short_background(inp['playback']) else {})})
         yield save_id,inp,group,refs,stage
 
     def upscale_ready(self):
@@ -482,7 +492,7 @@ class WorkflowCinematicSequence(WorkflowCinematic):
                      sha256(raw).hexdigest()==inp['sourceSha256'])
                 return raw
             if op=='frame':
-                f=packet['frame'];qhd=group is not None and short_background(inp['playback'])
+                f=packet['frame'];qhd=group is not None and (short_background(inp['playback']) or native_short_background(inp['playback']))
                 need(keys(f,('index','sha256','bytes','base64')) and type(f['base64'])is str and
                      0<len(f['base64'])<=4*(((QHD_FRAME if qhd else MAX_FRAME)+2)//3))
                 frame_meta({k:v for k,v in f.items() if k!='base64'},qhd=qhd)

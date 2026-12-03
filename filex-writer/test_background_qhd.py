@@ -52,3 +52,30 @@ class BackgroundQhd(unittest.TestCase):
                 bad=copy.deepcopy(m);edit(bad)
                 with self.assertRaises(ValueError):seq_manifest(bad)
                 with self.assertRaises(ValueError):verify_manifest(bad,oid,{'sourceSha256':source,'playback':play},group)
+
+    def test_native_short_qhd_accepts_all_17_frames_and_publishes_at_16fps(self):
+        play={'durationFrames':17,'speedCurve':[{'frame':0,'rate':1}],
+              'cameraCurve':[{'frame':0,'x':.5,'y':.5,'zoom':1}]}
+        source='c'*64
+        raw=png(7,2560,1440)
+        with tempfile.TemporaryDirectory() as folder:
+            store=CinematicProjectStore(folder)
+            for variant in ('spiritual','pixel'):
+                group={'requestId':OID,'variant':variant,'backgroundSha256':'b'*64}
+                oid='request.official.'+sha(json.dumps([OID,'background_animation_'+variant],separators=(',',':')).encode())
+                items=[{'index':i,'sha256':sha(raw),'bytes':len(raw)} for i in range(17)]
+                u={'model':'seedvr2-7b-fp16','scale':2,'sourceWidth':512,'sourceHeight':288,
+                   'finalGeometry':{'method':'uniform-resize-v1','width':2560,'height':1440}}
+                if variant=='pixel':u['pixelCorrection']={'method':'reference-palette-v1','upscaledFramesSha256':'e'*64,'downscale':2}
+                m={'schemaVersion':'ngs.cinematic-sequence-result.v1','projectId':'binari','officialRequestId':oid,
+                   'sourceSha256':source,'width':2560,'height':1440,'masterFps':16,'frameCount':17,'frames':items,
+                   'playback':play,'upscale':u,'group':group}
+                self.assertEqual(seq_manifest(m),m)
+                verify_manifest(m,oid,{'sourceSha256':source,'playback':play},group)
+                for entry in items:
+                    result=store.cinematic_sequence_frame({'officialRequestId':oid,'frame':{**entry,'base64':base64.b64encode(raw).decode()}})
+                    self.assertEqual(result,{'ok':True,'index':entry['index'],'sha256':entry['sha256']})
+                self.assertEqual(store.cinematic_sequence_publish({'manifest':m}),m)
+                wrong={**m,'masterFps':24}
+                with self.assertRaises(ValueError):seq_manifest(wrong)
+                with self.assertRaises(ValueError):verify_manifest(wrong,oid,{'sourceSha256':source,'playback':play},group)

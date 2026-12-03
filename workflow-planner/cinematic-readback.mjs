@@ -41,15 +41,16 @@ export function verifyCinematicSequenceReadback(candidate,value){
  if(!value||Object.keys(value).sort().join(',')!=='manifest,ok,resultRef'||value.ok!==true||value.resultRef!==candidate.resultRef)return false;
  const m=value.manifest;
  const upscale=Object.hasOwn(m??{},'upscale');
+ const short=!!candidate.group&&candidate.playback?.durationFrames===17&&candidate.playback?.speedCurve?.[0]?.rate===1;
  const compact=!!candidate.group&&candidate.playback?.durationFrames===84&&candidate.playback?.speedCurve?.[0]?.rate===1/6;
  const derived=!candidate.group&&Boolean(candidate.sequenceId);
- const count=compact?8:derived?m?.frameCount:candidate.frameCount??(candidate.native81?81:45),
-  fps=derived?m?.masterFps:candidate.fps??(candidate.native81?16:24),reduced=compact&&candidate.group.variant==='pixel';
+ const count=short?17:compact?8:derived?m?.frameCount:candidate.frameCount??(candidate.native81?81:45),
+  fps=short?16:derived?m?.masterFps:candidate.fps??(candidate.native81?16:24),reduced=(short||compact)&&candidate.group.variant==='pixel';
  const final=m?.upscale?.finalGeometry,qhd=final!==undefined;
- if(qhd&&(!compact||candidate.sequenceId||Object.keys(final??{}).sort().join(',')!=='height,method,width'||
+ if(qhd&&(!(short||compact)||candidate.sequenceId||Object.keys(final??{}).sort().join(',')!=='height,method,width'||
     final.method!=='uniform-resize-v1'||final.width!==2560||final.height!==1440||
     m.width!==2560||m.height!==1440||m.upscale.sourceWidth!==512||m.upscale.sourceHeight!==288))return false;
- if((compact||candidate.sequenceId)&&!upscale)return false;
+ if((short||compact||candidate.sequenceId)&&!upscale)return false;
  if(upscale){
   const u=m.upscale;
   if(!(candidate.group||candidate.sequenceId)||!u||
@@ -89,13 +90,14 @@ export function verifyCinematicPlaybackReadback(candidate,value){
 
 export function verifyExtraCinematicReadback(candidate,value){
  if(candidate.family==='background.animation.upscale'){
-  const m=value?.manifest,u=m?.upscale,g=m?.group,count=candidate.playback?.durationFrames===84&&candidate.playback?.speedCurve?.[0]?.rate===1/6?8:45;
+  const m=value?.manifest,u=m?.upscale,g=m?.group,short=candidate.playback?.durationFrames===17&&candidate.playback?.speedCurve?.[0]?.rate===1,
+   count=short?17:candidate.playback?.durationFrames===84&&candidate.playback?.speedCurve?.[0]?.rate===1/6?8:45;
   return value?.ok===true&&value.resultRef===candidate.resultRef&&m?.schemaVersion==='ngs.cinematic-sequence-result.v1'&&m.projectId==='binari'&&
    m.officialRequestId===candidate.officialRequestId&&m.sourceSha256===candidate.sourceSha256&&
    g?.requestId===candidate.officialRequestId&&['cinematic','spiritual','pixel'].includes(g.variant)&&/^[a-f0-9]{64}$/u.test(g.backgroundSha256)&&
    u?.model==='seedvr2-7b-fp16'&&u.scale===2&&u.sourceSequenceId===candidate.sequenceId&&
    Number.isInteger(m.width)&&Number.isInteger(m.height)&&m.width>0&&m.width<=5120&&m.width*9===m.height*16&&
-   m.width===2*u.sourceWidth&&m.height===2*u.sourceHeight&&m.masterFps===24&&m.frameCount===count&&
+   m.width===2*u.sourceWidth&&m.height===2*u.sourceHeight&&m.masterFps===(short?16:24)&&m.frameCount===count&&
    canonical(m.playback)===canonical(candidate.playback)&&Array.isArray(m.frames)&&m.frames.length===count&&
    m.frames.every((f,i)=>f?.index===i&&Number.isInteger(f.bytes)&&f.bytes>0&&f.bytes<=16*1024*1024&&/^[a-f0-9]{64}$/u.test(f.sha256));
  }

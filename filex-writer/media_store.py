@@ -433,8 +433,11 @@ def seq_manifest(m):
  playback=sequence_playback(m['playback'])
  compact='group' in m and playback['durationFrames']==84 and len(playback['speedCurve'])==1 and playback['speedCurve'][0]['rate']==1/6
  grouped='group' in m
- require(not grouped or m['masterFps']==24,'sequence rate')
- count=(8 if compact else SEQUENCE_FRAME_COUNT) if grouped else m['frameCount']
+ short=grouped and playback['durationFrames']==17 and len(playback['speedCurve'])==1 and playback['speedCurve'][0]['rate']==1
+ require(not grouped or m['masterFps']==(16 if short else 24),'sequence rate')
+ require(not short or playback['cameraCurve']==[{'frame':0,'zoom':1,'x':.5,'y':.5}],'sequence native background camera')
+ count=(17 if short else 8 if compact else SEQUENCE_FRAME_COUNT) if grouped else m['frameCount']
+ compact=compact or short
  require(grouped or count in range(17,CINEMATIC_FRAME_COUNT+1,4),'cinematic frame grid')
  require(m['frameCount']==count and len(m['frames'])==count and (not compact or 'upscale' in m),'sequence frame count')
  qhd=False
@@ -559,7 +562,7 @@ class CinematicSequenceStore(CinematicStore):
   data=base64.b64decode(frame['base64'],validate=True)
   geometry=seq_png(data,meta)
   qhd=seq_large(*geometry)
-  require(not qhd or (attempt or geometry==BACKGROUND_QHD and meta['index']<8),'sequence large stage binding')
+  require(not qhd or (attempt or geometry==BACKGROUND_QHD and meta['index']<17),'sequence large stage binding')
   frame_limit=SEQUENCE_QHD_FRAME if qhd else SEQUENCE_MAX_FRAME
   index=meta['index']; name=f'{index:04}.png'
   with self.lock():

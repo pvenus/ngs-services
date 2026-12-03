@@ -107,6 +107,34 @@ def validate_perspective(graph):
             need(type(pt) is dict and set(pt)=={'x','y'} and all(type(n) is int and 0<=n<=1000 for n in pt.values()))
         need(sum((profile['near']['point'][k]-profile['far']['point'][k])**2 for k in ('x','y'))>=100)
 
+def validate_background_playback(graph):
+    for row in graph['regions']:
+        if 'backgroundPlayback' not in row:continue
+        value=row['backgroundPlayback']
+        need(type(value)is dict and set(value)=={'framePercent','pixel','spiritual'} and
+             type(value['framePercent'])is int and 1<=value['framePercent']<=100 and value['pixel']!=value['spiritual'] and
+             all(value[k] is None or match(value[k],OID) for k in ('pixel','spiritual')))
+
+def verify_background_playback(store,graph):
+    from media_store import seq_manifest
+    catalog=None
+    for row in graph['regions']:
+        if 'backgroundPlayback' not in row:continue
+        if catalog is None:catalog=store.folder_catalog()
+        need(catalog is not None)
+        for variant in ('pixel','spiritual'):
+            sequence=row['backgroundPlayback'][variant]
+            if sequence is None:continue
+            location=catalog['sequenceLocations'].get(sequence)
+            need(location is not None and location['kind']=='background' and sequence not in catalog['archiveSequenceIds'])
+            manifest=seq_manifest(json.loads(store._read(store._seq_dir(sequence)/'manifest.json',64*1024)))
+            play=manifest['playback']
+            need(play['cameraCurve']==[{'frame':0,'zoom':1,'x':.5,'y':.5}] and
+                 len(play['speedCurve'])==1 and (play['durationFrames'],play['speedCurve'][0]['rate']) in ((17,1),(84,1/6),(264,1/3)))
+            need(manifest['officialRequestId']==sequence and manifest['group']['variant']==variant and
+                 manifest['group']['backgroundSha256']==row['imageSha256'] and
+                 manifest['sourceSha256']==location['sourceSha256'])
+
 def validate_start(graph):
     if 'startPoint' not in graph:return
     pt=graph['startPoint']
@@ -155,7 +183,7 @@ def read_revision(store,base,n):
     state=json.loads(store._read(p,65536))
     need(type(state)is dict and state.get('revision')==n and state.get('mapId')==base.name)
     if state.get('schemaVersion')==GROUP_SCHEMA:state=read_group(store,base,n,state)
-    validate_colliders(state.get('graph')); validate_start(state['graph']);validate_decorations(state['graph']);validate_perspective(state['graph'])
+    validate_colliders(state.get('graph')); validate_start(state['graph']);validate_decorations(state['graph']);validate_perspective(state['graph']);validate_background_playback(state['graph'])
     return state
 def map_context(store,p):
     ids=p.get('backgroundIds') if type(p)is dict else None
@@ -200,7 +228,7 @@ def map_revision(store,p,write=False,expected=None):
             return read_revision(store,base,n)
     need(set(p)=={'schemaVersion','projectId','mapId','revision','updatedAt','officialRequestId','graph'} and
          p['schemaVersion']=='ngs.map-metadata.v1' and p['projectId']=='binari' and match(p['officialRequestId'],OID))
-    graph=p['graph']; validate_colliders(graph); validate_start(graph);validate_decorations(graph);validate_perspective(graph)
+    graph=p['graph']; validate_colliders(graph); validate_start(graph);validate_decorations(graph);validate_perspective(graph);validate_background_playback(graph)
     required={'title','regions','startRegionId','connections'}
     need(required<=set(graph)<=required|{'colliders','startPoint','decorations'} and len(encode(p))<65536)
     part_bytes={part:encode({field:graph[field]} if field in graph else {}) for part,field in PARTS.items()}
@@ -210,6 +238,7 @@ def map_revision(store,p,write=False,expected=None):
               'title':graph['title'],'regions':graph['regions'],
               'parts':{part:sha256(raw).hexdigest() for part,raw in part_bytes.items()}}
     with store.lock():
+        verify_background_playback(store,graph)
         base=map_base(store,p['mapId'])
         if deletion_marker(store,p['mapId']).exists():raise Conflict('map retired')
         target=base/(str(n)+'.json')
