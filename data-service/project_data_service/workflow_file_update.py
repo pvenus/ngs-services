@@ -85,7 +85,7 @@ class AssemblyMetadata:
     def matches(self,result,oid,aid,rev,content,*,provider=None):
         return (assembly_state(result) and result['assemblyId']==aid and result['revision']==rev and
                 result['officialRequestId']==oid and result['title']==content['title'] and
-                result['map']['mapId']==content['mapId'] and result['puzzles']==content['puzzles'] and all(k not in content or result.get(k)==content[k] for k in ('storyFlow','bgm')))
+                result['map']['mapId']==content['mapId'] and result['puzzles']==content['puzzles'] and all(k not in content or result.get(k)==content[k] for k in ('storyFlow','bgm','outro')))
     def write(self,provider,oid,p):
         aid=p['target']['path'];expected=p['expected'];content=p['content'];rev=expected['revision']+1
         prior=provider.storage(ASSEMBLY_WRITER+'/revision',{'assemblyId':aid,'revision':expected['revision']},missing=True)
@@ -137,13 +137,14 @@ class AssemblyMetadata:
                 last=end
         unique={tuple(sorted(pin.items())):pin for x in rows if x['type']!=SPIRIT_TYPE for pin in x['bindings'].values()}
         provider.verify_prop_pins(list(unique.values()))
-        sprinkle_pins={tuple(sorted(pin.items())):pin for p in rows if 'sprinkle' in p for pin in (p['sprinkle']['binding'],)}
+        sprinkle_pins={tuple(sorted(pin.items())):pin for p in rows if 'binding' in p.get('sprinkle',{}) for pin in (p['sprinkle']['binding'],)}
         if sprinkle_pins:
             provider.verify_prop_pins(list(sprinkle_pins.values()),unavailable='FILE_UPDATE_ASSEMBLY_SPRINKLE_PROP_UNAVAILABLE')
         trail_pins={}
         for p in rows:
             trail=p.get('trail',{})
             for pt in trail.get('points',[])+([trail['epilogue']] if 'epilogue' in trail else []):
+                if 'binding' not in pt:continue
                 pin=pt['binding']
                 trail_pins[tuple(sorted(pin.items()))]=pin
         trail_pins=list(trail_pins.values())
@@ -159,6 +160,7 @@ class AssemblyMetadata:
         next_state={**prior,'revision':rev,'updatedAt':int(time.time()*1000),'officialRequestId':oid,'puzzles':rows}
         if 'storyFlow' in content:next_state['storyFlow']=flow
         if 'bgm' in content:next_state['bgm']=content['bgm']
+        if 'outro' in content:next_state['outro']=content['outro']
         return provider.storage(ASSEMBLY_WRITER+'/metadata-update',{'expected':expected,'state':next_state})
 
 class TitleMetadata:

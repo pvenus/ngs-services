@@ -172,6 +172,20 @@ def call(store,operation,body):
             from media_store import verify_published_bgm
             try:verify_published_bgm(store,store.root.parent,body['bgm'])
             except (ValueError,OSError) as exc:raise Conflict('ASSEMBLY_BGM_PIN_UNAVAILABLE') from exc
+        outro=body.get('outro')
+        if outro and (not h or previous.get('outro')!=outro):
+            from media_store import verify_published_bgm,validate_folder_catalog,title_read,title_safe,seq_manifest
+            try:
+                verify_published_bgm(store,store.root.parent,outro['bgm'])
+                catalog=validate_folder_catalog(title_read(store,title_safe(store.root,'meta','content.json'),1024*1024))
+                for clip in outro['clips']:
+                    oid=clip['sequenceId']
+                    lane=catalog['sequenceLocations'].get(oid)
+                    if not lane or lane['kind']!='scene' or oid in catalog['archiveSequenceIds']:raise ValueError('outro sequence unavailable')
+                    path=title_safe(store.root,'scenes',lane['sourceSha256'],'sequences',oid,'manifest.json')
+                    manifest=seq_manifest(title_read(store,path,65536))
+                    if manifest['officialRequestId']!=oid or manifest['sourceSha256']!=lane['sourceSha256'] or manifest['masterFps']!=16 or manifest['frameCount']!=81:raise ValueError('outro sequence format')
+            except (ValueError,OSError,Conflict) as exc:raise Conflict('ASSEMBLY_OUTRO_PIN_UNAVAILABLE') from exc
         raw=wire(body)+b'\n';need(len(raw)<=LIMIT)
         target=p/f'{n}.json';need(not target.is_symlink() and not (p/'revision.json').is_symlink())
         # The head is the commit point. A non-visible orphan may be rewritten.

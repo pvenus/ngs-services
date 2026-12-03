@@ -1,3 +1,4 @@
+from unicodedata import category
 """Exact Binari assembly metadata; mirrored by the PDS and Request Service."""
 import json,re
 V2='ngs.assembly-generate.v2'
@@ -108,21 +109,41 @@ def sprinkle(v):
     return (keys(v,('id','layout','binding')) and match(v['id'],r'[a-z][a-z0-9-]{0,63}') and
             station(v['layout']) and pin(v['binding']))
 
+def generated_ground(v,style):
+    return (keys(v,('id','layout','visual')) and v['visual']==style and
+            match(v['id'],r'[a-z][a-z0-9-]{0,63}') and station(v['layout']))
+
 def sprinkle_step(v):
-    if type(v) is not dict or 'afterOfferingTriggerId' not in v:return sprinkle(v)
-    return (keys(v,('id','layout','binding','afterOfferingTriggerId')) and
-            match(v['afterOfferingTriggerId'],r'[a-z][a-z0-9-]{0,63}') and
-            sprinkle({k:v[k] for k in ('id','layout','binding')}))
+    if type(v) is not dict:return False
+    order='afterOfferingTriggerId' in v
+    sight='requiresSpiritSight' in v
+    generated=v.get('visual')=='spirit-trace'
+    field='visual' if generated else 'binding'
+    if not keys(v,('id','layout',field)+(('afterOfferingTriggerId',) if order else ())+(('requiresSpiritSight',) if sight else ())):return False
+    if order and not match(v['afterOfferingTriggerId'],r'[a-z][a-z0-9-]{0,63}'):return False
+    if sight and type(v['requiresSpiritSight']) is not bool:return False
+    point={k:v[k] for k in ('id','layout',field)}
+    return (v.get('requiresSpiritSight') is True and generated_ground(point,'spirit-trace')) if generated else sprinkle(point)
 
 def epilogue(v):
-    return (keys(v,('id','layout','binding','afterTriggerId')) and match(v['afterTriggerId'],r'[a-z][a-z0-9-]{0,63}') and
-            sprinkle({k:v[k] for k in ('id','layout','binding')}))
+    if type(v) is not dict:return False
+    generated=v.get('visual')=='gate-puddle'
+    field='visual' if generated else 'binding'
+    if not keys(v,('id','layout',field,'afterTriggerId')) or not match(v['afterTriggerId'],r'[a-z][a-z0-9-]{0,63}'):return False
+    point={k:v[k] for k in ('id','layout',field)}
+    return generated_ground(point,'gate-puddle') if generated else sprinkle(point)
 
 def trail(v):
-    extra=('epilogue',) if type(v) is dict and 'epilogue' in v else ()
-    return (keys(v,('afterTriggerId','points')+extra) and match(v['afterTriggerId'],r'[a-z][a-z0-9-]{0,63}') and
-            type(v['points']) is list and 2<=len(v['points'])<=8 and all(sprinkle(x) for x in v['points']) and
-            (not extra or epilogue(v['epilogue'])))
+    if type(v) is not dict:return False
+    ep='epilogue' in v
+    cinematic='encounter' in v
+    extra=(('epilogue',) if ep else ())+(('encounter','encounterEndBeat') if cinematic else ())
+    if not keys(v,('afterTriggerId','points')+extra) or not match(v['afterTriggerId'],r'[a-z][a-z0-9-]{0,63}'):return False
+    if cinematic and (v['encounter']!='cinematic-skip' or not match(v['encounterEndBeat'],r'[a-z][a-z0-9-]{0,63}')):return False
+    points=v['points']
+    return (type(points) is list and 2<=len(points)<=8 and
+            all(sprinkle(x) or generated_ground(x,'door-omen' if i==len(points)-1 else 'footprint') for i,x in enumerate(points)) and
+            (not ep or epilogue(v['epilogue'])))
 
 def milestone_index(rows):
     return {p['id']:{k:p[k] for k in ('sprinkle','trail') if k in p} for p in rows if 'sprinkle' in p or 'trail' in p}
@@ -233,18 +254,29 @@ def scene_state_targets(flow,rows,graph=None):
 def story_flow(v):
     if v is None:return True
     scene=('sceneState',) if type(v)is dict and 'sceneState' in v else ()
-    if not keys(v,('storyId','storyRevision','storyOfficialId','triggers')+scene) or not all(match(v[k],OID) for k in ('storyId','storyOfficialId')) or not int_range(v['storyRevision'],1,MAX_REV):return False
+    finish=('finishAfterTriggerId',) if type(v)is dict and 'finishAfterTriggerId' in v else ()
+    if not keys(v,('storyId','storyRevision','storyOfficialId','triggers')+scene+finish) or not all(match(v[k],OID) for k in ('storyId','storyOfficialId')) or not int_range(v['storyRevision'],1,MAX_REV):return False
     if type(v['triggers']) is not list or not 1<=len(v['triggers'])<=32:return False
+    if finish and (type(v['triggers'][-1]) is not dict or v['triggers'][-1].get('id')!=v['finishAfterTriggerId']):return False
     seen=set()
     pat=r'[a-z][a-z0-9-]{0,63}'
     for t in v['triggers']:
         area=type(t) is dict and t.get('kind')=='area.enter'
-        optional=tuple(k for k in ('warp','lockControls','playbackRate') if type(t) is dict and k in t)
+        optional=tuple(k for k in ('warp','lockControls','playbackRate','cinematicFades','cinematicBgm') if type(t) is dict and k in t)
         if not keys(t,('id','kind','targetId','fromBeatId','toBeatId')+(('area',) if area else ())+optional) or t['kind'] not in ('region.enter','area.enter','puzzle.completed') or not all(match(t[k],pat) for k in ('id','targetId','fromBeatId','toBeatId')) or t['id'] in seen:return False
         if area and (not keys(t['area'],('x','y','radius')) or not all(int_range(t['area'][k],0,100) for k in ('x','y')) or not int_range(t['area']['radius'],1,35)):return False
         if 'warp' in optional and not story_warp(t['warp']):return False
         if 'lockControls' in optional and type(t['lockControls']) is not bool:return False
         if 'playbackRate' in optional and (type(t['playbackRate']) not in (int,float) or not 0.1<=t['playbackRate']<=2):return False
+        if 'cinematicBgm' in optional:
+            cuts=t['cinematicBgm']
+            if type(cuts) is not dict or not 1<=len(cuts)<=32 or any(not match(beat,pat) or pin is None or not bgm_pin(pin) for beat,pin in cuts.items()):return False
+        if 'cinematicFades' in optional:
+            cuts=t['cinematicFades']
+            if type(cuts) is not dict or not 1<=len(cuts)<=32:return False
+            if any(not match(beat,pat) or not keys(cut,('inMs','outMs','overlap')) or
+                   not int_range(cut['inMs'],0,10000) or not int_range(cut['outMs'],0,10000) or
+                   type(cut['overlap']) is not bool for beat,cut in cuts.items()):return False
         seen.add(t['id'])
     return not scene or scene_state(v['sceneState'],v['triggers'])
 
@@ -258,10 +290,28 @@ def story_targets(flow,graph,rows):
 
 def bgm_pin(v):
     return v is None or (keys(v,('id','sha256')) and match(v['id'],r'(?:request[.]official|audio[.]import)[.][a-f0-9]{64}') and match(v['sha256'],r'[a-f0-9]{64}'))
+def outro(v,flow):
+    if type(v) is not dict or not flow or not flow.get('finishAfterTriggerId'):return False
+    audio='audioFadeMs' in v
+    if not keys(v,('clips','bgm')+(('audioFadeMs',) if audio else ())) or v['bgm'] is None or not bgm_pin(v['bgm']):return False
+    if audio and not int_range(v['audioFadeMs'],0,10000):return False
+    clips=v['clips']
+    if type(clips) is not list or not 1<=len(clips)<=8:return False
+    seen=set()
+    for i,c in enumerate(clips):
+        card=type(c) is dict and 'titleCard' in c
+        if not keys(c,('sequenceId','playbackRate','fade')+(('titleCard',) if card else ())) or not match(c['sequenceId'],OID) or c['sequenceId'] in seen:return False
+        if card and (i!=len(clips)-1 or not keys(c['titleCard'],('title','subtitle')) or
+                     not all(clean(v,60) and not any(category(ch) in ('Cc','Cf','Cs','Zl','Zp') for ch in v) for v in c['titleCard'].values())):return False
+        if type(c['playbackRate']) not in (int,float) or not .5<=c['playbackRate']<=.7:return False
+        f=c['fade']
+        if not keys(f,('inMs','outMs','overlap')) or not all(int_range(f[k],0,10000) for k in ('inMs','outMs')) or type(f['overlap']) is not bool:return False
+        seen.add(c['sequenceId'])
+    return True
 def content(v):
-    return keys(v,('title','mapId','puzzles')+tuple(k for k in ('storyFlow','bgm') if type(v)is dict and k in v)) and bgm_pin(v.get('bgm')) and story_flow(v.get('storyFlow')) and clean(v['title'],100) and match(v['mapId'],OID) and puzzles(v['puzzles']) and ('storyFlow' not in v or (trail_links(v['storyFlow'],v['puzzles']) and scene_state_targets(v['storyFlow'],v['puzzles'])))
+    return keys(v,('title','mapId','puzzles')+tuple(k for k in ('storyFlow','bgm','outro') if type(v)is dict and k in v)) and bgm_pin(v.get('bgm')) and story_flow(v.get('storyFlow')) and ('outro' not in v or outro(v['outro'],v.get('storyFlow'))) and clean(v['title'],100) and match(v['mapId'],OID) and puzzles(v['puzzles']) and ('storyFlow' not in v or (trail_links(v['storyFlow'],v['puzzles']) and scene_state_targets(v['storyFlow'],v['puzzles'])))
 def state(v):
-    return (keys(v,FIELDS+tuple(k for k in ('storyFlow','bgm') if type(v)is dict and k in v)) and bgm_pin(v.get('bgm')) and story_flow(v.get('storyFlow')) and v['schemaVersion']==STATE and v['projectId']=='binari' and
+    return (keys(v,FIELDS+tuple(k for k in ('storyFlow','bgm','outro') if type(v)is dict and k in v)) and bgm_pin(v.get('bgm')) and story_flow(v.get('storyFlow')) and ('outro' not in v or outro(v['outro'],v.get('storyFlow'))) and v['schemaVersion']==STATE and v['projectId']=='binari' and
             all(match(v[k],OID) for k in ('assemblyId','officialRequestId')) and int_range(v['revision'],1,MAX_REV) and
             int_range(v['updatedAt'],1,2**53-1) and clean(v['title'],100) and
             keys(v['map'],('mapId','revision','officialRequestId')) and
