@@ -416,6 +416,7 @@ class WorkflowCinematicSequence(WorkflowCinematic):
             if op=='read':return {'input':inp,'original':self.upscale_source(inp,background)}
             if op=='upscale-input-frame':
                 i=packet['index'];need(type(i)is int and 0<=i<CINEMATIC_COUNT)
+                if i>=COUNT:need(not background and self.upscale_source(inp,False)['frameCount']==CINEMATIC_COUNT)
                 return self.seq_call('/upscale-input',{'sequenceId':inp['sequenceId'],'expectedRevision':inp['expectedRevision'],'index':i,**({'background':True} if background else {})},missing=True)
             if op=='frame':
                 f=packet['frame']
