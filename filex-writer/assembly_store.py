@@ -1,6 +1,6 @@
 """Atomic assembly publication on the existing cinematic store and lock."""
 import json
-from assembly_contract import LIMIT,OID,V3,V4,SPIRIT_TYPE,payload,definitions_preserved,int_range,keys,match,playable,state,wire,MAX_REV,puzzles,affected_conditions_exist,condition_index
+from assembly_contract import LIMIT,OID,V3,V4,SPIRIT_TYPE,payload,definitions_preserved,int_range,keys,match,playable,state,wire,MAX_REV,puzzles,story_targets,affected_conditions_exist,condition_index
 from map_store import map_base,read_revision,REVISION,deletion_marker
 from server import Conflict
 from media_store import cinematic_item_get_catalog as get_catalog,cinematic_item_latest_only as latest_only,cinematic_item_updating as updating
@@ -132,13 +132,13 @@ def call(store,operation,body):
         if expected is not None:
             if h is not None and h['revision']==n and latest_only(store,'assemblies'):
                 old=revision(store,p,n)
-                if all(old[k]==body[k] for k in old if k!='updatedAt'):return old
+                if {k:v for k,v in old.items() if k!='updatedAt'}=={k:v for k,v in body.items() if k!='updatedAt'}:return old
                 raise Conflict('assembly revision changed')
             if h is None or h['revision']<expected['revision'] or revision(store,p,expected['revision'])['officialRequestId']!=expected['officialRequestId']:
                 raise Conflict('assembly revision changed')
             if h['revision']>=n:
                 old=revision(store,p,n)
-                if all(old[k]==body[k] for k in old if k!='updatedAt'):return old
+                if {k:v for k,v in old.items() if k!='updatedAt'}=={k:v for k,v in body.items() if k!='updatedAt'}:return old
                 raise Conflict('assembly revision changed')
             if h!=expected:raise Conflict('assembly revision changed')
         if h and n<=h['revision']:
@@ -165,7 +165,7 @@ def call(store,operation,body):
                  all('definition' not in x for x in body['puzzles'])))
             m=map_state(store,{'mapId':body['map']['mapId']})
             if any(m[k]!=body['map'][k] for k in ('mapId','revision','officialRequestId')):raise Conflict('assembly map pin stale')
-        need(playable(m['graph'],body['puzzles']))
+        need(playable(m['graph'],body['puzzles']) and story_targets(body.get('storyFlow'),m['graph'],body['puzzles']))
         raw=wire(body)+b'\n';need(len(raw)<=LIMIT)
         target=p/f'{n}.json';need(not target.is_symlink() and not (p/'revision.json').is_symlink())
         # The head is the commit point. A non-visible orphan may be rewritten.

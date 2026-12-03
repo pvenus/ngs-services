@@ -128,10 +128,30 @@ def puzzles(v,well_only=False):
         if 'zOrder' in optional and not valid_z_order(p['zOrder'],('spirit',) if p['type']==SPIRIT_TYPE else ROLES):return False
         ids.add(p['id'])
     return True
+
+def story_flow(v):
+    if v is None:return True
+    if not keys(v,('storyId','storyRevision','storyOfficialId','triggers')) or not all(match(v[k],OID) for k in ('storyId','storyOfficialId')) or not int_range(v['storyRevision'],1,MAX_REV):return False
+    if type(v['triggers']) is not list or not 1<=len(v['triggers'])<=32:return False
+    seen=set()
+    pat=r'[a-z][a-z0-9-]{0,63}'
+    for t in v['triggers']:
+        area=type(t) is dict and t.get('kind')=='area.enter'
+        if not keys(t,('id','kind','targetId','fromBeatId','toBeatId')+(('area',) if area else ())) or t['kind'] not in ('region.enter','area.enter','puzzle.completed') or not all(match(t[k],pat) for k in ('id','targetId','fromBeatId','toBeatId')) or t['id'] in seen:return False
+        if area and (not keys(t['area'],('x','y','radius')) or not all(int_range(t['area'][k],0,100) for k in ('x','y')) or not int_range(t['area']['radius'],1,35)):return False
+        seen.add(t['id'])
+    return True
+
+def story_targets(flow,graph,rows):
+    if flow is None:return True
+    regions={r['id'] for r in graph['regions']}
+    puzzles_ids={r['id'] for r in rows}
+    return all(t['targetId'] in (puzzles_ids if t['kind']=='puzzle.completed' else regions) for t in flow['triggers'])
+
 def content(v):
-    return keys(v,('title','mapId','puzzles')) and clean(v['title'],100) and match(v['mapId'],OID) and puzzles(v['puzzles'])
+    return keys(v,('title','mapId','puzzles')+(('storyFlow',) if type(v)is dict and 'storyFlow' in v else ())) and story_flow(v.get('storyFlow')) and clean(v['title'],100) and match(v['mapId'],OID) and puzzles(v['puzzles'])
 def state(v):
-    return (keys(v,FIELDS) and v['schemaVersion']==STATE and v['projectId']=='binari' and
+    return (keys(v,FIELDS+(('storyFlow',) if type(v)is dict and 'storyFlow' in v else ())) and story_flow(v.get('storyFlow')) and v['schemaVersion']==STATE and v['projectId']=='binari' and
             all(match(v[k],OID) for k in ('assemblyId','officialRequestId')) and int_range(v['revision'],1,MAX_REV) and
             int_range(v['updatedAt'],1,2**53-1) and clean(v['title'],100) and
             keys(v['map'],('mapId','revision','officialRequestId')) and

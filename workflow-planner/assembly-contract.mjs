@@ -124,8 +124,32 @@ export const wellPuzzleSchema=obj({id:slug,type:{const:assemblyKind},layout:obj(
  requiredState:{enum:portalStates}})}},puzzleFields);
 export const spiritPuzzleSchema=obj({id:slug,type:{const:spiritAssemblyKind},layout:obj({spirit:pt}),attachments:obj({}),
  bindings:obj({spirit:bindingPinSchema}),scale:obj({spirit:integer(10,300)}),zOrder:zSchema(['spirit'])},puzzleFields);
-export const validAssemblyContent=v=>mapFields(v,['title','mapId','puzzles'])&&text(v.title,100)&&officialId(v.mapId)&&validPuzzles(v.puzzles);
-export const assemblyContentSchema=obj({title:string(1,100),mapId:oid,puzzles:{type:'array',minItems:0,maxItems:32,items:{oneOf:[wellPuzzleSchema,spiritPuzzleSchema]}}});
+
+export function validStoryFlow(v){
+ if(v===null)return true;
+ const fields=(o,k)=>o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length===k.length&&k.every(x=>Object.hasOwn(o,x));
+ const oid=x=>typeof x==='string'&&/^request\.official\.[a-f0-9]{64}$/u.test(x);
+ const key=x=>typeof x==='string'&&/^[a-z][a-z0-9-]{0,63}$/u.test(x);
+ const bounded=(n,l,r)=>Number.isInteger(n)&&n>=l&&n<=r;
+ if(!fields(v,['storyId','storyRevision','storyOfficialId','triggers'])||!oid(v.storyId)||!oid(v.storyOfficialId)||
+    !Number.isSafeInteger(v.storyRevision)||v.storyRevision<1||!Array.isArray(v.triggers)||!v.triggers.length||v.triggers.length>32)return false;
+ const seen=new Set();
+ return v.triggers.every(t=>{
+  const area=t?.kind==='area.enter';
+  if(!fields(t,['id','kind','targetId','fromBeatId','toBeatId',...(area?['area']:[])])||
+     !['region.enter','area.enter','puzzle.completed'].includes(t.kind)||!['id','targetId','fromBeatId','toBeatId'].every(k=>key(t[k]))||seen.has(t.id)||
+     area&&(!fields(t.area,['x','y','radius'])||!bounded(t.area.x,0,100)||!bounded(t.area.y,0,100)||!bounded(t.area.radius,1,35)))return false;
+  seen.add(t.id);return true;
+ });
+}
+
+const flowKey=string(1,64,'^[a-z][a-z0-9-]{0,63}$');
+const flowTrigger=(kind,area)=>obj({id:flowKey,kind:{const:kind},targetId:flowKey,fromBeatId:flowKey,toBeatId:flowKey,
+ ...(area?{area:obj({x:integer(0,100),y:integer(0,100),radius:integer(1,35)})}:{})});
+const storyFlowSchema={oneOf:[{type:'null'},obj({storyId:oid,storyRevision:integer(1,Number.MAX_SAFE_INTEGER),
+ storyOfficialId:oid,triggers:{type:'array',minItems:1,maxItems:32,items:{oneOf:[flowTrigger('region.enter'),flowTrigger('area.enter',true),flowTrigger('puzzle.completed')]}}})]};
+export const validAssemblyContent=v=>mapFields(v,['title','mapId','puzzles',...(Object.hasOwn(v??{},'storyFlow')?['storyFlow']:[])])&&(!Object.hasOwn(v??{},'storyFlow')||validStoryFlow(v.storyFlow))&&text(v.title,100)&&officialId(v.mapId)&&validPuzzles(v.puzzles);
+export const assemblyContentSchema=obj({title:string(1,100),mapId:oid,puzzles:{type:'array',minItems:0,maxItems:32,items:{oneOf:[wellPuzzleSchema,spiritPuzzleSchema]}},storyFlow:storyFlowSchema},['title','mapId','puzzles']);
 const wellNoteSchema=obj({id:slug,type:{const:assemblyKind},intent:string(0,1000)});
 const spiritNoteSchema=obj({id:slug,type:{const:spiritAssemblyKind},intent:string(0,1000),prop:pinSchema});
 export const assemblyPayloadSchemas=assemblySchemas.map((schemaVersion,i)=>obj({schemaVersion:{const:schemaVersion},projectId:{const:'binari'},

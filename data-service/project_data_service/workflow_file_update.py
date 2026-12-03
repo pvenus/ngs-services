@@ -7,7 +7,7 @@ from .filex_read import canonical,digest
 from .workflow_cinematic import WorkflowCinematic,CinematicConflict,need,keys,match,serve as serve_workflow
 from .workflow_cinematic_sequence import exact_claim,strict_json,OFFICIAL,SAFE_INT
 from .filex_writer_binding import writer as connect
-from .assembly_contract import content as assembly_content,MAX_REV as ASSEMBLY_MAX_REV,SPIRIT_TYPE,playable,affected_conditions_exist,definitions_preserved,state as assembly_state
+from .assembly_contract import content as assembly_content,MAX_REV as ASSEMBLY_MAX_REV,SPIRIT_TYPE,playable,affected_conditions_exist,definitions_preserved,state as assembly_state,story_targets
 from .workflow_assembly import WRITER as ASSEMBLY_WRITER,ref as assembly_ref
 from .workflow_map import WRITER as MAP_WRITER,graph_valid, preserve_perspective,changed_decoration_pins,ref as map_ref
 
@@ -85,7 +85,7 @@ class AssemblyMetadata:
     def matches(self,result,oid,aid,rev,content,*,provider=None):
         return (assembly_state(result) and result['assemblyId']==aid and result['revision']==rev and
                 result['officialRequestId']==oid and result['title']==content['title'] and
-                result['map']['mapId']==content['mapId'] and result['puzzles']==content['puzzles'])
+                result['map']['mapId']==content['mapId'] and result['puzzles']==content['puzzles'] and ('storyFlow' not in content or result.get('storyFlow')==content['storyFlow']))
     def write(self,provider,oid,p):
         aid=p['target']['path'];expected=p['expected'];content=p['content'];rev=expected['revision']+1
         prior=provider.storage(ASSEMBLY_WRITER+'/revision',{'assemblyId':aid,'revision':expected['revision']},missing=True)
@@ -106,6 +106,23 @@ class AssemblyMetadata:
         if not affected_conditions_exist(prior['puzzles'],rows,graph):
             raise CinematicConflict('FILE_UPDATE_ASSEMBLY_PORTAL_MISSING')
         if not playable(graph,rows):raise CinematicConflict('FILE_UPDATE_ASSEMBLY_ROUTE_NOT_PLAYABLE')
+        flow=content.get('storyFlow',prior.get('storyFlow'))
+        if not story_targets(flow,graph,rows):raise CinematicConflict('ASSEMBLY_STORY_TRIGGER_TARGET_MISSING')
+        if flow is not None and flow!=prior.get('storyFlow'):
+            from .story_contract import WRITER as STORY_WRITER,state as story_state
+            try:
+                story=provider.storage(STORY_WRITER+'/result',{'storyId':flow['storyId'],'revision':flow['storyRevision'],
+                    'officialRequestId':flow['storyOfficialId'],'current':True},missing=True)
+            except ValueError as e:
+                if str(e) not in ('FILEX_CAS_HTTP_400','FILE_UPDATE_REVISION_CONFLICT'):raise
+                raise CinematicConflict('ASSEMBLY_STORY_PIN_STALE') from e
+            if not story_state(story):raise CinematicConflict('ASSEMBLY_STORY_PIN_STALE')
+            by_beat={b['id']:i for i,b in enumerate(story['script']['beats'])}
+            last=-1
+            for t in flow['triggers']:
+                start,end=by_beat.get(t['fromBeatId'],-1),by_beat.get(t['toBeatId'],-1)
+                if start<=last or end<start:raise CinematicConflict('ASSEMBLY_STORY_BEAT_RANGE_INVALID')
+                last=end
         unique={tuple(sorted(pin.items())):pin for x in rows if x['type']!=SPIRIT_TYPE for pin in x['bindings'].values()}
         provider.verify_prop_pins(list(unique.values()))
         prior_spirit={x['id']:x['bindings']['spirit'] for x in prior['puzzles'] if x['type']==SPIRIT_TYPE}
@@ -116,6 +133,7 @@ class AssemblyMetadata:
                                   for pin in changed.values()],
                                  unavailable='FILE_UPDATE_ASSEMBLY_SPIRIT_PROP_UNAVAILABLE',decorations=True)
         next_state={**prior,'revision':rev,'updatedAt':int(time.time()*1000),'officialRequestId':oid,'puzzles':rows}
+        if 'storyFlow' in content:next_state['storyFlow']=flow
         return provider.storage(ASSEMBLY_WRITER+'/metadata-update',{'expected':expected,'state':next_state})
 
 class TitleMetadata:
