@@ -414,7 +414,7 @@ def seq_frame_meta(value,index=None,*,qhd=False):
  return value
 
 def seq_manifest(m):
- require(type(m)is dict and set(m)-{'title'} in (SEQUENCE_KEYS,SEQUENCE_KEYS|{'group'},SEQUENCE_KEYS|{'group','upscale'},SEQUENCE_KEYS|{'upscale'}) and m['schemaVersion']=='ngs.cinematic-sequence-result.v1' and
+ require(type(m)is dict and set(m)-{'title','generation'} in (SEQUENCE_KEYS,SEQUENCE_KEYS|{'group'},SEQUENCE_KEYS|{'group','upscale'},SEQUENCE_KEYS|{'upscale'}) and m['schemaVersion']=='ngs.cinematic-sequence-result.v1' and
   m['projectId']=='binari' and cinematic_match(m['officialRequestId'],CINEMATIC_ID) and
   cinematic_match(m['sourceSha256'],CINEMATIC_DIGEST) and type(m['masterFps'])is int and m['masterFps'] in (16,24) and
   type(m['frameCount'])is int and
@@ -424,6 +424,12 @@ def seq_manifest(m):
   title=m['title']
   require('group' not in m and type(title)is str and 1<=len(title)<=120 and len(title.encode('utf-8'))<=480 and
     title.strip()==title and not any(ord(c)<32 or ord(c)==127 for c in title),'sequence title')
+ if 'generation' in m:
+  v=m['generation'];prompt=v.get('motionPrompt') if type(v)is dict else None
+  require('group' not in m and 'upscale' not in m and 'title' in m and type(v)is dict and set(v)=={'seed','steps','motionPrompt'} and
+   type(v['seed'])is int and 0<=v['seed']<2**48 and type(v['steps'])is int and v['steps'] in (4,8,12,16,20) and
+   type(prompt)is str and 1<=len(prompt)<=1000 and len(prompt.encode('utf-8'))<=2000 and prompt.strip()==prompt and
+   not re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]|\bembedding:',prompt,re.I),'sequence generation settings')
  playback=sequence_playback(m['playback'])
  compact='group' in m and playback['durationFrames']==84 and len(playback['speedCurve'])==1 and playback['speedCurve'][0]['rate']==1/6
  grouped='group' in m
@@ -531,6 +537,12 @@ class CinematicSequenceStore(CinematicStore):
   raw=self._read(folder/'manifest.json',64*1024)
   m=seq_manifest(json.loads(raw))
   require(m['officialRequestId']==oid and wire(m)==raw,'sequence receipt integrity')
+  settings=folder/'generation.json'
+  if settings.exists() or settings.is_symlink():
+   payload=self._read(settings,8192);data=json.loads(payload)
+   require(type(data)is dict and set(data)=={'manifestSha256','generation'} and
+    data['manifestSha256']==hashlib.sha256(raw).hexdigest() and wire(data)==payload,'sequence settings integrity')
+   m=seq_manifest({**m,'generation':data['generation']})
   scene=self._located_scene('sequences',oid)
   require(scene is None or scene.name==m['sourceSha256'] and not m.get('group'),'sequence scene integrity')
   self._seq_verify_frames(folder,m)
@@ -614,8 +626,16 @@ class CinematicSequenceStore(CinematicStore):
     return manifest
    stage=self._seq_dir('.staged-'+oid+attempt)
    self._seq_verify_frames(stage,manifest)
-   self.write(stage/'manifest.json',wire(manifest))
-   require(self._read(stage/'manifest.json',64*1024)==wire(manifest),'sequence pre-publication manifest readback')
+   # Keep the playback manifest byte-compatible with already installed readers.
+   raw=wire({k:v for k,v in manifest.items() if k!='generation'})
+   self.write(stage/'manifest.json',raw)
+   require(self._read(stage/'manifest.json',64*1024)==raw,'sequence pre-publication manifest readback')
+   if 'generation' in manifest:
+    settings=wire({'manifestSha256':hashlib.sha256(raw).hexdigest(),'generation':manifest['generation']})
+    self.write(stage/'generation.json',settings)
+    require(self._read(stage/'generation.json',8192)==settings,'sequence pre-publication settings readback')
+   elif (stage/'generation.json').exists() or (stage/'generation.json').is_symlink():
+    raise Conflict('sequence staged settings changed')
    if catalog is not None:
     entry=self.sequence_location(manifest)
     final=self.located_sequence(oid,entry)

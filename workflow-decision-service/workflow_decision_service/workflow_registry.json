@@ -4050,7 +4050,7 @@
     "candidateCount": 1,
     "modelCalls": 1,
     "dependsOn": [],
-    "description": "Generate one named cinematic animation from a pinned still and a motion brief, using native 512x256 PNG frames in their original order. Request has no timeline input.",
+    "description": "Generate one named cinematic animation from a pinned still and a motion brief, using native 512x256 PNG frames in their original order. Optional seed is a pinned 48-bit integer at the selected FPS, frame count and step grid; seeded results preserve their render settings. Request has no timeline input.",
     "inputs": [
       "sourceSha256",
       "title",

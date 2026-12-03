@@ -64,7 +64,8 @@ export function verifyCinematicSequenceReadback(candidate,value){
     (reduced&&c.downscale!==2)||c.method!=='reference-palette-v1'||typeof h!=='string'||h.length!==64||!/^[a-f0-9]{64}$/u.test(h))return false;
   }else if(reduced)return false;
  }
- const keys=Object.keys(m??{}).filter(k=>k!=='upscale'&&k!=='title').sort().join(',');
+ if(candidate.generation===undefined?Object.hasOwn(m??{},'generation'):!m?.generation||canonical(m.generation)!==canonical(candidate.generation))return false;
+ const keys=Object.keys(m??{}).filter(k=>!['upscale','title','generation'].includes(k)).sort().join(',');
  if(candidate.group&&Object.hasOwn(m??{},'title')||candidate.title!==undefined&&m?.title!==candidate.title||
     Object.hasOwn(m??{},'title')&&(!validCinematicSequenceTitle(m.title)||!candidate.sequenceId&&candidate.title===undefined))return false;
  return m&&keys===(candidate.group?'frameCount,frames,group,height,masterFps,officialRequestId,playback,projectId,schemaVersion,sourceSha256,width':'frameCount,frames,height,masterFps,officialRequestId,playback,projectId,schemaVersion,sourceSha256,width')&&

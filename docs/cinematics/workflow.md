@@ -151,3 +151,14 @@ derivative-aware Local reader before turning on the production path.
 ### Named native animation
 
 New requests use `ngs.cinematic-sequence-generate.v4`: one source hash, title, motion brief, and explicit frameCount, fps, and steps. The default is 81 frames at 16 fps and 20 steps. The UI accepts 17–81 frames in increments of four, 16 or 24 fps, and 4–20 sampling steps in increments of four. The editor sends no timeline; native playback duration equals the chosen frame count. The v3 fixed 81/16 contract remains readable. Existing v1/v2 PNG sequences (45 frames at 24 fps), legacy timelines and MP4s are preserved for existing consumers and do not drive this preview. A 2× derivative uses the original title plus an upscale label and processing completion timestamp in KST; the UI also shows a separate badge.
+
+
+### Cinematic generation settings
+The optional `seed` on `ngs.cinematic-sequence-generate.v4` is an integer from 0 to
+281474976710655. The client pins it before intake; the Planner and resident pass it
+unchanged, including on retries. PDS requires exact match between the official request
+and the publication receipt. Filex publishes `generation.json` atomically alongside
+the original PNG sequence, keyed by the unchanged playback manifest SHA-256. Raw
+playback pins, title exports, legacy clients and older unseeded requests remain
+compatible. Upscale does not regenerate; its detail can read the original settings
+through the recorded source sequence ID.

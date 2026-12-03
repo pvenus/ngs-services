@@ -157,6 +157,9 @@ def verify_manifest(m,oid,inp,group=None,original=None,stored_derivative=False,*
     need((not upscale or group is not None or original is not None) and (not compact or upscale) and (original is None or upscale))
     fields=MANIFEST if group is None else MANIFEST|{'group'}
     if upscale:fields=fields|{'upscale'}
+    if 'seed' in inp:
+        fields=fields|{'generation'}
+        need(m.get('generation')=={k:inp[k] for k in ('seed','steps','motionPrompt')})
     if original is not None:
         # Published legacy derivatives did not have a timestamp. Read their
         # stored title as-is; new writes must bind the name to the source.
@@ -227,7 +230,7 @@ def sequence_graph(db,oid):
     p=strict_json(payload)
     custom=r['schema_version']==SETTINGS_SCHEMA
     named=custom or r['schema_version'] in (NAMED_SCHEMA,NATIVE_81_SCHEMA)
-    need(keys(p,('schemaVersion','projectId','sourceSha256','motionPrompt','title' if named else 'playback',*(SETTINGS_FIELDS if custom else ()))) and p['schemaVersion']==r['schema_version'] and
+    need(keys(p,('schemaVersion','projectId','sourceSha256','motionPrompt','title' if named else 'playback',*(SETTINGS_FIELDS if custom else ()),*(('seed',) if custom and 'seed' in p else ()))) and p['schemaVersion']==r['schema_version'] and
          p['projectId']=='binari' and match(p['sourceSha256'],HASH) and sha256(payload).hexdigest()==r['payload_sha256'])
     inp={k:p[k] for k in ('sourceSha256','motionPrompt')}
     inp['playback']={**NATIVE_PLAYBACK,'durationFrames':CINEMATIC_COUNT} if r['schema_version']==NATIVE_81_SCHEMA else NATIVE_PLAYBACK if named else p['playback']
@@ -235,6 +238,9 @@ def sequence_graph(db,oid):
         need(all(type(p[k]) is int for k in SETTINGS_FIELDS) and p['fps'] in (16,24) and p['steps'] in (4,8,12,16,20) and
              p['frameCount'] in range(17,82,4))
         inp.update({k:p[k] for k in SETTINGS_FIELDS})
+        if 'seed' in p:
+            need(type(p['seed']) is int and 0<=p['seed']<2**48)
+            inp['seed']=p['seed']
         inp['playback']={**NATIVE_PLAYBACK,'durationFrames':p['frameCount']}
     if named:
         need(valid_title(p['title']))
