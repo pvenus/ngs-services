@@ -25,8 +25,8 @@ export const cinematicResultRef=id=>'binari/cinematics/results/'+id+'.json';
 
 
 export const cinematicSequenceType='cinematic.sequence.generate',cinematicSequenceSchema='ngs.cinematic-sequence-generate.v1';
-export const cinematicSequenceNamedSchema='ngs.cinematic-sequence-generate.v2';
-export const nativeCinematicPlayback=()=>({durationFrames:45,speedCurve:[{frame:0,rate:1}],cameraCurve:[{frame:0,zoom:1,x:.5,y:.5}]});
+export const cinematicSequenceNamedSchema='ngs.cinematic-sequence-generate.v2',cinematicSequence81Schema='ngs.cinematic-sequence-generate.v3';
+export const nativeCinematicPlayback=(schema)=>({durationFrames:schema===cinematicSequence81Schema?81:45,speedCurve:[{frame:0,rate:1}],cameraCurve:[{frame:0,zoom:1,x:.5,y:.5}]});
 export const validCinematicSequenceTitle=v=>cleanText(v,120,480)&&!/[\x00-\x1f\x7f]/u.test(v);
 export const cinematicSequenceTask='cinematic_sequence_render',cinematicSequenceTaskType='cinematic.sequence.generate.render';
 const exact=(o,k)=>o!==null&&typeof o==='object'&&!Array.isArray(o)&&
@@ -50,8 +50,8 @@ const legacyCinematicSequencePayloadSchema={...cinematicPayloadSchema,required:s
 
 const namedSequenceKeys=[...keys,'title'].sort();
 export const cinematicSequencePayloadSchema={oneOf:[legacyCinematicSequencePayloadSchema,
- {...cinematicPayloadSchema,required:namedSequenceKeys,properties:{...cinematicPayloadSchema.properties,
- schemaVersion:{const:cinematicSequenceNamedSchema},title:{type:'string',minLength:1,maxLength:120}}}]};
+ ...[cinematicSequenceNamedSchema,cinematicSequence81Schema].map(schema=>({...cinematicPayloadSchema,required:namedSequenceKeys,properties:{...cinematicPayloadSchema.properties,
+ schemaVersion:{const:schema},title:{type:'string',minLength:1,maxLength:120}}}))]};
 export function validCinematicPlayback(v){
  if(!exact(v,playbackKeys)||!integer(v.durationFrames,1,1440))return false;
  const points=(rows,fields,check)=>Array.isArray(rows)&&rows.length>=1&&rows.length<=128&&
@@ -66,7 +66,7 @@ function sortValue(v){
  return v;
 }
 export function validateCinematicSequence(p,projectId){
- const named=p?.schemaVersion===cinematicSequenceNamedSchema;
+ const named=[cinematicSequenceNamedSchema,cinematicSequence81Schema].includes(p?.schemaVersion);
  if(named?(!exact(p,namedSequenceKeys)||!validCinematicSequenceTitle(p.title)):
    (!exact(p,sequenceKeys)||p.schemaVersion!==cinematicSequenceSchema||!validCinematicPlayback(p.playback)))
   throw Error(cinematicInvalid);

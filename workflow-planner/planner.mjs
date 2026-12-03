@@ -238,7 +238,7 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
  if(row.requestType===cinematicSequenceType){
   const {sourceSha256,motionPrompt,playback,title}=row.payload;
   return {payload,tasks:[{id:'workflow.task.'+sha(canonical([row.officialRequestId,cinematicSequenceTask])),
-   key:cinematicSequenceTask,type:cinematicSequenceTaskType,workerType:'animation',dependsOn:null,input:{sourceSha256,motionPrompt,playback:playback??nativeCinematicPlayback(),...(title===undefined?{}:{title})}}]};
+   key:cinematicSequenceTask,type:cinematicSequenceTaskType,workerType:'animation',dependsOn:null,input:{sourceSha256,motionPrompt,playback:playback??nativeCinematicPlayback(row.payload.schemaVersion),...(title===undefined?{}:{title})}}]};
  }
  if(row.requestType===cinematicType){
   const {sourceSha256,motionPrompt}=row.payload;
@@ -831,7 +831,7 @@ export class PlannerStore{
      if(!plan||rows.length!==1||!exactStoredTask(rows[0],plan.tasks[0])||rows[0].result_ref!==resultRef)continue;
      result.push({official_request_id:row.official_request_id,publication:{
       family:sequence?'cinematic-sequence':'cinematic',officialRequestId:row.official_request_id,resultRef,sourceSha256:plan.tasks[0].input.sourceSha256,
-      ...(sequence?{playback:plan.tasks[0].input.playback,...(plan.tasks[0].input.title===undefined?{}:{title:plan.tasks[0].input.title})}:{})}});
+      ...(sequence?{...(row.schema_version==='ngs.cinematic-sequence-generate.v3'?{native81:true}:{}),playback:plan.tasks[0].input.playback,...(plan.tasks[0].input.title===undefined?{}:{title:plan.tasks[0].input.title})}:{})}});
      continue;
     }
     if(propTypes.includes(row.request_type)){

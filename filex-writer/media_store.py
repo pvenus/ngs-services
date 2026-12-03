@@ -385,6 +385,7 @@ SEQUENCE_QHD_FRAME=16*1024*1024
 QHD_PROOF={'method':'uniform-resize-v1','width':2560,'height':1440}
 SEQUENCE_MAX_TOTAL=64*1024*1024
 SEQUENCE_FRAME_COUNT=45
+CINEMATIC_FRAME_COUNT=81
 SEQUENCE_KEYS={'schemaVersion','projectId','officialRequestId','sourceSha256','width','height',
                'masterFps','frameCount','frames','playback'}
 
@@ -407,7 +408,7 @@ def sequence_playback(p):
 
 def seq_frame_meta(value,index=None,*,qhd=False):
  require(type(value)is dict and set(value)=={'index','sha256','bytes'} and
-  type(value['index'])is int and 0<=value['index']<SEQUENCE_FRAME_COUNT and
+  type(value['index'])is int and 0<=value['index']<CINEMATIC_FRAME_COUNT and
   (index is None or value['index']==index) and cinematic_match(value['sha256'],CINEMATIC_DIGEST) and
   type(value['bytes'])is int and 0<value['bytes']<=(SEQUENCE_QHD_FRAME if qhd else SEQUENCE_MAX_FRAME),'sequence frame metadata')
  return value
@@ -415,7 +416,7 @@ def seq_frame_meta(value,index=None,*,qhd=False):
 def seq_manifest(m):
  require(type(m)is dict and set(m)-{'title'} in (SEQUENCE_KEYS,SEQUENCE_KEYS|{'group'},SEQUENCE_KEYS|{'group','upscale'},SEQUENCE_KEYS|{'upscale'}) and m['schemaVersion']=='ngs.cinematic-sequence-result.v1' and
   m['projectId']=='binari' and cinematic_match(m['officialRequestId'],CINEMATIC_ID) and
-  cinematic_match(m['sourceSha256'],CINEMATIC_DIGEST) and type(m['masterFps'])is int and m['masterFps']==24 and
+  cinematic_match(m['sourceSha256'],CINEMATIC_DIGEST) and type(m['masterFps'])is int and m['masterFps'] in (16,24) and
   type(m['frameCount'])is int and
   all(type(m[k])is int for k in ('width','height')) and
   type(m['frames'])is list,'sequence manifest')
@@ -425,7 +426,9 @@ def seq_manifest(m):
     title.strip()==title and not any(ord(c)<32 or ord(c)==127 for c in title),'sequence title')
  playback=sequence_playback(m['playback'])
  compact='group' in m and playback['durationFrames']==84 and len(playback['speedCurve'])==1 and playback['speedCurve'][0]['rate']==1/6
- count=8 if compact else SEQUENCE_FRAME_COUNT
+ native81=m['masterFps']==16
+ require(not native81 or 'group' not in m,'sequence rate')
+ count=8 if compact else CINEMATIC_FRAME_COUNT if native81 else SEQUENCE_FRAME_COUNT
  require(m['frameCount']==count and len(m['frames'])==count and (not compact or 'upscale' in m),'sequence frame count')
  qhd=False
  bg_derived='group' in m and type(m.get('upscale'))is dict and 'sourceSequenceId' in m['upscale']
@@ -555,7 +558,7 @@ class CinematicSequenceStore(CinematicStore):
     raw=self._read(final/'manifest.json',64*1024)
     m=seq_manifest(json.loads(raw))
     require(wire(m)==raw and m['officialRequestId']==oid,'sequence receipt integrity')
-    if m['frames'][index]!=meta or self._read(self._seq_frames(final)/name,frame_limit)!=data:
+    if index>=len(m['frames']) or m['frames'][index]!=meta or self._read(self._seq_frames(final)/name,frame_limit)!=data:
      raise Conflict('immutable sequence frame')
    else:
     stage=self._seq_dir('.staged-'+oid+attempt)
@@ -567,7 +570,7 @@ class CinematicSequenceStore(CinematicStore):
      if folder.exists():
       for f in folder.iterdir():
        n=f.lstat()
-       require(re.fullmatch(r'00(?:[0-3][0-9]|4[0-4])\.png',f.name) and stat.S_ISREG(n.st_mode) and n.st_nlink==1 and
+       require(re.fullmatch(r'00(?:[0-7][0-9]|80)\.png',f.name) and stat.S_ISREG(n.st_mode) and n.st_nlink==1 and
         0<n.st_size<=frame_limit,'sequence stage integrity')
        saved+=n.st_size
      require(saved+len(data)<=SEQUENCE_MAX_TOTAL*(2 if max(geometry)>512 else 1),'sequence stage byte budget')
@@ -598,6 +601,7 @@ class CinematicSequenceStore(CinematicStore):
       'sourceSequenceId' not in pin.get('upscale',{}),'background upscale source kind')
      self._ensure_unretired_source(group['backgroundSha256'])
     require(pin['sourceSha256']==manifest['sourceSha256'] and
+     (pin['masterFps'],pin['frameCount'])==(manifest['masterFps'],manifest['frameCount']) and
      (pin['width'],pin['height'])==(manifest['upscale']['sourceWidth'],manifest['upscale']['sourceHeight']) and
      (not hasattr(self,'_archived') or original not in self._archived()),'sequence upscale source pin')
     timeline=self._playback_current(pin_folder,pin)
@@ -1962,7 +1966,7 @@ def title_verify_pins(store,content):
         manifest=json.loads(title_pinned_bytes(store,path,p,65536))
         title_need(type(manifest)is dict and manifest.get('schemaVersion')=='ngs.cinematic-sequence-result.v1' and
              manifest.get('projectId')=='binari' and manifest.get('officialRequestId')==oid and
-             'group' not in manifest and manifest.get('masterFps')==24 and
+             'group' not in manifest and (manifest.get('masterFps')==24 or (manifest.get('masterFps'),manifest.get('frameCount'))==(16,CINEMATIC_FRAME_COUNT)) and
              title_integer(manifest.get('frameCount'),1,2000) and type(manifest.get('frames'))is list and
              len(manifest['frames'])==manifest['frameCount'] and type(manifest.get('playback'))is dict and
              title_integer(manifest['playback'].get('durationFrames'),1,1440) and

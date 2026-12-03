@@ -150,4 +150,4 @@ derivative-aware Local reader before turning on the production path.
 
 ### Named native animation
 
-New requests use `ngs.cinematic-sequence-generate.v2`: one source hash, title, and motion brief. The editor sends no timeline. The worker publishes the title and 45 native PNG frames, which NGS plays in native 24 fps order without speed or camera edits. Legacy timelines and MP4s are preserved for existing consumers and do not drive this preview. A 2× derivative uses the original title plus an upscale label and processing completion timestamp in KST; the UI also shows a separate badge.
+New requests use `ngs.cinematic-sequence-generate.v3`: one source hash, title, and motion brief. The editor sends no timeline. The worker publishes the title and 81 native PNG frames, which NGS plays in native 16 fps order without speed or camera edits. Existing v1/v2 PNG sequences (45 frames at 24 fps), legacy timelines and MP4s are preserved for existing consumers and do not drive this preview. A 2× derivative uses the original title plus an upscale label and processing completion timestamp in KST; the UI also shows a separate badge.

@@ -42,7 +42,8 @@ export function verifyCinematicSequenceReadback(candidate,value){
  const m=value.manifest;
  const upscale=Object.hasOwn(m??{},'upscale');
  const compact=!!candidate.group&&candidate.playback?.durationFrames===84&&candidate.playback?.speedCurve?.[0]?.rate===1/6;
- const count=compact?8:45,reduced=compact&&candidate.group.variant==='pixel';
+ const native81=!candidate.group&&(candidate.native81===true||Boolean(candidate.sequenceId)&&m?.masterFps===16);
+ const count=compact?8:native81?81:45,reduced=compact&&candidate.group.variant==='pixel';
  const final=m?.upscale?.finalGeometry,qhd=final!==undefined;
  if(qhd&&(!compact||candidate.sequenceId||Object.keys(final??{}).sort().join(',')!=='height,method,width'||
     final.method!=='uniform-resize-v1'||final.width!==2560||final.height!==1440||
@@ -68,7 +69,7 @@ export function verifyCinematicSequenceReadback(candidate,value){
  return m&&keys===(candidate.group?'frameCount,frames,group,height,masterFps,officialRequestId,playback,projectId,schemaVersion,sourceSha256,width':'frameCount,frames,height,masterFps,officialRequestId,playback,projectId,schemaVersion,sourceSha256,width')&&
   (!candidate.group||canonical(candidate.group)===canonical(m.group))&&
   m.schemaVersion==='ngs.cinematic-sequence-result.v1'&&m.projectId==='binari'&&m.officialRequestId===candidate.officialRequestId&&
-  m.sourceSha256===candidate.sourceSha256&&m.frameCount===count&&m.masterFps===24&&
+  m.sourceSha256===candidate.sourceSha256&&m.frameCount===count&&m.masterFps===(native81?16:24)&&
   (upscale||[m.width,m.height].every(n=>Number.isSafeInteger(n)&&n>=128&&n<=512&&n%32===0))&&
   validCinematicPlayback(m.playback)&&canonical(m.playback)===canonical(candidate.playback)&&
   Array.isArray(m.frames)&&m.frames.length===count&&m.frames.every((f,i)=>f&&Object.keys(f).sort().join(',')==='bytes,index,sha256'&&
