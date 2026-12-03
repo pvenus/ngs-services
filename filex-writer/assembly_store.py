@@ -166,6 +166,10 @@ def call(store,operation,body):
             m=map_state(store,{'mapId':body['map']['mapId']})
             if any(m[k]!=body['map'][k] for k in ('mapId','revision','officialRequestId')):raise Conflict('assembly map pin stale')
         need(playable(m['graph'],body['puzzles']) and story_targets(body.get('storyFlow'),m['graph'],body['puzzles']))
+        if body.get('bgm') and (not h or previous.get('bgm')!=body['bgm']):
+            from media_store import verify_published_bgm
+            try:verify_published_bgm(store,store.root.parent,body['bgm'])
+            except (ValueError,OSError) as exc:raise Conflict('ASSEMBLY_BGM_PIN_UNAVAILABLE') from exc
         raw=wire(body)+b'\n';need(len(raw)<=LIMIT)
         target=p/f'{n}.json';need(not target.is_symlink() and not (p/'revision.json').is_symlink())
         # The head is the commit point. A non-visible orphan may be rewritten.

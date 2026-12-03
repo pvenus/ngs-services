@@ -85,7 +85,7 @@ class AssemblyMetadata:
     def matches(self,result,oid,aid,rev,content,*,provider=None):
         return (assembly_state(result) and result['assemblyId']==aid and result['revision']==rev and
                 result['officialRequestId']==oid and result['title']==content['title'] and
-                result['map']['mapId']==content['mapId'] and result['puzzles']==content['puzzles'] and ('storyFlow' not in content or result.get('storyFlow')==content['storyFlow']))
+                result['map']['mapId']==content['mapId'] and result['puzzles']==content['puzzles'] and all(k not in content or result.get(k)==content[k] for k in ('storyFlow','bgm')))
     def write(self,provider,oid,p):
         aid=p['target']['path'];expected=p['expected'];content=p['content'];rev=expected['revision']+1
         prior=provider.storage(ASSEMBLY_WRITER+'/revision',{'assemblyId':aid,'revision':expected['revision']},missing=True)
@@ -134,6 +134,7 @@ class AssemblyMetadata:
                                  unavailable='FILE_UPDATE_ASSEMBLY_SPIRIT_PROP_UNAVAILABLE',decorations=True)
         next_state={**prior,'revision':rev,'updatedAt':int(time.time()*1000),'officialRequestId':oid,'puzzles':rows}
         if 'storyFlow' in content:next_state['storyFlow']=flow
+        if 'bgm' in content:next_state['bgm']=content['bgm']
         return provider.storage(ASSEMBLY_WRITER+'/metadata-update',{'expected':expected,'state':next_state})
 
 class TitleMetadata:

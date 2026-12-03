@@ -148,10 +148,12 @@ def story_targets(flow,graph,rows):
     puzzles_ids={r['id'] for r in rows}
     return all(t['targetId'] in (puzzles_ids if t['kind']=='puzzle.completed' else regions) for t in flow['triggers'])
 
+def bgm_pin(v):
+    return v is None or (keys(v,('id','sha256')) and match(v['id'],r'(?:request[.]official|audio[.]import)[.][a-f0-9]{64}') and match(v['sha256'],r'[a-f0-9]{64}'))
 def content(v):
-    return keys(v,('title','mapId','puzzles')+(('storyFlow',) if type(v)is dict and 'storyFlow' in v else ())) and story_flow(v.get('storyFlow')) and clean(v['title'],100) and match(v['mapId'],OID) and puzzles(v['puzzles'])
+    return keys(v,('title','mapId','puzzles')+tuple(k for k in ('storyFlow','bgm') if type(v)is dict and k in v)) and bgm_pin(v.get('bgm')) and story_flow(v.get('storyFlow')) and clean(v['title'],100) and match(v['mapId'],OID) and puzzles(v['puzzles'])
 def state(v):
-    return (keys(v,FIELDS+(('storyFlow',) if type(v)is dict and 'storyFlow' in v else ())) and story_flow(v.get('storyFlow')) and v['schemaVersion']==STATE and v['projectId']=='binari' and
+    return (keys(v,FIELDS+tuple(k for k in ('storyFlow','bgm') if type(v)is dict and k in v)) and bgm_pin(v.get('bgm')) and story_flow(v.get('storyFlow')) and v['schemaVersion']==STATE and v['projectId']=='binari' and
             all(match(v[k],OID) for k in ('assemblyId','officialRequestId')) and int_range(v['revision'],1,MAX_REV) and
             int_range(v['updatedAt'],1,2**53-1) and clean(v['title'],100) and
             keys(v['map'],('mapId','revision','officialRequestId')) and

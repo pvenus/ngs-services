@@ -1964,6 +1964,20 @@ def title_pinned_bytes(store,path,pin,limit):
     if hashlib.sha256(raw).hexdigest()!=pin['sha256']:raise Conflict('TITLE_PIN_UNAVAILABLE')
     return raw
 
+def verify_published_bgm(store,project,p):
+    oid=p['id'];base=title_safe(project,'audio','bgm',oid)
+    bgm_catalog=title_safe(project,'bgm','meta','content.json')
+    if bgm_catalog.is_file():base=title_safe(project,'bgm',oid)
+    try:m=title_read(store,title_safe(base,'metadata.json'),32768)
+    except FileNotFoundError:
+        if bgm_catalog.is_file():raise
+        base=title_safe(project,'audio',oid)
+        m=title_read(store,title_safe(base,'metadata.json'),32768)
+    title_need(type(m)is dict and m.get('projectId')=='binari' and
+         (m.get('schemaVersion')=='ngs.audio-import-result.v1' and m.get('id')==oid if oid.startswith('audio.import.')
+          else m.get('officialRequestId')==oid) and type(m.get('audio'))is dict and m['audio'].get('sha256')==p['sha256'])
+    title_pinned_bytes(store,title_safe(base,'audio.wav'),p,24*1024*1024)
+
 def title_verify_pins(store,content):
     """Validate only fixed project asset shapes; never return bytes across scopes."""
     project=store.root.parent
@@ -1993,19 +2007,7 @@ def title_verify_pins(store,content):
              title_integer(manifest['playback'].get('durationFrames'),1,1440) and
              (content['background']['framePercent']==0 or manifest['frameCount']==1 or manifest['playback']['durationFrames']>=2))
         if entry is not None:title_need(manifest.get('sourceSha256')==entry['sourceSha256'])
-        if content['bgm']:
-            p=content['bgm']['asset'];oid=p['id'];base=title_safe(project,'audio','bgm',oid)
-            bgm_catalog=title_safe(project,'bgm','meta','content.json')
-            if bgm_catalog.is_file():base=title_safe(project,'bgm',oid)
-            try:m=title_read(store,title_safe(base,'metadata.json'),32768)
-            except FileNotFoundError:
-                if bgm_catalog.is_file():raise
-                base=title_safe(project,'audio',oid)
-                m=title_read(store,title_safe(base,'metadata.json'),32768)
-            title_need(type(m)is dict and m.get('projectId')=='binari' and
-                 (m.get('schemaVersion')=='ngs.audio-import-result.v1' and m.get('id')==oid if oid.startswith('audio.import.')
-                  else m.get('officialRequestId')==oid) and type(m.get('audio'))is dict and m['audio'].get('sha256')==p['sha256'])
-            title_pinned_bytes(store,title_safe(base,'audio.wav'),p,24*1024*1024)
+        if content['bgm']:verify_published_bgm(store,project,content['bgm']['asset'])
         for button in content['buttons']:
             if not button.get('sound'):continue
             p=button['sound']['asset'];oid=p['id'];base=title_safe(project,'audio','effect',oid)

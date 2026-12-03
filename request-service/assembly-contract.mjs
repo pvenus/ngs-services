@@ -148,8 +148,11 @@ const flowTrigger=(kind,area)=>obj({id:flowKey,kind:{const:kind},targetId:flowKe
  ...(area?{area:obj({x:integer(0,100),y:integer(0,100),radius:integer(1,35)})}:{})});
 const storyFlowSchema={oneOf:[{type:'null'},obj({storyId:oid,storyRevision:integer(1,Number.MAX_SAFE_INTEGER),
  storyOfficialId:oid,triggers:{type:'array',minItems:1,maxItems:32,items:{oneOf:[flowTrigger('region.enter'),flowTrigger('area.enter',true),flowTrigger('puzzle.completed')]}}})]};
-export const validAssemblyContent=v=>mapFields(v,['title','mapId','puzzles',...(Object.hasOwn(v??{},'storyFlow')?['storyFlow']:[])])&&(!Object.hasOwn(v??{},'storyFlow')||validStoryFlow(v.storyFlow))&&text(v.title,100)&&officialId(v.mapId)&&validPuzzles(v.puzzles);
-export const assemblyContentSchema=obj({title:string(1,100),mapId:oid,puzzles:{type:'array',minItems:0,maxItems:32,items:{oneOf:[wellPuzzleSchema,spiritPuzzleSchema]}},storyFlow:storyFlowSchema},['title','mapId','puzzles']);
+const bgmId='^(?:request[.]official|audio[.]import)[.][a-f0-9]{64}$',bgmSha='^[a-f0-9]{64}$';
+const validBgm=v=>v===null||mapFields(v,['id','sha256'])&&typeof v.id==='string'&&new RegExp(bgmId,'u').test(v.id)&&typeof v.sha256==='string'&&new RegExp(bgmSha,'u').test(v.sha256);
+const bgmSchema={oneOf:[{type:'null'},obj({id:{type:'string',pattern:bgmId},sha256:{type:'string',pattern:bgmSha}})]};
+export const validAssemblyContent=v=>mapFields(v,['title','mapId','puzzles',...(Object.hasOwn(v??{},'storyFlow')?['storyFlow']:[]),...(Object.hasOwn(v??{},'bgm')?['bgm']:[])])&&(!Object.hasOwn(v??{},'bgm')||validBgm(v.bgm))&&(!Object.hasOwn(v??{},'storyFlow')||validStoryFlow(v.storyFlow))&&text(v.title,100)&&officialId(v.mapId)&&validPuzzles(v.puzzles);
+export const assemblyContentSchema=obj({title:string(1,100),mapId:oid,puzzles:{type:'array',minItems:0,maxItems:32,items:{oneOf:[wellPuzzleSchema,spiritPuzzleSchema]}},storyFlow:storyFlowSchema,bgm:bgmSchema},['title','mapId','puzzles']);
 const wellNoteSchema=obj({id:slug,type:{const:assemblyKind},intent:string(0,1000)});
 const spiritNoteSchema=obj({id:slug,type:{const:spiritAssemblyKind},intent:string(0,1000),prop:pinSchema});
 export const assemblyPayloadSchemas=assemblySchemas.map((schemaVersion,i)=>obj({schemaVersion:{const:schemaVersion},projectId:{const:'binari'},

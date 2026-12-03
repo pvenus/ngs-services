@@ -116,7 +116,7 @@ class WorkflowAssembly(WorkflowCinematic):
                   for x in entries]
             need(playable(m['graph'],rows))
         result=self.check(oid,stamp,p,{'schemaVersion':'ngs.assembly.v1','projectId':'binari','assemblyId':aid,
-            'revision':rev,'updatedAt':stamp,'officialRequestId':oid,'title':title,'map':mapping,'puzzles':rows,**({'storyFlow':prior['storyFlow']} if 'assemblyId' in p and 'storyFlow' in prior else {})},scaffold=True)
+            'revision':rev,'updatedAt':stamp,'officialRequestId':oid,'title':title,'map':mapping,'puzzles':rows,**({k:prior[k] for k in ('storyFlow','bgm') if k in prior} if 'assemblyId' in p else {})},scaffold=True)
         return result,self.model_context(m) if 'assemblyId' not in p else None,False
     @staticmethod
     def model_context(m):

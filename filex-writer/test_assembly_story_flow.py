@@ -40,10 +40,21 @@ class StoryFlowFixture(UnifiedFixture):
         ]:
             with self.assertRaisesRegex(CinematicConflict,reason):
                 adapter.write(provider,upd,{**base_request,'content':{**base_request['content'],'storyFlow':invalid}})
-        request={**base_request,'content':{**base_request['content'],'storyFlow':flow}}
+        from hashlib import sha256
+        audio_id=oid('e');wav=b'RIFF' + bytes(4) + b'WAVE'
+        bgm={'id':audio_id,'sha256':sha256(wav).hexdigest()}
+        audio=self.data/'audio'/'bgm'/audio_id
+        audio.mkdir(parents=True)
+        (audio/'audio.wav').write_bytes(wav)
+        (audio/'metadata.json').write_text(json.dumps({'officialRequestId':audio_id,'projectId':'binari','audio':{'sha256':bgm['sha256']}}))
+        request={**base_request,'content':{**base_request['content'],'storyFlow':flow,'bgm':bgm}}
         adapter.validate(request['content'])
         result=adapter.write(provider,upd,request)
-        self.assertEqual(result['storyFlow'],flow);self.assertEqual(result['revision'],2)
+        self.assertEqual(result['storyFlow'],flow);self.assertEqual(result['bgm'],bgm);self.assertEqual(result['revision'],2)
         self.assertEqual(adapter.write(provider,upd,request),result)
         unchanged={**base_request,'expected':{'revision':2,'officialRequestId':upd}}
-        self.assertEqual(adapter.write(provider,oid('f'),unchanged)['storyFlow'],flow)
+        next_=adapter.write(provider,oid('f'),unchanged)
+        self.assertEqual(next_['storyFlow'],flow);self.assertEqual(next_['bgm'],bgm)
+        bgm_only={**base_request,'expected':{'revision':3,'officialRequestId':oid('f')}}
+        removed=adapter.write(provider,oid('1'),{**bgm_only,'content':{**bgm_only['content'],'bgm':None}})
+        self.assertEqual(removed['storyFlow'],flow);self.assertIsNone(removed['bgm'])
