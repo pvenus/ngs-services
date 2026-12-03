@@ -175,6 +175,27 @@ console.log(JSON.stringify(JSON.parse(arg).map(([requestType,payload])=>buildPla
         self.mark('prop_base',10,r['resultRef'])
         detail=self.mark('prop_detail',4)
         self.assertEqual(self.stage(STAGE,'/asset',{'claim':detail,'purpose':'input','index':None},raw=True),original)
+        datum,raw=artifact_store(32,32,40)
+        check={'claim':detail,'resultRef':'prop.detail-rgba.'+datum['sha256']}
+        self.assertEqual(self.stage(STAGE,'/receipt',check),{'status':'absent'})
+        from project_data_service.workflow_save_reservation import inspect_save
+        with inspect_save(detail['taskId']):
+            self.assertEqual(self.stage(STAGE,'/receipt',check,409),
+                             {'error':'WORKFLOW_PROP_STAGE_RECEIPT_UNCERTAIN'})
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE workflow_tasks SET save_started_at=4 WHERE task_id=?",(detail['taskId'],))
+        self.stage(STAGE,'/receipt',check,409)
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE workflow_tasks SET save_started_at=NULL WHERE task_id=?",(detail['taskId'],))
+        self.stage(STAGE,'/receipt',{**check,'claim':attempt},403)
+        self.assertEqual(self.stage(STAGE,'',{'claim':detail,'artifact':{'media':datum,'base64':base64.b64encode(raw).decode()}})['resultRef'],check['resultRef'])
+        self.assertEqual(self.stage(STAGE,'/receipt',check),{'status':'committed','resultRef':check['resultRef']})
+        self.stage(STAGE,'/receipt',{**check,'resultRef':'prop.detail-rgba.'+'f'*64},409)
+        stored=self.actual.staging.root/self.oid/detail['taskId']/'asset.png'
+        stored.write_bytes(b'invalid output')
+        self.stage(STAGE,'/receipt',check,409)
+        stored.write_bytes(raw)
+
         media={}
         for key,lane,claim,dim,color in [('prop_detail','detail',detail,32,40),('prop_pixel','pixel',None,16,80)]:
             cl=claim or self.mark(key,5);datum,b=artifact_store(dim,dim,color)

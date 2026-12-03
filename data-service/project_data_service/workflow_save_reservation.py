@@ -22,6 +22,19 @@ def _leave(task):
     with _ACTIVE_LOCK:
         _ACTIVE.remove(task)
 
+class SaveCheckBusy(ValueError):
+    """An exact stage has a live write in this process."""
+
+@contextmanager
+def inspect_save(task):
+    """Serialize status readback with writes without reserving a new save."""
+    if not _try_enter(task):
+        raise SaveCheckBusy()
+    try:
+        yield
+    finally:
+        _leave(task)
+
 class SaveReservation:
     def __init__(self, verifier, claim):
         self.verifier=verifier

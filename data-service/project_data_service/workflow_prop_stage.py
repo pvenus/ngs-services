@@ -3,7 +3,7 @@ import base64
 from contextlib import contextmanager
 from urllib.parse import urlsplit
 
-from .workflow_save_reservation import save_handoff
+from .workflow_save_reservation import save_handoff,inspect_save,SaveCheckBusy
 from .filex_read import digest
 from .workflow_delete_claim import ClaimDenied
 from .prop_package_contract import sha,all_media
@@ -19,11 +19,13 @@ from .workflow_prop_package import Denied,Stale,WRITER,keys,need
 
 STAGE='/v1/props/ownership/workflow-stage'
 DESIGN_ROUTE='/v1/props/ownership/workflow-design'
-ROUTES=(STAGE,STAGE+'/read',STAGE+'/asset',DESIGN_ROUTE,DESIGN_ROUTE+'/read')
+ROUTES=(STAGE,STAGE+'/read',STAGE+'/asset',STAGE+'/receipt',DESIGN_ROUTE,DESIGN_ROUTE+'/read')
 MAX_BODY=57*1024*1024
 MAX_IMAGE_REFERENCE=8*1024*1024
 
 class Waiting(ValueError):pass
+class ReceiptUncertain(ValueError):pass
+DERIVATION_STAGES=(DETAIL,PIXEL_DETAIL,PIXEL,SPIRIT,MOTION_DETAIL,MOTION_PIXEL)
 class ReferenceChanged(ValueError):pass
 def _source(t):return {k:t[k] for k in ('taskId','resultRef')}
 def _replace_scales(rows):return rows[PUBLISH]['task_type']==SCALE_REPLACE_PUBLISH
@@ -362,6 +364,29 @@ class RealPropAuthority:
             if key==DESIGN:return {'context':self.context(p,run['request_type']), 'input':strict_json(rows[key]['task_input'].encode())}
             return self.details(run,p,rows,key)
 
+    def stage_receipt(self,claim,result_ref):
+        # An initial claim check bounds the mutex key to an exact active task.
+        with self.planner.selected(claim,DERIVATION_STAGES):pass
+        with inspect_save(claim['taskId']), self.planner.selected(claim,DERIVATION_STAGES) as (run,_,rows,key):
+            need(valid_ref(key,result_ref))
+            oid,task=run['official_request_id'],claim['taskId']
+            target=self.staging._closed_path(oid,task)
+            try:
+                target.lstat()
+            except FileNotFoundError:
+                # A writer with a persistent reservation (including after
+                # crash/restart) or any pending directory is not proof of absence.
+                if 'save_started_at' not in rows[key] or rows[key]['save_started_at'] is not None:
+                    raise ReceiptUncertain()
+                if target.parent.is_dir() and any(target.parent.glob('.pending-*')):
+                    raise ReceiptUncertain()
+                return {'status':'absent'}
+            try:
+                self.staging.bytes(oid,task,key,result_ref)
+            except (FileNotFoundError,ValueError,OSError,KeyError,TypeError):
+                raise ReceiptUncertain() from None
+            return {'status':'committed','resultRef':result_ref}
+
     def stage(self,claim,artifact,design_only):
         with self.planner.selected(claim,(DESIGN,) if design_only else tuple(k for k in STAGES if k!=DESIGN)) as (run,p,rows,key), save_handoff(self.planner.claim,claim):
             self.require_mode(run,p);small=False
@@ -440,6 +465,9 @@ def serve(handler):
         handler.connection.settimeout(20);raw=handler.rfile.read(int(n))
         if len(raw)!=int(n):return handler.respond(400,{'error':'WORKFLOW_PROP_STAGE_BAD_BODY'})
         packet=strict_json(raw)
+        if p.path==STAGE+'/receipt':
+            need(keys(packet,('claim','resultRef')))
+            return handler.respond(200,service.stage_receipt(packet['claim'],packet['resultRef']))
         if p.path.endswith('/read'):
             need(keys(packet,('claim',)));return handler.respond(200,service.read_stage(packet['claim'],design))
         if p.path.endswith('/asset'):
@@ -449,6 +477,7 @@ def serve(handler):
             handler.send_header('Cache-Control','no-store');handler.end_headers();handler.wfile.write(data);return
         need(keys(packet,('claim','artifact')))
         return handler.respond(200,service.stage(packet['claim'],packet['artifact'],design))
+    except (ReceiptUncertain,SaveCheckBusy):return handler.respond(409,{'error':'WORKFLOW_PROP_STAGE_RECEIPT_UNCERTAIN'})
     except ReferenceChanged:return handler.respond(409,{'error':'WORKFLOW_PROP_REFERENCE_CHANGED'})
     except Stale:return handler.respond(409,{'error':'WORKFLOW_PROP_STAGE_SOURCE_CHANGED'})
     except Waiting:return handler.respond(409,{'error':'WORKFLOW_PROP_STAGE_INPUT_PENDING'})
