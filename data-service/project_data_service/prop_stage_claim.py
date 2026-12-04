@@ -58,7 +58,7 @@ def payload_valid(p,kind):
     if 'reference' in p:need(pin(p['reference'])['propId']!=p['propId'])
     if 'source' in p:pin({'propId':p['propId'],**p['source']});need(keys(p['source'],('revision','sha256')) and p['source']['revision']<SAFE_INT-1)
     if kind==APPEND:
-        if 'renderProfile' in p:need(p['renderProfile']==CANDLE_CHROMA_PROFILE and p['propId']==CANDLE_CHROMA_PROP)
+        if 'renderProfile' in p:need(p['renderProfile']=='prop-loop-17-v1' or (p['renderProfile']==CANDLE_CHROMA_PROFILE and p['propId']==CANDLE_CHROMA_PROP))
         need(prop_id(p['motionId']) and text(p['prompt'],2000) and not re.search(r'\bembedding:',p['prompt'],re.I))
     elif kind!=SCALE:need(text(p['intent'],4000) and match(p['designContextSha256'],HASH) and p.get('motion','still') in ('still','subtle'))
 
