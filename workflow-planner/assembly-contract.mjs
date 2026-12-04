@@ -281,8 +281,25 @@ export function validAssemblyOutro(outro){
    mapFields(c.fade,['inMs','outMs','overlap'])&&validMs(c.fade.inMs)&&validMs(c.fade.outMs)&&typeof c.fade.overlap==='boolean');
 }
 const outroSchema=obj({clips:{type:'array',minItems:1,maxItems:8,items:obj({sequenceId:oid,playbackRate:{type:'number',minimum:.5,maximum:.7},fade:fadeSchema,titleCard:obj({title:string(1,60),subtitle:string(1,60)})},['sequenceId','playbackRate','fade'])},bgm:exactBgmSchema(),audioFadeMs:integer(0,10000)},['clips','bgm']);
-export const validAssemblyContent=v=>mapFields(v,['title','mapId','puzzles',...(Object.hasOwn(v??{},'storyFlow')?['storyFlow']:[]),...(Object.hasOwn(v??{},'bgm')?['bgm']:[]),...(Object.hasOwn(v??{},'outro')?['outro']:[])])&&(!Object.hasOwn(v??{},'outro')||Boolean(v.storyFlow?.finishAfterTriggerId)&&validAssemblyOutro(v.outro))&&(!Object.hasOwn(v??{},'bgm')||validBgm(v.bgm))&&(!Object.hasOwn(v??{},'storyFlow')||validStoryFlow(v.storyFlow))&&text(v.title,100)&&officialId(v.mapId)&&validPuzzles(v.puzzles)&&(!Object.hasOwn(v,'storyFlow')||validAssemblyTrailLinks(v.puzzles,v.storyFlow)&&validAssemblySceneStateLinks(v.puzzles,v.storyFlow));
-export const assemblyContentSchema=obj({title:string(1,100),mapId:oid,puzzles:{type:'array',minItems:0,maxItems:32,items:{oneOf:[wellPuzzleSchema,spiritPuzzleSchema]}},storyFlow:storyFlowSchema,bgm:bgmSchema,outro:outroSchema},['title','mapId','puzzles']);
+export function validCinematicTransitions(value,flow,outro){
+ if(!Array.isArray(value)||value.length>128)return false;
+ const edges=new Set(),scopes=new Set((Array.isArray(flow?.triggers)?flow.triggers:[]).map(t=>t?.id));
+ const ending=Array.isArray(outro?.clips)?outro.clips:[];
+ for(const row of value){
+  if(!mapFields(row,['scopeId','fromSequenceId','toSequenceId','mode','durationMs'])||
+     !(row.scopeId==='outro'||scopes.has(row.scopeId))||
+     !officialId(row.fromSequenceId)||!officialId(row.toSequenceId)||
+     !['fade','paperTurn','burnDissolve'].includes(row.mode)||
+     !Number.isInteger(row.durationMs)||!(row.mode==='fade'?row.durationMs===0:row.durationMs>=100&&row.durationMs<=1800))return false;
+  if(row.scopeId==='outro'&&!ending.some((clip,i)=>clip?.sequenceId===row.fromSequenceId&&ending[i+1]?.sequenceId===row.toSequenceId))return false;
+  const id=JSON.stringify([row.scopeId,row.fromSequenceId,row.toSequenceId]);
+  if(edges.has(id))return false;
+  edges.add(id);
+ }
+ return true;
+}
+export const validAssemblyContent=v=>mapFields(v,['title','mapId','puzzles',...(Object.hasOwn(v??{},'storyFlow')?['storyFlow']:[]),...(Object.hasOwn(v??{},'bgm')?['bgm']:[]),...(Object.hasOwn(v??{},'outro')?['outro']:[]),...(Object.hasOwn(v??{},'cinematicTransitions')?['cinematicTransitions']:[])])&&(!Object.hasOwn(v??{},'cinematicTransitions')||validCinematicTransitions(v.cinematicTransitions,v.storyFlow,v.outro))&&(!Object.hasOwn(v??{},'outro')||Boolean(v.storyFlow?.finishAfterTriggerId)&&validAssemblyOutro(v.outro))&&(!Object.hasOwn(v??{},'bgm')||validBgm(v.bgm))&&(!Object.hasOwn(v??{},'storyFlow')||validStoryFlow(v.storyFlow))&&text(v.title,100)&&officialId(v.mapId)&&validPuzzles(v.puzzles)&&(!Object.hasOwn(v,'storyFlow')||validAssemblyTrailLinks(v.puzzles,v.storyFlow)&&validAssemblySceneStateLinks(v.puzzles,v.storyFlow));
+export const assemblyContentSchema=obj({title:string(1,100),mapId:oid,puzzles:{type:'array',minItems:0,maxItems:32,items:{oneOf:[wellPuzzleSchema,spiritPuzzleSchema]}},storyFlow:storyFlowSchema,bgm:bgmSchema,outro:outroSchema,cinematicTransitions:{type:'array',maxItems:128,items:obj({scopeId:flowKey,fromSequenceId:oid,toSequenceId:oid,mode:{enum:['fade','paperTurn','burnDissolve']},durationMs:integer(0,1800)})}},['title','mapId','puzzles']);
 const wellNoteSchema=obj({id:slug,type:{const:assemblyKind},intent:string(0,1000)});
 const spiritNoteSchema=obj({id:slug,type:{const:spiritAssemblyKind},intent:string(0,1000),prop:pinSchema});
 export const assemblyPayloadSchemas=assemblySchemas.map((schemaVersion,i)=>obj({schemaVersion:{const:schemaVersion},projectId:{const:'binari'},

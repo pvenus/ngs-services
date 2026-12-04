@@ -308,10 +308,43 @@ def outro(v,flow):
         if not keys(f,('inMs','outMs','overlap')) or not all(int_range(f[k],0,10000) for k in ('inMs','outMs')) or type(f['overlap']) is not bool:return False
         seen.add(c['sequenceId'])
     return True
+def cinematic_transitions(v,flow,ending):
+    if type(v)is not list or len(v)>128:return False
+    scopes={r['id'] for r in (flow or {}).get('triggers',[])}
+    clips=(ending or {}).get('clips',[])
+    outro_edges={(a['sequenceId'],b['sequenceId']) for a,b in zip(clips,clips[1:])}
+    seen=set()
+    for row in v:
+        if not keys(row,('scopeId','fromSequenceId','toSequenceId','mode','durationMs')):return False
+        scope,a,b,mode,ms=(row[k] for k in ('scopeId','fromSequenceId','toSequenceId','mode','durationMs'))
+        if (type(scope)is not str or (scope!='outro' and scope not in scopes) or
+            not match(a,OID) or not match(b,OID) or mode not in ('fade','paperTurn','burnDissolve') or
+            not (int_range(ms,0,0) if mode=='fade' else int_range(ms,100,1800))):return False
+        if scope=='outro' and (a,b) not in outro_edges:return False
+        key=(scope,a,b)
+        if key in seen:return False
+        seen.add(key)
+    return True
+
+def cinematic_story_edges(flow,story):
+    beats=story['script']['beats']
+    index={b['id']:i for i,b in enumerate(beats)}
+    links={b['beatId']:b['cinematicId'] for b in story['bindings']['cinematics']}
+    edges=set()
+    for trigger in (flow or {}).get('triggers',[]):
+        start,end=index.get(trigger['fromBeatId'],-1),index.get(trigger['toBeatId'],-1)
+        if start<0 or end<start:continue
+        section=beats[start:end+1]
+        for a,b in zip(section,section[1:]):
+            left,right=links.get(a['id']),links.get(b['id'])
+            if a['kind']==b['kind']=='cinematic' and left and right:
+                edges.add((trigger['id'],left,right))
+    return edges
+
 def content(v):
-    return keys(v,('title','mapId','puzzles')+tuple(k for k in ('storyFlow','bgm','outro') if type(v)is dict and k in v)) and bgm_pin(v.get('bgm')) and story_flow(v.get('storyFlow')) and ('outro' not in v or outro(v['outro'],v.get('storyFlow'))) and clean(v['title'],100) and match(v['mapId'],OID) and puzzles(v['puzzles']) and ('storyFlow' not in v or (trail_links(v['storyFlow'],v['puzzles']) and scene_state_targets(v['storyFlow'],v['puzzles'])))
+    return keys(v,('title','mapId','puzzles')+tuple(k for k in ('storyFlow','bgm','outro','cinematicTransitions') if type(v)is dict and k in v)) and bgm_pin(v.get('bgm')) and story_flow(v.get('storyFlow')) and ('outro' not in v or outro(v['outro'],v.get('storyFlow'))) and ('cinematicTransitions' not in v or cinematic_transitions(v['cinematicTransitions'],v.get('storyFlow'),v.get('outro'))) and clean(v['title'],100) and match(v['mapId'],OID) and puzzles(v['puzzles']) and ('storyFlow' not in v or (trail_links(v['storyFlow'],v['puzzles']) and scene_state_targets(v['storyFlow'],v['puzzles'])))
 def state(v):
-    return (keys(v,FIELDS+tuple(k for k in ('storyFlow','bgm','outro') if type(v)is dict and k in v)) and bgm_pin(v.get('bgm')) and story_flow(v.get('storyFlow')) and ('outro' not in v or outro(v['outro'],v.get('storyFlow'))) and v['schemaVersion']==STATE and v['projectId']=='binari' and
+    return (keys(v,FIELDS+tuple(k for k in ('storyFlow','bgm','outro','cinematicTransitions') if type(v)is dict and k in v)) and bgm_pin(v.get('bgm')) and story_flow(v.get('storyFlow')) and ('outro' not in v or outro(v['outro'],v.get('storyFlow'))) and ('cinematicTransitions' not in v or cinematic_transitions(v['cinematicTransitions'],v.get('storyFlow'),v.get('outro'))) and v['schemaVersion']==STATE and v['projectId']=='binari' and
             all(match(v[k],OID) for k in ('assemblyId','officialRequestId')) and int_range(v['revision'],1,MAX_REV) and
             int_range(v['updatedAt'],1,2**53-1) and clean(v['title'],100) and
             keys(v['map'],('mapId','revision','officialRequestId')) and

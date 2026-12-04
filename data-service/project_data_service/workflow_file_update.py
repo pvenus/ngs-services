@@ -85,7 +85,7 @@ class AssemblyMetadata:
     def matches(self,result,oid,aid,rev,content,*,provider=None):
         return (assembly_state(result) and result['assemblyId']==aid and result['revision']==rev and
                 result['officialRequestId']==oid and result['title']==content['title'] and
-                result['map']['mapId']==content['mapId'] and result['puzzles']==content['puzzles'] and all(k not in content or result.get(k)==content[k] for k in ('storyFlow','bgm','outro')))
+                result['map']['mapId']==content['mapId'] and result['puzzles']==content['puzzles'] and all(k not in content or result.get(k)==content[k] for k in ('storyFlow','bgm','outro','cinematicTransitions')))
     def write(self,provider,oid,p):
         aid=p['target']['path'];expected=p['expected'];content=p['content'];rev=expected['revision']+1
         prior=provider.storage(ASSEMBLY_WRITER+'/revision',{'assemblyId':aid,'revision':expected['revision']},missing=True)
@@ -117,7 +117,11 @@ class AssemblyMetadata:
                      t['targetId'] in sprinkle_milestones})
         trails=reveal_ids(rows,flow)
         prior_trails=reveal_ids(prior['puzzles'],prior.get('storyFlow'))
-        if flow is not None and (flow!=prior.get('storyFlow') or trails!=prior_trails):
+        transitions=content.get('cinematicTransitions',prior.get('cinematicTransitions',[]))
+        story_transitions=[r for r in transitions if r['scopeId']!='outro']
+        if flow is not None and (flow!=prior.get('storyFlow') or trails!=prior_trails or
+                                 ('cinematicTransitions' in content and story_transitions)):
+            from .assembly_contract import cinematic_story_edges
             from .story_contract import WRITER as STORY_WRITER,state as story_state
             try:
                 story=provider.storage(STORY_WRITER+'/result',{'storyId':flow['storyId'],'revision':flow['storyRevision'],
@@ -135,6 +139,9 @@ class AssemblyMetadata:
                 if t['id'] in trails and not any(start<=beat<=end for beat in cinematic_beats):
                     raise CinematicConflict('ASSEMBLY_TRAIL_REVEAL_CINEMATIC_MISSING')
                 last=end
+            allowed=cinematic_story_edges(flow,story)
+            if any((r['scopeId'],r['fromSequenceId'],r['toSequenceId']) not in allowed for r in story_transitions):
+                raise CinematicConflict('ASSEMBLY_CINEMATIC_TRANSITION_NOT_ADJACENT')
         unique={tuple(sorted(pin.items())):pin for x in rows if x['type']!=SPIRIT_TYPE for pin in x['bindings'].values()}
         provider.verify_prop_pins(list(unique.values()))
         sprinkle_pins={tuple(sorted(pin.items())):pin for p in rows if 'binding' in p.get('sprinkle',{}) for pin in (p['sprinkle']['binding'],)}
@@ -161,6 +168,7 @@ class AssemblyMetadata:
         if 'storyFlow' in content:next_state['storyFlow']=flow
         if 'bgm' in content:next_state['bgm']=content['bgm']
         if 'outro' in content:next_state['outro']=content['outro']
+        if 'cinematicTransitions' in content:next_state['cinematicTransitions']=transitions
         return provider.storage(ASSEMBLY_WRITER+'/metadata-update',{'expected':expected,'state':next_state})
 
 class TitleMetadata:
