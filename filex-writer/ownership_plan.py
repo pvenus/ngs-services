@@ -13,10 +13,17 @@ def sprite_row(stages,stage,oid):
  if (type(row)is not dict or set(row)!={'assetId','officialRequestId','sourceSha256','width','height'} or
      not isinstance(row['assetId'],str) or not re.fullmatch(r'[0-9a-f]{64}\.png',row['assetId']) or
      not isinstance(oid,str) or not re.fullmatch(r'request\.official\.[0-9a-f]{64}',oid) or row['officialRequestId']!=oid or
-     not all(type(row[k])is int for k in ('width','height')) or (row['width'],row['height'])!=(448,352) or
+     not all(type(row[k])is int and 1<=row[k]<=1024 for k in ('width','height')) or
      not any(type(s)is dict and s.get('officialRequestId')==oid and type(s.get('assetId'))is str
              and s['assetId']==str(row['sourceSha256'])+'.png' for s in sources)):
   raise ValueError('sprite portrait stage lineage')
+ size=(row['width'],row['height'])
+ original=sources[0]
+ if size!=(448,352) and (
+     type(original)is not dict or original.get('assetId')!=row['sourceSha256']+'.png' or
+     not all(type(original.get(k))is int and 4<=original[k]<=4096 for k in ('width','height')) or
+     size!=tuple((original[k]+2)//4 for k in ('width','height'))):
+  raise ValueError('sprite portrait quarter dimensions')
  return row['assetId']
 
 def plan(character_id,documents):

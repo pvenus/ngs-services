@@ -192,7 +192,7 @@ class Expansion(UnifiedFixture):
         for i,stage in enumerate(('sprite-pixel','sprite-quarter')):
             claim=task('d',4,stage,'n',raw_claim['taskId'],schema=SIX_EXPANSION_SCHEMA)
             sprite,a,b=build(claim,96+i)
-            self.assertEqual((b['width'],b['height']),(448,352))
+            self.assertEqual((b['width'],b['height']),(3,2))
             self.assertEqual(b['reference']['sha256'],origin)
             result=publish(claim,a)
             sprite_path=result['resultRef'].removeprefix('binari/npcs/')

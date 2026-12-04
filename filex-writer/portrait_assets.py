@@ -237,7 +237,6 @@ def portrait_eight_way(store,b,a=None):
 PROD_STAGES=('original','quarter','pixel-source','pixel')
 PROD_DIRECTIONS=('center',*DIRECTIONS)
 SPRITE_STAGES=('sprite-quarter','sprite-pixel')
-SPRITE_CANVAS=(448,352)
 
 def _portrait_dimensions(raw):
     if len(raw)<57 or raw[:16]!=b'\x89PNG\r\n\x1a\n\0\0\0\rIHDR':
@@ -290,7 +289,6 @@ def _production_basis(store, docs, b):
         source_raw=asset(store.safe(prefix+target+'/'+d+'/original.png'),aid)
         if _portrait_dimensions(source_raw)!=(mw,mh):
             raise Conflict('NPC_SPRITE_PORTRAIT_PREDECESSOR_SIZE')
-        canvas=SPRITE_CANVAS
     elif stage=='original' or (stage,d)==('quarter','center'):
         source_raw=center_raw;aid=entry['assetId']
     else:
