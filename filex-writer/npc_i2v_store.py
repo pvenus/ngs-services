@@ -170,7 +170,11 @@ def _new_sprite_handler():
        and not re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]',prompt))
   return r
 
- def origin(store,npc,pose,direction,variants=('quarter',)):
+ def origin(store,npc,pose,direction,variants=('quarter',),*,captured_sha=None):
+  # Selection priority is only used when acquiring a source. On publication,
+  # accept only the bytes recorded in the active job's bound checkpoint,
+  # searched inside this NPC's allowed pose/direction sources. Never promote
+  # to a newly published derivative and never accept a caller-supplied path.
   need(matches(ID,npc) and matches(POSE,pose) and direction in DIR)
   # Legacy and current six-way packs have no east or west references; use the
   # nearest front diagonal and preserve its actual direction in the receipt.
@@ -186,7 +190,10 @@ def _new_sprite_handler():
      need(0<path.stat().st_size<=MAX_PNG)
      raw=path.read_bytes()
      need(raw.startswith(PNG) and len(raw)<=MAX_PNG)
-     return {'referencePath':'npcs/'+relative,'sha256':sha(raw),'direction':actual,'stage':stage},raw
+     digest=sha(raw)
+     if captured_sha is not None and digest!=captured_sha:continue
+     return {'referencePath':'npcs/'+relative,'sha256':digest,'direction':actual,'stage':stage},raw
+  if captured_sha is not None:raise Conflict('NPC SpriteSheet portrait reference changed')
   raise FileNotFoundError('NPC direction portrait')
 
  geometry_fields=('width','height','columns','rows','frameCount')
@@ -464,8 +471,8 @@ def _new_sprite_handler():
     if any(prior.get(k)!=v for k,v in skeleton.items() if k!='artifacts') or prior.get('generationArtifactSha256',sha(canonical(prior['artifacts'])))!=sha(canonical(details)) or prior['reference']['sha256']!=p['referenceSha256']:
      raise Conflict('NPC SpriteSheet direction already published with different bytes')
     return prior
-   reference,_=origin(store,npc,request['portraitName'],direction,request['variants'])
-   if reference['sha256']!=p['referenceSha256']:raise Conflict('NPC SpriteSheet portrait reference changed')
+   reference,_=origin(store,npc,request['portraitName'],direction,request['variants'],
+                      captured_sha=p['referenceSha256'])
    parent=store.safe(root+'/'+direction)
    parent.mkdir(parents=True,exist_ok=True)
    stage=__import__('pathlib').Path(tempfile.mkdtemp(prefix='.spritesheet-pending-',dir=parent))

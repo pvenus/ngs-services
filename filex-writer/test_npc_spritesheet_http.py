@@ -80,6 +80,14 @@ s.acknowledge(oid);s.close();"""
      from project_data_service.workflow_cinematic import CinematicConflict
      with self.assertRaisesRegex(CinematicConflict,'WORKFLOW_SPRITESHEET_ARTIFACT_INVALID'):
       svc.operate('publish',{**command,'artifacts':[dict(atlas(v,raw),width=100)]})
+    if d=='w':
+     # A late SW derivative must not replace the original frozen by the W
+     # render. Add one per edition only after its source has been read.
+     from project_data_service.workflow_cinematic import CinematicConflict
+     with self.assertRaises(CinematicConflict):
+      svc.operate('publish',{**command,'referenceSha256':'9'*64})
+     late=rid/f'assets/portraits/production/combat/sw/sprite-{v}.png'
+     late.write_bytes(prepared if v=='quarter' else pix_prepared)
     out=svc.operate('publish',command)
     self.assertEqual(out,svc.operate('publish',command))
     self.assertEqual(out['resultRef'],resultref(oid,who,d,v))
@@ -87,6 +95,11 @@ s.acknowledge(oid);s.close();"""
     self.assertEqual(sorted(p.name for p in folder.iterdir()),['frames','metadata.json'])
     self.assertEqual(len(list((folder/'frames').glob('*.png'))),16)
     self.assertTrue(all(p.read_bytes()==raw for p in (folder/'frames').glob('*.png')))
+    if d=='w':
+     ref=json.loads((folder/'metadata.json').read_bytes())['reference']
+     self.assertTrue(ref['referencePath'].endswith('/sw/original.png'))
+     self.assertEqual(ref['sha256'],sha(plate))
+     late.unlink()
     complete(c,out['resultRef'])
   self.assertEqual(svc.operate('result',{'officialRequestId':oid}),{'ok':True,'resultRef':resultref(oid,who)})
   from project_data_service.workflow_file_update import WorkflowFileUpdate
