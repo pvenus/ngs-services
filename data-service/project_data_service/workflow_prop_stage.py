@@ -307,6 +307,18 @@ class RealPropAuthority:
     def reference_artifact(self,pin):
         # References come only from the exact active CREATE claim, never paths,
         # arbitrary uploads or a current-version substitution.
+        if keys(pin,('backgroundSha256',)):
+            from .workflow_cinematic_project import WorkflowCinematicProject,SOURCE
+            from .workflow_cinematic import Denied as CinematicDenied
+            digest=pin['backgroundSha256']
+            try:
+                scene=WorkflowCinematicProject(self.planner.claim,SOURCE).scene_reference(digest)
+                raw=base64.b64decode(scene['base64'],validate=True)
+                need(scene['sha256']==digest and 33<=len(raw)<=MAX_IMAGE_REFERENCE and
+                     raw.startswith(b'\x89PNG\r\n\x1a\n') and sha(raw)==digest)
+            except (CinematicDenied,ValueError,FileNotFoundError,KeyError,TypeError):
+                raise ReferenceChanged() from None
+            return {'pin':pin,'assetId':digest+'.png','sha256':digest,'base64':scene['base64']}
         def confirm_head():
             if _pointer(self.writer(WRITER+'/head',{'propId':pin['propId']})['pointer']) != {
                     'revision':pin['revision'],'sha256':pin['sha256']}:

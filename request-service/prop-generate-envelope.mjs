@@ -15,7 +15,7 @@ export const validPropScalePercents=v=>Array.isArray(v)&&v.length>0&&v.length<=1
 const scaleSchema={type:'array',items:{enum:scalePercents},uniqueItems:true,minItems:1,maxItems:11};
 const fields=['schemaVersion','projectId','propId','intent','designContextSha256'];
 const referenceFields=['propId','revision','sha256'];
-export const validPropGenerateReference=(reference,target)=>exactProp(reference,referenceFields)&&
+export const validPropGenerateReference=(reference,target)=>exactProp(reference,['backgroundSha256'])&&propHash(reference.backgroundSha256)||exactProp(reference,referenceFields)&&
  slug(reference.propId)&&reference.propId!==target&&sourcePin({revision:reference.revision,sha256:reference.sha256});
 export function validatePropGenerate(v,project){
  const motion=Object.hasOwn(v??{},'motion'),reference=Object.hasOwn(v??{},'reference');
@@ -27,7 +27,7 @@ export function validatePropGenerate(v,project){
     Object.hasOwn(v,'motion')&&!['still','subtle'].includes(v.motion)||typeof v.intent!=='string'||
     !v.intent.isWellFormed()||!v.intent.length||v.intent.trim()!==v.intent||Buffer.byteLength(v.intent)>4000||
     /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u.test(v.intent))throw Error(propGenerateInvalid);
- return JSON.stringify(Object.fromEntries(Object.keys(v).sort().map(k=>[k,k==='reference'?Object.fromEntries(referenceFields.map(f=>[f,v.reference[f]])):v[k]])));
+ return JSON.stringify(Object.fromEntries(Object.keys(v).sort().map(k=>[k,k==='reference'?Object.fromEntries((Object.hasOwn(v.reference,'backgroundSha256')?['backgroundSha256']:referenceFields).map(f=>[f,v.reference[f]])):v[k]])));
 }
 const generateProperties={
  schemaVersion:{const:propGenerateSchema},projectId:{const:'binari'},propId:{type:'string',minLength:2,maxLength:80,pattern:'^[a-z0-9]+(?:[-._][a-z0-9]+)*$'},
@@ -35,9 +35,9 @@ const generateProperties={
  motion:{enum:['still','subtle']},presentationProfile:{enum:propPresentationProfiles},
 };
 export const propGeneratePayloadSchema={type:'object',properties:{...generateProperties,scalePercents:scaleSchema,
- reference:{type:'object',properties:{propId:generateProperties.propId,
+ reference:{oneOf:[{type:'object',properties:{backgroundSha256:{type:'string',pattern:'^[a-f0-9]{64}$'}},required:['backgroundSha256'],additionalProperties:false},{type:'object',properties:{propId:generateProperties.propId,
   revision:{type:'integer',minimum:1,maximum:Number.MAX_SAFE_INTEGER-1},
-  sha256:{type:'string',pattern:'^[a-f0-9]{64}$'}},required:referenceFields,additionalProperties:false},
+  sha256:{type:'string',pattern:'^[a-f0-9]{64}$'}},required:referenceFields,additionalProperties:false}]},
 },required:fields,additionalProperties:false,if:{required:['scalePercents']},
  then:{required:['presentationProfile'],properties:{presentationProfile:{const:pixelSourcePresentationProfile}}}};
 

@@ -55,7 +55,10 @@ def payload_valid(p,kind):
     if kind not in (APPEND,SCALE) and 'motion' in p:required.add('motion')
     if kind==GENERATE and 'reference' in p:required.add('reference')
     need(keys(p,required) and p['schemaVersion']==FAMILIES[kind] and p['projectId']==P and prop_id(p['propId']))
-    if 'reference' in p:need(pin(p['reference'])['propId']!=p['propId'])
+    if 'reference' in p:
+        ref=p['reference']
+        if keys(ref,('backgroundSha256',)):need(match(ref['backgroundSha256'],HASH))
+        else:need(pin(ref)['propId']!=p['propId'])
     if 'source' in p:pin({'propId':p['propId'],**p['source']});need(keys(p['source'],('revision','sha256')) and p['source']['revision']<SAFE_INT-1)
     if kind==APPEND:
         if 'renderProfile' in p:need(p['renderProfile']=='prop-loop-17-v1' or (p['renderProfile']==CANDLE_CHROMA_PROFILE and p['propId']==CANDLE_CHROMA_PROP))

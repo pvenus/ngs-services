@@ -24,6 +24,22 @@ class Reader:
         if path.endswith('portrait.png'):return RAW
         return json.dumps(STORY if '/stories/' in path else NPC_REC).encode()
 
+class PropEnvironmentReferenceTest(unittest.TestCase):
+    def test_prop_loads_only_exact_published_environment_image(self):
+        from types import SimpleNamespace
+        from project_data_service.workflow_prop_stage import RealPropAuthority, ReferenceChanged
+        auth=object.__new__(RealPropAuthority)
+        auth.planner=SimpleNamespace(claim=None)
+        p={'backgroundSha256':SHA}
+        content=base64.b64encode(RAW).decode('ascii')
+        with patch.object(WorkflowCinematicProject,'scene_reference',return_value={'sha256':SHA,'base64':content}) as read:
+            self.assertEqual(auth.reference_artifact(p),{'pin':p,'assetId':SHA+'.png','sha256':SHA,'base64':content})
+            read.assert_called_once_with(SHA)
+        with patch.object(WorkflowCinematicProject,'scene_reference',return_value={'sha256':SHA,'base64':'eA=='}):
+            with self.assertRaises(ReferenceChanged):auth.reference_artifact(p)
+        with patch.object(WorkflowCinematicProject,'scene_reference',side_effect=FileNotFoundError('archived')):
+            with self.assertRaises(ReferenceChanged):auth.reference_artifact(p)
+
 class ReferencesTest(unittest.TestCase):
     def setUp(self):
         self.obj=WorkflowCinematicProject(None,SOURCE,source_reader=Reader)
