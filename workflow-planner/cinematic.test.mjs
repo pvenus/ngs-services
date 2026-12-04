@@ -162,9 +162,9 @@ test('cinematic still readback remains flexible; map-background permits legacy 3
  for(const background of [false,true]){
   const prefix=background?'background':'cinematic';
   const resultRef='binari/cinematics/'+(background?'backgrounds':'sources')+'/'+sourceSha256+'.json';
-  const candidate={family:prefix+'.source.generate',officialRequestId:oid,title:'Wide source',resultRef};
+  const candidate={family:background?'background.pixel.workflow':'cinematic.source.generate',officialRequestId:oid,title:'Wide source',resultRef};
   const manifest={schemaVersion:'ngs.'+prefix+'-source-result.v1',projectId:'binari',officialRequestId:oid,
-   title:candidate.title,sha256:sourceSha256,bytes:12000,width:1536,height:1024};
+   title:candidate.title+(background?' · 픽셀 보정':''),sha256:sourceSha256,bytes:12000,width:1536,height:1024};
   assert.equal(verifyExtraCinematicReadback(candidate,{ok:true,resultRef,manifest}),true);
   assert.equal(verifyExtraCinematicReadback(candidate,{ok:true,resultRef,manifest:{...manifest,height:768}}),!background);
   assert.equal(verifyExtraCinematicReadback(candidate,{ok:true,resultRef,manifest:{...manifest,width:2560,height:1440,bytes:9*1024*1024}}),background);

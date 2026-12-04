@@ -76,7 +76,8 @@ const workflowFamilies=new Map([
 // All SQL fragments derive only from these fixed service constants, never
 // the caller's type, schema or target. Bind every request value separately.
 // Retain existing import rows for history and lifecycle tooling, never for new intake.
-const historiedFamilies=[...workflowFamilies,[uiAssetImportType,{schemas:['ngs.ui-asset-import.v1']}]];
+const historiedFamilies=[...workflowFamilies,[uiAssetImportType,{schemas:['ngs.ui-asset-import.v1']}],
+ ['background.source.generate',{schemas:['ngs.background-source-generate.v1']}]];
 export const workflowScopeSql='('+historiedFamilies.map(([type,{schemas}])=>
  "(request_type='"+type+"' AND schema_version IN ("+schemas.map(schema=>"'"+schema+"'").join(',')+"))").join(' OR ')+')';
 

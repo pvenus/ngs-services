@@ -134,3 +134,14 @@ test('native short background admits exact 17 ticks in v3 and keeps old profiles
  assert.equal(validBackgroundAnimationLoop({...payload,playback:{...payload.playback,durationFrames:18}}),false);
  assert.equal(validBackgroundAnimationLoop({...payload,playback:{...payload.playback,durationFrames:84,speedCurve:[{frame:0,rate:1/6}]}}),true);
 });
+
+test('standalone background is not a new request in Local or verified Space',async()=>{
+ const {extraCinematicTypes}=await import('./cinematic-envelope.mjs');
+ const {canonicalWorkflowPayload,knownWorkflowSchema,validateVerifiedSpaceSubmit,workflowScopeSql}=await import('./request-envelope.mjs');
+ const type='background.source.generate',schema='ngs.background-source-generate.v1';
+ assert.equal(extraCinematicTypes.includes(type),false);
+ assert.equal(knownWorkflowSchema(type,schema),false);
+ assert.throws(()=>canonicalWorkflowPayload({schemaVersion:schema},'binari',type,schema),/REQUEST_SUBMIT_INVALID/);
+ assert.throws(()=>validateVerifiedSpaceSubmit({sourceId:'space',requestType:type,idempotencyKey:'retired-background',payload:{schemaVersion:schema,projectId:'binari'}}),/REQUEST_SUBMIT_INVALID/);
+ assert.ok(workflowScopeSql.includes(type),'historical rows remain queryable');
+});

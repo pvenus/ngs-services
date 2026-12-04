@@ -4,7 +4,7 @@ import {redrawType,redrawPds} from "./npc-spritesheet-redraw.mjs";
 import {titleType,titlePds} from './title-contract.mjs';
 import {fileUpdateType,fileUpdatePds} from './file-update-envelope.mjs';
 import {assemblyTypes,assemblyPds} from './assembly-contract.mjs';
-import {validCinematicSequenceTitle,validCinematicPlayback,extraCinematicRequests,cinematicSourceType,backgroundSourceType,backgroundPixelType,backgroundAnimationType,cinematicArchiveType,propAnimationRemoveType,uiAssetTypes,uiAssetImportType} from './cinematic-envelope.mjs';
+import {validCinematicSequenceTitle,validCinematicPlayback,extraCinematicRequests,cinematicSourceType,backgroundPixelType,backgroundAnimationType,cinematicArchiveType,propAnimationRemoveType,uiAssetTypes,uiAssetImportType} from './cinematic-envelope.mjs';
 import {mapTypes,mapPds} from './map-contract.mjs';
 import {canonical} from './envelope.mjs';
 
@@ -113,8 +113,8 @@ export function verifyExtraCinematicReadback(candidate,value){
    (manual?m.origin==='manual'&&m.designSha256===null&&m.sha256===candidate.sha256:m.origin==='imagegen'&&h(m.designSha256));
  }
 
- if([cinematicSourceType,'cinematic.source.crop',backgroundSourceType,backgroundPixelType].includes(candidate.family)){
-  const pixel=candidate.family===backgroundPixelType,background=pixel||candidate.family===backgroundSourceType;
+ if([cinematicSourceType,'cinematic.source.crop',backgroundPixelType].includes(candidate.family)){
+  const pixel=candidate.family===backgroundPixelType,background=pixel;
   const m=value.manifest;
   const v2=pixel&&candidate.schemaVersion==='ngs.background-pixel-workflow.v2';
   return keys==='manifest,ok,resultRef'&&m&&

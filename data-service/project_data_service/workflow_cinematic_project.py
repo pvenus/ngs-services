@@ -31,7 +31,7 @@ ALL_PIXEL_MODES=tuple(dict.fromkeys((*PIXEL_MODES,*V2_MODES)))
 V2_SCHEMA='ngs.background-pixel-workflow.v2'
 V2_VARIANT={ORIGINAL:'original',SPIRITUAL:'spiritual',DRAFT:'pixel-draft',PIXEL:'pixel'}
 V2_PARENT={SPIRITUAL:ORIGINAL,DRAFT:ORIGINAL,PIXEL:DRAFT}
-SOURCE_MODES=(SOURCE,CROP,BACKGROUND,*ALL_PIXEL_MODES)
+SOURCE_MODES=(SOURCE,CROP,*ALL_PIXEL_MODES)
 PIXEL_FIELDS=('title','timeOfDay','season','mood','color','location','requirements','additionalNotes')
 PIXEL_SUFFIX={ORIGINAL:' · 원본',SPIRITUAL:' · 영적 시야',CINE_BG:' · 시네마틱 원본',DRAFT:' · 픽셀 생성본',PIXEL:' · 픽셀 보정'}
 ARCHIVE='sequence-remove'
@@ -41,9 +41,6 @@ CONFIG={
          'capability':'workflow.cinematic-source-write.v1','filex':'workflowCinematicSourceV1'},
  CROP:{'type':'cinematic.source.crop','schema':'ngs.cinematic-source-crop.v1','key':'cinematic_source_crop','worker':'postprocess',
        'input':CROP_FIELDS,'capability':'workflow.cinematic-source-crop.v1','filex':'workflowCinematicSourceV1'},
- BACKGROUND:{'type':'background.source.generate','schema':'ngs.background-source-generate.v1',
-             'key':'background_source_generate','worker':'image','input':('title','timeOfDay','season','mood','color','location','requirements','additionalNotes'),
-             'capability':'workflow.background-source-write.v1','filex':'workflowBackgroundSourceV1'},
  **{mode:{'type':'background.pixel.workflow','schema':'ngs.background-pixel-workflow.v1','key':key,'worker':worker,
           'input':PIXEL_FIELDS,'capability':'workflow.background-pixel-write.v1','filex':'workflowBackgroundPixelV1'}
     for mode,key,worker in zip(PIXEL_MODES,('background_cinematic_source','background_pixel_generate','background_pixel_postprocess'),
@@ -58,7 +55,6 @@ CONFIG={
 RESULT_ARCHIVE='binari/cinematics/sequence-archive.json'
 ROUTES=(ORIGIN+SOURCE,ORIGIN+SOURCE+'/read',ORIGIN+SOURCE+'/result',ORIGIN+SOURCE+'/reconcile',
         *(ORIGIN+CROP+suffix for suffix in ('','/read','/asset','/result','/reconcile')),
-        *(ORIGIN+BACKGROUND+suffix for suffix in ('','/read','/result','/reconcile')),
         *(ORIGIN+mode+suffix for mode in ALL_PIXEL_MODES for suffix in ('','/read','/asset','/result','/reconcile')),
         ORIGIN+ARCHIVE,ORIGIN+ARCHIVE+'/result')
 
@@ -97,8 +93,8 @@ def validate_input(mode,v,v2=False):
              v['width']*v['height']<=8388608 and v['width']!=2*v['height'] and
              v['left']<v['right']<=v['width'] and v['top']<v['bottom']<=v['height'] and
              v['right']-v['left']==2*(v['bottom']-v['top']))
-    elif mode==BACKGROUND or mode in ALL_PIXEL_MODES:
-        limits={'title':105 if mode in ALL_PIXEL_MODES else 120,'timeOfDay':80,'season':80,'mood':160,'color':120,'location':160,'requirements':900,'additionalNotes':900}
+    elif mode in ALL_PIXEL_MODES:
+        limits={'title':105,'timeOfDay':80,'season':80,'mood':160,'color':120,'location':160,'requirements':900,'additionalNotes':900}
         need(all((k=='additionalNotes' and v[k]=='') or clean(v[k],n,n*4) for k,n in limits.items()))
     else:
         ids=v['sequenceIds']
@@ -140,7 +136,7 @@ def graph(mode,db,oid):
 
 
 def source_result(m,oid,title,mode=SOURCE,*,parent=None,source=None):
-    background=mode==BACKGROUND or mode in ALL_PIXEL_MODES
+    background=mode in ALL_PIXEL_MODES
     raw_draft=parent is not None and mode==DRAFT
     limit=BACKGROUND_PNG_BYTES if background and type(m)is dict and (raw_draft or (m.get('width'),m.get('height'))==BACKGROUND_QHD) else 8*1024*1024
     base=('schemaVersion','projectId','officialRequestId','title','sha256','bytes','width','height')
@@ -155,7 +151,7 @@ def source_result(m,oid,title,mode=SOURCE,*,parent=None,source=None):
          ((m['width'],m['height']) in ((1536,1024),BACKGROUND_QHD) if background and not raw_draft else
           1<=m['width']<=4096 and 1<=m['height']<=4096 and m['width']*m['height']<=8388608 and
           (not raw_draft or abs(m['width']*9-m['height']*16)<=8 or (m['width'],m['height'])==(1536,1024))))
-    return 'binari/cinematics/'+('backgrounds' if (mode==BACKGROUND or mode in ALL_PIXEL_MODES) else 'sources')+'/'+m['sha256']+'.json'
+    return 'binari/cinematics/'+('backgrounds' if (mode in ALL_PIXEL_MODES) else 'sources')+'/'+m['sha256']+'.json'
 
 
 class WorkflowCinematicProject(WorkflowCinematic):
@@ -348,8 +344,8 @@ class WorkflowCinematicProject(WorkflowCinematic):
                 return {'state':'published','resultRef':source_result(m,save_id,title,self.mode,parent=oid if v2 else None,source=source)}
             if self.mode in SOURCE_MODES:
                 a=p['artifact'];need(keys(a,('sha256','bytes','width','height','base64')) and type(a['base64'])is str and
-                                    0<len(a['base64'])<=4*(((BACKGROUND_PNG_BYTES if self.mode==BACKGROUND or self.mode in ALL_PIXEL_MODES else 8*1024*1024)+2)//3))
-                m={**{k:v for k,v in a.items() if k!='base64'},'schemaVersion':('ngs.background-source-result.v1' if (self.mode==BACKGROUND or self.mode in ALL_PIXEL_MODES) else 'ngs.cinematic-source-result.v1'),
+                                    0<len(a['base64'])<=4*(((BACKGROUND_PNG_BYTES if self.mode in ALL_PIXEL_MODES else 8*1024*1024)+2)//3))
+                m={**{k:v for k,v in a.items() if k!='base64'},'schemaVersion':('ngs.background-source-result.v1' if (self.mode in ALL_PIXEL_MODES) else 'ngs.cinematic-source-result.v1'),
                    'projectId':'binari','officialRequestId':save_id,'title':title}
                 if v2:m={**m,'schemaVersion':'ngs.background-source-result.v2','variant':V2_VARIANT[self.mode],
                          'parentRequestId':oid,'sourceSha256':source}
@@ -373,4 +369,4 @@ def serve(handler):
     mode=next((x for x in SOURCE_MODES if pathname in tuple(ORIGIN+x+y for y in ('','/read','/result','/reconcile','/asset'))),ARCHIVE)
     return serve_cinematic(handler,attribute='workflow_cinematic_'+mode.replace('-','_'),path=ORIGIN+mode,
                            capability=CONFIG[mode]['capability'],
-                           body_limits={ORIGIN+mode:BACKGROUND_BODY} if mode==BACKGROUND or mode in ALL_PIXEL_MODES else None)
+                           body_limits={ORIGIN+mode:BACKGROUND_BODY} if mode in ALL_PIXEL_MODES else None)

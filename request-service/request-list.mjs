@@ -27,8 +27,10 @@ import {audioSeparateType} from './audio-separate-envelope.mjs';
 import {allowedWorkflowSourceSql} from './space-intake.mjs';
 import {createPendingRetirement,unsupportedReason} from './pending-unsupported.mjs';
 import {propTypes,propGenerateType,propRegenerateType,propScaleType,propAnimationType} from './prop-generate-envelope.mjs';
-import {cinematicType,cinematicSequenceType,cinematicPlaybackType,allCinematicTypes,cinematicSourceType,cinematicCropType,cinematicUpscaleType,backgroundUpscaleType,uiAssetTypes,backgroundSourceType,backgroundPixelType,backgroundAnimationType,cinematicArchiveType,propAnimationRemoveType} from './cinematic-envelope.mjs';
+import {cinematicType,cinematicSequenceType,cinematicPlaybackType,allCinematicTypes,cinematicSourceType,cinematicCropType,cinematicUpscaleType,backgroundUpscaleType,uiAssetTypes,backgroundPixelType,backgroundAnimationType,cinematicArchiveType,propAnimationRemoveType} from './cinematic-envelope.mjs';
 import {propImageType} from './prop-image-envelope.mjs';
+// Historical label only; there is no intake or job for this type.
+const retiredBackgroundSourceType='background.source.generate';
 export const listTool='request_list',workflowListTool='request_workflow_list';
 export const statuses=Object.freeze(['registered',...workflowStatuses,'cancelled']);
 export const defaultLimit=50,maxLimit=100,maxCursor=160;
@@ -80,7 +82,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${cinematicPlaybackType}' THEN json_extract(payload_json,'$.sequenceId')
    ${uiAssetTypes.map(t=>"WHEN '"+t+"' THEN official_request_id").join(' ')}
    WHEN '${cinematicSourceType}' THEN official_request_id
-   WHEN '${backgroundSourceType}' THEN official_request_id
+   WHEN '${retiredBackgroundSourceType}' THEN official_request_id
    WHEN '${backgroundPixelType}' THEN official_request_id
    WHEN '${backgroundAnimationType}' THEN official_request_id
    WHEN '${cinematicArchiveType}' THEN official_request_id
@@ -149,7 +151,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${cinematicPlaybackType}' THEN '시네마틱 재생 수정'
    ${uiAssetTypes.map(t=>"WHEN '"+t+"' THEN json_extract(payload_json,'$.title')").join(' ')}
    WHEN '${cinematicSourceType}' THEN json_extract(payload_json,'$.title')
-   WHEN '${backgroundSourceType}' THEN json_extract(payload_json,'$.title')
+   WHEN '${retiredBackgroundSourceType}' THEN json_extract(payload_json,'$.title')
    WHEN '${backgroundAnimationType}' THEN '배경 애니메이션 생성'
    WHEN '${backgroundPixelType}' THEN json_extract(payload_json,'$.title')
    WHEN '${cinematicArchiveType}' THEN '시네마틱 애니메이션 삭제'

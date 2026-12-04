@@ -46,13 +46,13 @@ class SequenceFixture(UnifiedFixture):
             payload={'schemaVersion':'ngs.cinematic-source-generate.v1','projectId':'binari',
                      'title':'영적인 문','prompt':'밤의 종이문 틈으로 들어오는 그림자.'}
         if background:
-            payload={'schemaVersion':'ngs.background-source-generate.v1','projectId':'binari','title':'빈 한옥','timeOfDay':'해질녘','season':'늦가을','mood':'고요함','color':'먹색','location':'한옥 안채','requirements':'마루와 문턱이 보이게','additionalNotes':''}
+            payload={'schemaVersion':'ngs.background-pixel-workflow.v1','projectId':'binari','title':'빈 한옥','timeOfDay':'해질녘','season':'늦가을','mood':'고요함','color':'먹색','location':'한옥 안채','requirements':'마루와 문턱이 보이게','additionalNotes':''}
         db=self.root/'planner.sqlite'
         js="""import {PlannerStore} from './workflow-planner/planner.mjs';
 import {canonical,sha} from './workflow-planner/envelope.mjs';
 const [file,oid,raw]=process.argv.slice(1),payload=JSON.parse(raw),s=new PlannerStore(file,{cinematicEnabled:true});
 const payloadSha256=sha(canonical(payload));
-s.stage({officialRequestId:oid,projectId:'binari',requestType:payload.schemaVersion==='ngs.cinematic-source-crop.v1'?'cinematic.source.crop':payload.schemaVersion==='ngs.background-source-generate.v1'?'background.source.generate':payload.schemaVersion==='ngs.cinematic-source-generate.v1'?'cinematic.source.generate':'cinematic.sequence.generate',
+s.stage({officialRequestId:oid,projectId:'binari',requestType:payload.schemaVersion==='ngs.cinematic-source-crop.v1'?'cinematic.source.crop':payload.schemaVersion==='ngs.background-pixel-workflow.v1'?'background.pixel.workflow':payload.schemaVersion==='ngs.cinematic-source-generate.v1'?'cinematic.source.generate':'cinematic.sequence.generate',
  schemaVersion:payload.schemaVersion,payload,payloadSha256,registeredAt:1,status:'registered'});
 s.acknowledge(oid);
 const taskId=s.db.prepare('SELECT task_id FROM workflow_tasks').get().task_id;
@@ -74,7 +74,6 @@ s.close();"""
         app.workflow_cinematic_playback=WorkflowCinematicPlayback(planner,writer_factory=lambda:FilexCASTransport(writer))
         app.workflow_cinematic_source=WorkflowCinematicProject(planner,SOURCE,writer_factory=lambda:FilexCASTransport(writer))
         app.workflow_cinematic_source_crop=WorkflowCinematicProject(planner,CROP,writer_factory=lambda:FilexCASTransport(writer))
-        app.workflow_cinematic_background=WorkflowCinematicProject(planner,BACKGROUND,writer_factory=lambda:FilexCASTransport(writer))
         for mode in (ORIGINAL,SPIRITUAL,DRAFT,PIXEL):
             setattr(app,'workflow_cinematic_'+mode.replace('-','_'),WorkflowCinematicProject(
                 planner,mode,writer_factory=lambda:FilexCASTransport(writer)))
@@ -329,27 +328,9 @@ console.log(payloadSha256);s.close();"""
             with sqlite3.connect(db) as conn:conn.execute("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE task_id=?",(ref,tid))
             self.assertEqual(call('/result',{'officialRequestId':sid,'group':group}),{'ok':True,'resultRef':ref,'manifest':m})
 
-    def test_background_has_typed_claim_and_publishes_only_to_background_collection(self):
-        root,db,claim,call,payload,_=self.sequence(background=True)
-        base=PROJECT_ORIGIN+BACKGROUND
-        self.assertEqual(call('',None,base=base),{'schemaVersion':'workflow.background-source-write.v1','enabled':True})
-        self.assertEqual(call('/read',{'claim':claim},base=base),
-                         {k:v for k,v in payload.items() if k not in ('schemaVersion','projectId')})
-        call('/read',{'claim':claim},403,base=PROJECT_ORIGIN+SOURCE)
-        wide=png(7,1536,768)
-        wrong={'sha256':sha(wide),'bytes':len(wide),'width':1536,'height':768,'base64':base64.b64encode(wide).decode()}
-        call('',{'claim':claim,'artifact':wrong},403,base=base)
-        raw=png(1,1536,1024)
-        artifact={'sha256':sha(raw),'bytes':len(raw),'width':1536,'height':1024,'base64':base64.b64encode(raw).decode()}
-        ref='binari/cinematics/backgrounds/'+sha(raw)+'.json'
-        self.assertEqual(call('',{'claim':claim,'artifact':artifact},base=base),{'ok':True,'resultRef':ref})
-        self.assertEqual((root/'backgrounds'/(sha(raw)+'.png')).read_bytes(),raw)
-        self.assertFalse((root/'sources'/(sha(raw)+'.png')).exists())
-        self.assertEqual(call('/reconcile',{'claim':claim},base=base),{'state':'published','resultRef':ref})
-        with sqlite3.connect(db) as conn:conn.execute("UPDATE workflow_tasks SET status='completed',result_ref=?",(ref,))
-        result=call('/result',{'officialRequestId':OID},base=base)
-        self.assertEqual(result['resultRef'],ref)
-        self.assertEqual(result['manifest']['schemaVersion'],'ngs.background-source-result.v1')
+    def test_background_standalone_http_route_is_retired(self):
+        _,_,_,call,_,_=self.sequence()
+        call('',None,404,base=PROJECT_ORIGIN+BACKGROUND)
 
     def test_background_v2_branches_share_original_and_only_final_variants_can_animate(self):
         import base64
