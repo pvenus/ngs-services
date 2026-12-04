@@ -307,6 +307,12 @@ class RealPropAuthority:
     def reference_artifact(self,pin):
         # References come only from the exact active CREATE claim, never paths,
         # arbitrary uploads or a current-version substitution.
+        if keys(pin,('backgroundSha256','prop')):
+            scene=self.reference_artifact({'backgroundSha256':pin['backgroundSha256']})
+            prop=self.reference_artifact(pin['prop'])
+            if sum(len(item['base64']) for item in (scene,prop)) > 4*((MAX_IMAGE_REFERENCE+2)//3):
+                raise ReferenceChanged()
+            return {'pin':pin,'background':scene,'prop':prop}
         if keys(pin,('backgroundSha256',)):
             from .workflow_cinematic_project import WorkflowCinematicProject,SOURCE
             from .workflow_cinematic import Denied as CinematicDenied

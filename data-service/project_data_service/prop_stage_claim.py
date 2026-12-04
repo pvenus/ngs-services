@@ -57,7 +57,9 @@ def payload_valid(p,kind):
     need(keys(p,required) and p['schemaVersion']==FAMILIES[kind] and p['projectId']==P and prop_id(p['propId']))
     if 'reference' in p:
         ref=p['reference']
-        if keys(ref,('backgroundSha256',)):need(match(ref['backgroundSha256'],HASH))
+        if keys(ref,('backgroundSha256','prop')):
+            need(match(ref['backgroundSha256'],HASH) and pin(ref['prop'])['propId']!=p['propId'])
+        elif keys(ref,('backgroundSha256',)):need(match(ref['backgroundSha256'],HASH))
         else:need(pin(ref)['propId']!=p['propId'])
     if 'source' in p:pin({'propId':p['propId'],**p['source']});need(keys(p['source'],('revision','sha256')) and p['source']['revision']<SAFE_INT-1)
     if kind==APPEND:
