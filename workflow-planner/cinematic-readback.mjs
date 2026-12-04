@@ -95,7 +95,7 @@ export function verifyExtraCinematicReadback(candidate,value){
    count=short?17:candidate.playback?.durationFrames===84&&candidate.playback?.speedCurve?.[0]?.rate===1/6?8:45;
   return value?.ok===true&&value.resultRef===candidate.resultRef&&m?.schemaVersion==='ngs.cinematic-sequence-result.v1'&&m.projectId==='binari'&&
    m.officialRequestId===candidate.officialRequestId&&m.sourceSha256===candidate.sourceSha256&&
-   g?.requestId===candidate.officialRequestId&&['cinematic','spiritual','pixel'].includes(g.variant)&&/^[a-f0-9]{64}$/u.test(g.backgroundSha256)&&
+   g?.requestId===candidate.officialRequestId&&['normal','cinematic','spiritual','pixel'].includes(g.variant)&&/^[a-f0-9]{64}$/u.test(g.backgroundSha256)&&
    u?.model==='seedvr2-7b-fp16'&&u.scale===2&&u.sourceSequenceId===candidate.sequenceId&&
    Number.isInteger(m.width)&&Number.isInteger(m.height)&&m.width>0&&m.width<=5120&&m.width*9===m.height*16&&
    m.width===2*u.sourceWidth&&m.height===2*u.sourceHeight&&m.masterFps===(short?16:24)&&m.frameCount===count&&

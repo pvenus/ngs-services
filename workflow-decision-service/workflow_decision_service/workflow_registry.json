@@ -3847,6 +3847,69 @@
       }
     },
     {
+      "id": "background.animation-split",
+      "workerId": "animation",
+      "candidateCount": 1,
+      "modelCalls": 2,
+      "dependsOn": [],
+      "executionStages": [
+        {
+          "id": "wan",
+          "operation": "media.animation.render",
+          "dependsOn": []
+        },
+        {
+          "id": "upscale",
+          "operation": "media.frames.upscale",
+          "dependsOn": [
+            "wan"
+          ]
+        },
+        {
+          "id": "publish",
+          "operation": "media.sequence.publish",
+          "dependsOn": [
+            "upscale"
+          ]
+        }
+      ],
+      "description": "Animate exactly one pinned nonvision or spiritual variant as a 17-frame 16fps ambient loop; no pixel postprocessing.",
+      "inputs": [
+        "pinned background PNG",
+        "motionPrompt",
+        "playback"
+      ],
+      "outputs": [
+        "one upscaled PNG sequence and immutable model proof manifest; no native frames published"
+      ],
+      "requires": [],
+      "provides": [
+        "background.animation-split.sequence"
+      ],
+      "generationKind": "generative",
+      "variations": [],
+      "requiredUserFields": [
+        "motionPrompt"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.background-animation-workflow.v4"
+        },
+        "projectId": {
+          "type": "string",
+          "const": "binari"
+        }
+      },
+      "outputPolicy": {
+        "kind": "single-result",
+        "count": 1,
+        "selection": "none",
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail"
+      }
+    },
+    {
       "id": "background.animation-pixel-v3",
       "workerId": "animation",
       "candidateCount": 1,
@@ -5149,7 +5212,7 @@
       "background.animation-cinematic",
       "background.animation-pixel"
     ],
-      "stageSchemas": {"ngs.background-animation-workflow.v2": ["background.animation-cinematic", "background.animation-pixel"], "ngs.background-animation-workflow.v3": ["background.animation-spiritual", "background.animation-pixel-v3"]},
+      "stageSchemas": {"ngs.background-animation-workflow.v2": ["background.animation-cinematic", "background.animation-pixel"], "ngs.background-animation-workflow.v3": ["background.animation-spiritual", "background.animation-pixel-v3"], "ngs.background-animation-workflow.v4": ["background.animation-split"]},
     "stageIds": [
       "background.animation-cinematic",
       "background.animation-pixel"

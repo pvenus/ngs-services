@@ -107,6 +107,7 @@ export const cinematicSourceType='cinematic.source.generate',cinematicSourceRequ
 export const backgroundVisionType='background.vision.workflow',backgroundVisionSchema='ngs.background-vision-workflow.v1';
 export const backgroundPixelType='background.pixel.workflow',backgroundPixelSchema='ngs.background-pixel-workflow.v1';
 export const backgroundPixelStageSchema='ngs.background-pixel-workflow.v2';
+export const backgroundAnimationSplitSchema='ngs.background-animation-workflow.v4';
 export const backgroundAnimationSpiritualSchema='ngs.background-animation-workflow.v3';
 export const backgroundAnimationType='background.animation.workflow',backgroundAnimationSchema='ngs.background-animation-workflow.v1';
 export const backgroundAnimationStageSchema='ngs.background-animation-workflow.v2';
@@ -114,8 +115,8 @@ export const backgroundAnimationStageSchema='ngs.background-animation-workflow.v
 export const sequenceOperations=Object.freeze({
  wan:'media.animation.render',upscale:'media.frames.upscale',pixel_correct:'media.frames.pixel-correct',publish:'media.sequence.publish',
 });
-export const backgroundAnimationStages={cinematic:['wan','upscale','publish'],spiritual:['wan','upscale','publish'],pixel:['wan','upscale','pixel_correct','publish']};
-export const backgroundAnimationKeys={cinematic:'background_animation_cinematic',spiritual:'background_animation_spiritual',pixel:'background_animation_pixel'};
+export const backgroundAnimationStages={normal:['wan','upscale','publish'],cinematic:['wan','upscale','publish'],spiritual:['wan','upscale','publish'],pixel:['wan','upscale','pixel_correct','publish']};
+export const backgroundAnimationKeys={normal:'background_animation_normal',cinematic:'background_animation_cinematic',spiritual:'background_animation_spiritual',pixel:'background_animation_pixel'};
 export const cinematicArchiveType='cinematic.sequences.remove',cinematicArchiveRequestSchema='ngs.cinematic-sequences-remove.v1';
 export const propAnimationRemoveType='prop.animation.remove',propAnimationRemoveRequestSchema='ngs.prop-animation-remove.v1';
 export const backgroundUpscaleType='background.animation.upscale',backgroundUpscaleSchema='ngs.background-animation-upscale.v1';
@@ -237,24 +238,25 @@ export function currentBackgroundRequestSchema(type){
  if(type===cinematicSourceType)return {...cfg,properties:{...properties,references:cinematicReferencesSchema}};
  if(type===backgroundVisionType)return {...cfg,properties:{...properties,sourceSceneSha256:hashSchema}};
  if(type===backgroundPixelType)return {...cfg,properties:{...properties,schemaVersion:{const:backgroundPixelStageSchema},sourceSceneSha256:hashSchema,spiritualRequirements:{type:'string',minLength:1,maxLength:900}}};
- if(type===backgroundAnimationType)return {...cfg,properties:{...properties,schemaVersion:{const:backgroundAnimationSpiritualSchema},
-   references:{...properties.references,properties:{spiritual:hashSchema,pixel:hashSchema}}}};
+ if(type===backgroundAnimationType)return {...cfg,properties:{...properties,schemaVersion:{const:backgroundAnimationSplitSchema},
+   references:{...properties.references,maxProperties:1,properties:{normal:hashSchema,spiritual:hashSchema}}}};
  return cfg;
 }
 export function validateExtraCinematic(payload,projectId,type){
  const cfg=Object.hasOwn(extraCinematicRequests,type)?extraCinematicRequests[type]:null;
  const vision=type===backgroundVisionType;
  const bgV2=type===backgroundPixelType&&payload?.schemaVersion===backgroundPixelStageSchema;
+ const animV4=type===backgroundAnimationType&&payload?.schemaVersion===backgroundAnimationSplitSchema;
  const animV3=type===backgroundAnimationType&&payload?.schemaVersion===backgroundAnimationSpiritualSchema;
  const sourceRefs=type===cinematicSourceType&&Object.hasOwn(payload??{},'references');
  const fields=[...(cfg?.payload.required??[]),...(sourceRefs?['references']:[])];
  if(!cfg||!exact(payload,vision&&Object.hasOwn(payload??{},'sourceSceneSha256')?[...fields,'sourceSceneSha256']:bgV2?[...fields,...['sourceSceneSha256','spiritualRequirements'].filter(k=>Object.hasOwn(payload,k))]:fields)||
    projectId!=='binari'||payload.projectId!==projectId||
-   (payload.schemaVersion!==cfg.schema&&!bgV2&&!animV3&&!(type===backgroundAnimationType&&payload.schemaVersion===backgroundAnimationStageSchema))||!cfg.valid(payload)||
+   (payload.schemaVersion!==cfg.schema&&!bgV2&&!animV3&&!animV4&&!(type===backgroundAnimationType&&payload.schemaVersion===backgroundAnimationStageSchema))||!cfg.valid(payload)||
    (bgV2&&Object.hasOwn(payload,'spiritualRequirements')&&!cleanText(payload.spiritualRequirements,900,3600))||
    (sourceRefs&&!validCinematicReferences(payload.references))||
    ((bgV2||vision)&&Object.hasOwn(payload,'sourceSceneSha256')&&!validHash(payload.sourceSceneSha256))||
-   (type===backgroundAnimationType&&Object.keys(payload.references).some(k=>k!=='pixel'&&k!==(animV3?'spiritual':'cinematic'))))
+   (type===backgroundAnimationType&&(animV4?(Object.keys(payload.references).length!==1||Object.keys(payload.references).some(k=>k!=='normal'&&k!=='spiritual')||payload.playback.durationFrames!==17||payload.playback.speedCurve.length!==1||payload.playback.speedCurve[0].rate!==1||payload.playback.cameraCurve.length!==1||payload.playback.cameraCurve[0].zoom!==1||payload.playback.cameraCurve[0].x!==.5||payload.playback.cameraCurve[0].y!==.5):Object.keys(payload.references).some(k=>k!=='pixel'&&k!==(animV3?'spiritual':'cinematic')))))
   throw Error(cinematicInvalid);
  return JSON.stringify(sortValue(payload));
 }

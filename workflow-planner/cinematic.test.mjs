@@ -274,3 +274,20 @@ test('new short background result proves native 17 frames at 16fps',async()=>{
  assert.equal(verifyCinematicSequenceReadback(candidate,{ok:true,resultRef,manifest:{...manifest,masterFps:24}}),false);
  assert.equal(verifyCinematicSequenceReadback(candidate,{ok:true,resultRef,manifest:{...manifest,frames:manifest.frames.slice(0,-1)}}),false);
 });
+
+test('vision and nonvision v4 loop requests have separate no-pixel task chains',async()=>{
+ const {backgroundAnimationType,backgroundAnimationSplitSchema}=await import('./cinematic-envelope.mjs');
+ const graph=(type,payload)=>buildPlan({officialRequestId:oid,projectId:'binari',registeredAt:1,status:'registered',requestType:type,schemaVersion:payload.schemaVersion,payload,payloadSha256:sha(canonical(payload))},{cinematicEnabled:true});
+ const normal='a'.repeat(64),spiritual='b'.repeat(64);
+ const request={schemaVersion:backgroundAnimationSplitSchema,projectId:'binari',backgroundSha256:normal,
+  motionPrompt:'Continuous seamless ambient loop, static camera. Leaves rustle.',playback:{durationFrames:17,
+   speedCurve:[{frame:0,rate:1}],cameraCurve:[{frame:0,zoom:1,x:.5,y:.5}]}};
+ for(const [variant,source] of Object.entries({normal,spiritual})){
+  const tasks=graph(backgroundAnimationType,{...request,references:{[variant]:source}}).tasks;
+  assert.deepEqual(tasks.map(t=>t.key),['wan','upscale','publish'].map(v=>'background_animation_'+variant+'_'+v));
+  assert.ok(tasks.every(t=>t.input.sourceSha256===source&&t.input.variant===variant&&t.input.backgroundSha256===normal));
+ }
+ for(const references of [{normal,spiritual},{pixel:normal},{cinematic:normal},{}]){
+  assert.throws(()=>graph(backgroundAnimationType,{...request,references}));
+ }
+});

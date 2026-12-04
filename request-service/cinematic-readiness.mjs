@@ -1,4 +1,4 @@
-import {extraCinematicRequests,backgroundPixelType,backgroundVisionType,backgroundAnimationSpiritualSchema} from './cinematic-envelope.mjs';
+import {extraCinematicRequests,backgroundPixelType,backgroundVisionType,backgroundAnimationSpiritualSchema,backgroundAnimationSplitSchema} from './cinematic-envelope.mjs';
 const origin='http://127.0.0.1:8030/v1/cinematics/ownership/workflow';
 const sequenceOrigin=origin+'-sequence',playbackOrigin=origin+'-playback';
 async function probe(path,body,fetcher,base=origin){
@@ -67,7 +67,7 @@ export async function cinematicOperationReady(type,fetcher=fetch){
 
 export async function backgroundAnimationReferencesReady({backgroundSha256,references,schemaVersion,playback},fetcher=fetch){
  try{
-  const v=await probe('/background-status',{backgroundSha256,references,...(schemaVersion===backgroundAnimationSpiritualSchema?{schemaVersion,...(playback?.durationFrames===17?{nativeShort:true}:{})}:{})},fetcher,sequenceOrigin);
+  const v=await probe('/background-status',{backgroundSha256,references,...([backgroundAnimationSpiritualSchema,backgroundAnimationSplitSchema].includes(schemaVersion)?{schemaVersion,...(playback?.durationFrames===17?{nativeShort:true}:{})}:{})},fetcher,sequenceOrigin);
   if(v===null)return null;
   return v&&Object.keys(v).join(',')==='ok'&&v.ok===true;
  }catch{return false;}

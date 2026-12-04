@@ -39,7 +39,7 @@ import {buildPropGeneratePlan,exactPropTask,isPropRef,isPropScaleKey,propKeys,pr
 import {propCompletionCandidate,verifyPropPublicationProof} from './prop-package-proof.mjs';
 import {propImageType,propImageKey,propImageInvalid,propImageUnavailable,validatePropImage,validPropImageRef} from './prop-image-envelope.mjs';
 
-import {cinematicType,cinematicTask,cinematicTaskType,cinematicInvalid,cinematicUnavailable,cinematicResultRef,validateCinematic,cinematicSequenceType,cinematicSequenceTask,cinematicSequenceTaskType,cinematicSequenceResultRef,nativeCinematicPlayback,validateCinematicSequence,cinematicPlaybackType,cinematicPlaybackTask,cinematicPlaybackResultRef,validateCinematicPlaybackUpdate,cinematicSourceType,backgroundPixelType,backgroundVisionType,backgroundAnimationType,backgroundAnimationKeys,backgroundAnimationStages,backgroundAnimationStageSchema,backgroundAnimationSpiritualSchema,backgroundPixelStageSchema,sequenceOperations,cinematicArchiveType,propAnimationRemoveType,extraCinematicTypes,extraCinematicRequests,validateExtraCinematic,allCinematicTypes,uiAssetTypes} from './cinematic-envelope.mjs';
+import {cinematicType,cinematicTask,cinematicTaskType,cinematicInvalid,cinematicUnavailable,cinematicResultRef,validateCinematic,cinematicSequenceType,cinematicSequenceTask,cinematicSequenceTaskType,cinematicSequenceResultRef,nativeCinematicPlayback,validateCinematicSequence,cinematicPlaybackType,cinematicPlaybackTask,cinematicPlaybackResultRef,validateCinematicPlaybackUpdate,cinematicSourceType,backgroundPixelType,backgroundVisionType,backgroundAnimationType,backgroundAnimationKeys,backgroundAnimationStages,backgroundAnimationStageSchema,backgroundAnimationSpiritualSchema,backgroundAnimationSplitSchema,backgroundPixelStageSchema,sequenceOperations,cinematicArchiveType,propAnimationRemoveType,extraCinematicTypes,extraCinematicRequests,validateExtraCinematic,allCinematicTypes,uiAssetTypes} from './cinematic-envelope.mjs';
 import {verifyCinematicReadback,verifyCinematicSequenceReadback,verifyCinematicPlaybackReadback,verifyExtraCinematicReadback} from './cinematic-readback.mjs';
 export const spriteFrameStages=['position','reorder','delete-renumber'];
 const spriteFrameKey=stage=>'sprite_frames_'+stage.replace('-','_');
@@ -203,7 +203,7 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
  if(extraCinematicTypes.includes(row.requestType)){
   const cfg=extraCinematicRequests[row.requestType],input=Object.fromEntries(cfg.fields.map(k=>[k,row.payload[k]]));
   if(row.requestType===cinematicSourceType&&Object.hasOwn(row.payload,'references'))input.references=row.payload.references;
-  if(row.requestType===backgroundAnimationType&&[backgroundAnimationStageSchema,backgroundAnimationSpiritualSchema].includes(row.schemaVersion)){
+  if(row.requestType===backgroundAnimationType&&[backgroundAnimationStageSchema,backgroundAnimationSpiritualSchema,backgroundAnimationSplitSchema].includes(row.schemaVersion)){
    const id=key=>'workflow.task.'+sha(canonical([row.officialRequestId,key]));
    return {payload,tasks:Object.entries(backgroundAnimationKeys).filter(([variant])=>Object.hasOwn(input.references,variant)).flatMap(([variant,base])=>
     backgroundAnimationStages[variant].map((stage,i,chain)=>({id:id(base+'_'+stage),key:base+'_'+stage,type:sequenceOperations[stage],workerType:'animation',

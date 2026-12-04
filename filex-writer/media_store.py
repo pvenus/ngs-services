@@ -503,7 +503,7 @@ def seq_manifest(m):
   group=m['group']
   require(type(group)is dict and set(group)=={'requestId','variant','backgroundSha256'} and
    cinematic_match(group['requestId'],CINEMATIC_ID) and cinematic_match(group['backgroundSha256'],CINEMATIC_DIGEST) and
-   group['variant'] in ('cinematic','spiritual','pixel') and m['officialRequestId']==(group['requestId'] if bg_derived else 'request.official.'+
+   group['variant'] in ('normal','cinematic','spiritual','pixel') and m['officialRequestId']==(group['requestId'] if bg_derived else 'request.official.'+
    sha(json.dumps([group['requestId'],'background_animation_'+group['variant']],separators=(',',':')).encode())),'sequence group integrity')
  return m
 

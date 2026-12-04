@@ -318,19 +318,22 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
   elif worker=='animation':
    stage_ids=['background.animation-cinematic','background.animation-pixel']
    next_ids=['background.animation-spiritual','background.animation-pixel-v3']
+   split_ids=['background.animation-split']
+   split=action['id'] in split_ids
    modern=action['id'] in next_ids
+   selected_ids=split_ids if split else next_ids if modern else stage_ids
    pixel=action['id'] in ('background.animation-pixel','background.animation-pixel-v3')
-   schema='ngs.background-animation-workflow.'+('v3' if modern else 'v2')
+   schema='ngs.background-animation-workflow.'+('v4' if split else 'v3' if modern else 'v2')
    expected_pipeline=[
     {'id':'wan','operation':'media.animation.render','dependsOn':[]},
     {'id':'upscale','operation':'media.frames.upscale','dependsOn':['wan']},
     *([{'id':'pixel_correct','operation':'media.frames.pixel-correct','dependsOn':['upscale']}] if pixel else []),
     {'id':'publish','operation':'media.sequence.publish','dependsOn':['pixel_correct' if pixel else 'upscale']},
    ]
-   if (action['id'] not in (next_ids if modern else stage_ids) or action.get('modelCalls')!=2 or action.get('dependsOn')!=[] or
+   if (action['id'] not in selected_ids or action.get('modelCalls')!=2 or action.get('dependsOn')!=[] or
        action.get('executionStages')!=expected_pipeline or
        action.get('requestRequirements',{}).get('schemaVersion',{}).get('const')!=schema or
-       registry['requestTypes'].get('background.animation.workflow',{}).get('stageSchemas',{}).get(schema)!=(next_ids if modern else stage_ids) or
+       registry['requestTypes'].get('background.animation.workflow',{}).get('stageSchemas',{}).get(schema)!=selected_ids or
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_BACKGROUND_ANIMATION_ADAPTER_CONTRACT')

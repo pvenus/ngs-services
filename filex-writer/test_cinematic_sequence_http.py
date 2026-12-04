@@ -328,6 +328,30 @@ console.log(payloadSha256);s.close();"""
             with sqlite3.connect(db) as conn:conn.execute("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE task_id=?",(ref,tid))
             self.assertEqual(call('/result',{'officialRequestId':sid,'group':group}),{'ok':True,'resultRef':ref,'manifest':m})
 
+    def test_split_background_reference_roles_are_pinned(self):
+        from project_data_service.filex_read import digest
+        from media_store import CinematicProjectStore
+        root,_,_,call,_,_=self.sequence()
+        store=CinematicProjectStore(root)
+        parent='request.official.'+'7'*64
+        raws={v:png(i,2560,1440) for i,v in enumerate(('original','spiritual'),25)}
+        refs={v:sha(raw) for v,raw in raws.items()}
+        for v,title in (('original','비영안'),('spiritual','영안')):
+            raw=raws[v]
+            meta={'schemaVersion':'ngs.background-source-result.v2','projectId':'binari','title':'안채 · '+title,
+                  'officialRequestId':'request.official.'+digest([parent,'background_'+v]),'parentRequestId':parent,
+                  'variant':v,'sourceSha256':None if v=='original' else refs['original'],
+                  'sha256':refs[v],'bytes':len(raw),'width':2560,'height':1440}
+            store.cinematic_source_generate({'manifest':meta,'base64':base64.b64encode(raw).decode(),
+                  'claimStamp':55},background=True)
+        anchor=refs['original']
+        status={'backgroundSha256':anchor,'schemaVersion':'ngs.background-animation-workflow.v4','nativeShort':True}
+        call('/background-status',{**status,'references':{'normal':anchor,'spiritual':refs['spiritual']}},403)
+        call('/background-status',{**status,'references':{'normal':refs['spiritual']}},403)
+        call('/background-status',{**status,'references':{'spiritual':anchor}},403)
+        self.assertEqual(call('/background-status',{**status,'references':{'normal':anchor}}),{'ok':True})
+        self.assertEqual(call('/background-status',{**status,'references':{'spiritual':refs['spiritual']}}),{'ok':True})
+
     def test_background_standalone_http_route_is_retired(self):
         _,_,_,call,_,_=self.sequence()
         call('',None,404,base=PROJECT_ORIGIN+BACKGROUND)
