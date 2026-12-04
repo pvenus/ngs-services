@@ -191,6 +191,7 @@ class CinematicStore(Store):
   raise Conflict('cinematic archive slot exhausted')
  BACKGROUND_INDEX='backgrounds/meta/content.json'
  BACKGROUND_JOURNAL='.background-tx.json'
+ BACKGROUND_ORDER='backgrounds/meta/order.json'
  def background_catalog(self):
   try:raw=self._read(self.layout_path(self.BACKGROUND_INDEX),1024*1024)
   except FileNotFoundError:return None
@@ -203,6 +204,30 @@ class CinematicStore(Store):
                   and cinematic_match(row['sha256'],CINEMATIC_DIGEST) for h,row in value['entries'].items()),
           'background catalog integrity')
   return value
+ def refresh_background_creation_order(self):
+  with self.lock():
+   catalog=self.background_catalog()
+   if catalog:self._write_background_creation_order(catalog)
+ def _write_background_creation_order(self,catalog):
+  # Immutable source.json time, not replica copy time or a later animation.
+  path=self.layout_path(self.BACKGROUND_ORDER)
+  try: old_raw=self._read(path,1024*1024)
+  except FileNotFoundError: old_raw=None
+  old=json.loads(old_raw) if old_raw is not None else {}
+  prior=old.get('entries',{}) if type(old)is dict and old.get('schemaVersion')=='ngs.background-creation-order.v1' else {}
+  entries={}
+  for h,entry in catalog['entries'].items():
+   p=prior.get(h)
+   if type(p)is dict and set(p)=={'sha256','publishedAtMs'} and p['sha256']==entry['sha256'] and type(p['publishedAtMs']) is int and 0<p['publishedAtMs']<2**53:
+    entries[h]=p;continue
+   source=self.layout_path('backgrounds/'+h+'/source.json')
+   body=self._read(source,8192)
+   require(sha(body)==entry['sha256'],'background publication timestamp binding')
+   tick=source.stat().st_mtime_ns//1_000_000
+   require(0<tick<2**53,'background publication timestamp')
+   entries[h]={'sha256':entry['sha256'],'publishedAtMs':tick}
+  data=wire({'schemaVersion':'ngs.background-creation-order.v1','entries':entries})
+  if data!=old_raw:self.write(path,data)
  def background_item_lock(self,h):
   base=self.layout_path('backgrounds/.locks')
   base.mkdir(mode=0o700,parents=True,exist_ok=True)
@@ -215,7 +240,7 @@ class CinematicStore(Store):
   for src,dst in tx['moves']:self.layout_move(src,dst)
   for rel,row in tx['records'].items():self.write(self.layout_path(rel),wire(row))
   self.write(self.layout_path(self.BACKGROUND_INDEX),wire(tx['catalog']))
-  self.background_catalog()
+  self._write_background_creation_order(self.background_catalog())
   path.unlink();seq_sync_dir(self.root)
  def background_transaction(self,catalog,moves,records=()):
   self.write(self.layout_path(self.BACKGROUND_JOURNAL),
