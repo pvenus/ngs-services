@@ -208,6 +208,12 @@ function groupSection(id,layout,value,targets){
   }
   const failure=item?.failure;
   if(state==='failed'&&target==='ngs-local')localFailureStatus(stateCell,failure);
+  else if(state==='failed'&&failure?.code==='TARGET_IMAGE_DRAIN_PENDING'){
+   stateCell.append(node('small','작업이 끝나지 않아 버전은 그대로입니다. 작업 완료 후 재배포할 수 있습니다.'));
+  }
+  else if(state==='failed'&&target==='worker-image'&&!failure&&item?.targetRetry){
+   stateCell.append(node('small','이전 시도의 상세 사유가 남지 않았습니다. 현재 실행본이 정상이고 작업이 없을 때 재배포합니다.'));
+  }
   else if(state==='failed'&&typeof failure?.code==='string'&&/^TARGET_[A-Z_]+$/u.test(failure.code)&&failure.code.length<60){
    const phases={preflight:'준비 확인',unload:'기존 실행 종료',selector:'코드 교체',start:'시작',health:'상태 확인'};
    const phase=Object.hasOwn(phases,failure.phase)?phases[failure.phase]:'배포';

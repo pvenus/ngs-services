@@ -72,6 +72,40 @@ class Cycle(unittest.TestCase):
         self.fail('worker did not finish')
     def target(self,cycle,id):
         return next(r for r in cycle.status()['targets'] if r['id']==id)
+    def test_image_drain_runner_receipt_keeps_reason_and_allows_retry(self):
+        target='worker-image-2'
+        runner=("#!/bin/sh\ncat <<'EOF'\n"+json.dumps({
+            'schemaVersion':C.ERROR,'target':target,'sha':A,'phase':'preflight',
+            'code':'TARGET_IMAGE_DRAIN_PENDING','rollback':'not_attempted'
+        })+"\nEOF\nexit 1\n").encode()
+        self.stage(target,source=runner)
+        cycle=self.cycle()
+        cycle.trigger(target);self.drain(cycle)
+        row=self.target(cycle,target)
+        self.assertEqual(row['failure']['code'],'TARGET_IMAGE_DRAIN_PENDING')
+        self.assertTrue(row['canDeploy'])
+        self.assertEqual(row['targetRetry']['sha'],A)
+
+    def test_legacy_image_receipt_requires_verified_prior_at_retry(self):
+        target='worker-image'
+        folder=self.stage(target)
+        observed=C.optional(folder/'observed.json')
+        old={'schemaVersion':C.TERMINAL,'target':target,'attemptedSha':A,'state':'failed',
+             'finishedAt':STAMP,'observed':observed}
+        C.persist(folder/'last-result.json',old)
+        C.persist(self.root/'ops-candidate-preparation-status.json',{
+            'schemaVersion':C.PREPARATION,'checkedAt':C.now(),'targets':{
+                target:{'state':'blocked','sha':A,'code':'WORKER_RETRY_BASELINE_UNPROVEN'}}})
+        verified=False
+        cycle=self.cycle(runner=self.receipt,retry_probe=lambda *_:verified)
+        offer=self.target(cycle,target)['targetRetry']
+        with self.assertRaises(Rejected):cycle.retry_target(target,A,offer['failureSha256'])
+        self.assertEqual(self.hits,[])
+        verified=True
+        cycle.retry_target(target,A,offer['failureSha256']);self.drain(cycle)
+        self.assertEqual(self.hits,[(target,A)])
+        self.assertEqual(self.target(cycle,target)['state'],'current')
+
     def test_upscale_first_install_observation_is_current_not_deployable(self):
         worker='worker-upscale'
         folder=self.stage(worker,A,worker_proof=False)

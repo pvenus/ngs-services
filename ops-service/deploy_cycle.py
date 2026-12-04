@@ -49,7 +49,8 @@ ERROR_CODES=frozenset((
   'TARGET_RELEASE_ENTRY_MISSING TARGET_AUDIO_ADAPTER TARGET_POSTPROCESS_ADAPTER '
   'TARGET_LAUNCH_STATUS_FAILED TARGET_UNLOAD_FAILED TARGET_UNLOAD_TIMEOUT TARGET_BOOTSTRAP_FAILED '
   'TARGET_START_FAILED TARGET_HEALTH_TIMEOUT TARGET_HEALTH_HTTP TARGET_OPERATION_TIMEOUT '
-  'TARGET_PRIVATE_INPUT_INVALID TARGET_APPLY_REFUSED TARGET_UPSCALE_DRAIN_PENDING TARGET_UPSCALE_SELECTOR'
+  'TARGET_PRIVATE_INPUT_INVALID TARGET_APPLY_REFUSED TARGET_UPSCALE_DRAIN_PENDING TARGET_UPSCALE_SELECTOR ' 
+  'TARGET_IMAGE_DRAIN_PENDING TARGET_IMAGE_ADMISSION_UNSUPPORTED TARGET_IMAGE_SLOT_IDENTITY'
 ).split())
 # The fixed Local adapter is standalone and carries the same finite protocol.
 NGS_LOCAL_PHASES = frozenset((
@@ -578,7 +579,7 @@ class DeploymentCycle:
                                        equivalent_release(path,target,record,initial)) else 'ready'
         return (record,initial,self._service_preparation(target,record,initial,phase))
 
-    def _worker_decision(self,path,target,record,initial):
+    def _worker_decision(self,path,target,record,initial,*,retry_block_code=None):
         file=path/'worker-source-decision.json'
         try:
             decision=retry_read(file)
@@ -607,7 +608,10 @@ class DeploymentCycle:
                   candidate['archiveSha256']==record['artifactSha256'] and
                   candidate['expectedPriorPlistSha256']==decision['selectorSha256'],'OPS_TARGET_SOURCE_DECISION_INVALID')
             status=preparation_status(self.root)
-            if (not status or status['targets'].get(target)!={'state':'ready','sha':record['sha']}
+            prepared=status['targets'].get(target) if status else None
+            restored_offer=(retry_block_code and prepared==
+                {'state':'blocked','sha':record['sha'],'code':retry_block_code})
+            if (not status or (not restored_offer and prepared!={'state':'ready','sha':record['sha']})
                     or not 0<=(stamp(now())-stamp(status['checkedAt'])).total_seconds()<=900):
                 return None
         return decision['state']
@@ -678,16 +682,32 @@ class DeploymentCycle:
             path=self.root/'targets'/target
             raw=bounded_private(path/'last-result.json',8192)
             last=json.loads(raw,object_pairs_hook=unique_pairs)
-            if last.get('state')!='failed' or last.get('attemptedSha')!=record['sha'] or 'failure' not in last:
+            if last.get('state')!='failed' or last.get('attemptedSha')!=record['sha']:
                 return None
-            # A verified candidate is not permanently disabled just because its
-            # previous run is a known failed preflight or a proved rollback.
-            failure=safe_failure(last['failure'],target)
-            if failure['rollback']!='restored' and not (failure['rollback']=='not_attempted' and failure['phase']=='preflight'):
+            if 'failure' in last:
+                # Known failed preflight or proved rollback.
+                failure=safe_failure(last['failure'],target)
+                if failure['rollback']!='restored' and not (failure['rollback']=='not_attempted' and failure['phase']=='preflight'):
+                    return None
+            elif (target!=IMAGE_RETRY or not exact(last,'schemaVersion','target','attemptedSha',
+                    'state','finishedAt','observed') or last.get('observed')!=initial or
+                    not initial or initial['sha']==record['sha']):
                 return None
-            if self._service_preparation(target,record,initial,'ready')!='ready':
+            # Older image 1 receipts lost the runner's typed diagnostic. Only
+            # the authenticated retry path can re-prove its exact old runtime.
+            image_slots={'worker-image','worker-image-2','worker-image-3','worker-image-4'}
+            legacy='failure' not in last
+            drain=(not legacy and target in image_slots and failure==
+                {'phase':'preflight','code':'TARGET_IMAGE_DRAIN_PENDING','rollback':'not_attempted'})
+            # The still-installed preparer refuses failed attempts. A matching,
+            # unexpired candidate and unchanged selector remain independently
+            # required, plus a live idle check at execution. Never change a receipt.
+            prep_code=('WORKER_RETRY_BASELINE_UNPROVEN' if target==IMAGE_RETRY
+                       else 'WORKER_ATTEMPT_FAILED') if legacy or drain else None
+            if self._service_preparation(target,record,initial,'ready')!='ready' and not prep_code:
                 return None
-            if target in WORKER_IDS and self._worker_decision(path,target,record,initial)!='changed':
+            if target in WORKER_IDS and self._worker_decision(path,target,record,initial,
+                                                              retry_block_code=prep_code)!='changed':
                 return None
             return {'sha':record['sha'],'failureSha256':hashlib.sha256(raw).hexdigest()},raw
         except (OSError,ValueError,KeyError,TypeError,AttributeError):
@@ -798,6 +818,11 @@ class DeploymentCycle:
         if target in WORKER_IDS:
             pin=actual_selector_sha(target,home=self.home)
             check(self.worker_probe(self.home,target,pin) is True,'OPS_WORKER_LIVE_BASELINE_UNPROVEN')
+            if retry is not None and target==IMAGE_RETRY:
+                last=json.loads(manual[1],object_pairs_hook=unique_pairs)
+                if 'failure' not in last:
+                    check(self.retry_probe(self.home,target,pin,observed['sha'],
+                                           last['finishedAt']) is True,'OPS_WORKER_RETRY_UNVERIFIED')
 
     def _run(self,fd,job,staged,retry=None):
         safely_done=False
