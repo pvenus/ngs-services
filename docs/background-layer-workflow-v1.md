@@ -1,0 +1,46 @@
+# 배경(레이어) 정식 요청 V1
+아트·디자인의 **배경(레이어) 디자인 설계** / `category.add.f32e8c81a6de299eb8dca2007545cdfc`를 게시본으로 해시 고정한다. 기존 일반/영안 배경, 픽셀, 애니메이션, 시네마틱 워크플로는 교체하지 않는다.
+
+## 요청과 등록
+- 사용자 요청 `background.layer.workflow`: 제목, 원본 장면 요구, 원경→중경→근경→가림막 순서의 레이어 2–6개(고정 ID, 역할, 상세 요구). 개별 리소스 설정이나 최신 원본 자동 선택을 받지 않는다.
+- 내부 요청 `background.layer.image`: 원본·레이어를 각각 독립적인 공식 요청/워크플로로 등록한다. 워커 종류는 image이고 각각 이미지 태스크 하나만 소유한다. 사용자 입력에서 이 내부 요청은 노출하지 않는다.
+- Planner는 원본 워크플로 하나를 먼저 등록한다. 정확한 Filex 게시 증명이 확보된 뒤만 다음 레이어를 등록한다. 각 내부 요청은 부모·순번에서 도출되는 멱등키로 재기동/응답 유실에도 중복되지 않는다.
+- 모든 추출은 **같은 원본 PNG SHA**를 넘긴다. 직전 이미지 SHA는 순서/증명용이며 이미지 생성 레퍼런스로 넘기지 않는다.
+- 총 2–6개의 레이어가 선택되면 원본 포함 3–7개의 이미지 워크플로다. 상위 요청은 산출물을 직접 만들지 않으며, 마지막 게시와 집계 확인 뒤 완료된다.
+
+## 게시와 워커
+- 기존 이미지 워커를 쓰되 독립 레이어 생성용 입력/저장 계약을 연결한다. QHD 2560×1440, 원본과 원경 바탕은 불투명, 중경·근경·가림막은 유효한 투명 알파가 있는 PNG다. 투명 레이어가 RGB/불투명으로 나오면 게시하지 않는다. 이미지 전체가 비어도 게시하지 않는다.
+- 원본 SHA, 마스터 컨셉 SHA, 부모 요청, 순번과 요청된 대상 슬롯에 매인 게시 결과만 받는다. 저장 중·완료 플래그만으로 게시 성공으로 보지 않는다.
+- 새 자료는 별도 레이어 세트로 게시한다. 이미 게시된 원본/레이어는 후속 실패로 덮어쓰지 않고, 동일 단계의 기존 정식 재시도만 허용한다.
+- 최종 목록의 재조립은 자산 단위 PNG를 합성하며, 게임의 시차·충돌·카메라·영안은 여기서 생성하거나 수정하지 않는다.
+
+## 적용 경로와 검증
+- 공식 로컬 Request MCP가 `background.layer.workflow`(신규)와 `background.layer.update`(기존 세트 ID 및 기대 revision)를 받는다. Workflow Decision의 정적 레지스트리를 호출하는 범용 경로가 아니라, Request와 Planner에서 명시적으로 등록하고 검증하는 typed 경로다.
+- 같은 세트는 수정 후에도 `cinematics/background-layer-sets/<id>/`를 유지한다. `source.json`은 활성 revision, `<sha256>.png`는 해시 고정 원본·레이어, `versions/<official-request-id>/`는 검증 이력이다. 공통 목록 규칙 `meta/content.json`의 `itemIds`와 `entries[id].sha256`가 정확한 source.json을 지정한다. 갱신은 예상 revision을 검증하고 인덱스를 마지막으로 게시한다.
+- 서비스 테스트는 로컬 정식 등록부터 Planner, Image Worker 어댑터, PDS, 인증된 Filex HTTP 저장까지 실행해 신규/수정과 해시·순서 제약을 검증한다. 이미지 바이트만 테스트 픽스처로 대체하므로 실제 이미지 품질 확인은 별도다.
+- 운영 요청은 새 Request·Planner·이미지 워커·PDS·Filex와 게시된 레이어 마스터 컨셉이 모두 준비를 증명할 때만 열린다. 공식 Filex 이미지 준비에는 이 변경을 포함한 OPS 준비기가 먼저 필요하다. 기존 스코프와 일반 배경은 바뀌지 않는다.
+
+## 화풍·해상도·레이어별 셰이더는 함께 판정
+하나의 제작 시안은 `마스터 구도 및 레이어 원본 묶음 + 해상도 프로필 + 깊이별 셰이더 프로필`을 같은 렌더에서 비교한다. 생성 워커는 픽셀·셰이더 효과를 PNG에 굽지 않는다. 원본과 레이어는 2560×1440 캔버스, 알파 및 기준 위치를 유지한다. 사용 해상도는 유니티/웹의 파생 캐시에서 가로·세로 동일 비율로 적용하며 원본 좌표에 재투영한다.
+
+공통 화풍·광원·팔레트를 한 곳에서 정의한다. 레이어별 차이는 같은 계열 내에서 적용한다. 기준 조합 A는 비나리 담채/먹선으로, 원경은 입력 50% 및 멀어지는 대비 완화, 중경은 75% 및 부드러운 결/가장자리, 근경은 100% 및 짙은 접지와 절제된 붓결이다. 이 수치는 비교 시작값이지 마스터 규정이 아니다. 캐릭터 스프라이트 시트 해상도는 이 설정으로 강제 축소하지 않는다.
+
+프로필은 원본/hash, 샘플링, 셰이더 ID+버전 및 역할별 파라미터를 참조하는 별도 버전 데이터다. 같은 원본으로도 프로필을 교체할 수 있어야 한다. 첫 화면은 동일 카메라/서진 크기로 QHD 비교, 다음은 옆걸음과 깊이 진입으로 시차·보행 가독성·알파 경계·해상도 이질감을 검수한다. Unity/Web의 프로필 값과 기준 좌표는 공유하되 셰이더 구현 자체는 플랫폼별로 구분한다.
+
+### Pilot art direction: soft scenery across the full view
+
+Treat the composition as one expansive painted environment with subdued detail throughout. Far < middle < near is a *relative* sharpness ordering inside that soft range, not a license to make near scenery crisp. Use large value shapes and silhouettes in the far plane; preserve the path by value and silhouette in the middle plane; keep slightly clearer broad edges/brush texture and ground contact at the near perimeter. The independently rendered player and interactive props should read more crisply. Do not use uniform blur or heavy fog as a substitute for this art direction.
+
+Judge art direction, derived sampling resolution and per-layer shader together at QHD; do not bake the sampling or shader profile into the PNG. Compare the soft baseline at rest and in lateral/depth motion. Reject legibility lost through blur, halos on transparent edges, or a near background layer competing with interactables.
+
+### Review the generated set before enabling shaders
+
+The one composed original defines palette, light direction, value grouping, brushwork and how edges soften with depth. The generation worker derives each transparent plane from that exact reference. Layers form one authored set before rendering; they are never independent illustrations with a shared color filter. In the first QHD check, composite without shaders at the original camera pose. Reject visible changes in style, lighting, layout, or seam/alpha behavior and revise the generated layer instead of masking them in a shader. In the second check, use the jointly versioned art reference, runtime sampling and role-specific shader profile. Add only missing brush grain, subtle atmospheric separation and contact accents. Compare the two at rest, in side travel and on depth entry. A stronger shader is not an acceptable substitute for a failed first check.
+
+### Single-pilot hold
+
+Produce only the mountain-gate pilot before any scale-up. Compare the QHD original, the plain stack in the same camera with separate gate/house props in place, and that same stack with the render profile. Check the same floor lane and lantern focal point while moving sideways and into depth. Deliver the comparison for explicit art-direction approval; do not submit another background set or animation batch just because this one passes technical validation. Existing published maps and already submitted loop jobs stay unchanged.
+
+### Pilot movement and reveal acceptance
+
+Use the original project proof camera and its actual limits, not an assumed pixel offset. In the no-shader pass compare four views: reference alignment, leftmost camera pose, rightmost camera pose, and the second-row reveal after the specific foreground cover clears. Capture the two traversals as well so brief gaps do not pass between stills. The far and middle art must extend continuously under whatever the actual camera or reveal uncovers. Derive hidden content from the same original’s structure, palette, light, and materials; leave visible anchors unchanged and keep the output canvas fixed. Inspect for gaps, old foreground silhouettes burned into the backing, and seams. Separately inspect premultiplied/filter edges: a clean edge does not recreate scenery missing behind a layer. Failures go back to layer artwork, not shader strength. This is part of the single pilot, with no live-map or pre-existing loop changes.

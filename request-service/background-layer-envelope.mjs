@@ -1,0 +1,81 @@
+import {createHash} from 'node:crypto';
+
+export const layerCreateType='background.layer.workflow', layerCreateSchema='ngs.background-layer-workflow.v1';
+export const layerUpdateType='background.layer.update', layerUpdateSchema='ngs.background-layer-update.v1';
+export const layerImageType='background.layer.image', layerImageSchema='ngs.background-layer-image.v1';
+export const layerMasterConceptId='category.add.f32e8c81a6de299eb8dca2007545cdfc';
+export const layerTypes=Object.freeze([layerCreateType,layerUpdateType,layerImageType]);
+export const layerPublicTypes=Object.freeze(layerTypes.slice(0,2));
+export const layerSchemas=Object.freeze({[layerCreateType]:layerCreateSchema,[layerUpdateType]:layerUpdateSchema,[layerImageType]:layerImageSchema});
+export const layerRoles=Object.freeze(['far','middle','near','occluder']);
+export const layerUnavailable='BACKGROUND_LAYER_WORKFLOW_UNAVAILABLE';
+export const layerInvalid='BACKGROUND_LAYER_REQUEST_INVALID';
+export const layerChildUnauthorized='BACKGROUND_LAYER_CHILD_UNAUTHORIZED';
+export const layerHash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/u.test(v);
+export const layerOfficial=v=>typeof v==='string'&&/^request\.official\.[a-f0-9]{64}$/u.test(v);
+const setId=v=>typeof v==='string'&&/^background\.layers\.[a-f0-9]{64}$/u.test(v);
+const digest=(value)=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+export const layerChildKey=(parentId,index)=>'background.layer.'+digest([layerCreateType,parentId,index]);
+export const layerSetId=(parentId)=>'background.layers.'+digest([layerCreateType,parentId]);
+export const layerImageKey='background_layer_render';
+export const layerOfficialChildId=clientKey=>'request.official.'+digest(['request.official.v1','local','binari',clientKey]);
+export const layerManifest=(bundleId,parentId,index,id)=>'binari/cinematics/background-layer-sets/'+bundleId+'/versions/'+parentId+'/'+String(index).padStart(2,'0')+'-'+id+'.json';
+const exact=(v,fields)=>Boolean(v)&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===fields.length&&fields.every(k=>Object.hasOwn(v,k));
+const text=(v,max)=>typeof v==='string'&&v===v.trim()&&v.isWellFormed()&&[...v].length>0&&[...v].length<=max&&!/[\p{Cc}\p{Cs}\u2028\u2029]/u.test(v);
+const id=v=>typeof v==='string'&&/^[a-z][a-z0-9-]{0,35}$/u.test(v)&&v!=='original';
+const publicKeys=['schemaVersion','projectId','title','scene','layers'];
+const updateKeys=[...publicKeys,'targetId','expectedRevision'];
+const imageKeys=['schemaVersion','projectId','parentId','bundleId','masterConceptId','masterSha256','index','id','role','title','direction','originalSha256','previousSha256'];
+
+export function validateLayer(type,v,project='binari'){
+ if(!layerTypes.includes(type)||!exact(v,type===layerCreateType?publicKeys:type===layerUpdateType?updateKeys:imageKeys)||
+    v.projectId!==project||project!=='binari'||v.schemaVersion!==layerSchemas[type]||!text(v.title,105))throw Error(layerInvalid);
+ if(type===layerImageType){
+  if(!layerOfficial(v.parentId)||!setId(v.bundleId)||v.masterConceptId!==layerMasterConceptId||!layerHash(v.masterSha256)||
+     !Number.isSafeInteger(v.index)||v.index<0||v.index>6||
+     (v.index===0?v.id!=='original'||v.role!=='original'||v.originalSha256!==null||v.previousSha256!==null:
+      !id(v.id)||!layerRoles.includes(v.role)||!layerHash(v.originalSha256)||!layerHash(v.previousSha256)||
+      (v.index===1&&v.originalSha256!==v.previousSha256))||!text(v.direction,v.index===0?1400:650))throw Error(layerInvalid);
+  return v;
+ }
+ if(type===layerUpdateType&&(!setId(v.targetId)||!Number.isSafeInteger(v.expectedRevision)||v.expectedRevision<1))throw Error(layerInvalid);
+ if(!text(v.scene,1400)||!Array.isArray(v.layers)||v.layers.length<2||v.layers.length>6)throw Error(layerInvalid);
+ let previous=-1;
+ const seen=new Set();
+ for(const row of v.layers){
+  if(!exact(row,['id','role','direction'])||!id(row.id)||!text(row.direction,650)||seen.has(row.id))throw Error(layerInvalid);
+  const pos=layerRoles.indexOf(row.role);
+  if(pos<0||pos<previous)throw Error(layerInvalid);
+  previous=pos;seen.add(row.id);
+ }
+ return v;
+}
+
+export function validateLayerChildAgainstParent(parentType,parent,child,clientKey){
+ validateLayer(parentType,parent);validateLayer(layerImageType,child);
+ if(!layerPublicTypes.includes(parentType)||clientKey!==layerChildKey(child.parentId,child.index)||
+    child.bundleId!==(parentType===layerUpdateType?parent.targetId:layerSetId(child.parentId))||child.title!==parent.title)
+  throw Error(layerChildUnauthorized);
+ const slot=child.index===0?{id:'original',role:'original',direction:parent.scene}:parent.layers[child.index-1];
+ if(!slot||child.id!==slot.id||child.role!==slot.role||child.direction!==slot.direction)throw Error(layerChildUnauthorized);
+ return child;
+}
+
+const literal=constValue=>({const:constValue});
+const object=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false});
+const string=(maxLength)=>({type:'string',minLength:1,maxLength});
+const digestSchema={type:'string',pattern:'^[a-f0-9]{64}$'};
+const sourceFields={projectId:literal('binari'),title:string(105),scene:string(1400),layers:{type:'array',minItems:2,maxItems:6,
+ items:object({id:string(36),role:{enum:layerRoles},direction:string(650)})}};
+export const layerJsonSchemas=Object.freeze({
+ [layerCreateType]:object({schemaVersion:literal(layerCreateSchema),...sourceFields}),
+ [layerUpdateType]:object({schemaVersion:literal(layerUpdateSchema),...sourceFields,targetId:{type:'string',pattern:'^background\\.layers\\.[a-f0-9]{64}$'},expectedRevision:{type:'integer',minimum:1}}),
+ [layerImageType]:object({schemaVersion:literal(layerImageSchema),projectId:literal('binari'),
+  parentId:{type:'string',pattern:'^request\\.official\\.[a-f0-9]{64}$'},bundleId:{type:'string',pattern:'^background\\.layers\\.[a-f0-9]{64}$'},
+  masterConceptId:literal(layerMasterConceptId),masterSha256:digestSchema,index:{type:'integer',minimum:0,maximum:6},id:string(36),
+  role:{enum:['original',...layerRoles]},title:string(105),direction:string(1400),
+  originalSha256:{anyOf:[digestSchema,literal(null)]},previousSha256:{anyOf:[digestSchema,literal(null)]}}),
+});
+export const layerPlannerSubmitTool='request_background_layer_submit_image';
+export const layerPlannerToolSchema=Object.freeze({name:layerPlannerSubmitTool,description:'Register the exact next verified image of one official layer background request.',
+ inputSchema:object({sourceId:literal('local'),requestType:literal(layerImageType),idempotencyKey:{type:'string',pattern:'^background\\.layer\\.[a-f0-9]{64}$'},payload:layerJsonSchemas[layerImageType]})});

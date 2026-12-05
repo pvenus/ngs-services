@@ -36,7 +36,7 @@ def validate(p):
  try:return _validate(p)
  except (wave.Error,EOFError,zlib.error,struct.error)as exc:raise ValueError("media malformed bytes")from exc
 
-def _png(data):
+def _png(data,*,with_scanlines=False):
  require(data[:8]==b'\x89PNG\r\n\x1a\n','media png');offset=8;types=[];compressed=[]
  while offset<len(data):
   require(offset+12<=len(data),'media png chunk');n=struct.unpack('>I',data[offset:offset+4])[0];kind=data[offset+4:offset+8];chunk=data[offset+8:offset+8+n]
@@ -59,6 +59,8 @@ def _png(data):
  dec=zlib.decompressobj();raw=dec.decompress(b''.join(compressed),expected+1)
  require(len(raw)==expected and dec.eof and not dec.unused_data and not dec.unconsumed_tail,'media png compression')
  require(all(raw[i]<=4 for i in range(0,len(raw),rowbytes+1)),'media png scanline filter')
+ if with_scanlines:return w,h,depth,color,tuple(types),raw
+
 
 def png(data):
  try:return _png(data)

@@ -1,0 +1,225 @@
+"""Official layered background orchestration, bound to exact Planner ledger rows."""
+import base64
+from hashlib import sha256
+import json
+import re
+from urllib.parse import urlsplit
+
+from .background_layer_png import inspect_background_layer_png,MAX_BYTES
+from .filex_writer_binding import writer as connect
+from .workflow_cinematic import optionally_save
+from .workflow_cinematic_sequence import exact_claim, strict_json
+
+PATH = '/v1/background-layers/ownership/workflow'
+CAP = 'workflow.background-layer-write.v1'
+WRITER = '/v1/workflow/background-layers'
+OPS = ('readiness','pin','validate-child','read','publish','result','reconcile','set')
+ROUTES = tuple(PATH+'/'+op for op in OPS)
+CREATE,UPDATE,IMAGE = ('background.layer.workflow','background.layer.update','background.layer.image')
+SCHEMA = {CREATE:'ngs.background-layer-workflow.v1',UPDATE:'ngs.background-layer-update.v1',IMAGE:'ngs.background-layer-image.v1'}
+MASTER='category.add.f32e8c81a6de299eb8dca2007545cdfc'
+ROLES=('original','far','middle','near','occluder')
+TASK='background_layer_render'
+MAX_BODY=4*((MAX_BYTES+2)//3)+16*1024
+SLOT_KEYS=('bundleId','parentId','index','id')
+INPUT_KEYS=(*SLOT_KEYS,'schemaVersion','projectId','masterConceptId','masterSha256','role','title','direction','originalSha256','previousSha256')
+
+
+def need(v):
+    if not v:raise ValueError('BACKGROUND_LAYER_BINDING_INVALID')
+
+
+def match(v,pattern):
+    return type(v)is str and re.fullmatch(pattern,v)is not None
+
+
+def oid(v):return match(v,r'request\.official\.[a-f0-9]{64}')
+def hs(v):return match(v,'[a-f0-9]{64}')
+def bid(v):return match(v,r'background\.layers\.[a-f0-9]{64}')
+def exact(v,keys):return type(v)is dict and set(v)==set(keys)
+def wire(v):return json.dumps(v,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()
+def digest(v):return sha256(wire(v)).hexdigest()
+def child_key(parent,index):return 'background.layer.'+digest([CREATE,parent,index])
+def child_id(parent,index):return 'request.official.'+digest(['request.official.v1','local','binari',child_key(parent,index)])
+def bundle_id(parent):return 'background.layers.'+digest([CREATE,parent])
+def result_ref(p):return f'binari/cinematics/background-layer-sets/{p["bundleId"]}/versions/{p["parentId"]}/{p["index"]:02d}-{p["id"]}.json'
+
+
+def planned(db,request_id,types):
+    need(oid(request_id))
+    r=db.execute('SELECT * FROM workflow_runs WHERE official_request_id=?',(request_id,)).fetchone()
+    if r is None:raise FileNotFoundError('BACKGROUND_LAYER_NOT_PLANNED')
+    need(r['state']=='planned' and r['reason'] in (None,'RS_COMPLETED') and r['project_id']=='binari' and
+         r['request_type'] in types and r['schema_version']==SCHEMA[r['request_type']])
+    raw=r['payload'].encode()
+    p=strict_json(raw)
+    need(p['schemaVersion']==r['schema_version'] and p['projectId']=='binari' and
+         sha256(raw).hexdigest()==r['payload_sha256'] and wire(p)==raw)
+    return r,p
+
+
+def checked_image(db,request_id):
+    r,p=planned(db,request_id,(IMAGE,))
+    need(exact(p,INPUT_KEYS) and oid(p['parentId']) and type(p['index'])is int and 0<=p['index']<=6 and
+         child_id(p['parentId'],p['index'])==request_id and p['masterConceptId']==MASTER and hs(p['masterSha256']))
+    rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 2',(request_id,)).fetchall()
+    need(len(rows)==1)
+    t=rows[0]
+    need(t['task_id']=='workflow.task.'+digest([request_id,TASK]) and t['task_key']==TASK and t['task_type']==IMAGE and
+         t['worker_type']=='image' and t['task_input']==r['payload'] and
+         all(t[k] is None for k in t.keys() if k.startswith('depends_on_task_id')))
+    return r,t,p
+
+
+def get_design(snapshot):
+    rows=snapshot.get('document',{}).get('sections',[])
+    matches=[s for s in rows if s.get('id')==MASTER and s.get('title')=='배경(레이어) 디자인 설계']
+    need(len(matches)==1)
+    fields=[f for f in matches[0].get('fields',[]) if f.get('id')=='content']
+    need(len(fields)==1)
+    md=fields[0]['value']
+    need(type(md)is str and md.startswith('# 배경(레이어) 디자인 설계\n') and 0<len(md.encode())<=24000)
+    return {'categoryId':MASTER,'markdown':md,'sha256':sha256(md.encode()).hexdigest()}
+
+
+class WorkflowBackgroundLayers:
+    def __init__(self,planner,concept_reader,*,writer_factory=None,activation=lambda:False):
+        self.planner=planner;self.concept_reader=concept_reader
+        self.writer_factory=writer_factory or (lambda:connect('cinematics'))
+        self.activation=activation
+
+    def ready(self):
+        if not self.activation():return False
+        with self.planner.snapshot():pass
+        with self.writer_factory() as tx:
+            caps=tx.capabilities()
+            return caps.get('namespace')=='canonical-files/binari/cinematics/' and caps.get('workflowBackgroundLayerV1') is True and bool(get_design(self.concept_reader()))
+
+    def store(self,op,p,*,missing=False):
+        with self.writer_factory() as tx:
+            return tx.call('POST',WRITER+'/'+op,p,missing=missing)
+
+    def parent(self,request_id):
+        with self.planner.snapshot() as db:
+            return planned(db,request_id,(CREATE,UPDATE))
+
+    def current_pin(self,parent):
+        row=self.store('pinned',{'officialRequestId':parent},missing=True)
+        if row is None:raise FileNotFoundError('BACKGROUND_LAYER_PIN_MISSING')
+        need(exact(row,('categoryId','sha256','markdown')) and row['categoryId']==MASTER and
+             hs(row['sha256']) and sha256(row['markdown'].encode()).hexdigest()==row['sha256'])
+        return row
+
+    def image_proof(self,p):
+        saved=self.store('result',{k:p[k] for k in SLOT_KEYS},missing=True)
+        if saved is None:raise FileNotFoundError('BACKGROUND_LAYER_RESULT_MISSING')
+        m=saved.get('receipt')
+        need(exact(m,('schemaVersion','status','childKey','parentId','bundleId','index','path','sha256','originalSha256','masterSha256','width','height','alpha')) and
+             m['schemaVersion']=='ngs.background-layer-published.v1' and m['status']=='published' and
+             m['childKey']==child_key(p['parentId'],p['index']) and all(m[k]==p[k] for k in ('parentId','bundleId','index','masterSha256','originalSha256')) and
+             m['path']==result_ref(p) and hs(m['sha256']) and m['sha256']!=p['originalSha256'] and
+             m['width']==2560 and m['height']==1440 and m['alpha']==('opaque' if p['role'] in ('original','far') else 'transparency'))
+        return m
+
+    def prior(self,parent_id,index):
+        with self.planner.snapshot() as db:
+            run,task,inp=checked_image(db,child_id(parent_id,index))
+            need(task['status']=='completed' and task['result_ref']==result_ref(inp))
+        return inp,self.image_proof(inp)
+
+    def validate_child(self,p):
+        need(exact(p,INPUT_KEYS) and p['projectId']=='binari' and p['schemaVersion']==SCHEMA[IMAGE] and
+             p['masterConceptId']==MASTER and type(p['index'])is int and 0<=p['index']<=6)
+        row,parent=self.parent(p['parentId'])
+        need(row['reason'] is None and self.current_pin(p['parentId'])['sha256']==p['masterSha256'] and
+             p['bundleId']==parent.get('targetId',bundle_id(p['parentId'])) and p['title']==parent['title'])
+        expected={'id':'original','role':'original','direction':parent['scene']} if p['index']==0 else parent['layers'][p['index']-1]
+        need(all(p[k]==expected[k] for k in ('id','role','direction')))
+        if p['index']==0:need(p['originalSha256'] is None and p['previousSha256'] is None)
+        else:
+            _,first=self.prior(p['parentId'],0)
+            previous=first if p['index']==1 else self.prior(p['parentId'],p['index']-1)[1]
+            need(first['sha256']==p['originalSha256'] and previous['sha256']==p['previousSha256'] and
+                 first['masterSha256']==p['masterSha256'] and previous['masterSha256']==p['masterSha256'])
+        return True
+
+    def operate(self,op,p):
+        if op=='validate-child':
+            need(exact(p,('child',)))
+            return {'ok':self.validate_child(p['child'])}
+        if op in ('pin','result','set'):
+            need(exact(p,('officialRequestId',)));request_id=p['officialRequestId']
+            if op=='pin':
+                self.parent(request_id)
+                try:design=self.current_pin(request_id)
+                except FileNotFoundError:
+                    design=self.store('pin',{**p,'design':get_design(self.concept_reader())})
+                    need(design==self.current_pin(request_id))
+                return {'masterSha256':design['sha256']}
+            if op=='result':
+                with self.planner.snapshot() as db:
+                    _,task,inp=checked_image(db,request_id)
+                    need(task['status']=='completed' and task['result_ref']==result_ref(inp))
+                return self.image_proof(inp)
+            row,parent=self.parent(request_id)
+            count=len(parent['layers'])+1
+            receipts=[self.prior(request_id,i)[1] for i in range(count)]
+            bundle=parent.get('targetId',bundle_id(request_id));prior=parent.get('expectedRevision',0)
+            proof=self.store('set',{'parentId':request_id,'bundleId':bundle,'expectedRevision':prior,
+                'title':parent['title'],'scene':parent['scene'],'layers':parent['layers'],'publishedAt':max(1,row['registered_at'])})
+            need(proof['id']==bundle and proof['officialRequestId']==request_id and proof['revision']==prior+1 and
+                 [a['sha256'] for a in proof['assets']]==[r['sha256'] for r in receipts])
+            return {'ok':True,'bundleId':bundle,'revision':prior+1,'originalSha256':receipts[0]['sha256'],'count':count}
+        need(op in ('read','publish','reconcile') and exact(p,('claim','artifact') if op=='publish' else ('claim',)))
+        with exact_claim(self.planner,p['claim'],checked_image) as (_,inp):
+            self.validate_child(inp)
+            if op=='read':
+                out={'input':inp,'design':self.current_pin(inp['parentId'])}
+                if inp['index']:
+                    parent,_=self.prior(inp['parentId'],0)
+                    raw=self.store('source',{k:parent[k] for k in SLOT_KEYS})
+                    digest_value=inp['originalSha256']
+                    need(raw['receipt']['sha256']==digest_value and
+                         sha256(base64.b64decode(raw['base64'],validate=True)).hexdigest()==digest_value)
+                    out['reference']={'sha256':digest_value,'assetId':digest_value+'.png','base64':raw['base64']}
+                return out
+            if op=='reconcile':return self.image_proof(inp)
+            data=p['artifact'];need(exact(data,('base64','sha256')) and hs(data['sha256']) and
+                type(data['base64'])is str and 0<len(data['base64'])<=4*((MAX_BYTES+2)//3))
+            raw=base64.b64decode(data['base64'],validate=True)
+            need(sha256(raw).hexdigest()==data['sha256'] and data['sha256']!=inp['originalSha256'])
+            expected='opaque' if inp['role'] in ('original','far') else 'transparency'
+            need(inspect_background_layer_png(raw)['alpha']==expected)
+            with optionally_save(self.planner,p['claim'],True):
+                slot={k:inp[k] for k in (*SLOT_KEYS,'role','masterSha256','originalSha256')}
+                saved=self.store('publish',{'slot':slot,'base64':data['base64']})
+                proof=self.image_proof(inp)
+                need(saved['receipt']==proof and proof['sha256']==data['sha256'])
+                return proof
+
+
+def serve(handler):
+    obj=getattr(handler.server,'workflow_background_layers',None)
+    if obj is None:return handler.respond(404,{'error':'BACKGROUND_LAYER_WORKFLOW_UNAVAILABLE'})
+    url=urlsplit(handler.path);op=url.path.rsplit('/',1)[-1]
+    if (handler.client_address[0]!='127.0.0.1' or handler.headers.get_all('Host')!=['127.0.0.1:'+str(handler.server.server_port)] or
+        handler.headers.get('Origin') is not None or url.query or handler.headers.get('Transfer-Encoding') is not None):
+        return handler.respond(403,{'error':'BACKGROUND_LAYER_INTERNAL_ONLY'})
+    try:
+        if handler.command=='GET' and op=='readiness':
+            active=obj.ready()
+            return handler.respond(200,{'capability':CAP,'createEnabled':active,'updateEnabled':active})
+        if handler.command!='POST' or op=='readiness':
+            return handler.respond(404,{'error':'BACKGROUND_LAYER_ROUTE_INVALID'})
+        if not obj.ready():return handler.respond(503,{'error':'BACKGROUND_LAYER_WORKFLOW_UNAVAILABLE'})
+        n=handler.headers.get('Content-Length','')
+        if (handler.headers.get_all('Content-Length')!=[n] or handler.headers.get('Content-Type')!='application/json' or
+            not n.isascii() or not n.isdecimal() or len(n)>9 or not 0<int(n)<=(MAX_BODY if op=='publish' else 16*1024)):
+            return handler.respond(400,{'error':'BACKGROUND_LAYER_BODY_INVALID'})
+        handler.connection.settimeout(20)
+        raw=handler.rfile.read(int(n))
+        if len(raw)!=int(n):return handler.respond(400,{'error':'BACKGROUND_LAYER_BODY_INVALID'})
+        return handler.respond(200,obj.operate(op,strict_json(raw)))
+    except FileNotFoundError:return handler.respond(404,{'error':'BACKGROUND_LAYER_NOT_FOUND'})
+    except (OSError,ValueError,KeyError,IndexError,TypeError):
+        return handler.respond(503,{'error':'BACKGROUND_LAYER_UNCONFIRMED'})

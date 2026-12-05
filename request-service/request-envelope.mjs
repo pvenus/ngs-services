@@ -1,3 +1,4 @@
+import {layerTypes,layerSchemas,layerImageType,validateLayer} from './background-layer-envelope.mjs';
 import {storyTypes,storySchemas,validateStory} from './story-contract.mjs';
 import {actorTypes,actorSchemas,validateActor} from './actor-contract.mjs';
 import {redrawType,redrawSchema,validateRedraw} from "./npc-spritesheet-redraw.mjs";
@@ -36,6 +37,7 @@ import {cinematicType,cinematicSchema,validateCinematic,cinematicSequenceType,ci
 
 const fields=['sourceId','requestType','idempotencyKey','payload'];
 const workflowFamilies=new Map([
+ ...layerTypes.map(type=>[type,{schemas:[layerSchemas[type]],validate:(p,project)=>canonical(validateLayer(type,p,project))}]),
  ...storyTypes.map((type,i)=>[type,{schemas:[storySchemas[i]],validate:v=>validateStory(v,type)}]),
  ...actorTypes.map((type,i)=>[type,{schemas:[actorSchemas[i]],validate:v=>validateActor(v,type)}]),
  [redrawType,{schemas:[redrawSchema],validate:validateRedraw}],
@@ -108,7 +110,8 @@ function validateSubmit(value,sourceId,allowedType){
 
 export const validateOfficialSubmit=value=>{
  if(npcScaleTypes.includes(value?.requestType))throw Error('NGS_NPC_ANIMATION_SCALE_RETIRED');
- return validateSubmit(value,'local',()=>true);
+ return validateSubmit(value,'local',type=>type!==layerImageType);
 };
+export const validatePlannerLayerSubmit=value=>validateSubmit(value,'local',type=>type===layerImageType);
 // This entry point receives only snapshots re-fetched by the configured Site reader.
-export const validateVerifiedSpaceSubmit=value=>validateSubmit(value,'space',type=>!(type===fileUpdateType&&value?.payload?.target?.root===spriteUpdateRoot)&&![redrawType,spriteType,namedPortraitType,eightType,directionRepairType,...npcScaleTypes].includes(type));
+export const validateVerifiedSpaceSubmit=value=>validateSubmit(value,'space',type=>!layerTypes.includes(type)&&!(type===fileUpdateType&&value?.payload?.target?.root===spriteUpdateRoot)&&![redrawType,spriteType,namedPortraitType,eightType,directionRepairType,...npcScaleTypes].includes(type));

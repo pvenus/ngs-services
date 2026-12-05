@@ -611,12 +611,17 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                     if url.path in (STORY,STORY+'/result') and hasattr(store,'cinematic_source_generate'):
                         from story_store import call as story_call
                         routes.update({STORY:lambda p:story_call(store,'publish',p),STORY+'/result':lambda p:story_call(store,'result',p)})
+                    LAYERS='/v1/workflow/background-layers'
+                    if url.path.startswith(LAYERS+'/') and hasattr(store,'cinematic_source_generate'):
+                        from background_layer_store import call as layer_call
+                        routes.update({LAYERS+'/'+op:(lambda p,op=op:layer_call(store,op,p))
+                                       for op in ('pin','pinned','publish','result','source','set')})
                     action=routes.get(url.path)
                     if self.command!='POST' or action is None:return self.reply(404,{'error':'NOT_FOUND'})
                     n=self.headers.get('Content-Length','')
                     if (url.query or self.headers.get('Origin') is not None or self.headers.get('Transfer-Encoding') is not None or
                         self.headers.get('Content-Type')!='application/json' or not n.isascii() or not n.isdecimal() or
-                        len(n)>9 or not 0<int(n)<=(BACKGROUND_BODY if url.path==BACKGROUND_ROUTE else CINEMATIC_BODY if url.path in (CINEMATIC_ROUTE,SOURCE_ROUTE) else BACKGROUND_BODY if url.path==SEQUENCE_ROUTE+'/frame' else 64*1024 if url.path in (SEQUENCE_ROUTE,PLAYBACK_ROUTE,PLAYBACK_ROUTE+'/result',MAP_ROUTE,MAP_ROUTE+'/metadata-update',ASSEMBLY,ASSEMBLY+'/metadata-update',ACTOR,STORY) else 4096)):
+                        len(n)>9 or not 0<int(n)<=(BACKGROUND_BODY if url.path in (BACKGROUND_ROUTE,LAYERS+'/publish') else 64*1024 if url.path.startswith(LAYERS+'/') else CINEMATIC_BODY if url.path in (CINEMATIC_ROUTE,SOURCE_ROUTE) else BACKGROUND_BODY if url.path==SEQUENCE_ROUTE+'/frame' else 64*1024 if url.path in (SEQUENCE_ROUTE,PLAYBACK_ROUTE,PLAYBACK_ROUTE+'/result',MAP_ROUTE,MAP_ROUTE+'/metadata-update',ASSEMBLY,ASSEMBLY+'/metadata-update',ACTOR,STORY) else 4096)):
                         raise ValueError('cinematic transport')
                     def distinct(values):
                         out=dict(values)

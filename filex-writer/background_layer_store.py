@@ -1,0 +1,242 @@
+"""Scoped filex storage for verified background layer PNGs and atomic catalog heads."""
+import base64
+import hashlib
+import json
+import re
+
+from background_layer_png import inspect_background_layer_png, MAX_BYTES
+from server import Conflict
+
+ROUTE = '/v1/workflow/background-layers'
+BASE = 'background-layer-sets'
+CATALOG = BASE + '/meta/content.json'
+CATALOG_SCHEMA = 'ngs.background-layer-folder-catalog.v1'
+MASTER = 'category.add.f32e8c81a6de299eb8dca2007545cdfc'
+RECEIPT = 'ngs.background-layer-published.v1'
+ROLES = ('original', 'far', 'middle', 'near', 'occluder')
+
+
+def need(ok):
+    if not ok:
+        raise ValueError('BACKGROUND_LAYER_STORAGE_INVALID')
+
+
+def exact(v, fields):
+    return type(v) is dict and set(v) == set(fields)
+
+
+def match(v, pattern):
+    return type(v) is str and re.fullmatch(pattern, v) is not None
+
+
+def sha(v):
+    return hashlib.sha256(v).hexdigest()
+
+
+def digest(v):
+    return match(v, '[a-f0-9]{64}')
+
+
+def oid(v):
+    return match(v, r'request\.official\.[a-f0-9]{64}')
+
+
+def bundle(v):
+    return match(v, r'background\.layers\.[a-f0-9]{64}')
+
+
+def layer_id(v):
+    return match(v, '[a-z][a-z0-9-]{0,35}')
+
+
+def slot_path(v):
+    return f'{BASE}/{v["bundleId"]}/versions/{v["parentId"]}/{v["index"]:02d}-{v["id"]}.json'
+
+
+def asset_path(bundle_id, digest_value):
+    return f'{BASE}/{bundle_id}/{digest_value}.png'
+
+
+def hash_parts(values):
+    return sha(json.dumps(values, ensure_ascii=False, separators=(',', ':')).encode())
+
+
+def child_key(parent, index):
+    return 'background.layer.' + hash_parts(['background.layer.workflow', parent, index])
+
+
+def load(store, rel, maximum=1024*1024):
+    try:
+        return json.loads(store._read(store.layout_path(rel), maximum))
+    except FileNotFoundError:
+        return None
+
+
+def wire(v):
+    return (json.dumps(v, ensure_ascii=False, separators=(',', ':'), sort_keys=True)+'\n').encode()
+
+
+def dump(store, rel, value):
+    store.write(store.layout_path(rel),wire(value))
+
+
+def save_immutable(store, rel, value):
+    prior = load(store, rel)
+    if prior is None:
+        dump(store, rel, value)
+    elif prior != value:
+        raise Conflict('BACKGROUND_LAYER_IMMUTABLE_CONFLICT')
+
+
+def read_asset(store, bundle_id, digest_value):
+    raw = store._read(store.layout_path(asset_path(bundle_id, digest_value)), MAX_BYTES)
+    need(sha(raw) == digest_value)
+    return raw
+
+
+def valid_pin(row):
+    return (exact(row, ('categoryId', 'sha256', 'markdown')) and row['categoryId'] == MASTER and
+            digest(row['sha256']) and type(row['markdown']) is str and
+            row['markdown'].startswith('# 배경(레이어) 디자인 설계\n') and
+            0 < len(row['markdown'].encode()) <= 24000 and sha(row['markdown'].encode()) == row['sha256'])
+
+
+def decode_png(b64):
+    need(type(b64) is str and 0 < len(b64) <= 4*((MAX_BYTES+2)//3))
+    raw = base64.b64decode(b64, validate=True)
+    need(len(raw) <= MAX_BYTES)
+    return raw
+
+
+def slot_valid(p):
+    return (type(p) is dict and bundle(p.get('bundleId')) and oid(p.get('parentId')) and
+            type(p.get('index')) is int and 0 <= p['index'] <= 6 and layer_id(p.get('id')))
+
+
+def receipt_for(slot, png, proof):
+    return dict(schemaVersion=RECEIPT, status='published', childKey=child_key(slot['parentId'], slot['index']),
+                parentId=slot['parentId'], bundleId=slot['bundleId'], index=slot['index'],
+                path='binari/cinematics/' + slot_path(slot), sha256=sha(png),
+                originalSha256=slot['originalSha256'], masterSha256=slot['masterSha256'],
+                width=proof['width'], height=proof['height'], alpha=proof['alpha'])
+
+
+def read_image(store, slot):
+    saved = load(store, slot_path(slot), 4096)
+    if saved is None:
+        raise FileNotFoundError('BACKGROUND_LAYER_RESULT_MISSING')
+    receipt = saved['receipt']
+    need(receipt['path'] == 'binari/cinematics/' + slot_path(slot) and
+         receipt['index'] == slot['index'] and receipt['bundleId'] == slot['bundleId'] and
+         receipt['parentId'] == slot['parentId'] and digest(receipt['sha256']) and
+         receipt['childKey'] == child_key(slot['parentId'], slot['index']))
+    raw = read_asset(store, slot['bundleId'], receipt['sha256'])
+    info = inspect_background_layer_png(raw)
+    need(saved['bytes'] == len(raw) and exact(info, ('width', 'height', 'alpha', 'hasVisiblePixels')) and
+         all(info[k] == receipt[k] for k in ('width', 'height', 'alpha')))
+    return saved, raw
+
+
+def publish_image(store, packet):
+    slot = packet.get('slot')
+    need(exact(packet, ('slot','base64')) and slot_valid(slot) and
+         exact(slot,('bundleId','parentId','index','id','role','originalSha256','masterSha256')) and
+         slot['role'] in ROLES and digest(slot['masterSha256']) and
+         (slot['id']=='original' and slot['role']=='original' and slot['originalSha256'] is None if slot['index']==0
+          else slot['id']!='original' and slot['role']!='original' and digest(slot['originalSha256'])))
+    raw = decode_png(packet['base64'])
+    info = inspect_background_layer_png(raw)
+    need(info['alpha'] == ('opaque' if slot['role'] in ('original','far') else 'transparency'))
+    receipt = receipt_for(slot, raw, info)
+    need(receipt['sha256'] != slot['originalSha256'])
+    pin = load(store, f'{BASE}/.pins/{slot["parentId"]}.json')
+    need(valid_pin(pin) and pin['sha256']==slot['masterSha256'])
+    if slot['index']:
+        parent, _ = read_image(store, {**slot,'id':'original','index':0})
+        need(parent['receipt']['sha256']==slot['originalSha256'])
+    saved = {'receipt':receipt,'bytes':len(raw),'role':slot['role']}
+    path = asset_path(slot['bundleId'], receipt['sha256'])
+    prior = load(store, slot_path(slot), 4096)
+    if prior is not None and prior != saved:
+        raise Conflict('BACKGROUND_LAYER_IMMUTABLE_CONFLICT')
+    try:
+        need(read_asset(store,slot['bundleId'],receipt['sha256'])==raw)
+    except FileNotFoundError:
+        store.write(store.layout_path(path),raw)
+    save_immutable(store, slot_path(slot), saved)
+    return saved
+
+
+def publish_set(store,packet):
+    need(exact(packet,('parentId','bundleId','expectedRevision','title','scene','layers','publishedAt')) and
+         oid(packet['parentId']) and bundle(packet['bundleId']) and
+         type(packet['expectedRevision']) is int and packet['expectedRevision']>=0 and type(packet['publishedAt'])is int and
+         packet['publishedAt']>0 and type(packet['title'])is str and 0<len(packet['title'])<=105 and
+         type(packet['scene'])is str and 0<len(packet['scene'])<=1400 and type(packet['layers'])is list and
+         2<=len(packet['layers'])<=6)
+    layers=packet['layers'];assets=[];original=None;master=None
+    need(all(exact(layer,('id','role','direction')) and layer_id(layer['id']) and layer['id']!='original' and
+             layer['role'] in ROLES[1:] and type(layer['direction'])is str and 0<len(layer['direction'])<=650 for layer in layers))
+    names=[v['id'] for v in layers]
+    indices=[ROLES.index(v['role']) for v in layers]
+    need(len(set(names))==len(names) and indices==sorted(indices))
+    for index,layer in enumerate([{'id':'original','role':'original'},*layers]):
+        slot={**{k:packet[k] for k in ('parentId','bundleId')},'index':index,'id':layer['id']}
+        saved, raw = read_image(store,slot);receipt=saved['receipt']
+        need(saved['role']==layer['role'] and receipt['originalSha256']==original and
+             (index==0 or receipt['masterSha256']==master))
+        if index==0:original,master=receipt['sha256'],receipt['masterSha256']
+        assets.append({'id':layer['id'],'role':layer['role'],'sha256':receipt['sha256'],'bytes':len(raw)})
+    row={'id':packet['bundleId'],'title':packet['title'],'scene':packet['scene'],'layers':layers,
+         'revision':packet['expectedRevision']+1,'publishedAt':packet['publishedAt'],'assets':assets,
+         'officialRequestId':packet['parentId']}
+    cat=load(store,CATALOG) or {'schemaVersion':CATALOG_SCHEMA,'itemIds':[],'entries':{}}
+    need(exact(cat,('schemaVersion','itemIds','entries')) and cat['schemaVersion']==CATALOG_SCHEMA and
+         type(cat['itemIds'])is list and type(cat['entries'])is dict and len(cat['itemIds'])<=512 and
+         len(set(cat['itemIds']))==len(cat['itemIds']) and set(cat['itemIds'])==set(cat['entries']))
+    bid=row['id'];prior=cat['entries'].get(bid)
+    entry={'sha256':sha(wire(row)),'revision':row['revision'],'officialRequestId':row['officialRequestId']}
+    current_path=f'{BASE}/{bid}/source.json'
+    if prior==entry:
+        need(load(store,current_path)==row)
+        return row
+    if (prior['revision'] if prior else 0)!=packet['expectedRevision']:
+        raise Conflict('BACKGROUND_LAYER_REVISION_CONFLICT')
+    catalog={**cat,'itemIds':[*cat['itemIds'],bid] if prior is None else cat['itemIds'],
+         'entries':{**cat['entries'],bid:entry}}
+    need(len(catalog['itemIds'])<=512 and len(wire(catalog))<=1024*1024)
+    version=f'{BASE}/{bid}/versions/{row["officialRequestId"]}/source.json'
+    save_immutable(store,version,row)
+    # If interrupted before the final index update, exact retry adopts the same
+    # immutable version and completes the head. Other revisions cannot pass CAS.
+    active=load(store,current_path)
+    if active is not None and active!=row and (prior is None or sha(wire(active))!=prior['sha256']):
+        raise Conflict('BACKGROUND_LAYER_PUBLICATION_IN_FLIGHT')
+    dump(store,current_path,row)
+    dump(store,CATALOG,catalog)
+    return row
+
+
+def call(store, operation, packet):
+    with store.lock():
+        if operation=='pin':
+            need(exact(packet,('officialRequestId','design')) and oid(packet['officialRequestId']) and valid_pin(packet['design']))
+            path=f'{BASE}/.pins/{packet["officialRequestId"]}.json'
+            pinned=load(store,path)
+            if pinned is None:
+                dump(store,path,packet['design']);pinned=packet['design']
+            need(valid_pin(pinned))
+            return pinned
+        if operation=='pinned':
+            need(exact(packet,('officialRequestId',)) and oid(packet['officialRequestId']))
+            pin=load(store,f'{BASE}/.pins/{packet["officialRequestId"]}.json')
+            if pin is None:raise FileNotFoundError('BACKGROUND_LAYER_PIN_MISSING')
+            need(valid_pin(pin))
+            return pin
+        if operation=='publish':return publish_image(store,packet)
+        if operation in ('result','source'):
+            need(exact(packet,('bundleId','parentId','index','id')) and slot_valid(packet))
+            row,raw=read_image(store,packet)
+            return row if operation=='result' else {**row,'base64':base64.b64encode(raw).decode('ascii')}
+        if operation=='set':return publish_set(store,packet)
+        raise ValueError('BACKGROUND_LAYER_STORAGE_INVALID')

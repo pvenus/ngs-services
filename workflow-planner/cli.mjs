@@ -1,3 +1,5 @@
+import {startBackgroundLayerRuntimeProof} from './background-layer-runtime-proof.mjs';
+import {backgroundLayerPlannerPorts} from './background-layer-pds.mjs';
 import {closeSync,constants,mkdirSync,openSync,fstatSync,realpathSync,lstatSync} from 'node:fs';
 import {basename,dirname,isAbsolute,resolve} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -24,12 +26,14 @@ try{
  try{const s=fstatSync(fd);if(!s.isFile()||s.uid!==process.getuid()||s.nlink!==1||(s.mode&0o777)!==0o600)throw Error();}
  finally{closeSync(fd);}
  // Request Service admits prop work only when the canonical PDS capability is ready.
- store=new PlannerStore(file,{propImageEnabled:true,propGenerateEnabled:true,propAnimationEnabled:true,propMutationsEnabled:true,readPropPublication,cinematicEnabled:true,readCinematicPublication,multiDependencies:process.env.WORKFLOW_MULTI_DEPENDENCIES==='1'});
+ store=new PlannerStore(file,{propImageEnabled:true,propGenerateEnabled:true,propAnimationEnabled:true,propMutationsEnabled:true,readPropPublication,cinematicEnabled:true,readCinematicPublication,backgroundLayerPorts:process.env.NGS_BACKGROUND_LAYER_WORKFLOW!=='0'?backgroundLayerPlannerPorts():undefined,multiDependencies:process.env.WORKFLOW_MULTI_DEPENDENCIES==='1'});
 }catch{
  console.error('WORKFLOW_PLANNER_DATABASE_INVALID');process.exit(1);
 }
 
 const rs=createRSClient();
+const layerProof=args.length===2&&process.env.NGS_BACKGROUND_LAYER_WORKFLOW!=='0'?startBackgroundLayerRuntimeProof(parent,'planner'):null;
+layerProof?.setReady(true);
 let stop=false,waiting;
 function halt(){stop=true;waiting?.abort();}
 process.on('SIGINT',halt);process.on('SIGTERM',halt);
@@ -44,4 +48,4 @@ try{
   if(!stop)await sleep(3000,undefined,{signal:waiting.signal}).catch(e=>{if(e.name!=='AbortError')throw e;});
  }while(!stop);
 }catch{console.error('WORKFLOW_PLANNER_RUN_FAILED');process.exitCode=1;}
-finally{stopHeartbeat();store.close();}
+finally{layerProof?.close();stopHeartbeat();store.close();}

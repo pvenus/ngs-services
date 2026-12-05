@@ -1,9 +1,10 @@
+import {layerPublicTypes,layerTypes,layerImageType,layerUnavailable,layerChildUnauthorized,validateLayerChildAgainstParent} from './background-layer-envelope.mjs';
 /** Standalone Request Service registration ledger, never the workflow/Common database. */
 import {closeSync,constants,lstatSync,mkdirSync,openSync,realpathSync} from 'node:fs';
 import {dirname,isAbsolute,join,resolve} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {oneStopSchemas,requestType,validateCancel,validateStatusUpdate} from './one-stop-envelope.mjs';
-import {validateOfficialSubmit,workflowScopeSql} from './request-envelope.mjs';
+import {validateOfficialSubmit,validatePlannerLayerSubmit,workflowScopeSql} from './request-envelope.mjs';
 import {conceptCategoryRequestType,conceptCategorySchema} from './concept-category-envelope.mjs';
 import {motion2DRequestType,motion2DSchema} from './motion-preset-convert-2d-envelope.mjs';
 import {audioDeleteType,audioDeleteSchema} from './audio-delete-envelope.mjs';
@@ -28,7 +29,7 @@ export function validateInboxPath(directory){
   throw error();
  return directory;
 }
-export function openOfficialInbox(directory,{now=Date.now,readSpaceRequest,propImageEnabled=false,propGenerateEnabled=false,propGenerateMotionEnabled=false,propAnimationEnabled=propGenerateMotionEnabled,propMutationsEnabled=false,cinematicEnabled=false}={}){
+export function openOfficialInbox(directory,{now=Date.now,readSpaceRequest,propImageEnabled=false,propGenerateEnabled=false,propGenerateMotionEnabled=false,propAnimationEnabled=propGenerateMotionEnabled,propMutationsEnabled=false,cinematicEnabled=false,backgroundLayerEnabled=false,verifyBackgroundLayerChild}={}){
  validateInboxPath(directory);
  if(realpathSync(dirname(directory))!==dirname(directory))throw error();
  try{mkdirSync(directory,{mode:0o700});}catch(e){if(e.code!=='EEXIST')throw e;}
@@ -42,6 +43,9 @@ export function openOfficialInbox(directory,{now=Date.now,readSpaceRequest,propI
  if(!st.isFile()||st.uid!==process.getuid()||(st.mode&0o07777)!==0o600||st.nlink!==1)throw error();
  const db=new DatabaseSync(path);
  try{initializeOfficialSchema(db);}catch(error){db.close();throw error;}
+ const layersOn=backgroundLayerEnabled===true&&typeof verifyBackgroundLayerChild==='function';
+ const layerParent=db.prepare(`SELECT request_type,payload_json,state FROM official_requests
+  WHERE source_id='local' AND project_id='binari' AND official_request_id=?`);
  const original=db.prepare(`SELECT * FROM official_requests
   WHERE source_id=? AND project_id=? AND idempotency_key=?`);
  try{ensurePendingReasonTable(db);}catch(error){db.close();throw error;}
@@ -94,8 +98,10 @@ export function openOfficialInbox(directory,{now=Date.now,readSpaceRequest,propI
    throw Error('OFFICIAL_REQUEST_REGISTER_FAILED');
   return {officialRequestId:prior.official_request_id,status:prior.state,registeredAt:prior.registered_at};
  }
- function register(request,isSite=false,raw){
+ function register(request,isSite=false,raw,isPlannerChild=false){
    const {sourceId,projectId,requestType:kind,idempotencyKey,payload,payloadSha256,schemaVersion,npcId,npcSlug,categoryId}=request;
+   if(layerTypes.includes(kind)&&!layersOn)throw Error(layerUnavailable);
+   if(kind===layerImageType&&!isPlannerChild)throw Error(layerChildUnauthorized);
    if(kind===propRegenerateType)throw Error(propRegenerateRetired);
    if(allCinematicTypes.includes(kind)&&cinematicEnabled!==true)throw Error(cinematicUnavailable);
    if(propTypes.includes(kind)){
@@ -111,9 +117,15 @@ export function openOfficialInbox(directory,{now=Date.now,readSpaceRequest,propI
     const prior=original.get(sourceId,projectId,idempotencyKey);
     if(prior){
      evidence=proof(prior,request);
-     if(!evidence||!isSite&&prior.state!=='registered')
+     if(!evidence||!isSite&&!isPlannerChild&&prior.state!=='registered')
       throw Error('OFFICIAL_REQUEST_IDEMPOTENCY_CONFLICT');
     }else{
+     if(isPlannerChild){
+      const child=JSON.parse(payload),parent=layerParent.get(child.parentId);
+      if(!parent||parent.state!=='planned'||!layerPublicTypes.includes(parent.request_type))
+       throw Error(layerChildUnauthorized);
+      validateLayerChildAgainstParent(parent.request_type,JSON.parse(parent.payload_json),child,idempotencyKey);
+     }
      if(kind===conceptCategoryRequestType){
       const concept=raw?.payload??JSON.parse(payload);
       if(concept.operation==='replace'||concept.operation==='add'&&!Object.hasOwn(concept,'requiredSections'))
@@ -144,12 +156,26 @@ export function openOfficialInbox(directory,{now=Date.now,readSpaceRequest,propI
     }
     db.exec('COMMIT');
    }catch(error){db.exec('ROLLBACK');throw error;}
-   return isSite?evidence:{officialRequestId,status:'registered'};
+   return isSite?evidence:isPlannerChild?{officialRequestId,idempotencyKey,status:evidence.status}:{officialRequestId,status:'registered'};
  }
  return {
   list:createRequestList(db),
-  workflowList:createWorkflowList(db,{propImageEnabled,propGenerateEnabled,propGenerateMotionEnabled,propAnimationEnabled,propMutationsEnabled,cinematicEnabled}),
+  workflowList:createWorkflowList(db,{propImageEnabled,propGenerateEnabled,propGenerateMotionEnabled,propAnimationEnabled,propMutationsEnabled,cinematicEnabled,backgroundLayerEnabled:layersOn}),
   register:value=>register(validateOfficialSubmit(value),false,value),
+  registerLayerChild:async value=>{
+   if(!layersOn)throw Error(layerUnavailable);
+   const q=validatePlannerLayerSubmit(value),child=JSON.parse(q.payload);
+   const existing=proof(original.get(q.sourceId,q.projectId,q.idempotencyKey),q);
+   if(existing)return {officialRequestId:existing.officialRequestId,idempotencyKey:q.idempotencyKey,status:existing.status};
+   const parent=layerParent.get(child.parentId);
+   if(!parent||parent.state!=='planned'||!layerPublicTypes.includes(parent.request_type))throw Error(layerChildUnauthorized);
+   const parentPayload=JSON.parse(parent.payload_json);
+   validateLayerChildAgainstParent(parent.request_type,parentPayload,child,q.idempotencyKey);
+   if(await verifyBackgroundLayerChild({parentType:parent.request_type,parent:parentPayload,child,idempotencyKey:q.idempotencyKey})!==true)
+    throw Error(layerChildUnauthorized);
+   return register(q,false,value,true);
+  },
+
   registerSpace:typeof readSpaceRequest==='function'?request=>register(request,true):undefined,
   cancel(value){
    const {officialRequestId}=validateCancel(value);

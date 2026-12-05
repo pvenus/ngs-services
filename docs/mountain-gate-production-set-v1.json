@@ -1,0 +1,37 @@
+{
+  "schemaVersion": "ngs.scene-art-pilot-spec.v1",
+  "purpose": "비나리 산속 폐가 진입부 한 화면. 기존 플레이 구도 유지. 화풍 승인 전 양산 금지.",
+  "setId": "binari.mountain-gate.art.v01",
+  "canvas": {"width": 2560, "height": 1440},
+  "referencePolicy": {
+    "originalSlot": "scene-original",
+    "allVisualOutputsRequireSameOriginalSha256": true,
+    "pinMasterConceptSha256": true,
+    "storeRenderProfileSeparately": true
+  },
+  "art": {
+    "style": "먹회색 큰 명암과 젖은 한지 담채. 작은 세부 대신 넓은 붓 면, 청회색 달빛, 등불만 옅은 황토.",
+    "depth": "부드러운 원경·중경·근경. 배경 근경도 캐릭터 및 상호작용 프랍보다 부드럽게.",
+    "anchors": ["산 능선", "중앙 보행 흙길", "횡 통과 대문 문턱", "문 안쪽 등불", "2열 한옥 처마", "뒤뜰 우물"],
+    "exclude": ["인물/UI를 원본에 굽기", "프랍을 배경 레이어에 굽기", "정면 대문을 회전하거나 눌러 옆면 대용으로 쓰기", "전체 균일 블러", "레이어 경계 숨기기 위한 강한 셰이더"]
+  },
+  "stages": [
+    {"key":"scene-original","menu":"배경 레이어","outputs":["QHD 메인 원본"],"dependsOn":[]},
+    {"key":"distant-valley","menu":"배경 레이어","outputs":["원경 하늘·산 능선"],"dependsOn":["scene-original"]},
+    {"key":"forest-bank","menu":"배경 레이어","outputs":["중경 솔숲·비탈; 앞벽 뒤로 드러날 풍경까지"],"dependsOn":["distant-valley"]},
+    {"key":"foreground-shoulder","menu":"배경 레이어","outputs":["근경 가장자리 뿌리·바위; 중앙 흐름은 비움"],"dependsOn":["forest-bank"]},
+    {"key":"ground","menu":"바닥 재질","outputs":["끊김 없는 흙길 기본 재질","담장 밑 흙·이끼 경계 재질"],"dependsOn":["scene-original"]},
+    {"key":"gate","menu":"프랍 설계","outputs":["옆에서 그린 처마","앞 기둥","뒤 기둥","돌 문턱"],"dependsOn":["scene-original"]},
+    {"key":"walls","menu":"프랍 설계","outputs":["1열 앞벽 가림용","2열 뒤쪽 담장"],"dependsOn":["scene-original"]},
+    {"key":"house","menu":"프랍 설계","outputs":["2열 한옥 정면·옆 처마","접지용 기단"],"dependsOn":["scene-original"]},
+    {"key":"landmarks","menu":"프랍 설계","outputs":["진입 등불","뒤뜰 우물"],"dependsOn":["scene-original"]},
+    {"key":"seojin","menu":"액터·모션","outputs":["기존 서진 스프라이트 시트와 접지 정보"],"dependsOn":[]},
+    {"key":"composition","menu":"맵 제작","outputs":["깊이와 파츠 앵커","대문 횡 통과·우물 깊이 상호작용","2열 공개"],"dependsOn":["distant-valley","forest-bank","foreground-shoulder","ground","gate","walls","house","landmarks","seojin"]},
+    {"key":"approved-play-frame","menu":"조립 플레이","outputs":["실제 조립 QHD 최종 플레이 화면 1장"],"dependsOn":["composition"]}
+  ],
+  "qa": {
+    "first": "같은 카메라에서 메인 원본과 무셰이더 조립을 비교. 양끝 카메라와 2열 공개에서 투명 틈, 이전 실루엣 잔상, 잘린 바닥, 광원/접지 불일치가 없어야 함.",
+    "second": "실제 플레이에서 서진 크기, 문턱, 등불, 바닥, 우물이 한 장면처럼 읽히는지 확인. 필요한 붓결·공기감·접지에만 해상도와 레이어별 셰이더를 적용.",
+    "approval": "최종 QHD 스크린샷의 화풍이 사용자 확인되기 전에는 두 번째 세트를 접수하지 않음."
+  }
+}

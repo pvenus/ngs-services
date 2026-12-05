@@ -92,6 +92,8 @@ class Handler(DomainHandler):
         if media_path in assembly_routes:return assembly_workflow(self)
         from .workflow_cinematic_playback import ROUTES as playback_routes,serve as cinematic_playback
         if media_path in playback_routes:return cinematic_playback(self)
+        from .workflow_background_layers import ROUTES as layer_routes,serve as layers_workflow
+        if media_path in layer_routes:return layers_workflow(self)
         from .workflow_cinematic_project import ROUTES as cinematic_project_routes,serve as cinematic_project
         if media_path in cinematic_project_routes:return cinematic_project(self)
         from .workflow_named_portrait import ROUTES as named_portrait_routes,serve as named_portrait,EIGHT_ROUTES,serve_eight,PROD_ROUTES,serve_production
@@ -933,6 +935,10 @@ def serve(storage_root: Path, host: str, port: int):
     if host=='127.0.0.1' and hasattr(server,'workflow_delete'):
         from .workflow_cinematic import WorkflowCinematic
         server.workflow_cinematic=WorkflowCinematic(planner)
+        from .workflow_background_layers import WorkflowBackgroundLayers
+        from .background_layer_runtime import active_background_layer_runtime
+        server.workflow_background_layers=WorkflowBackgroundLayers(planner,app.concept.current,
+            activation=lambda:active_background_layer_runtime(planner.path))
         from .workflow_npc_i2v import WorkflowNpcI2v
         server.workflow_npc_i2v=WorkflowNpcI2v(planner)
         from .workflow_npc_spritesheet import WorkflowNpcSprite

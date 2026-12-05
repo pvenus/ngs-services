@@ -1,3 +1,4 @@
+import {layerPublicTypes,layerTypes,layerImageType,layerJsonSchemas,layerPlannerSubmitTool,layerPlannerToolSchema,layerInvalid,layerUnavailable,layerChildUnauthorized} from './background-layer-envelope.mjs';
 import {redrawType,redrawPayloadSchema} from "./npc-spritesheet-redraw.mjs";
 import {spriteType,spritePayloadSchema} from './npc-spritesheet-contract.mjs';
 import {npcI2vType,npcI2vPayloadSchema} from './npc-i2v-contract.mjs';
@@ -43,6 +44,7 @@ const known={
  [propGenerateInvalid]:400,[propGenerateUnavailable]:503,[propGenerateMotionUnavailable]:503,[propMutationUnavailable]:503,[propRegenerateRetired]:422,
  NGS_FILE_UPDATE_PAYLOAD_INVALID:400,NGS_FILE_DELETE_PAYLOAD_INVALID:400,NGS_FILE_DELETE_UNAVAILABLE:503,NGS_MAP_PAYLOAD_INVALID:400,NGS_ASSEMBLY_PAYLOAD_INVALID:400,NGS_ACTOR_PAYLOAD_INVALID:400,NGS_STORY_PAYLOAD_INVALID:400,NGS_TITLE_PAYLOAD_INVALID:400,
  [propImageInvalid]:400,[propImageUnavailable]:503,
+ [layerInvalid]:400,[layerUnavailable]:503,[layerChildUnauthorized]:409,
  REQUEST_UNSUPPORTED_RECREATE:422,REQUEST_SPACE_INVALID:400,REQUEST_SPACE_NOT_VERIFIED:403,REQUEST_SUBMIT_INVALID:400,NGS_ONE_STOP_PAYLOAD_INVALID:400,NGS_CONCEPT_CATEGORY_PAYLOAD_INVALID:400,
  NGS_NPC_PLANNING_UPDATE_PAYLOAD_INVALID:400,NGS_NPC_PLANNING_ADD_PAYLOAD_INVALID:400,NGS_AUDIO_GENERATE_PAYLOAD_INVALID:400,NGS_AUDIO_EFFECT_PAYLOAD_INVALID:400,NGS_AUDIO_TTS_PAYLOAD_INVALID:400,NGS_AUDIO_TTS_UNAVAILABLE:503,NGS_AUDIO_DELETE_PAYLOAD_INVALID:400,
  NGS_NPC_I2V_UNAVAILABLE:503,NGS_NPC_I2V_PAYLOAD_INVALID:400,NGS_NPC_PORTRAIT_SIX_WAY_REQUIRED:410,NGS_NPC_ANIMATION_SCALE_RETIRED:410,NGS_NPC_ANIMATION_GENERATE_VERSION_RETIRED:410,NGS_NPC_ANIMATION_GENERATE_PAYLOAD_INVALID:400,
@@ -349,7 +351,7 @@ function addPropFamily(tool,kind,payload){
   requestType:{enum:[...tool.inputSchema.properties.requestType.enum,kind]}},
   oneOf:[...tool.inputSchema.oneOf,{properties:{requestType:{const:kind},payload}}]}};
 }
-export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnabled=false,propImageReadiness,propGenerateEnabled=false,propGenerateMotionEnabled=false,propAnimationEnabled=propGenerateMotionEnabled,propAnimationReadiness,propMutationsEnabled=false,propPackageReadiness,cinematicEnabled=false,cinematicReadiness,cinematicSourceReadiness,cinematicLegacyAdmission=true,cinematicSequenceReadiness,cinematicSequenceSourceReadiness,cinematicPlaybackReadiness,cinematicPlaybackTargetReadiness,cinematicOperationReadiness,backgroundAnimationReferencesReadiness,fileDeleteReadiness,ttsVoiceReadiness,ttsDialogueReadiness,npcI2vReadiness,npcSpriteReadiness,npcSpriteRedrawReadiness}={}){
+export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnabled=false,propImageReadiness,propGenerateEnabled=false,propGenerateMotionEnabled=false,propAnimationEnabled=propGenerateMotionEnabled,propAnimationReadiness,propMutationsEnabled=false,propPackageReadiness,cinematicEnabled=false,cinematicReadiness,cinematicSourceReadiness,cinematicLegacyAdmission=true,cinematicSequenceReadiness,cinematicSequenceSourceReadiness,cinematicPlaybackReadiness,cinematicPlaybackTargetReadiness,cinematicOperationReadiness,backgroundAnimationReferencesReadiness,fileDeleteReadiness,ttsVoiceReadiness,ttsDialogueReadiness,npcI2vReadiness,npcSpriteReadiness,npcSpriteRedrawReadiness,backgroundLayerReadiness}={}){
  if(!allowed(req,req.socket.localPort))return send(res,403,{error:'REQUEST_MCP_LOOPBACK_REQUIRED'});
  if(req.url!=='/mcp')return send(res,404,{error:'NOT_FOUND'});
  if(req.method!=='POST')return send(res,405,{error:'REQUEST_MCP_POST_ONLY'},{Allow:'POST'});
@@ -383,8 +385,10 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
  const ready=async()=>propImageEnabled===true&&(!propImageReadiness||await propImageReadiness()===true);
  const dialogueReady=async()=>typeof ttsDialogueReadiness==='function'&&await ttsDialogueReadiness()===true;
  const voiceReady=async()=>typeof ttsVoiceReadiness==='function'&&await ttsVoiceReadiness()===true;
+ const layerReady=async(type)=>typeof backgroundLayerReadiness==='function'&&await backgroundLayerReadiness(type)===true;
  if(method==='tools/list'&&!Object.keys(params).length){
   let submit=await ready()?addPropImage(tool):tool;
+  for(const type of layerPublicTypes)if(await layerReady(type))submit=addPropFamily(submit,type,layerJsonSchemas[type]);
   if(await npcSpriteReadiness?.()===true)submit=addPropFamily(submit,spriteType,spritePayloadSchema);
   if(await npcSpriteRedrawReadiness?.()===true)submit=addPropFamily(submit,redrawType,redrawPayloadSchema);
   if(await npcI2vReadiness?.()===true)submit=addPropFamily(submit,npcI2vType,npcI2vPayloadSchema);
@@ -419,16 +423,19 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
     if(await animationReady())submit=addPropFamily(submit,propAnimationType,propAnimationPayloadSchema);
    }
   }
-  return result(res,id,{tools:[submit,cancel,list,workflowList,updateStatus,...(readSpaceRequest?[siteToolSchema]:[])]});
+  return result(res,id,{tools:[submit,cancel,list,workflowList,updateStatus,...(await layerReady(layerImageType)?[layerPlannerToolSchema]:[]),...(readSpaceRequest?[siteToolSchema]:[])]});
  }
  if(method!=='tools/call')return rpcError(res,id,-32601,'Method not found');
  const site=readSpaceRequest&&params.name===siteToolSchema.name;
- const binding=site?['registerSpace','OFFICIAL_REQUEST_SPACE_FAILED']:toolBindings.get(params.name);
+ const binding=site?['registerSpace','OFFICIAL_REQUEST_SPACE_FAILED']:params.name===layerPlannerSubmitTool?['registerLayerChild','OFFICIAL_REQUEST_REGISTER_FAILED']:toolBindings.get(params.name);
  if(!binding||!Object.hasOwn(params,'arguments')||
     Object.keys(params).some(k=>!['name','arguments','_meta'].includes(k)))
   return rpcError(res,id,-32602,'Unknown tool or invalid tool call');
  try{
   const args=site?await verifiedSpaceRequest(params.arguments,readSpaceRequest):params.arguments;
+  if(params.name===layerPlannerSubmitTool&&!await layerReady(layerImageType))throw Error(layerUnavailable);
+  if((site||params.name===submitTool)&&layerTypes.includes(args?.requestType)&&
+   (site||!layerPublicTypes.includes(args.requestType)||!await layerReady(args.requestType)))throw Error(layerUnavailable);
   if(args?.requestType===redrawType&&(site||params.name===submitTool&&await npcSpriteRedrawReadiness?.()!==true))throw Error('NGS_NPC_SPRITESHEET_FRAME_REDRAW_UNAVAILABLE');
   if(args?.requestType===spriteType&&(site||params.name===submitTool&&await npcSpriteReadiness?.()!==true))throw Error('NGS_NPC_SPRITESHEET_UNAVAILABLE');
   if((site||params.name===submitTool)&&args?.requestType===npcI2vType&&await npcI2vReadiness?.()!==true)throw Error('NGS_NPC_I2V_UNAVAILABLE');
@@ -485,7 +492,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
     if(pin!==true)throw Error(pin===null?cinematicSourceMissing:cinematicUnavailable);
    }
   }
-  let value=inbox[binding[0]](args);
+  let value=await inbox[binding[0]](args);
   // Keep cursor semantics intact when PDS goes down. Suppress pending formal
   // prop work without dropping or marking it; unrelated rows still advance.
   if(params.name===workflowListTool&&propPackageReadiness&&value.requests.some(row=>propTypes.includes(row.requestType))&&!await packageReady())

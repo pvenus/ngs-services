@@ -1,3 +1,4 @@
+import {layerTypes} from './background-layer-envelope.mjs';
 import {spriteType} from './npc-spritesheet-contract.mjs';
 import {npcI2vType} from './npc-i2v-contract.mjs';
 import {ttsVoiceType,ttsDialogueType} from './audio-tts-envelope.mjs';
@@ -173,7 +174,7 @@ function workflowProjection(r){
  }catch{throw Error('OFFICIAL_REQUEST_WORKFLOW_LIST_FAILED');}
 }
 
-function createPage(db,workflow,{propImageEnabled=false,propGenerateEnabled=false,propGenerateMotionEnabled=false,propAnimationEnabled=propGenerateMotionEnabled,propMutationsEnabled=false,cinematicEnabled=false}={}){
+function createPage(db,workflow,{propImageEnabled=false,propGenerateEnabled=false,propGenerateMotionEnabled=false,propAnimationEnabled=propGenerateMotionEnabled,propMutationsEnabled=false,cinematicEnabled=false,backgroundLayerEnabled=false}={}){
  const highest=db.prepare('SELECT coalesce(MAX(rowid),0) AS horizon FROM official_requests');
  const page=db.prepare(`SELECT ${workflow?workflowFields:operatorFields}
   FROM official_requests
@@ -211,6 +212,7 @@ function createPage(db,workflow,{propImageEnabled=false,propGenerateEnabled=fals
      (row.requestType===propAnimationType?propAnimationEnabled===true:
       JSON.parse(row.payloadJson).motion!=='subtle'||propGenerateMotionEnabled===true))
     .filter(row=>!allCinematicTypes.includes(row.requestType)||cinematicEnabled===true)
+    .filter(row=>!layerTypes.includes(row.requestType)||backgroundLayerEnabled===true)
     .filter(row=>row.requestType!==propImageType||propImageEnabled===true)
     .map(({internalRowId,...row})=>workflowProjection(row));
   }else requests=rows.map(({internalRowId,failureReason,...row})=>

@@ -1,3 +1,5 @@
+import {layerTypes,layerSchemas,layerImageType,layerPublicTypes,layerImageKey,layerUnavailable,layerInvalid,validateLayer,layerManifest} from './background-layer-envelope.mjs';
+import {coordinateBackgroundLayers} from './background-layer-coordinator.mjs';
 import {storyTypes,storyTask,storyRef,validateStory} from './story-contract.mjs';
 import {actorTypes,actorTask,actorRef,validateActor} from './actor-contract.mjs';
 import {redrawType,redrawTask,redrawKey,redrawRef,validateRedraw} from "./npc-spritesheet-redraw.mjs";
@@ -57,9 +59,14 @@ export function checkRow(row){
  const site=exact(row,[...rowKeys,'sourceId','sourceKey'])&&row.sourceId==='space'&&
   typeof row.sourceKey==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(row.sourceKey)&&
   row.officialRequestId==='request.official.'+sha(canonical(['request.official.v1','space',row.projectId,row.sourceKey]));
- ensure((exact(row,rowKeys)||site)&&typeof row.officialRequestId==='string'&&identity.test(row.officialRequestId)&&!(site&&(row.requestType===redrawType||row.requestType===spriteType||row.requestType===fileUpdateType&&row.payload?.target?.root===spriteUpdateRoot))&&[redrawType,spriteType,npcI2vType,'npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,eightType,directionRepairType,audioRequestType,audioEffectType,...ttsTypes,audioDeleteType,fileDeleteType,...npcScaleTypes,fileUpdateType,audioSeparateType,motion2DRequestType,npcAnimationRegenerateType,npcAnimationGenerateType,propImageType,...allCinematicTypes,...uiAssetTypes,...propTypes,...mapTypes,...assemblyTypes,titleType,...actorTypes,...storyTypes].includes(row.requestType)&&row.projectId==='binari'&&
+ ensure((exact(row,rowKeys)||site)&&typeof row.officialRequestId==='string'&&identity.test(row.officialRequestId)&&!(site&&(layerTypes.includes(row.requestType)||row.requestType===redrawType||row.requestType===spriteType||row.requestType===fileUpdateType&&row.payload?.target?.root===spriteUpdateRoot))&&[...layerTypes,redrawType,spriteType,npcI2vType,'npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,eightType,directionRepairType,audioRequestType,audioEffectType,...ttsTypes,audioDeleteType,fileDeleteType,...npcScaleTypes,fileUpdateType,audioSeparateType,motion2DRequestType,npcAnimationRegenerateType,npcAnimationGenerateType,propImageType,...allCinematicTypes,...uiAssetTypes,...propTypes,...mapTypes,...assemblyTypes,titleType,...actorTypes,...storyTypes].includes(row.requestType)&&row.projectId==='binari'&&
    row.status==='registered'&&Number.isSafeInteger(row.registeredAt)&&row.registeredAt>=0&&
    typeof row.payloadSha256==='string'&&/^[a-f0-9]{64}$/.test(row.payloadSha256),'WORKFLOW_ROW_INVALID');
+ if(layerTypes.includes(row.requestType)){
+  const body=canonical(validateLayer(row.requestType,row.payload,row.projectId));
+  ensure(row.schemaVersion===layerSchemas[row.requestType]&&sha(body)===row.payloadSha256,layerInvalid);
+  return body;
+ }
  if(ttsTypes.includes(row.requestType)){
   const body=validateTts(row.payload,row.projectId,row.requestType);
   ensure(ttsSchema[row.requestType]===row.schemaVersion&&sha(body)===row.payloadSha256,ttsInvalid);
@@ -116,6 +123,11 @@ export function buildPlan(row,{pixelPortraits=true,multiDependencies=false,split
 }
 
 function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true){
+ if(layerPublicTypes.includes(row.requestType))return {payload,tasks:[]}; // children are separately registered by Planner
+ if(row.requestType===layerImageType)return {payload,tasks:[{
+  id:'workflow.task.'+sha(canonical([row.officialRequestId,layerImageKey])),key:layerImageKey,
+  type:layerImageType,workerType:'image',dependsOn:null,input:JSON.parse(payload),
+ }]};
  if(row.requestType===redrawType){
   return {payload,tasks:[{id:'workflow.task.'+sha(canonical([row.officialRequestId,redrawKey])),
    key:redrawKey,type:redrawTask,workerType:'image',dependsOn:null,input:JSON.parse(payload)}]};
@@ -521,6 +533,7 @@ function hasExhaustedPortraitGraph(run,readTasks){
  });
 }
 const failurePolicies=new Map([
+ [layerImageType,hasExhaustedSingleTask],
  [npcI2vType,hasExhaustedSingleTask],
  [redrawType,hasExhaustedSingleTask],
  [spriteType,hasExhaustedPortraitGraph],
@@ -571,7 +584,8 @@ export class PlannerStore{
  #cinematicEnabled;
  #readCinematicPublication;
  #multiDependencies;
- constructor(path,{propImageEnabled=false,propGenerateEnabled=false,propGenerateMotionEnabled=false,propAnimationEnabled=propGenerateMotionEnabled,propMutationsEnabled=false,readPropPublication,cinematicEnabled=false,readCinematicPublication,multiDependencies=false}={}){
+ #backgroundLayerPorts;
+ constructor(path,{propImageEnabled=false,propGenerateEnabled=false,propGenerateMotionEnabled=false,propAnimationEnabled=propGenerateMotionEnabled,propMutationsEnabled=false,readPropPublication,cinematicEnabled=false,readCinematicPublication,multiDependencies=false,backgroundLayerPorts}={}){
   if(propGenerateEnabled===true&&typeof readPropPublication!=='function')throw Error(propGenerateUnavailable);
   this.#propGenerateEnabled=propGenerateEnabled===true;
   this.#propGenerateMotionEnabled=propGenerateMotionEnabled===true;
@@ -582,6 +596,7 @@ export class PlannerStore{
   this.#cinematicEnabled=cinematicEnabled===true;
   this.#readCinematicPublication=readCinematicPublication;
   this.#multiDependencies=multiDependencies===true;
+  this.#backgroundLayerPorts=backgroundLayerPorts&&['pinParent','readPublication','publishSet'].every(k=>typeof backgroundLayerPorts[k]==='function')?backgroundLayerPorts:null;
   this.db=new DatabaseSync(path);
   const names=this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all();
   if(names.some(({name})=>!['workflow_runs','workflow_tasks'].includes(name))){this.db.close();throw Error('WORKFLOW_DATABASE_NOT_DEDICATED');}
@@ -621,6 +636,7 @@ export class PlannerStore{
  }
  stage(row){
   const payload=checkRow(row);
+  if(layerTypes.includes(row.requestType)&&!this.#backgroundLayerPorts)throw Error(layerUnavailable);
   if(propTypes.includes(row.requestType)){
    if(!this.#propGenerateEnabled)throw Error(propGenerateUnavailable);
    if(row.requestType!==propGenerateType&&!this.#propMutationsEnabled)throw Error(propMutationUnavailable);
@@ -663,6 +679,28 @@ export class PlannerStore{
   .all(Number(this.#propImageEnabled),propImageType,Number(this.#cinematicEnabled),...allCinematicTypes);}
  acknowledge(id){return this.db.prepare("UPDATE workflow_runs SET state='planned',updated_at=? WHERE official_request_id=? AND state='awaiting_rs'").run(Date.now(),id).changes;}
  conflict(id){this.db.prepare("UPDATE workflow_runs SET state='not_claimable',updated_at=?,reason='WORKFLOW_RS_STATUS_CONFLICT' WHERE official_request_id=? AND state='awaiting_rs'").run(Date.now(),id);}
+ async advanceBackgroundLayers(rs){
+  if(!this.#backgroundLayerPorts)return {completed:0,failed:0,errors:0};
+  const parents=this.db.prepare(`SELECT * FROM workflow_runs WHERE state='planned' AND reason IS NULL
+    AND request_type IN (?,?) ORDER BY registered_at,official_request_id LIMIT 8`).all(...layerPublicTypes);
+  const child=this.db.prepare("SELECT * FROM workflow_runs WHERE official_request_id=?"),
+   tasks=this.db.prepare("SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 2");
+  let completed=0,failed=0,errors=0;
+  for(const parent of parents){
+   try{
+    const outcome=await coordinateBackgroundLayers({parent,rs,ports:this.#backgroundLayerPorts,
+     readChild:id=>{const run=child.get(id);return run?[run,tasks.all(id)]:null;}});
+    const status=outcome.state;
+    if(!['completed','failed'].includes(status))continue;
+    const id=parent.official_request_id,ack=await rs.call('request_update_status',{officialRequestId:id,status});
+    ensure(exact(ack,['officialRequestId','status'])&&ack.officialRequestId===id&&ack.status===status,'WORKFLOW_RS_ACK_INVALID');
+    if(status==='completed')completed+=this.terminalAcknowledged(id);
+    else failed+=this.db.prepare(`UPDATE workflow_runs SET state='failed',reason='BACKGROUND_LAYER_CHILD_FAILED',updated_at=?
+     WHERE official_request_id=? AND request_type=? AND state='planned' AND reason IS NULL`).run(Date.now(),id,parent.request_type).changes;
+   }catch{errors++;}
+  }
+  return {completed,failed,errors};
+ }
  terminalReady(){
   const result=[];
   this.db.exec('BEGIN');
@@ -675,6 +713,15 @@ export class PlannerStore{
     ORDER BY r.registered_at,r.official_request_id`).all();
    const evidence=this.db.prepare('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT ?');
    for(const row of candidates){
+    if(row.request_type===layerImageType){
+     if(!this.#backgroundLayerPorts)continue;
+     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,2);
+     if(!plan||rows.length!==1||!exactStoredTask(rows[0],plan.tasks[0]))continue;
+     const p=plan.tasks[0].input,ref=layerManifest(p.bundleId,p.parentId,p.index,p.id);
+     if(rows[0].result_ref===ref)result.push({official_request_id:row.official_request_id,
+      publication:{family:layerImageType,officialRequestId:row.official_request_id,resultRef:ref}});
+     continue;
+    }
     if(row.request_type===spriteType){
      const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,41);
      if(!plan)continue;
@@ -874,6 +921,11 @@ export class PlannerStore{
  }
  async verifyCompletion({publication}){
   if(!publication)return true;
+  if(publication.family===layerImageType){
+   try{const receipt=await this.#backgroundLayerPorts?.readPublication({officialRequestId:publication.officialRequestId});
+    return receipt?.status==='published'&&receipt.path===publication.resultRef;}
+   catch{return false;}
+  }
   if(publication.family===redrawType||publication.family===spriteType||publication.family===npcI2vType||mapTypes.includes(publication.family)||assemblyTypes.includes(publication.family)||publication.family===fileUpdateType||publication.family===titleType||actorTypes.includes(publication.family)||storyTypes.includes(publication.family)){
    if(typeof this.#readCinematicPublication!=='function')return false;
    try{const r=await this.#readCinematicPublication(publication);return exact(r,['ok','resultRef'])&&r.ok===true&&r.resultRef===publication.resultRef;}catch{return false;}
@@ -930,7 +982,7 @@ export class PlannerStore{
     WHERE official_request_id=? AND request_type=? AND state IN ('awaiting_rs','planned') AND reason IS NULL
       AND NOT EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=workflow_runs.official_request_id AND t.status='running')`)
    .run(propRegenerateRetired,Date.now(),id,requestType).changes;
-  if(!failurePolicies.has(requestType)||propTypes.includes(requestType)&&!this.#propGenerateEnabled||requestType===propImageType&&!this.#propImageEnabled||allCinematicTypes.includes(requestType)&&!this.#cinematicEnabled)return 0;
+  if(requestType===layerImageType&&!this.#backgroundLayerPorts||!failurePolicies.has(requestType)||propTypes.includes(requestType)&&!this.#propGenerateEnabled||requestType===propImageType&&!this.#propImageEnabled||allCinematicTypes.includes(requestType)&&!this.#cinematicEnabled)return 0;
   return this.db.prepare(`UPDATE workflow_runs SET state='failed',reason='WORKFLOW_TASK_RETRIES_EXHAUSTED',updated_at=?
     WHERE official_request_id=? AND request_type=? AND state='planned' AND reason IS NULL`)
    .run(Date.now(),id,requestType).changes;
@@ -959,8 +1011,8 @@ export async function pollOnce(store,rs){
       }catch{pollError=true;}
       continue;
      }
-     if([cinematicUnavailable,'WORKFLOW_COMBAT_NOT_SUPPORTED',propImageUnavailable,propGenerateUnavailable,propGenerateMotionUnavailable,propMutationUnavailable].includes(e.message)){unsupported++;continue;}
-     if(![ttsInvalid,audioEffectInvalid,cinematicInvalid,propImageInvalid,propGenerateInvalid,'WORKFLOW_ROW_INVALID','WORKFLOW_PAYLOAD_BINDING_CHANGED','WORKFLOW_REPLAY_CHANGED','NGS_TITLE_PAYLOAD_INVALID','NGS_NPC_SPRITESHEET_PAYLOAD_INVALID','NGS_ONE_STOP_PAYLOAD_INVALID','NGS_CONCEPT_CATEGORY_PAYLOAD_INVALID','NGS_NPC_PLANNING_UPDATE_PAYLOAD_INVALID','NGS_NPC_PLANNING_ADD_PAYLOAD_INVALID','NGS_AUDIO_GENERATE_PAYLOAD_INVALID','NGS_AUDIO_DELETE_PAYLOAD_INVALID','NGS_AUDIO_SEPARATE_PAYLOAD_INVALID','NGS_MOTION_PRESET_CONVERT_2D_PAYLOAD_INVALID','NGS_NPC_ANIMATION_REGENERATE_PAYLOAD_INVALID'].includes(e.message))throw e;
+     if([layerUnavailable,cinematicUnavailable,'WORKFLOW_COMBAT_NOT_SUPPORTED',propImageUnavailable,propGenerateUnavailable,propGenerateMotionUnavailable,propMutationUnavailable].includes(e.message)){unsupported++;continue;}
+     if(![layerInvalid,ttsInvalid,audioEffectInvalid,cinematicInvalid,propImageInvalid,propGenerateInvalid,'WORKFLOW_ROW_INVALID','WORKFLOW_PAYLOAD_BINDING_CHANGED','WORKFLOW_REPLAY_CHANGED','NGS_TITLE_PAYLOAD_INVALID','NGS_NPC_SPRITESHEET_PAYLOAD_INVALID','NGS_ONE_STOP_PAYLOAD_INVALID','NGS_CONCEPT_CATEGORY_PAYLOAD_INVALID','NGS_NPC_PLANNING_UPDATE_PAYLOAD_INVALID','NGS_NPC_PLANNING_ADD_PAYLOAD_INVALID','NGS_AUDIO_GENERATE_PAYLOAD_INVALID','NGS_AUDIO_DELETE_PAYLOAD_INVALID','NGS_AUDIO_SEPARATE_PAYLOAD_INVALID','NGS_MOTION_PRESET_CONVERT_2D_PAYLOAD_INVALID','NGS_NPC_ANIMATION_REGENERATE_PAYLOAD_INVALID'].includes(e.message))throw e;
      invalid++;
     }
    }
@@ -995,6 +1047,10 @@ export async function pollOnce(store,rs){
    ensure(exact(ack,['officialRequestId','status'])&&ack.officialRequestId===id&&ack.status===status,'WORKFLOW_RS_ACK_INVALID');
    failed+=store.terminalFailureAcknowledged(id,requestType);
   }catch{pollError=true;}
+ }
+ if(typeof store.advanceBackgroundLayers==='function'){
+  const layer=await store.advanceBackgroundLayers(rs);
+  completed+=layer.completed;failed+=layer.failed;pollError||=layer.errors>0;
  }
  return {staged,invalid,unsupported,acknowledged,conflicts,completed,failed,pending:store.pending().length,pollError};
 }

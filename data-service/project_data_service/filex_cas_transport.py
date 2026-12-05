@@ -45,7 +45,7 @@ class FilexCASTransport:
   try:
    with self.op.open(urllib.request.Request(self.request_url(path),data=canonical(body)if body is not None else None,method=method,headers=headers),timeout=timeout)as r:
     require(r.status==200,'FILEX_CAS_HTTP_ERROR');asset_read=method=='GET'and path.startswith('/v1/asset?')
-    limit=24*1024*1024 if method=='POST' and path in ('/v1/workflow/props/asset','/v1/workflow/cinematics-background/asset','/v1/workflow/cinematics-sequence/upscale-input') else 16*1024*1024
+    limit=24*1024*1024 if method=='POST' and path in ('/v1/workflow/props/asset','/v1/workflow/cinematics-background/asset','/v1/workflow/cinematics-sequence/upscale-input','/v1/workflow/background-layers/source') else 16*1024*1024
     raw=r.read()if asset_read else r.read(limit+1)
   except urllib.error.HTTPError as e:
    if method=='POST' and path==SPRITE_PUBLISH:
