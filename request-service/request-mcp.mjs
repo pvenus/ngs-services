@@ -1,3 +1,4 @@
+import {assemblyPropTypes,assemblyPropJsonSchemas,assemblyPropInvalid,assemblyPropUnavailable} from './prop-assembly-envelope.mjs';
 import {layerPublicTypes,layerTypes,layerImageType,layerJsonSchemas,layerPlannerSubmitTool,layerPlannerToolSchema,layerInvalid,layerUnavailable,layerChildUnauthorized} from './background-layer-envelope.mjs';
 import {redrawType,redrawPayloadSchema} from "./npc-spritesheet-redraw.mjs";
 import {spriteType,spritePayloadSchema} from './npc-spritesheet-contract.mjs';
@@ -13,7 +14,7 @@ import {titleType,titleUpdateRoot,titleMetaPayloadSchema,titleGeneratePayloadSch
 import {fileUpdateType,fileUpdateSchema,mapUpdateRoot,assemblyUpdateRoot,spriteUpdateRoot,spriteTargetPattern} from './file-update-envelope.mjs';
 import {assemblyTypes,assemblyPayloadSchemas,assemblyContentSchema} from './assembly-contract.mjs';
 import {mapTypes,mapPayloadSchemas} from './map-contract.mjs';
-import {fileDeleteType,fileDeleteSchema,propDeleteRoot,npcDeleteRoot,npcAnimationItemDeleteRoot,npcAnimationItemDeletePath,npcPortraitGroupDeleteRoot,npcPortraitGroupDeletePath,backgroundDeleteRoot,cinematicDeleteRoot,mapDeleteRoot,backgroundLayerDeleteRoot,assemblyDeleteRoot,actorDeleteRoot,motionPresetDeleteRoot,uiDeleteRoot,titleDeleteRoot,validateFileDelete} from './file-delete-envelope.mjs';
+import {fileDeleteType,fileDeleteSchema,propDeleteRoot,npcDeleteRoot,npcAnimationItemDeleteRoot,npcAnimationItemDeletePath,npcPortraitGroupDeleteRoot,npcPortraitGroupDeletePath,backgroundDeleteRoot,cinematicDeleteRoot,mapDeleteRoot,backgroundLayerDeleteRoot,assemblyPropDeleteRoot,assemblyDeleteRoot,actorDeleteRoot,motionPresetDeleteRoot,uiDeleteRoot,titleDeleteRoot,validateFileDelete} from './file-delete-envelope.mjs';
 /** Same-host, stateless Streamable HTTP MCP. Register, list and track durable requests without executing them. */
 import {cancelTool,basicSchemaVersion,representativeOnlySchemaVersion,legacyOneStopSchemas,selectionSchemas,motionPresetIdPattern as selectedMotionIdPattern,motionSelectionPoses,submitTool,updateStatusTool,workflowStatuses} from './one-stop-envelope.mjs';
 import {conceptCategoryRequestType,conceptCategorySchema,conceptCategoryAddIdPattern,conceptCategoryIdPattern,conceptCategoryGroupIdPattern} from './concept-category-envelope.mjs';
@@ -44,7 +45,7 @@ const known={
  [propGenerateInvalid]:400,[propGenerateUnavailable]:503,[propGenerateMotionUnavailable]:503,[propMutationUnavailable]:503,[propRegenerateRetired]:422,
  NGS_FILE_UPDATE_PAYLOAD_INVALID:400,NGS_FILE_DELETE_PAYLOAD_INVALID:400,NGS_FILE_DELETE_UNAVAILABLE:503,NGS_MAP_PAYLOAD_INVALID:400,NGS_ASSEMBLY_PAYLOAD_INVALID:400,NGS_ACTOR_PAYLOAD_INVALID:400,NGS_STORY_PAYLOAD_INVALID:400,NGS_TITLE_PAYLOAD_INVALID:400,
  [propImageInvalid]:400,[propImageUnavailable]:503,
- [layerInvalid]:400,[layerUnavailable]:503,[layerChildUnauthorized]:409,
+ [assemblyPropInvalid]:400,[assemblyPropUnavailable]:503,[layerInvalid]:400,[layerUnavailable]:503,[layerChildUnauthorized]:409,
  REQUEST_UNSUPPORTED_RECREATE:422,REQUEST_SPACE_INVALID:400,REQUEST_SPACE_NOT_VERIFIED:403,REQUEST_SUBMIT_INVALID:400,NGS_ONE_STOP_PAYLOAD_INVALID:400,NGS_CONCEPT_CATEGORY_PAYLOAD_INVALID:400,
  NGS_NPC_PLANNING_UPDATE_PAYLOAD_INVALID:400,NGS_NPC_PLANNING_ADD_PAYLOAD_INVALID:400,NGS_AUDIO_GENERATE_PAYLOAD_INVALID:400,NGS_AUDIO_EFFECT_PAYLOAD_INVALID:400,NGS_AUDIO_TTS_PAYLOAD_INVALID:400,NGS_AUDIO_TTS_UNAVAILABLE:503,NGS_AUDIO_DELETE_PAYLOAD_INVALID:400,
  NGS_NPC_I2V_UNAVAILABLE:503,NGS_NPC_I2V_PAYLOAD_INVALID:400,NGS_NPC_PORTRAIT_SIX_WAY_REQUIRED:410,NGS_NPC_ANIMATION_SCALE_RETIRED:410,NGS_NPC_ANIMATION_GENERATE_VERSION_RETIRED:410,NGS_NPC_ANIMATION_GENERATE_PAYLOAD_INVALID:400,
@@ -181,6 +182,9 @@ const mapFileDeletePayload={...fileDeletePayload,properties:{...fileDeletePayloa
 const backgroundLayerFileDeletePayload={...mapFileDeletePayload,properties:{...mapFileDeletePayload.properties,
  target:{...mapFileDeletePayload.properties.target,properties:{root:{const:backgroundLayerDeleteRoot},kind:{const:'directory'},
  path:{type:'string',pattern:'^background\\.layers\\.[a-f0-9]{64}$'}}}}};
+const assemblyPropFileDeletePayload={...mapFileDeletePayload,properties:{...mapFileDeletePayload.properties,
+ target:{...mapFileDeletePayload.properties.target,properties:{root:{const:assemblyPropDeleteRoot},kind:{const:'directory'},
+ path:{type:'string',pattern:'^prop\\.assembly\\.[a-f0-9]{64}$'}}}}};
 const actorFileDeletePayload={...mapFileDeletePayload,properties:{...mapFileDeletePayload.properties,
  target:{...mapFileDeletePayload.properties.target,properties:{...mapFileDeletePayload.properties.target.properties,
  root:{const:actorDeleteRoot}}}}};
@@ -354,7 +358,7 @@ function addPropFamily(tool,kind,payload){
   requestType:{enum:[...tool.inputSchema.properties.requestType.enum,kind]}},
   oneOf:[...tool.inputSchema.oneOf,{properties:{requestType:{const:kind},payload}}]}};
 }
-export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnabled=false,propImageReadiness,propGenerateEnabled=false,propGenerateMotionEnabled=false,propAnimationEnabled=propGenerateMotionEnabled,propAnimationReadiness,propMutationsEnabled=false,propPackageReadiness,cinematicEnabled=false,cinematicReadiness,cinematicSourceReadiness,cinematicLegacyAdmission=true,cinematicSequenceReadiness,cinematicSequenceSourceReadiness,cinematicPlaybackReadiness,cinematicPlaybackTargetReadiness,cinematicOperationReadiness,backgroundAnimationReferencesReadiness,fileDeleteReadiness,ttsVoiceReadiness,ttsDialogueReadiness,npcI2vReadiness,npcSpriteReadiness,npcSpriteRedrawReadiness,backgroundLayerReadiness}={}){
+export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnabled=false,propImageReadiness,propGenerateEnabled=false,propGenerateMotionEnabled=false,propAnimationEnabled=propGenerateMotionEnabled,propAnimationReadiness,propMutationsEnabled=false,propPackageReadiness,cinematicEnabled=false,cinematicReadiness,cinematicSourceReadiness,cinematicLegacyAdmission=true,cinematicSequenceReadiness,cinematicSequenceSourceReadiness,cinematicPlaybackReadiness,cinematicPlaybackTargetReadiness,cinematicOperationReadiness,backgroundAnimationReferencesReadiness,fileDeleteReadiness,ttsVoiceReadiness,ttsDialogueReadiness,npcI2vReadiness,npcSpriteReadiness,npcSpriteRedrawReadiness,backgroundLayerReadiness,assemblyPropReadiness}={}){
  if(!allowed(req,req.socket.localPort))return send(res,403,{error:'REQUEST_MCP_LOOPBACK_REQUIRED'});
  if(req.url!=='/mcp')return send(res,404,{error:'NOT_FOUND'});
  if(req.method!=='POST')return send(res,405,{error:'REQUEST_MCP_POST_ONLY'},{Allow:'POST'});
@@ -391,6 +395,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
  const layerReady=async(type)=>typeof backgroundLayerReadiness==='function'&&await backgroundLayerReadiness(type)===true;
  if(method==='tools/list'&&!Object.keys(params).length){
   let submit=await ready()?addPropImage(tool):tool;
+  if(await assemblyPropReadiness?.()===true)for(const type of assemblyPropTypes)submit=addPropFamily(submit,type,assemblyPropJsonSchemas[type]);
   for(const type of layerPublicTypes)if(await layerReady(type))submit=addPropFamily(submit,type,layerJsonSchemas[type]);
   if(await npcSpriteReadiness?.()===true)submit=addPropFamily(submit,spriteType,spritePayloadSchema);
   if(await npcSpriteRedrawReadiness?.()===true)submit=addPropFamily(submit,redrawType,redrawPayloadSchema);
@@ -407,6 +412,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
   if(await deleteReady(backgroundDeleteRoot))deleteShapes.push(backgroundFileDeletePayload);
   if(await deleteReady(cinematicDeleteRoot))deleteShapes.push(cinematicFileDeletePayload);
   if(await deleteReady(backgroundLayerDeleteRoot))deleteShapes.push(backgroundLayerFileDeletePayload);
+  if(await deleteReady(assemblyPropDeleteRoot))deleteShapes.push(assemblyPropFileDeletePayload);
   if(await deleteReady(mapDeleteRoot))deleteShapes.push(mapFileDeletePayload);
   if(await deleteReady(assemblyDeleteRoot))deleteShapes.push(assemblyFileDeletePayload);
   if(await deleteReady(actorDeleteRoot))deleteShapes.push(actorFileDeletePayload);
@@ -437,6 +443,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
   return rpcError(res,id,-32602,'Unknown tool or invalid tool call');
  try{
   const args=site?await verifiedSpaceRequest(params.arguments,readSpaceRequest):params.arguments;
+  if(assemblyPropTypes.includes(args?.requestType)&&(site||params.name!==submitTool||await assemblyPropReadiness?.(args.payload)!==true))throw Error(assemblyPropUnavailable);
   if(params.name===layerPlannerSubmitTool&&!await layerReady(layerImageType))throw Error(layerUnavailable);
   if((site||params.name===submitTool)&&layerTypes.includes(args?.requestType)&&
    (site||!layerPublicTypes.includes(args.requestType)||!await layerReady(args.requestType)))throw Error(layerUnavailable);

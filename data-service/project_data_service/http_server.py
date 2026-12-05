@@ -673,7 +673,7 @@ def serve(storage_root: Path, host: str, port: int):
             def prop_delete_ready():
                 with writer('props') as conn:return conn.capabilities().get('workflowPinnedPropFolderDeleteV1') is True
             roots[PROP_ROOT]=storage_provider(planner,lambda:writer('props'),prop_delete_ready)
-        from .workflow_file_delete import BACKGROUND_ROOT,MAP_ROOT,LAYER_ROOT,ASSEMBLY_ROOT,ACTOR_ROOT,MOTION_ROOT,UI_ROOT,TITLE_ROOT,EFFECT_ROOT,NPC_ANIMATION_ITEM_ROOT,NPC_PORTRAIT_GROUP_ROOT
+        from .workflow_file_delete import BACKGROUND_ROOT,MAP_ROOT,LAYER_ROOT,PROP_ASSEMBLY_ROOT,ASSEMBLY_ROOT,ACTOR_ROOT,MOTION_ROOT,UI_ROOT,TITLE_ROOT,EFFECT_ROOT,NPC_ANIMATION_ITEM_ROOT,NPC_PORTRAIT_GROUP_ROOT
         if background_delete=='1':
             from .workflow_file_delete import storage_provider
             from .filex_writer_binding import writer
@@ -701,6 +701,10 @@ def serve(storage_root: Path, host: str, port: int):
             roots[LAYER_ROOT]=storage_provider(planner,lambda:writer('cinematics'),layer_delete_ready,root=LAYER_ROOT)
         if host=='127.0.0.1' and hasattr(server,'workflow_delete'):
             from .workflow_file_delete import storage_provider
+            from .filex_writer_binding import writer
+            def assembly_prop_delete_ready():
+                with writer('cinematics') as conn:return conn.capabilities().get('workflowPinnedAssemblyPropFolderDeleteV1') is True
+            roots[PROP_ASSEMBLY_ROOT]=storage_provider(planner,lambda:writer('cinematics'),assembly_prop_delete_ready,root=PROP_ASSEMBLY_ROOT)
             from .filex_writer_binding import writer
             def actor_delete_ready():
                 with writer('cinematics') as conn:return conn.capabilities().get('workflowPinnedActorFolderDeleteV1') is True
@@ -749,7 +753,7 @@ def serve(storage_root: Path, host: str, port: int):
                 npc_animation_item_delete_ready,root=NPC_ANIMATION_ITEM_ROOT)
             roots[NPC_PORTRAIT_GROUP_ROOT]=storage_provider(planner,lambda:writer('npc'),
                 npc_portrait_group_delete_ready,root=NPC_PORTRAIT_GROUP_ROOT)
-        server.single_target_delete=SingleTargetDelete(roots,planner=planner,dedicated=[k for k in roots if k in (BACKGROUND_ROOT,LAYER_ROOT,MAP_ROOT,ASSEMBLY_ROOT,ACTOR_ROOT,MOTION_ROOT,UI_ROOT,TITLE_ROOT,EFFECT_ROOT,NPC_ANIMATION_ITEM_ROOT,NPC_PORTRAIT_GROUP_ROOT,'canonical-files/binari/cinematics')])
+        server.single_target_delete=SingleTargetDelete(roots,planner=planner,dedicated=[k for k in roots if k in (BACKGROUND_ROOT,LAYER_ROOT,PROP_ASSEMBLY_ROOT,MAP_ROOT,ASSEMBLY_ROOT,ACTOR_ROOT,MOTION_ROOT,UI_ROOT,TITLE_ROOT,EFFECT_ROOT,NPC_ANIMATION_ITEM_ROOT,NPC_PORTRAIT_GROUP_ROOT,'canonical-files/binari/cinematics')])
     representative_enabled=os.environ.get('PDS_WORKFLOW_PLAN_REPRESENTATIVE','0')
     if representative_enabled not in ('0','1'):raise ValueError('WORKFLOW_REPRESENTATIVE_OPT_IN')
     if representative_enabled=='1':
@@ -810,6 +814,7 @@ def serve(storage_root: Path, host: str, port: int):
                      (('binari','cinematics'),'.scene-tx.json'),
                      (('binari','cinematics','backgrounds'),None),
                      (('binari','cinematics','background-layer-sets'),None),
+                     (('binari','cinematics','assembly-props'),None),
                      *[(('binari','cinematics',group),'.catalog-txn.json') for group in ('maps','assemblies')],
                      (('binari','props'),'.catalog-txn.json'),
                      *[(('binari',group),'.catalog-txn.json') for group in ('bgm','effect','tts')],
@@ -833,9 +838,12 @@ def serve(storage_root: Path, host: str, port: int):
         from .workflow_cinematic import WorkflowCinematic
         server.workflow_cinematic=WorkflowCinematic(planner)
         from .workflow_background_layers import WorkflowBackgroundLayers
-        from .background_layer_runtime import active_background_layer_runtime
+        from .background_layer_runtime import active_background_layer_runtime,active_assembly_prop_runtime
         server.workflow_background_layers=WorkflowBackgroundLayers(planner,app.concept.current,
             activation=lambda:active_background_layer_runtime(planner.path))
+        from .workflow_assembly_props import WorkflowAssemblyProps
+        server.workflow_assembly_props=WorkflowAssemblyProps(planner,app.concept.current,
+            activation=lambda:active_assembly_prop_runtime(planner.path))
         from .workflow_npc_i2v import WorkflowNpcI2v
         server.workflow_npc_i2v=WorkflowNpcI2v(planner)
         from .workflow_npc_spritesheet import WorkflowNpcSprite

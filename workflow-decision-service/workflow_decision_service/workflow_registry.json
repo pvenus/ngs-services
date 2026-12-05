@@ -1,6 +1,88 @@
 {
   "actions": [
     {
+      "id": "prop.assembly.original",
+      "workerId": "image",
+      "candidateCount": 1,
+      "modelCalls": 1,
+      "dependsOn": [],
+      "description": "Generate one dimensional prop original using an exact published background-layer image only as artistic style reference.",
+      "inputs": [
+        "published background layer asset, workflow intent and pinned Master Concept"
+      ],
+      "outputs": [
+        "one transparent RGBA original PNG"
+      ],
+      "requires": [],
+      "provides": [
+        "prop.assembly.original-png"
+      ],
+      "generationKind": "generative",
+      "variations": [],
+      "requiredUserFields": [
+        "name",
+        "propKind",
+        "requirements",
+        "reference"
+      ],
+      "requestRequirements": {
+        "projectId": {
+          "type": "string",
+          "const": "binari"
+        }
+      },
+      "outputPolicy": {
+        "kind": "single-result",
+        "count": 1,
+        "selection": "none",
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail"
+      }
+    },
+    {
+      "id": "prop.assembly.sprite-sheet",
+      "workerId": "image",
+      "candidateCount": 1,
+      "modelCalls": 1,
+      "dependsOn": [
+        "prop.assembly.original"
+      ],
+      "description": "Create the transparent two-column assembly sprite sheet from this exact immutable prop original (fixed view and depth-return). Keep an empty separator and complete silhouettes.",
+      "inputs": [
+        "same-parent published original PNG and pinned Master Concept"
+      ],
+      "outputs": [
+        "one transparent RGBA PNG, two equal-width populated cells"
+      ],
+      "requires": [
+        "prop.assembly.original-png"
+      ],
+      "provides": [
+        "prop.assembly.sheet-png"
+      ],
+      "generationKind": "generative",
+      "variations": [],
+      "requiredUserFields": [
+        "name",
+        "propKind",
+        "requirements",
+        "reference"
+      ],
+      "requestRequirements": {
+        "projectId": {
+          "type": "string",
+          "const": "binari"
+        }
+      },
+      "outputPolicy": {
+        "kind": "single-result",
+        "count": 1,
+        "selection": "none",
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail"
+      }
+    },
+    {
       "id": "background.vision-spiritual",
       "workerId": "image",
       "candidateCount": 1,
@@ -5177,6 +5259,8 @@
   }
   ],
   "requestTypes": {
+    "prop.assembly.generate": {"stageIds": ["prop.assembly.original", "prop.assembly.sprite-sheet"], "eligibleStageIds": ["prop.assembly.original", "prop.assembly.sprite-sheet"]},
+    "prop.assembly.revise": {"stageIds": ["prop.assembly.original", "prop.assembly.sprite-sheet"], "eligibleStageIds": ["prop.assembly.original", "prop.assembly.sprite-sheet"]},
     "story.generate":{"stageIds":["story.generate"],"eligibleStageIds":["story.generate"],"requestContract":{"kind":"story.generate"}},
     "story.update":{"stageIds":["story.update"],"eligibleStageIds":["story.update"],"requestContract":{"kind":"story.update"}},
     "story.revise":{"stageIds":["story.revise"],"eligibleStageIds":["story.revise"],"requestContract":{"kind":"story.revise"}},

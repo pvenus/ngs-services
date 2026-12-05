@@ -11,7 +11,7 @@ FILE='background-layer-runtime.json'
 IMAGE_ROOT=Path.home()/'Workspaces/Workers/runtime/image-worker-slots'
 
 
-def live_marker(path,role,*,clock=None):
+def live_marker(path,role,*,clock=None,schema=SCHEMA):
     try:
         if not path.is_absolute() or path.resolve(strict=True)!=path:return False
         p=path.parent.lstat()
@@ -24,7 +24,7 @@ def live_marker(path,role,*,clock=None):
             if len(raw)!=before.st_size or os.fstat(f.fileno()).st_mtime_ns!=before.st_mtime_ns:return False
         v=json.loads(raw)
         now=time.time_ns()//1_000_000 if clock is None else clock
-        if (type(v)is not dict or set(v)!={'schemaVersion','role','pid','checkedAt'} or v['schemaVersion']!=SCHEMA or
+        if (type(v)is not dict or set(v)!={'schemaVersion','role','pid','checkedAt'} or v['schemaVersion']!=schema or
             v['role']!=role or type(v['pid'])is not int or not 0<v['pid']<=2**31-1 or
             type(v['checkedAt'])is not int or not 0<=now-v['checkedAt']<=90000):return False
         os.kill(v['pid'],0)
@@ -48,3 +48,7 @@ def active_background_layer_runtime(planner_path):
     if os.environ.get('NGS_BACKGROUND_LAYER_WORKFLOW')=='0':return False
     return (live_marker(planner_path.parent/FILE,'planner') and
             any(live_marker(IMAGE_ROOT/str(slot)/FILE,'image') for slot in range(1,5)) and request_service_live())
+
+def active_assembly_prop_runtime(planner_path):
+    return (live_marker(planner_path.parent/FILE,'planner') and request_service_live() and
+            any(live_marker(IMAGE_ROOT/str(slot)/'prop-assembly-runtime.json','image',schema='ngs.prop-assembly-runtime.v1') for slot in range(1,5)))

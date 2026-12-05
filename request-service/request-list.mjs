@@ -1,3 +1,4 @@
+import {assemblyPropGenerate,assemblyPropRevise} from './prop-assembly-envelope.mjs';
 import {layerTypes,layerCreateType,layerUpdateType,layerImageType} from './background-layer-envelope.mjs';
 import {spriteType} from './npc-spritesheet-contract.mjs';
 import {npcI2vType} from './npc-i2v-contract.mjs';
@@ -84,6 +85,8 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    ${uiAssetTypes.map(t=>"WHEN '"+t+"' THEN official_request_id").join(' ')}
    WHEN '${cinematicSourceType}' THEN official_request_id
    WHEN '${retiredBackgroundSourceType}' THEN official_request_id
+   WHEN '${assemblyPropGenerate}' THEN official_request_id
+   WHEN '${assemblyPropRevise}' THEN json_extract(payload_json,'$.targetId')
    WHEN '${layerCreateType}' THEN official_request_id
    WHEN '${layerUpdateType}' THEN json_extract(payload_json,'$.targetId')
    WHEN '${layerImageType}' THEN json_extract(payload_json,'$.bundleId')
@@ -158,6 +161,8 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${cinematicSourceType}' THEN json_extract(payload_json,'$.title')
    WHEN '${retiredBackgroundSourceType}' THEN json_extract(payload_json,'$.title')
    WHEN '${backgroundAnimationType}' THEN '배경 애니메이션 생성'
+   WHEN '${assemblyPropGenerate}' THEN json_extract(payload_json,'$.name')
+   WHEN '${assemblyPropRevise}' THEN json_extract(payload_json,'$.name') || ' · 수정'
    WHEN '${layerCreateType}' THEN json_extract(payload_json,'$.title')
    WHEN '${layerUpdateType}' THEN json_extract(payload_json,'$.title') || ' · 수정'
    WHEN '${layerImageType}' THEN json_extract(payload_json,'$.title') || ' · ' ||

@@ -9,7 +9,7 @@ def workflows():
     from .workflow_native_media import PREFIX as native_media_prefix, SCHEMAS as native_media_kinds, serve as native_media
     from .workflow_npc_planning_update import PATH as npc_planning_update_path,serve as npc_planning_update
     from .workflow_npc_planning_add import PATH as npc_planning_add_path,serve as npc_planning_add
-    from .single_target_delete import PATH as single_delete_path,NPC_STANDALONE_CAPABILITY,NPC_ANIMATION_ITEM_CAPABILITY,NPC_PORTRAIT_GROUP_CAPABILITY,BACKGROUND_CAPABILITY,LAYER_CAPABILITY,MAP_CAPABILITY,ASSEMBLY_CAPABILITY,ACTOR_CAPABILITY,MOTION_CAPABILITY,EFFECT_CAPABILITY,UI_CAPABILITY,TITLE_CAPABILITY,CINEMATIC_CAPABILITY,CINEMATIC_INVENTORY,serve as single_delete
+    from .single_target_delete import PATH as single_delete_path,NPC_STANDALONE_CAPABILITY,NPC_ANIMATION_ITEM_CAPABILITY,NPC_PORTRAIT_GROUP_CAPABILITY,BACKGROUND_CAPABILITY,LAYER_CAPABILITY,PROP_ASSEMBLY_CAPABILITY,MAP_CAPABILITY,ASSEMBLY_CAPABILITY,ACTOR_CAPABILITY,MOTION_CAPABILITY,EFFECT_CAPABILITY,UI_CAPABILITY,TITLE_CAPABILITY,CINEMATIC_CAPABILITY,CINEMATIC_INVENTORY,serve as single_delete
     from .workflow_motion_2d import ROUTES as motion_2d_routes,serve as motion_2d
     from .workflow_npc_spritesheet_redraw import ROUTES as npc_sprite_redraw_routes,serve as npc_sprite_redraw
     from .workflow_npc_spritesheet import ROUTES as npc_sprite_routes,serve as npc_sprite
@@ -39,6 +39,7 @@ def workflows():
     from .workflow_concept_category import PATH as category_workflow_path,serve as category_workflow
     from .workflow_npc_animation_scale import ROUTES as scale_routes,serve as npc_scale
     from .workflow_background_layers import WORKFLOW_ROUTES
+    from .workflow_assembly_props import WORKFLOW_ROUTES as ASSEMBLY_PROP_ROUTES
     from .workflow_plan_idle import serve as workflow_plan_idle
     from .workflow_portrait_representative import serve as workflow_portrait
     from .workflow_plan_representative import serve as workflow_plan_representative
@@ -47,7 +48,7 @@ def workflows():
     legacy=[
         ((npc_planning_update_path,npc_planning_update_path+'/read'),npc_planning_update),
         ((npc_planning_add_path,npc_planning_add_path+'/read'),npc_planning_add),
-        ((single_delete_path,NPC_STANDALONE_CAPABILITY,NPC_ANIMATION_ITEM_CAPABILITY,NPC_PORTRAIT_GROUP_CAPABILITY,BACKGROUND_CAPABILITY,LAYER_CAPABILITY,MAP_CAPABILITY,ASSEMBLY_CAPABILITY,ACTOR_CAPABILITY,MOTION_CAPABILITY,EFFECT_CAPABILITY,UI_CAPABILITY,TITLE_CAPABILITY,CINEMATIC_CAPABILITY,CINEMATIC_INVENTORY),single_delete),
+        ((single_delete_path,NPC_STANDALONE_CAPABILITY,NPC_ANIMATION_ITEM_CAPABILITY,NPC_PORTRAIT_GROUP_CAPABILITY,BACKGROUND_CAPABILITY,LAYER_CAPABILITY,PROP_ASSEMBLY_CAPABILITY,MAP_CAPABILITY,ASSEMBLY_CAPABILITY,ACTOR_CAPABILITY,MOTION_CAPABILITY,EFFECT_CAPABILITY,UI_CAPABILITY,TITLE_CAPABILITY,CINEMATIC_CAPABILITY,CINEMATIC_INVENTORY),single_delete),
         (motion_2d_routes,motion_2d),
         (npc_sprite_redraw_routes,npc_sprite_redraw),
         (npc_sprite_routes,npc_sprite),
@@ -94,4 +95,4 @@ def workflows():
         ('direction','direction'),('combat','combat-reference'),('combat_direction','combat-direction')):
         path='/v1/npcs/ownership/workflow-portrait-'+suffix
         legacy.append(((path,path+'/read'),partial(workflow_portrait,mode=mode)))
-    return Registry(WORKFLOW_ROUTES,legacy,legacy_allowed=LEGACY_WORKFLOW_PATHS)
+    return Registry((*WORKFLOW_ROUTES,*ASSEMBLY_PROP_ROUTES),legacy,legacy_allowed=LEGACY_WORKFLOW_PATHS)

@@ -314,6 +314,10 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                         from background_layer_store import remove_background_layer_folder
                         try:return self.reply(200,remove_background_layer_folder(store,command))
                         except PinnedDeleteRejected:return self.reply(409,{'error':'PINNED_DELETE_REJECTED_BEFORE_MOVE'})
+                    if cinematic and type(target) is dict and target.get('root')=='canonical-files/binari/cinematics/assembly-props':
+                        from assembly_prop_store import remove_assembly_prop_folder
+                        try:return self.reply(200,remove_assembly_prop_folder(store,command))
+                        except PinnedDeleteRejected:return self.reply(409,{'error':'PINNED_DELETE_REJECTED_BEFORE_MOVE'})
                     if cinematic and type(target) is dict and target.get('root')=='canonical-files/binari/cinematics/maps':
                         from map_store import remove_map_folder
                         try:return self.reply(200,remove_map_folder(store,command))
@@ -620,12 +624,17 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                         from background_layer_store import call as layer_call
                         routes.update({LAYERS+'/'+op:(lambda p,op=op:layer_call(store,op,p))
                                        for op in ('pin','pinned','publish','result','source','set','archive')})
+                    AP='/v1/workflow/assembly-props'
+                    if url.path.startswith(AP+'/') and hasattr(store,'cinematic_source_generate'):
+                        from assembly_prop_store import call as assembly_prop_call
+                        routes.update({AP+'/'+op:(lambda p,op=op:assembly_prop_call(store,op,p))
+                            for op in ('pin','pinned','reference','reference-check','head','publish','result','source','set')})
                     action=routes.get(url.path)
                     if self.command!='POST' or action is None:return self.reply(404,{'error':'NOT_FOUND'})
                     n=self.headers.get('Content-Length','')
                     if (url.query or self.headers.get('Origin') is not None or self.headers.get('Transfer-Encoding') is not None or
                         self.headers.get('Content-Type')!='application/json' or not n.isascii() or not n.isdecimal() or
-                        len(n)>9 or not 0<int(n)<=(BACKGROUND_BODY if url.path in (BACKGROUND_ROUTE,LAYERS+'/publish') else 64*1024 if url.path.startswith(LAYERS+'/') else CINEMATIC_BODY if url.path in (CINEMATIC_ROUTE,SOURCE_ROUTE) else BACKGROUND_BODY if url.path==SEQUENCE_ROUTE+'/frame' else 64*1024 if url.path in (SEQUENCE_ROUTE,PLAYBACK_ROUTE,PLAYBACK_ROUTE+'/result',MAP_ROUTE,MAP_ROUTE+'/metadata-update',ASSEMBLY,ASSEMBLY+'/metadata-update',ACTOR,STORY) else 4096)):
+                        len(n)>9 or not 0<int(n)<=(BACKGROUND_BODY if url.path in (BACKGROUND_ROUTE,LAYERS+'/publish',AP+'/publish') else 64*1024 if url.path.startswith((LAYERS+'/',AP+'/')) else CINEMATIC_BODY if url.path in (CINEMATIC_ROUTE,SOURCE_ROUTE) else BACKGROUND_BODY if url.path==SEQUENCE_ROUTE+'/frame' else 64*1024 if url.path in (SEQUENCE_ROUTE,PLAYBACK_ROUTE,PLAYBACK_ROUTE+'/result',MAP_ROUTE,MAP_ROUTE+'/metadata-update',ASSEMBLY,ASSEMBLY+'/metadata-update',ACTOR,STORY) else 4096)):
                         raise ValueError('cinematic transport')
                     def distinct(values):
                         out=dict(values)

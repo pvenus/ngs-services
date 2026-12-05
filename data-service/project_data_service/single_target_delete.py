@@ -16,6 +16,7 @@ NPC_PORTRAIT_GROUP_CAPABILITY=PATH+'/npc-portrait-group'
 BACKGROUND_CAPABILITY=PATH+'/background'
 MAP_CAPABILITY=PATH+'/map'
 LAYER_CAPABILITY=PATH+'/background-layer'
+PROP_ASSEMBLY_CAPABILITY=PATH+'/assembly-prop'
 ASSEMBLY_CAPABILITY=PATH+'/assembly'
 ACTOR_CAPABILITY=PATH+'/actor'
 MOTION_CAPABILITY=PATH+'/motion-preset'
@@ -96,6 +97,7 @@ def serve(handler):
     npc_portrait_group_only=handler.path==NPC_PORTRAIT_GROUP_CAPABILITY and handler.command=='GET'
     background_only=handler.path==BACKGROUND_CAPABILITY and handler.command=='GET'
     layer_only=handler.path==LAYER_CAPABILITY and handler.command=='GET'
+    prop_assembly_only=handler.path==PROP_ASSEMBLY_CAPABILITY and handler.command=='GET'
     map_only=handler.path==MAP_CAPABILITY and handler.command=='GET'
     assembly_only=handler.path==ASSEMBLY_CAPABILITY and handler.command=='GET'
     actor_only=handler.path==ACTOR_CAPABILITY and handler.command=='GET'
@@ -105,7 +107,7 @@ def serve(handler):
     ui_only=handler.path==UI_CAPABILITY and handler.command=='GET'
     title_only=handler.path==TITLE_CAPABILITY and handler.command=='GET'
     inventory=urlsplit(handler.path).path==CINEMATIC_INVENTORY and handler.command=='GET'
-    if (not (npc_only or npc_animation_item_only or npc_portrait_group_only or background_only or layer_only or map_only or actor_only or assembly_only or cinematic_only or motion_only or effect_only or ui_only or title_only or inventory) and (handler.path!=PATH or handler.command not in ('GET','POST')) or
+    if (not (npc_only or npc_animation_item_only or npc_portrait_group_only or background_only or layer_only or prop_assembly_only or map_only or actor_only or assembly_only or cinematic_only or motion_only or effect_only or ui_only or title_only or inventory) and (handler.path!=PATH or handler.command not in ('GET','POST')) or
         handler.server.server_address[0]!='127.0.0.1' or handler.client_address[0]!='127.0.0.1' or
         handler.headers.get_all('Host')!=['127.0.0.1:'+str(handler.server.server_port)] or
         handler.headers.get('Origin') is not None or handler.headers.get('Transfer-Encoding') is not None or
@@ -118,9 +120,9 @@ def serve(handler):
             root=EFFECT_ROOT if effect_only else UI_ROOT if ui_only else TITLE_ROOT
             enabled=root in svc.roots and svc.roots[root].ready() is True
             return handler.respond(200,{'enabled':enabled,'schemaVersion':SCHEMA,'roots':[root] if enabled else []})
-        if background_only or layer_only or map_only or actor_only or assembly_only or motion_only:
-            from .workflow_file_delete import BACKGROUND_ROOT,LAYER_ROOT,MAP_ROOT,ASSEMBLY_ROOT,MOTION_ROOT,ACTOR_ROOT
-            root=LAYER_ROOT if layer_only else MOTION_ROOT if motion_only else ACTOR_ROOT if actor_only else ASSEMBLY_ROOT if assembly_only else MAP_ROOT if map_only else BACKGROUND_ROOT
+        if background_only or layer_only or prop_assembly_only or map_only or actor_only or assembly_only or motion_only:
+            from .workflow_file_delete import BACKGROUND_ROOT,LAYER_ROOT,PROP_ASSEMBLY_ROOT,MAP_ROOT,ASSEMBLY_ROOT,MOTION_ROOT,ACTOR_ROOT
+            root=PROP_ASSEMBLY_ROOT if prop_assembly_only else LAYER_ROOT if layer_only else MOTION_ROOT if motion_only else ACTOR_ROOT if actor_only else ASSEMBLY_ROOT if assembly_only else MAP_ROOT if map_only else BACKGROUND_ROOT
             enabled=root in svc.roots and svc.roots[root].ready() is True
             return handler.respond(200,{'enabled':enabled,'schemaVersion':SCHEMA,'roots':[root] if enabled else []})
         if inventory or cinematic_only:
