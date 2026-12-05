@@ -102,6 +102,10 @@ class DeployControl:
             reject(403,'OPS_DEPLOY_CSRF_DENIED')
         return row[0]
 
+    def authorize_owner(self, sid, csrf):
+        with self.lock:
+            self._session(sid, csrf)
+
     def _baseline(self):
         try:
             value=json.loads(bounded_private(self.root/'observed.json',2048))

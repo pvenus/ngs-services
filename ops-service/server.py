@@ -17,6 +17,7 @@ from space_publish_queue import QueueRejected
 from request_progress import ProgressUnavailable, query_id, read_alarms, read_progress
 
 from workflow_retry import RetryConflict, workflow_retry
+from background_layer_cleanup import cleanup as background_layer_cleanup
 
 HOST, PORT, MCP_PORT = '127.0.0.1', 8090, 8770
 MAX_REPLY = 1024 * 1024
@@ -327,6 +328,14 @@ class Handler(BaseHTTPRequestHandler):
             if action=='session' and set(value)=={'ownerKey'}:
                 session=control.begin(value['ownerKey'])
                 return self.send(200,{'ok':True},cookie=f'{COOKIE}={session}; HttpOnly; SameSite=Strict; Path=/api/deployments; Max-Age={TTL}')
+            if action=='wake' and set(value)=={'action','officialRequestId'} and value['action']=='cancel-archive-background-layer':
+                token=self.headers.get_all('X-OPS-Deploy-CSRF',[])
+                if len(token)!=1 or not KEY.fullmatch(token[0]):
+                    return self.send(403,{'error':'OPS_DEPLOY_CSRF_DENIED'})
+                control.authorize_owner(sid,token[0])
+                try:return self.send(200,background_layer_cleanup(value['officialRequestId']))
+                except RetryConflict as exc:return self.send(409,{'error':str(exc)})
+                except (ProgressUnavailable,sqlite3.Error):return self.send(503,{'error':'BACKGROUND_LAYER_CLEANUP_UNAVAILABLE'})
             if action=='wake' and set(value)=={'action','target','sha'} and value['action']=='deploy-viewer' and value['target']=='ngs-viewer':
                 token=self.headers.get_all('X-OPS-Deploy-CSRF',[])
                 if len(token)!=1 or not KEY.fullmatch(token[0]):

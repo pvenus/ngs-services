@@ -2,6 +2,7 @@
 import base64
 import hashlib
 import json
+import os
 import re
 
 from background_layer_png import inspect_background_layer_png, MAX_BYTES
@@ -217,10 +218,48 @@ def publish_set(store,packet):
     return row
 
 
+def archive_path(parent):
+    return f'{BASE}/.storage-quarantine/{parent}'
+
+
+def assert_not_archived(store,parent):
+    if load(store,archive_path(parent)+'/operation.json') is not None:
+        raise Conflict('BACKGROUND_LAYER_CANCELLED')
+
+
+def archive(store,packet):
+    need(exact(packet,('parentId','bundleId')) and oid(packet['parentId']))
+    parent, bundle_id=packet['parentId'],packet['bundleId']
+    need(bundle_id=='background.layers.'+hash_parts(['background.layer.workflow',parent]))
+    catalog=load(store,CATALOG)
+    if catalog is not None:
+        need(catalog.get('schemaVersion')==CATALOG_SCHEMA and type(catalog.get('entries')) is dict and type(catalog.get('itemIds')) is list)
+        if bundle_id in catalog['entries'] or bundle_id in catalog['itemIds']:
+            raise Conflict('BACKGROUND_LAYER_ALREADY_PUBLISHED')
+    target=f'{BASE}/{bundle_id}'
+    if store.layout_path(target+'/source.json').exists():
+        raise Conflict('BACKGROUND_LAYER_PUBLICATION_IN_FLIGHT')
+    root=archive_path(parent)
+    proof={'ok':True,'parentId':parent,'bundleId':bundle_id,'archived':True}
+    save_immutable(store,root+'/operation.json',proof)
+    for source,destination in ((target,root+'/target'),(f'{BASE}/.pins/{parent}.json',root+'/pin.json')):
+        src,dst=store.layout_path(source),store.layout_path(destination)
+        if not src.exists():continue
+        need(not dst.exists())
+        os.rename(src,dst)
+        for directory in {src.parent,dst.parent}:
+            fd=os.open(directory,os.O_RDONLY)
+            try:os.fsync(fd)
+            finally:os.close(fd)
+    return proof
+
+
 def call(store, operation, packet):
     with store.lock():
+        if operation=='archive':return archive(store,packet)
         if operation=='pin':
             need(exact(packet,('officialRequestId','design')) and oid(packet['officialRequestId']) and valid_pin(packet['design']))
+            assert_not_archived(store,packet['officialRequestId'])
             path=f'{BASE}/.pins/{packet["officialRequestId"]}.json'
             pinned=load(store,path)
             if pinned is None:
@@ -233,10 +272,15 @@ def call(store, operation, packet):
             if pin is None:raise FileNotFoundError('BACKGROUND_LAYER_PIN_MISSING')
             need(valid_pin(pin))
             return pin
-        if operation=='publish':return publish_image(store,packet)
+        if operation=='publish':
+            slot=packet.get('slot')
+            if type(slot) is dict and oid(slot.get('parentId')):assert_not_archived(store,slot['parentId'])
+            return publish_image(store,packet)
         if operation in ('result','source'):
             need(exact(packet,('bundleId','parentId','index','id')) and slot_valid(packet))
             row,raw=read_image(store,packet)
             return row if operation=='result' else {**row,'base64':base64.b64encode(raw).decode('ascii')}
-        if operation=='set':return publish_set(store,packet)
+        if operation=='set':
+            if oid(packet.get('parentId')):assert_not_archived(store,packet['parentId'])
+            return publish_set(store,packet)
         raise ValueError('BACKGROUND_LAYER_STORAGE_INVALID')

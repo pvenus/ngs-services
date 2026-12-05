@@ -13,7 +13,7 @@ from .workflow_cinematic_sequence import exact_claim, strict_json
 PATH = '/v1/background-layers/ownership/workflow'
 CAP = 'workflow.background-layer-write.v1'
 WRITER = '/v1/workflow/background-layers'
-OPS = ('readiness','pin','validate-child','read','publish','result','reconcile','set')
+OPS = ('readiness','pin','validate-child','read','publish','result','reconcile','set','archive')
 ROUTES = tuple(PATH+'/'+op for op in OPS)
 CREATE,UPDATE,IMAGE = ('background.layer.workflow','background.layer.update','background.layer.image')
 SCHEMA = {CREATE:'ngs.background-layer-workflow.v1',UPDATE:'ngs.background-layer-update.v1',IMAGE:'ngs.background-layer-image.v1'}
@@ -193,6 +193,17 @@ class WorkflowBackgroundLayers:
         return True
 
     def operate(self,op,p):
+        if op=='archive':
+            need(exact(p,('officialRequestId',)) and oid(p['officialRequestId']))
+            parent_id=p['officialRequestId']
+            with self.planner.snapshot() as db:
+                row=db.execute('SELECT * FROM workflow_runs WHERE official_request_id=?',(parent_id,)).fetchone()
+                need(row is not None and row['state']=='not_claimable' and row['reason']=='WORKFLOW_CANCELLED_BY_OWNER' and
+                    row['project_id']=='binari' and row['request_type']==CREATE and row['schema_version']==SCHEMA[CREATE] and
+                    sha256(row['payload'].encode()).hexdigest()==row['payload_sha256'])
+                active=db.execute("SELECT 1 FROM workflow_tasks WHERE official_request_id=? AND (status='running' OR save_started_at IS NOT NULL)",(parent_id,)).fetchone()
+                need(active is None)
+            return self.store('archive',{'parentId':parent_id,'bundleId':bundle_id(parent_id)})
         if op=='validate-child':
             need(exact(p,('child',)))
             with self.planner.snapshot() as db:

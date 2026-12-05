@@ -615,7 +615,7 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                     if url.path.startswith(LAYERS+'/') and hasattr(store,'cinematic_source_generate'):
                         from background_layer_store import call as layer_call
                         routes.update({LAYERS+'/'+op:(lambda p,op=op:layer_call(store,op,p))
-                                       for op in ('pin','pinned','publish','result','source','set')})
+                                       for op in ('pin','pinned','publish','result','source','set','archive')})
                     action=routes.get(url.path)
                     if self.command!='POST' or action is None:return self.reply(404,{'error':'NOT_FOUND'})
                     n=self.headers.get('Content-Length','')
