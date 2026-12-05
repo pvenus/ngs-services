@@ -70,8 +70,10 @@ SPRITE_REDRAW_FILES = ("npc_spritesheet_redraw_store.py",)
 SPRITE_UNIFIED_CLOSURE = STORY_UNIFIED_CLOSURE | set(SPRITE_REDRAW_FILES)
 BACKGROUND_LAYER_FILES = ("background_layer_png.py", "background_layer_store.py")
 LAYER_UNIFIED_CLOSURE = SPRITE_UNIFIED_CLOSURE | set(BACKGROUND_LAYER_FILES)
+ASSEMBLY_PROP_FILES = ("assembly_prop_png.py", "assembly_prop_store.py")
+ASSEMBLY_PROP_UNIFIED_CLOSURE = LAYER_UNIFIED_CLOSURE | set(ASSEMBLY_PROP_FILES)
 UNIFIED_CLOSURES = (LEGACY_UNIFIED_CLOSURE, UNIFIED_CLOSURE, ASSEMBLY_UNIFIED_CLOSURE, I2V_UNIFIED_CLOSURE,
-                    ACTOR_UNIFIED_CLOSURE, STORY_UNIFIED_CLOSURE, SPRITE_UNIFIED_CLOSURE, LAYER_UNIFIED_CLOSURE)
+                    ACTOR_UNIFIED_CLOSURE, STORY_UNIFIED_CLOSURE, SPRITE_UNIFIED_CLOSURE, LAYER_UNIFIED_CLOSURE, ASSEMBLY_PROP_UNIFIED_CLOSURE)
 # This discriminator binds smoke and target kind, not the registry itself.
 # The exact registry blob is always separately covered by the source proof.
 UNIFIED_CAP_DIGEST = digest(b'ngs.filex-writer-scopes.v1')
@@ -97,7 +99,7 @@ def closure(repo, head):
         path = path.decode()
         need(path.startswith(PREFIX), "FILEX_SOURCE_SCOPE_INVALID")
         name = path.removeprefix(PREFIX)
-        if name not in (UNIFIED_CLOSURE if head in LEGACY_ASSEMBLY_PACKAGING else ASSEMBLY_UNIFIED_CLOSURE if head in LEGACY_I2V_PACKAGING else LAYER_UNIFIED_CLOSURE):
+        if name not in (UNIFIED_CLOSURE if head in LEGACY_ASSEMBLY_PACKAGING else ASSEMBLY_UNIFIED_CLOSURE if head in LEGACY_I2V_PACKAGING else ASSEMBLY_PROP_UNIFIED_CLOSURE):
             continue
         mode, kind, oid = flags.decode().split()
         need(mode == "100644" and kind == "blob" and matches(SHA, oid)
@@ -133,9 +135,11 @@ def closure(repo, head):
         need(has_story == (b'from story_store import ' in blobs['server.py']), 'FILEX_STORY_SOURCE_MISSING')
         has_layer=set(BACKGROUND_LAYER_FILES).issubset(blobs)
         need(has_layer == (b'from background_layer_store import ' in blobs['server.py']), 'FILEX_BACKGROUND_LAYER_SOURCE_MISSING')
+        has_assembly_prop=set(ASSEMBLY_PROP_FILES).issubset(blobs)
+        need(has_assembly_prop == (b'from assembly_prop_store import ' in blobs['server.py']), 'FILEX_ASSEMBLY_PROP_SOURCE_MISSING')
         need(blobs['Dockerfile']==dockerfile('python:3.12-slim',unified=True,map_workflow=has_map,
                                             assembly_workflow=has_assembly,i2v_workflow=has_i2v,actor_workflow=has_actor,
-                                            story_workflow=has_story,sprite_redraw=has_redraw,background_layer=has_layer),'FILEX_DOCKERFILE_DRIFT')
+                                            story_workflow=has_story,sprite_redraw=has_redraw,background_layer=has_layer,assembly_prop=has_assembly_prop),'FILEX_DOCKERFILE_DRIFT')
         return root, blobs
     scoped = set(blobs) == PROP_CLOSURE
     need(scoped == (declared_capabilities(blobs["server.py"]) == PROP_CAP_DIGEST), "FILEX_SOURCE_CAPABILITIES_INVALID")
@@ -143,10 +147,10 @@ def closure(repo, head):
     return root, blobs
 
 
-def dockerfile(base, *, prop=False, unified=False, map_workflow=False, assembly_workflow=False, i2v_workflow=False, actor_workflow=False, story_workflow=False, sprite_redraw=False, background_layer=False):
+def dockerfile(base, *, prop=False, unified=False, map_workflow=False, assembly_workflow=False, i2v_workflow=False, actor_workflow=False, story_workflow=False, sprite_redraw=False, background_layer=False, assembly_prop=False):
     if unified:
         return (f"FROM {base}\nWORKDIR /app\n"
-                f"COPY server.py scope_registry.py scopes.json {' '.join(FILES[1:] + PROP_FILES + (('map_store.py',) if map_workflow else ()) + (ASSEMBLY_FILES if assembly_workflow else ()) + (I2V_FILES if i2v_workflow else ()) + (ACTOR_FILES if actor_workflow else ()) + (STORY_FILES if story_workflow else ()) + (SPRITE_REDRAW_FILES if sprite_redraw else ()) + (BACKGROUND_LAYER_FILES if background_layer else ()))} /app/\n"
+                f"COPY server.py scope_registry.py scopes.json {' '.join(FILES[1:] + PROP_FILES + (('map_store.py',) if map_workflow else ()) + (ASSEMBLY_FILES if assembly_workflow else ()) + (I2V_FILES if i2v_workflow else ()) + (ACTOR_FILES if actor_workflow else ()) + (STORY_FILES if story_workflow else ()) + (SPRITE_REDRAW_FILES if sprite_redraw else ()) + (BACKGROUND_LAYER_FILES if background_layer else ()) + (ASSEMBLY_PROP_FILES if assembly_prop else ()))} /app/\n"
                 "ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1\n"
                 "USER 1000:1000\n"
                 'CMD ["python", "-B", "/app/server.py"]\n').encode()
@@ -296,9 +300,9 @@ def capability_smoke(profile):
             repr(PROP_ENV if profile == PROP_CAP_DIGEST else {}) + "\n").encode() + SMOKE
 
 
-def unified_smoke(rows, *, assembly=False, actor=False, story=False, sprite_redraw=False, background_layer=False):
+def unified_smoke(rows, *, assembly=False, actor=False, story=False, sprite_redraw=False, background_layer=False, assembly_prop=False):
     # No deployment secret or Filex host bind is visible to this isolated probe.
-    header = ('SCOPES = ' + repr(rows) + '\nASSEMBLY = ' + repr(assembly) + '\nACTOR = ' + repr(actor) + '\nSTORY = ' + repr(story) + '\nSPRITE_REDRAW = ' + repr(sprite_redraw) + '\nBACKGROUND_LAYER = ' + repr(background_layer) + '\n')
+    header = ('SCOPES = ' + repr(rows) + '\nASSEMBLY = ' + repr(assembly) + '\nACTOR = ' + repr(actor) + '\nSTORY = ' + repr(story) + '\nSPRITE_REDRAW = ' + repr(sprite_redraw) + '\nBACKGROUND_LAYER = ' + repr(background_layer) + '\nASSEMBLY_PROP = ' + repr(assembly_prop) + '\n')
     return (header + '''
 import hashlib,json,os,subprocess,sys,time
 from pathlib import Path
@@ -358,6 +362,13 @@ try:
         cinema=next(r for r in SCOPES if r['id']=='cinematics')
         _,caps=probe('/v1/scopes/cinematics/capabilities',tokens[cinema['credential']])
         assert caps.get('workflowBackgroundLayerV1') is True
+    if ASSEMBLY_PROP:
+        cinema=next(r for r in SCOPES if r['id']=='cinematics')
+        token=tokens[cinema['credential']]
+        _,caps=probe('/v1/scopes/cinematics/capabilities',token)
+        assert caps.get('workflowAssemblyPropV1') is True
+        path='/v1/scopes/cinematics/workflow/assembly-props/head'
+        assert probe(path,token,{'bundleId':'prop.assembly.'+'d'*64})[0]==404
     if ACTOR or STORY:
         cinema=next(r for r in SCOPES if r['id']=='cinematics')
         token=tokens[cinema['credential']]
@@ -436,7 +447,8 @@ class IsolatedDocker:
             smoke = unified_smoke(rows,assembly=(context/'assembly_store.py').is_file(),actor=(context/'actor_store.py').is_file(),
                                   story=(context/'story_store.py').is_file(),
                                   sprite_redraw=(context/'npc_spritesheet_redraw_store.py').is_file(),
-                                  background_layer=(context/'background_layer_store.py').is_file())
+                                  background_layer=(context/'background_layer_store.py').is_file(),
+                                  assembly_prop=(context/'assembly_prop_store.py').is_file())
         else:
             tmpfs = ["/"+path for path in (("canonical", "audio", "tmp", "props") if capability == PROP_CAP_DIGEST else ("canonical", "audio", "tmp"))]
             smoke = capability_smoke(capability)
@@ -507,7 +519,8 @@ def stage(github, repo, control, base, docker):
                                                map_workflow='map_store.py' in sources,assembly_workflow='assembly_store.py' in sources,i2v_workflow='npc_i2v_store.py' in sources,
                                                actor_workflow='actor_store.py' in sources,story_workflow='story_store.py' in sources,
                                                sprite_redraw='npc_spritesheet_redraw_store.py' in sources,
-                                               background_layer='background_layer_store.py' in sources)
+                                               background_layer='background_layer_store.py' in sources,
+                                               assembly_prop='assembly_prop_store.py' in sources)
             for name, data in sources.items():
                 p = context / name
                 p.write_bytes(data)
