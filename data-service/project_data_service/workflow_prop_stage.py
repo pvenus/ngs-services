@@ -399,24 +399,27 @@ class RealPropAuthority:
             return
         raise ReceiptUncertain()
 
-    def reconcile_absent_derivative(self,claim):
-        # Operator action only: a stale, unpublished derivative with a
-        # live exact identity can stop without disturbing its dependencies.
-        with self.planner.selected(claim,DERIVATION_STAGES):pass
+    def reconcile_absent_derivative(self,claim,*,motion=False):
+        # Operator action on one exact, stale, unpublished stage only. A
+        # running save, a stage tree, or a moved claim refuses the action.
+        stages=(MOTION,) if motion else DERIVATION_STAGES
+        worker='animation' if motion else 'postprocess'
+        with self.planner.selected(claim,stages):pass
         now=int(time.time()*1000)
         if now-claim['claimStamp']<ORPHAN_MIN_AGE_MS:
             raise ReceiptUncertain()
-        with inspect_save(claim['taskId']), self.planner.selected(claim,DERIVATION_STAGES) as (run,_,rows,key):
+        with inspect_save(claim['taskId']), self.planner.selected(claim,stages) as (run,_,rows,key):
+            need(not motion or run['request_type']==APPEND)
             oid,task=run['official_request_id'],claim['taskId']
             self._require_stage_absence(oid,task,rows[key])
             writer=SaveReservation(self.planner.claim,claim)
             changed=writer._change("""UPDATE workflow_tasks
                 SET status='failed',retry_count=retry_limit,updated_at=?
-                WHERE task_id=? AND official_request_id=? AND task_key=? AND worker_type='postprocess'
+                WHERE task_id=? AND official_request_id=? AND task_key=? AND worker_type=?
                   AND status='running' AND updated_at=? AND result_ref IS NULL AND save_started_at IS NULL
                   AND EXISTS (SELECT 1 FROM workflow_runs r WHERE r.official_request_id=workflow_tasks.official_request_id
                     AND r.project_id='binari' AND r.state='planned' AND r.reason IS NULL AND r.payload_sha256=?)""",
-                (now,task,oid,key,claim['claimStamp'],claim['payloadSha256']))
+                (now,task,oid,key,worker,claim['claimStamp'],claim['payloadSha256']))
             if changed!=1:
                 raise ReceiptUncertain()
             LOG.warning('prop stage reconciled request=%s task=%s key=%s at=%s cause=confirmed_unpublished_orphan',
@@ -520,8 +523,8 @@ def serve(handler):
         if len(raw)!=int(n):return handler.respond(400,{'error':'WORKFLOW_PROP_STAGE_BAD_BODY'})
         packet=strict_json(raw)
         if p.path==STAGE+'/reconcile-absent':
-            need(keys(packet,('claim','action')) and packet['action']=='abandon-unpublished-derivative')
-            return handler.respond(200,service.reconcile_absent_derivative(packet['claim']))
+            need(keys(packet,('claim','action')) and packet['action'] in ('abandon-unpublished-derivative','abandon-unpublished-motion'))
+            return handler.respond(200,service.reconcile_absent_derivative(packet['claim'],motion=packet['action']=='abandon-unpublished-motion'))
         if p.path==STAGE+'/receipt':
             need(keys(packet,('claim','resultRef')))
             return handler.respond(200,service.stage_receipt(packet['claim'],packet['resultRef']))
