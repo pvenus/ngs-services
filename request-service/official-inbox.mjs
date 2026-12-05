@@ -121,8 +121,8 @@ export function openOfficialInbox(directory,{now=Date.now,readSpaceRequest,propI
       throw Error('OFFICIAL_REQUEST_IDEMPOTENCY_CONFLICT');
     }else{
      if(layerPublicTypes.includes(kind)){
-      const layers=JSON.parse(payload).layers,roles=['far','middle','near'];
-      if(layers.length!==roles.length||!roles.every((role,i)=>layers[i].id===role&&layers[i].role===role))throw Error(layerInvalid);
+      const spec=JSON.parse(payload),layers=spec.layers,roles=['far','middle','near'];
+      if(!spec.depthGroup&&(layers.length!==roles.length||!roles.every((role,i)=>layers[i].id===role&&layers[i].role===role)))throw Error(layerInvalid);
      }
      if(isPlannerChild){
       const child=JSON.parse(payload),parent=layerParent.get(child.parentId);

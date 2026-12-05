@@ -56,7 +56,7 @@ const workerNames={file:'파일',document:'문서',image:'이미지',animation:'
 const taskNames={audio_generate:'BGM 생성',audio_effect_generate:'효과음 생성',audio_effect_trim:'효과음 앞뒤 무음 제거',audio_separate:'음원 분리',delete:'기존 NPC 폴더 삭제',preset:'프리셋 생성',planning_representative:'대표 기획',
  portrait_representative:'대표 포트레이트',planning_idle:'아이들 기획',portrait_idle_reference:'아이들 기준 포트레이트',
  assembly_metadata:'조립·플레이 메타',map_start:'시작 맵',map_portals:'이동 연결',map_collisions:'충돌 영역',
- background_layer_render_0:'메인 원본 생성',background_layer_render_1:'원경 레이어 생성',background_layer_render_2:'중경 레이어 생성',background_layer_render_3:'근경 레이어 생성',
+ background_layer_render_0:'메인 원본 생성 또는 연결',background_layer_render_1:'원경 레이어 생성',background_layer_render_2:'중경 레이어 생성',background_layer_render_3:'근경 레이어 생성',
  background_layer_render:'배경 레이어 이미지 생성',motion_2d_image:'2D 기준 이미지 생성',motion_2d_finalize:'2D 프리셋 최종 등록'};
 const directionNames={n:'북',ne:'북동',e:'동',se:'남동',s:'남',sw:'남서',w:'서',nw:'북서'};
 function taskName(key){

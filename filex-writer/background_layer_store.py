@@ -169,15 +169,25 @@ def publish_image(store, packet):
 
 
 def publish_set(store,packet):
-    need(exact(packet,('parentId','bundleId','expectedRevision','title','scene','layers','publishedAt')) and
+    base=('parentId','bundleId','expectedRevision','title','scene','layers','publishedAt')
+    grouped='depthGroup' in packet or 'reference' in packet
+    need(exact(packet,(*base,'depthGroup','reference') if grouped else base) and
          oid(packet['parentId']) and bundle(packet['bundleId']) and
          type(packet['expectedRevision']) is int and packet['expectedRevision']>=0 and type(packet['publishedAt'])is int and
          packet['publishedAt']>0 and type(packet['title'])is str and 0<len(packet['title'])<=105 and
          type(packet['scene'])is str and 0<len(packet['scene'])<=1400 and type(packet['layers'])is list and
-         2<=len(packet['layers'])<=6)
+         (1 if grouped else 2)<=len(packet['layers'])<=6)
     layers=packet['layers'];assets=[];original=None;master=None
     need(all(exact(layer,('id','role','direction')) and layer_id(layer['id']) and layer['id']!='original' and
              layer['role'] in ROLES[1:] and type(layer['direction'])is str and 0<len(layer['direction'])<=650 for layer in layers))
+    if grouped:
+        group,reference=packet['depthGroup'],packet['reference']
+        need(group in ('far','near') and
+             [l['role'] for l in layers]==(
+              ['far']+['middle']*(len(layers)-1) if group=='far' else ['near']*len(layers)) and
+             [l['id'] for l in layers]==[f'{group}-{i:02d}' for i in range(1,len(layers)+1)] and
+             exact(reference,('bundleId','officialRequestId','sha256')) and bundle(reference['bundleId']) and
+             oid(reference['officialRequestId']) and digest(reference['sha256']))
     names=[v['id'] for v in layers]
     indices=[ROLES.index(v['role']) for v in layers]
     need(len(set(names))==len(names) and indices==sorted(indices))
@@ -191,6 +201,9 @@ def publish_set(store,packet):
     row={'id':packet['bundleId'],'title':packet['title'],'scene':packet['scene'],'layers':layers,
          'revision':packet['expectedRevision']+1,'publishedAt':packet['publishedAt'],'assets':assets,
          'officialRequestId':packet['parentId']}
+    if grouped:
+        need(original==reference['sha256'])
+        row.update(depthGroup=group,reference=reference)
     cat=load(store,CATALOG) or {'schemaVersion':CATALOG_SCHEMA,'itemIds':[],'entries':{}}
     need(exact(cat,('schemaVersion','itemIds','entries')) and cat['schemaVersion']==CATALOG_SCHEMA and
          type(cat['itemIds'])is list and type(cat['entries'])is dict and len(cat['itemIds'])<=512 and

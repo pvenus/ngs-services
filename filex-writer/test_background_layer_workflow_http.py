@@ -57,25 +57,26 @@ async function drive(requestType,payload) {
  assert.equal(parent.status,'registered');
  const accepted=await pollOnce(store,rs);
  assert.equal(accepted.pollError,false);
- const roles=['original','far','middle','near'];
+ const roles=['original',...payload.layers.map(l=>l.role)];
  const tasks=store.db.prepare('SELECT task_id,task_key,depends_on_task_id FROM workflow_tasks WHERE official_request_id=? ORDER BY task_key').all(parent.officialRequestId);
- assert.equal(tasks.length,4);
+ assert.equal(tasks.length,roles.length);
  assert.deepEqual(tasks.map(t=>t.depends_on_task_id),[null,...tasks.slice(0,-1).map(t=>t.task_id)]);
- let original;
+ let original=payload.reference?.sha256,renderCalls=0;
  for(let index=0;index<roles.length;index++){
   const next=nextBackgroundLayerImage(dbPath);
   assert.equal(next.officialRequestId,parent.officialRequestId);
   assert.equal(next.taskId,tasks[index].task_id);
   assert.equal(inbox.workflowList({limit:8}).requests.length,0);
-  if(index<3){
+  if(index<roles.length-1){
    const early=await runBackgroundLayerImage({dbPath,officialRequestId:parent.officialRequestId,
     taskId:tasks[index+1].task_id,pds,renderBackgroundLayer:async()=>assert.fail('early dispatch')});
    assert.equal(early.state,'not_claimable');
   }
   const image=readFileSync(fixtureDir+'/'+(count*4+index)+'.png');
-  if(!index)original=(await import('node:crypto')).createHash('sha256').update(image).digest('hex');
+  if(!index&&!payload.reference)original=(await import('node:crypto')).createHash('sha256').update(image).digest('hex');
   const output=await runBackgroundLayerImage({dbPath,officialRequestId:parent.officialRequestId,
    taskId:next.taskId,pds,renderBackgroundLayer:async data=>{
+    renderCalls++;if(!index&&payload.reference)assert.fail('shared original must not be rendered');
     assert.equal(data.role,roles[index]);
     if(index)assert.equal(data.reference.sha256,original);else assert.equal(data.reference,undefined);
     return image;
@@ -83,22 +84,30 @@ async function drive(requestType,payload) {
   assert.equal(output.state,'completed',JSON.stringify(output));
   const checked=await pollOnce(store,rs);
   assert.equal(checked.pollError,false);
-  assert.equal(inbox.list({status:'completed'}).requests.some(x=>x.officialRequestId===parent.officialRequestId),index===3);
+  assert.equal(inbox.list({status:'completed'}).requests.some(x=>x.officialRequestId===parent.officialRequestId),index===roles.length-1);
  }
  count++;
  const out=await ports.publishSet({officialRequestId:parent.officialRequestId});
- return out.bundleId;
+ assert.equal(renderCalls,payload.reference?roles.length-1:roles.length);
+ return {...out,officialRequestId:parent.officialRequestId};
 }
 
 try{
  const source={schemaVersion:'ngs.background-layer-workflow.v1',projectId:'binari',title:'폐가 진입',
   scene:'높은 산과 어두운 초저녁',layers:[{id:'far',role:'far',direction:'원경 산'},{id:'middle',role:'middle',direction:'솔숲'}, {id:'near',role:'near',direction:'가장자리 돌'}]};
- const target=await drive(layerCreateType,source);
+ const base=await drive(layerCreateType,source),target=base.bundleId;
  const revised=await drive(layerUpdateType,{...source,schemaVersion:'ngs.background-layer-update.v1',
   title:'폐가 진입 수정',expectedRevision:1,targetId:target});
- assert.equal(revised,target);
+ assert.equal(revised.bundleId,target);
+ const reference={bundleId:target,officialRequestId:base.officialRequestId,sha256:base.originalSha256};
+ const group=(depthGroup,roles)=>({...source,depthGroup,reference,title:depthGroup+' 연출',
+  layers:roles.map((role,i)=>({id:depthGroup+'-0'+(i+1),role,direction:'새 공간 연출'}))});
+ const far=await drive(layerCreateType,group('far',['far','middle','middle']));
+ const near=await drive(layerCreateType,group('near',['near','near']));
+ assert.equal(far.originalSha256,reference.sha256);
+ assert.equal(near.originalSha256,reference.sha256);
  assert.equal(seen.length,0);
- console.log(JSON.stringify({target,children:seen.map(x=>x.payload.role)}));
+ console.log(JSON.stringify({target,far:far.bundleId,near:near.bundleId,reference,children:seen.map(x=>x.payload.role)}));
 } finally{store.close();inbox.close();}
 """
 
@@ -136,7 +145,7 @@ class BackgroundLayerFixture(UnifiedFixture):
         origin=f'http://127.0.0.1:{app.server_port}'
         with urlopen(origin+PATH+'/readiness') as r:self.assertEqual(json.load(r).get('createEnabled'),True)
         original_operate=app.workflow_background_layers.operate
-        for i in range(8):(self.root/f'{i}.png').write_bytes(png(i,i%4>=2))
+        for i in range(16):(self.root/f'{i}.png').write_bytes(png(i,i%4>=2 or i>=13))
         result=subprocess.run([*NODE,MAIN,str(db),str(self.root/'inbox'),origin,
             (workers/'workflow-production/image/background-layer-worker.mjs').as_uri(),str(self.root)],
             cwd=REPO,capture_output=True,timeout=180,text=True)
@@ -145,7 +154,13 @@ class BackgroundLayerFixture(UnifiedFixture):
         target=summary['target'];root=self.data/'cinematics'/'background-layer-sets'
         catalog=json.loads((root/'meta'/'content.json').read_bytes())
         self.assertEqual(catalog['schemaVersion'],'ngs.background-layer-folder-catalog.v1')
-        self.assertEqual(catalog['itemIds'],[target])
+        self.assertEqual(set(catalog['itemIds']),{target,summary['far'],summary['near']})
+        for name,counts in [('far',4),('near',3)]:
+            group=json.loads((root/summary[name]/'source.json').read_bytes())
+            self.assertEqual(group['depthGroup'],name)
+            self.assertEqual(group['reference'],summary['reference'])
+            self.assertEqual(group['assets'][0]['sha256'],summary['reference']['sha256'])
+            self.assertEqual(len(group['assets']),counts)
         head=(root/target/'source.json').read_bytes()
         self.assertEqual(catalog['entries'][target]['sha256'],hashlib.sha256(head).hexdigest())
         row=json.loads(head);self.assertEqual(row['revision'],2)

@@ -153,6 +153,18 @@ class WorkflowBackgroundLayers:
             previous=proof['sha256']
         raise ValueError('BACKGROUND_LAYER_INDEX_INVALID')
 
+    def shared_reference(self,parent):
+        pin=parent.get('reference')
+        need(exact(pin,('bundleId','officialRequestId','sha256')) and bid(pin['bundleId']) and
+             oid(pin['officialRequestId']) and hs(pin['sha256']))
+        run,_=self.parent(pin['officialRequestId'])
+        need(run['reason']=='RS_COMPLETED')
+        source,proof=self.prior(pin['officialRequestId'],0)
+        need(source['bundleId']==pin['bundleId'] and proof['sha256']==pin['sha256'])
+        raw=self.store('source',{k:source[k] for k in SLOT_KEYS})
+        need(raw['receipt']==proof and sha256(base64.b64decode(raw['base64'],validate=True)).hexdigest()==pin['sha256'])
+        return {'sha256':pin['sha256'],'assetId':pin['sha256']+'.png','base64':raw['base64']}
+
     def image_proof(self,p):
         saved=self.store('result',{k:p[k] for k in SLOT_KEYS},missing=True)
         if saved is None:raise FileNotFoundError('BACKGROUND_LAYER_RESULT_MISSING')
@@ -222,7 +234,8 @@ class WorkflowBackgroundLayers:
             count=len(parent['layers'])+1
             receipts=[self.prior(request_id,i)[1] for i in range(count)]
             bundle=parent.get('targetId',bundle_id(request_id));prior=parent.get('expectedRevision',0)
-            proof=self.store('set',{'parentId':request_id,'bundleId':bundle,'expectedRevision':prior,
+            grouped={k:parent[k] for k in ('depthGroup','reference')} if 'depthGroup' in parent else {}
+            proof=self.store('set',{**grouped,'parentId':request_id,'bundleId':bundle,'expectedRevision':prior,
                 'title':parent['title'],'scene':parent['scene'],'layers':parent['layers'],'publishedAt':max(1,row['registered_at'])})
             need(proof['id']==bundle and proof['officialRequestId']==request_id and proof['revision']==prior+1 and
                  [a['sha256'] for a in proof['assets']]==[r['sha256'] for r in receipts])
@@ -238,7 +251,12 @@ class WorkflowBackgroundLayers:
             task,inp=matches[0]
             return run,task,inp
         with exact_claim(self.planner,claim,graph) as (request_id,inp):
-            if inp['parentId']==request_id:inp=self.single_inputs(request_id,inp['index'])
+            reuse=None
+            if inp['parentId']==request_id:
+                inp=self.single_inputs(request_id,inp['index'])
+                if inp['index']==0:
+                    _,parent=self.parent(request_id)
+                    if 'reference' in parent:reuse=parent['reference']
             else:self.validate_child(inp)
             if op=='read':
                 out={'input':inp,'design':self.current_pin(inp['parentId'])}
@@ -249,12 +267,14 @@ class WorkflowBackgroundLayers:
                     need(raw['receipt']['sha256']==digest_value and
                          sha256(base64.b64decode(raw['base64'],validate=True)).hexdigest()==digest_value)
                     out['reference']={'sha256':digest_value,'assetId':digest_value+'.png','base64':raw['base64']}
+                elif reuse:out['reference']=self.shared_reference(parent)
                 return out
             if op=='reconcile':return self.image_proof(inp)
             data=p['artifact'];need(exact(data,('base64','sha256')) and hs(data['sha256']) and
                 type(data['base64'])is str and 0<len(data['base64'])<=4*((MAX_BYTES+2)//3))
             raw=base64.b64decode(data['base64'],validate=True)
-            need(sha256(raw).hexdigest()==data['sha256'] and data['sha256']!=inp['originalSha256'])
+            need(sha256(raw).hexdigest()==data['sha256'] and data['sha256']!=inp['originalSha256'] and
+                 (not reuse or self.shared_reference(parent)['sha256']==data['sha256']))
             expected='opaque' if inp['role'] in ('original','far') else 'transparency'
             need(inspect_background_layer_png(raw)['alpha']==expected)
             with optionally_save(self.planner,p['claim'],True):
