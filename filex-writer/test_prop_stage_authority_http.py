@@ -472,7 +472,10 @@ console.log(JSON.stringify(await runPropPackageFromPath({dbPath,officialRequestI
     def test_chroma_profile_reaches_only_exact_raw_and_detail_claims(self):
         self.exercise_append(CANDLE_CHROMA_PROP,CANDLE_CHROMA_PROFILE)
 
-    def exercise_append(self,prop_id,profile=None):
+    def test_operator_reconciliation_exhausts_only_an_absent_append_motion(self):
+        self.exercise_append(PROP,orphan=True)
+
+    def exercise_append(self,prop_id,profile=None,*,orphan=False):
         from project_data_service.prop_animation_ready import SCHEMA,PROVIDER,renderer_ready
         lease=Path(self.temp.name).resolve()/'lease'; lease.mkdir(mode=0o700)
         marker=lease/'ready.json'
@@ -524,6 +527,27 @@ s.acknowledge(id);s.close();
            'width':32,'height':32,'frameDurationsMs':[100,100],
            'frames':[{'index':i,'sha256':sha(b),'bytes':len(b),'mediaType':'image/png'} for i,b in enumerate(frames)]}
         raw_art={'manifest':m,'frames':[base64.b64encode(b).decode() for b in frames]}
+        if orphan:
+            batch={'claim':motion,'action':'abandon-unpublished-motion'}
+            self.stage(STAGE,'/reconcile-absent',{**batch,'action':'abandon-unpublished-derivative'},403)
+            self.stage(STAGE,'/reconcile-absent',{**batch,'claim':{**motion,'claimStamp':11}},403)
+            with patch('project_data_service.workflow_prop_stage.time.time',return_value=.011):
+                self.stage(STAGE,'/reconcile-absent',batch,409)
+            from project_data_service.workflow_save_reservation import inspect_save
+            with inspect_save(motion['taskId']):
+                self.stage(STAGE,'/reconcile-absent',batch,409)
+            target=self.actual.staging.root/self.oid/motion['taskId']
+            target.parent.mkdir(mode=0o700,exist_ok=True)
+            target.mkdir(mode=0o700)
+            self.stage(STAGE,'/reconcile-absent',batch,409)
+            target.rmdir()
+            out=self.stage(STAGE,'/reconcile-absent',batch)
+            self.assertEqual((out['status'],out['reason']),('failed','confirmed_unpublished_orphan'))
+            self.stage(STAGE,'',{'claim':motion,'artifact':raw_art},403)
+            with sqlite3.connect(self.db) as db:
+                self.assertEqual(db.execute("SELECT status,retry_count,retry_limit FROM workflow_tasks WHERE task_id=?",(motion['taskId'],)).fetchone(),('failed',3,3))
+                self.assertEqual(db.execute("SELECT count(*) FROM workflow_tasks WHERE official_request_id=? AND status='pending'",(self.oid,)).fetchone(),(3,))
+            return
         result=self.stage(STAGE,'',{'claim':motion,'artifact':raw_art})
         self.mark('prop_motion',10,result['resultRef'])
         marker.unlink();self.assertEqual(modes(),['still'])
