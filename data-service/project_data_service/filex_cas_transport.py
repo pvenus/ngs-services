@@ -3,6 +3,7 @@ import base64,hashlib,json,urllib.parse,urllib.request,urllib.error
 from http.client import HTTPException
 from pathlib import Path
 from .workflow_db_boundary import require_closed_snapshot
+from .workflow_save_reservation import require_filex_publish_handoff
 from .filex_read import private_read,canonical,require
 from .filex_writer_binding import scoped_path
 CONFIG=Path.home()/'Library/Application Support/NPCGen/pds-filex-cas.json'
@@ -41,6 +42,7 @@ class FilexCASTransport:
  def request_url(self,path):return self.endpoint+(scoped_path(self.writer_scope,path) if self.writer_scope else path)
  def call(self,method,path,body=None,missing=False,*,timeout=60):
   require_closed_snapshot()
+  require_filex_publish_handoff(method,path)
   headers={'Authorization':'Bearer '+self.token,'Content-Type':'application/json'}
   try:
    with self.op.open(urllib.request.Request(self.request_url(path),data=canonical(body)if body is not None else None,method=method,headers=headers),timeout=timeout)as r:

@@ -16,3 +16,23 @@
 5. Deploy worker versions that clear the additive marker before enabling the
    common PDS save boundary. Verify with an independent write during Filex I/O,
    a failed save response, and a real run from saving to terminal state.
+
+## Adding a single-artifact request
+
+Register new worker-to-Filex artifact writes at `POST /v1/workflow/<type>/publish`.
+The PDS Filex transport rejects this route before making any request if there
+is no active persistent save handoff. Do not add a second publish transport or
+rename an artifact route to bypass this contract. Pre-existing non-`/publish`
+APIs are not reclassified by this rule.
+
+After exact claim authorization, pass type-specific validation, the Filex write,
+and receipt validation as one callback to `publish_claimed_artifact`. Validate
+the media inside that callback, so a rejected image cannot strand a running
+task without a save marker. Keep pre-handoff transport failure on the shared
+unreserved-failure transition; leave an active reservation to PDS. On loss of
+the success response, read back the exact stored receipt before deciding outcome.
+
+For every new Filex publication, test: direct transport must fail before I/O;
+valid publication has a saving marker at the actual writer call and clears it
+on completion; rejected media and an unreachable PDS yield retryable failure;
+a lost success response recovers the exact receipt without a second write.

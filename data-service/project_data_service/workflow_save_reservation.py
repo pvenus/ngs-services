@@ -1,5 +1,6 @@
 """A short, exact SQLite reservation for a workflow file publication."""
 from contextlib import closing, contextmanager, nullcontext
+from contextvars import ContextVar
 from http.client import HTTPException
 import logging
 import sqlite3
@@ -11,6 +12,13 @@ from .workflow_delete_claim import require
 LOG=logging.getLogger(__name__)
 _ACTIVE=set()
 _ACTIVE_LOCK=threading.Lock()
+_FILEX_PUBLISH_RESERVED=ContextVar('workflow_filex_publish_reserved',default=False)
+
+def require_filex_publish_handoff(method,path):
+    """The PDS Filex bridge cannot publish a new workflow artifact directly."""
+    if method=='POST' and path.startswith('/v1/workflow/') and path.endswith('/publish'):
+        if not _FILEX_PUBLISH_RESERVED.get():
+            raise ValueError('WORKFLOW_FILE_SAVE_HANDOFF_REQUIRED')
 
 def _try_enter(task):
     with _ACTIVE_LOCK:
@@ -127,7 +135,11 @@ def save_handoff(verifier, claim, *, continuation=False, require_reservation=Fal
         reservation.enter(document=False,continuation=continuation)
         try:
             require(not require_reservation or reservation.started is not None)
-            yield reservation
+            token=_FILEX_PUBLISH_RESERVED.set(reservation.started is not None)
+            try:
+                yield reservation
+            finally:
+                _FILEX_PUBLISH_RESERVED.reset(token)
         except Exception:
             if reservation.started is not None:
                 try:
@@ -140,6 +152,17 @@ def save_handoff(verifier, claim, *, continuation=False, require_reservation=Fal
             raise
     finally:
         _leave(task)
+
+def publish_claimed_artifact(verifier, claim, validate_and_write):
+    """Mandatory save handoff for new single-artifact publish adapters.
+
+    The caller has already authorized the exact claim, not the artifact.
+    Artifact validation, writing, and receipt verification all happen inside
+    the reservation. The worker remains responsible for confirmed completion.
+    """
+    with save_handoff(verifier,claim,require_reservation=True):
+        return validate_and_write()
+
 
 def optionally_save(verifier, claim, saving, *, continuation=False):
     return save_handoff(verifier,claim,continuation=continuation) if saving else nullcontext()

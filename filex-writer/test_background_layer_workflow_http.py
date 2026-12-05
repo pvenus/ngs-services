@@ -3,6 +3,7 @@ import hashlib
 from http.server import ThreadingHTTPServer
 import json
 import os
+import sqlite3
 from pathlib import Path
 import struct
 import subprocess
@@ -74,14 +75,42 @@ async function drive(requestType,payload) {
   }
   const image=readFileSync(fixtureDir+'/'+(count*4+index)+'.png');
   if(!index&&!payload.reference)original=(await import('node:crypto')).createHash('sha256').update(image).digest('hex');
+  const elapseRetry=()=>assert.equal(store.db.prepare(
+   "UPDATE workflow_tasks SET updated_at=updated_at-601000 WHERE task_id=? AND status='failed'"
+  ).run(next.taskId).changes,1); // isolated fixture only
+  const state=()=>store.db.prepare('SELECT status,save_started_at,result_ref FROM workflow_tasks WHERE task_id=?').get(next.taskId);
+  if(payload.depthGroup==='far'&&index===2){
+   const rejected=await runBackgroundLayerImage({dbPath,officialRequestId:parent.officialRequestId,
+    taskId:next.taskId,pds,renderBackgroundLayer:async()=>readFileSync(fixtureDir+'/invalid-alpha.png')});
+   assert.equal(rejected.state,'failed',JSON.stringify(rejected));
+   assert.deepEqual({...state()},{status:'failed',save_started_at:null,result_ref:null});
+   elapseRetry();
+   assert.equal(nextBackgroundLayerImage(dbPath)?.taskId,next.taskId);
+  }
+  if(payload.depthGroup==='near'&&index===1){
+   const offline={...pds,publishBackgroundLayer:async()=>{throw Error('fixture: PDS not reached')}};
+   const rejected=await runBackgroundLayerImage({dbPath,officialRequestId:parent.officialRequestId,
+    taskId:next.taskId,pds:offline,renderBackgroundLayer:async()=>image});
+   assert.equal(rejected.state,'failed',JSON.stringify(rejected));
+   assert.deepEqual({...state()},{status:'failed',save_started_at:null,result_ref:null});
+   elapseRetry();
+  }
+  const requestPds=payload.depthGroup==='near'&&index===2?{...pds,publishBackgroundLayer:async(c,a)=>{
+   const result=await pds.publishBackgroundLayer(c,a);
+   assert.equal(result.status,'published');
+   assert.equal(state().status,'running');
+   assert.ok(state().save_started_at>0);
+   throw Error('fixture: successful response lost');
+  }}:pds;
   const output=await runBackgroundLayerImage({dbPath,officialRequestId:parent.officialRequestId,
-   taskId:next.taskId,pds,renderBackgroundLayer:async data=>{
+   taskId:next.taskId,pds:requestPds,renderBackgroundLayer:async data=>{
     renderCalls++;if(!index&&payload.reference)assert.fail('shared original must not be rendered');
     assert.equal(data.role,roles[index]);
     if(index)assert.equal(data.reference.sha256,original);else assert.equal(data.reference,undefined);
     return image;
    }});
   assert.equal(output.state,'completed',JSON.stringify(output));
+  assert.equal(state().save_started_at,null);
   const checked=await pollOnce(store,rs);
   assert.equal(checked.pollError,false);
   assert.equal(inbox.list({status:'completed'}).requests.some(x=>x.officialRequestId===parent.officialRequestId),index===roles.length-1);
@@ -144,7 +173,21 @@ class BackgroundLayerFixture(UnifiedFixture):
         self.addCleanup(stop)
         origin=f'http://127.0.0.1:{app.server_port}'
         with urlopen(origin+PATH+'/readiness') as r:self.assertEqual(json.load(r).get('createEnabled'),True)
-        original_operate=app.workflow_background_layers.operate
+        live_writer_checks=[]
+        original_store=app.workflow_background_layers.store
+        def guarded_store(op,p,**kwargs):
+            if op=='publish':
+                slot=p['slot']
+                with sqlite3.connect(db) as conn:
+                    row=conn.execute('SELECT status,save_started_at FROM workflow_tasks WHERE official_request_id=? AND task_key=?',
+                                     (slot['parentId'],'background_layer_render_'+str(slot['index']))).fetchone()
+                live_writer_checks.append(row)
+                self.assertIsNotNone(row)
+                self.assertEqual(row[0],'running')
+                self.assertGreater(row[1],0)
+            return original_store(op,p,**kwargs)
+        app.workflow_background_layers.store=guarded_store
+        (self.root/'invalid-alpha.png').write_bytes(png(18,False,(640,320)))
         for i in range(16):
             shape=(640,320) if 9<=i<=11 else (900,300) if 13<=i<=14 else (2560,1440)
             (self.root/f'{i}.png').write_bytes(png(i,i%4>=2 or i>=13,shape))
@@ -152,6 +195,7 @@ class BackgroundLayerFixture(UnifiedFixture):
             (workers/'workflow-production/image/background-layer-worker.mjs').as_uri(),str(self.root)],
             cwd=REPO,capture_output=True,timeout=180,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
+        self.assertEqual(len(live_writer_checks),15)
         summary=json.loads(result.stdout)
         target=summary['target'];root=self.data/'cinematics'/'background-layer-sets'
         catalog=json.loads((root/'meta'/'content.json').read_bytes())
@@ -174,7 +218,6 @@ class BackgroundLayerFixture(UnifiedFixture):
         self.assertEqual(summary['children'],[])
         # Exercise scoped transport admission through PDS and the authenticated
         # writer. A cancelled, never-published partial has no public catalog entry.
-        import sqlite3
         parent='request.official.'+'f'*64
         raw=json.dumps({'schemaVersion':'ngs.background-layer-workflow.v1','projectId':'binari'},
                        sort_keys=True,separators=(',',':'))
