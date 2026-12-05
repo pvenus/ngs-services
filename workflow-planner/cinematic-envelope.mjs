@@ -104,6 +104,7 @@ export function validateCinematicPlaybackUpdate(p,projectId){
 export const cinematicPlaybackResultRef=id=>'binari/cinematics/sequences/'+id+'/timeline.json';
 
 export const cinematicSourceType='cinematic.source.generate',cinematicSourceRequestSchema='ngs.cinematic-source-generate.v1';
+export const backgroundVisionType='background.vision.workflow',backgroundVisionSchema='ngs.background-vision-workflow.v1';
 export const backgroundPixelType='background.pixel.workflow',backgroundPixelSchema='ngs.background-pixel-workflow.v1';
 export const backgroundPixelStageSchema='ngs.background-pixel-workflow.v2';
 export const backgroundAnimationSpiritualSchema='ngs.background-animation-workflow.v3';
@@ -194,6 +195,14 @@ export const extraCinematicRequests=Object.freeze({
   capability:'workflow.cinematic-source-write.v1',
   payload:req(cinematicSourceRequestSchema,{title:{type:'string',minLength:1,maxLength:120},prompt:{type:'string',minLength:1,maxLength:2000}}),
   fields:['title','prompt'],valid:v=>cleanText(v.title,120,480)&&cleanText(v.prompt,2000,4000)},
+ [backgroundVisionType]:{schema:backgroundVisionSchema,key:'background_spiritual',worker:'image',
+  route:'/v1/cinematics/ownership/workflow-background-spiritual',capability:'workflow.background-pixel-write.v1',
+  payload:req(backgroundVisionSchema,Object.fromEntries(
+   Object.entries({title:105,timeOfDay:80,season:80,mood:160,color:120,location:160,requirements:900,additionalNotes:900,spiritualRequirements:900})
+   .map(([k,maxLength])=>[k,{type:'string',minLength:k==='additionalNotes'?0:1,maxLength}]))),
+  fields:['title','timeOfDay','season','mood','color','location','requirements','additionalNotes','spiritualRequirements'],
+  valid:v=>Object.entries({title:105,timeOfDay:80,season:80,mood:160,color:120,location:160,requirements:900,additionalNotes:900,spiritualRequirements:900})
+   .every(([k,n])=>k==='additionalNotes'&&v[k]===''||cleanText(v[k],n,n*4))},
  [backgroundPixelType]:{schema:backgroundPixelSchema,key:'background_pixel_postprocess',worker:'postprocess',route:'/v1/cinematics/ownership/workflow-background-pixel',
   capability:'workflow.background-pixel-write.v1',
   payload:req(backgroundPixelSchema,Object.fromEntries(
@@ -226,6 +235,7 @@ export const allCinematicTypes=Object.freeze([cinematicType,cinematicSequenceTyp
 export function currentBackgroundRequestSchema(type){
  const cfg=extraCinematicRequests[type].payload,properties=cfg.properties;
  if(type===cinematicSourceType)return {...cfg,properties:{...properties,references:cinematicReferencesSchema}};
+ if(type===backgroundVisionType)return {...cfg,properties:{...properties,sourceSceneSha256:hashSchema}};
  if(type===backgroundPixelType)return {...cfg,properties:{...properties,schemaVersion:{const:backgroundPixelStageSchema},sourceSceneSha256:hashSchema,spiritualRequirements:{type:'string',minLength:1,maxLength:900}}};
  if(type===backgroundAnimationType)return {...cfg,properties:{...properties,schemaVersion:{const:backgroundAnimationSpiritualSchema},
    references:{...properties.references,properties:{spiritual:hashSchema,pixel:hashSchema}}}};
@@ -233,16 +243,17 @@ export function currentBackgroundRequestSchema(type){
 }
 export function validateExtraCinematic(payload,projectId,type){
  const cfg=Object.hasOwn(extraCinematicRequests,type)?extraCinematicRequests[type]:null;
+ const vision=type===backgroundVisionType;
  const bgV2=type===backgroundPixelType&&payload?.schemaVersion===backgroundPixelStageSchema;
  const animV3=type===backgroundAnimationType&&payload?.schemaVersion===backgroundAnimationSpiritualSchema;
  const sourceRefs=type===cinematicSourceType&&Object.hasOwn(payload??{},'references');
  const fields=[...(cfg?.payload.required??[]),...(sourceRefs?['references']:[])];
- if(!cfg||!exact(payload,bgV2?[...fields,...['sourceSceneSha256','spiritualRequirements'].filter(k=>Object.hasOwn(payload,k))]:fields)||
+ if(!cfg||!exact(payload,vision&&Object.hasOwn(payload??{},'sourceSceneSha256')?[...fields,'sourceSceneSha256']:bgV2?[...fields,...['sourceSceneSha256','spiritualRequirements'].filter(k=>Object.hasOwn(payload,k))]:fields)||
    projectId!=='binari'||payload.projectId!==projectId||
    (payload.schemaVersion!==cfg.schema&&!bgV2&&!animV3&&!(type===backgroundAnimationType&&payload.schemaVersion===backgroundAnimationStageSchema))||!cfg.valid(payload)||
    (bgV2&&Object.hasOwn(payload,'spiritualRequirements')&&!cleanText(payload.spiritualRequirements,900,3600))||
    (sourceRefs&&!validCinematicReferences(payload.references))||
-   (bgV2&&Object.hasOwn(payload,'sourceSceneSha256')&&!validHash(payload.sourceSceneSha256))||
+   ((bgV2||vision)&&Object.hasOwn(payload,'sourceSceneSha256')&&!validHash(payload.sourceSceneSha256))||
    (type===backgroundAnimationType&&Object.keys(payload.references).some(k=>k!=='pixel'&&k!==(animV3?'spiritual':'cinematic'))))
   throw Error(cinematicInvalid);
  return JSON.stringify(sortValue(payload));

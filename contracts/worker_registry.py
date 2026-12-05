@@ -190,6 +190,14 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_NAMED_PORTRAIT_ADAPTER_CONTRACT')
+  elif action['id'] in ('background.vision-original','background.vision-spiritual'):
+   vision=['background.vision-original','background.vision-spiritual']
+   if (worker!='image' or action.get('modelCalls')!=1 or action['dependsOn']!=(vision[:1] if action['id']==vision[1] else []) or
+       action.get('requestRequirements',{}).get('schemaVersion',{}).get('const')!='ngs.background-vision-workflow.v1' or
+       registry['requestTypes'].get('background.vision.workflow',{}).get('stageIds')!=vision or
+       policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
+       policy.get('apply')!='authorized-mutation'):
+    raise ValueError('LAYA_BACKGROUND_VISION_ADAPTER_CONTRACT')
   elif action['id'] in BACKGROUND_V2_ADAPTERS:
    family='background.pixel.workflow';schema='ngs.background-pixel-workflow.v2'
    if (BACKGROUND_V2_ADAPTERS[action['id']]!=(worker,action.get('modelCalls'),action['dependsOn']) or

@@ -4,8 +4,9 @@ import {redrawType,redrawPds} from "./npc-spritesheet-redraw.mjs";
 import {titleType,titlePds} from './title-contract.mjs';
 import {fileUpdateType,fileUpdatePds} from './file-update-envelope.mjs';
 import {assemblyTypes,assemblyPds} from './assembly-contract.mjs';
-import {validCinematicSequenceTitle,validCinematicPlayback,extraCinematicRequests,cinematicSourceType,backgroundPixelType,backgroundAnimationType,cinematicArchiveType,propAnimationRemoveType,uiAssetTypes,uiAssetImportType} from './cinematic-envelope.mjs';
+import {validCinematicSequenceTitle,validCinematicPlayback,extraCinematicRequests,cinematicSourceType,backgroundPixelType,backgroundVisionType,backgroundAnimationType,cinematicArchiveType,propAnimationRemoveType,uiAssetTypes,uiAssetImportType} from './cinematic-envelope.mjs';
 import {mapTypes,mapPds} from './map-contract.mjs';
+import {createHash} from 'node:crypto';
 import {canonical} from './envelope.mjs';
 
 export async function readCinematicPublication({officialRequestId,family,group}){
@@ -113,6 +114,14 @@ export function verifyExtraCinematicReadback(candidate,value){
    (manual?m.origin==='manual'&&m.designSha256===null&&m.sha256===candidate.sha256:m.origin==='imagegen'&&h(m.designSha256));
  }
 
+ if(candidate.family===backgroundVisionType){
+  const m=value.manifest,derived='request.official.'+createHash('sha256').update(canonical([candidate.officialRequestId,'background_spiritual'])).digest('hex');
+  return keys==='manifest,ok,resultRef'&&m&&m.schemaVersion==='ngs.background-source-result.v2'&&m.projectId==='binari'&&
+   m.variant==='spiritual'&&m.officialRequestId===derived&&m.parentRequestId===candidate.officialRequestId&&
+   m.title===candidate.title+' · 영적 시야'&&/^[a-f0-9]{64}$/u.test(m.sha256)&&/^[a-f0-9]{64}$/u.test(m.sourceSha256)&&
+   m.sha256!==m.sourceSha256&&m.width===2560&&m.height===1440&&Number.isInteger(m.bytes)&&m.bytes>0&&m.bytes<=16*1024*1024&&
+   value.resultRef==='binari/cinematics/backgrounds/'+m.sha256+'.json';
+ }
  if([cinematicSourceType,'cinematic.source.crop',backgroundPixelType].includes(candidate.family)){
   const pixel=candidate.family===backgroundPixelType,background=pixel;
   const m=value.manifest;

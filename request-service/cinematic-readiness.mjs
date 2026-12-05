@@ -1,4 +1,4 @@
-import {extraCinematicRequests,backgroundPixelType,backgroundAnimationSpiritualSchema} from './cinematic-envelope.mjs';
+import {extraCinematicRequests,backgroundPixelType,backgroundVisionType,backgroundAnimationSpiritualSchema} from './cinematic-envelope.mjs';
 const origin='http://127.0.0.1:8030/v1/cinematics/ownership/workflow';
 const sequenceOrigin=origin+'-sequence',playbackOrigin=origin+'-playback';
 async function probe(path,body,fetcher,base=origin){
@@ -59,7 +59,7 @@ export async function cinematicOperationReady(type,fetcher=fetch){
  try{
   if(!Object.hasOwn(extraCinematicRequests,type))return false;
   const {route,capability}=extraCinematicRequests[type];
-  const extra=type===backgroundPixelType?[origin+'-background-original',origin+'-background-spiritual',origin+'-background-pixel-draft']:[];
+  const extra=type===backgroundPixelType?[origin+'-background-original',origin+'-background-spiritual',origin+'-background-pixel-draft']:type===backgroundVisionType?[origin+'-background-original']:[];
   const ready=await Promise.all(['http://127.0.0.1:8030'+route,...extra].map(url=>probe('',undefined,fetcher,url)));
   return ready.every(v=>v&&Object.keys(v).sort().join(',')==='enabled,schemaVersion'&&v.enabled===true&&v.schemaVersion===capability);
  }catch{return false;}

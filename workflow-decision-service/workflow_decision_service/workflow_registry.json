@@ -1,5 +1,103 @@
 {
   "actions": [
+    {
+      "id": "background.vision-spiritual",
+      "workerId": "image",
+      "candidateCount": 1,
+      "modelCalls": 1,
+      "dependsOn": [
+        "background.vision-original"
+      ],
+      "description": "Render dark dry-brush spirit sight from the same newly generated ordinary still, preserving layout.",
+      "inputs": [
+        "exact same-parent predecessor PNG"
+      ],
+      "outputs": [
+        "one bounded still PNG and immutable variant/source pin"
+      ],
+      "requires": [
+        "background.vision-normal"
+      ],
+      "provides": [
+        "background.vision-spiritual"
+      ],
+      "generationKind": "generative",
+      "variations": [],
+      "requiredUserFields": [
+        "title",
+        "timeOfDay",
+        "season",
+        "mood",
+        "color",
+        "location",
+        "requirements",
+        "spiritualRequirements"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.background-vision-workflow.v1"
+        },
+        "projectId": {
+          "type": "string",
+          "const": "binari"
+        }
+      },
+      "outputPolicy": {
+        "kind": "single-result",
+        "count": 1,
+        "selection": "none",
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail"
+      }
+    },
+    {
+      "id": "background.vision-original",
+      "workerId": "image",
+      "candidateCount": 1,
+      "modelCalls": 1,
+      "dependsOn": [],
+      "description": "Render the playable nonvision graphite-pastel environment as a full QHD native still, without pixel transformation.",
+      "inputs": [
+        "pinned scene requirements"
+      ],
+      "outputs": [
+        "one bounded still PNG and immutable variant/source pin"
+      ],
+      "requires": [],
+      "provides": [
+        "background.vision-normal"
+      ],
+      "generationKind": "generative",
+      "variations": [],
+      "requiredUserFields": [
+        "title",
+        "timeOfDay",
+        "season",
+        "mood",
+        "color",
+        "location",
+        "requirements",
+        "spiritualRequirements"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.background-vision-workflow.v1"
+        },
+        "projectId": {
+          "type": "string",
+          "const": "binari"
+        }
+      },
+      "outputPolicy": {
+        "kind": "single-result",
+        "count": 1,
+        "selection": "none",
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail"
+      }
+    },
 {
   "id": "npc.animation.spritesheet.render",
   "workerId": "image",
@@ -5057,6 +5155,10 @@
       "background.animation-pixel"
     ]
   },
+    "background.vision.workflow": {
+      "eligibleStageIds": ["background.vision-original", "background.vision-spiritual"],
+      "stageIds": ["background.vision-original", "background.vision-spiritual"]
+    },
     "background.pixel.workflow": {
       "eligibleStageIds": [
         "background.cinematic-source",

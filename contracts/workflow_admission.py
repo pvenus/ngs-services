@@ -119,6 +119,16 @@ def validate_aggregate(request,request_type):
      raise ValueError('NPC_NAMED_ANIMATION_REQUEST_INVALID')
     seen.add(name.lower())
   return
+ if request_type=='background.vision.workflow':
+  limits={'title':105,'timeOfDay':80,'season':80,'mood':160,'color':120,'location':160,'requirements':900,'additionalNotes':900,'spiritualRequirements':900}
+  pin=request.get('sourceSceneSha256')
+  if (schema!='ngs.background-vision-workflow.v1' or request.get('projectId')!='binari' or
+      set(request)-{'sourceSceneSha256'}!={'schemaVersion','projectId',*limits} or
+      any(type(request[k])is not str or not (0 if k=='additionalNotes' else 1)<=len(request[k])<=limit or
+          request[k]!=request[k].strip() for k,limit in limits.items()) or
+      'sourceSceneSha256' in request and (type(pin)is not str or not re.fullmatch('[a-f0-9]{64}',pin))):
+   raise ValueError('BACKGROUND_GENERATION_REQUEST_INVALID')
+  return
  if request_type=='background.pixel.workflow':
   limits={'title':105,'timeOfDay':80,'season':80,'mood':160,'color':120,'location':160,'requirements':900,'additionalNotes':900}
   optional={'sourceSceneSha256'} if schema=='ngs.background-pixel-workflow.v2' else set()
