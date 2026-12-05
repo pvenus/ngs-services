@@ -52,117 +52,8 @@ class Handler(DomainHandler):
         return payload
 
     def route(self):
-        from .workflow_native_media import PREFIX as native_media_prefix, SCHEMAS as native_media_kinds, serve as native_media
-        media_path=self.path.split('?',1)[0]
-        from .workflow_npc_planning_update import PATH as npc_planning_update_path,serve as npc_planning_update
-        if media_path in (npc_planning_update_path,npc_planning_update_path+'/read'):
-            return npc_planning_update(self)
-
-        from .workflow_npc_planning_add import PATH as npc_planning_add_path,serve as npc_planning_add
-        if media_path in (npc_planning_add_path,npc_planning_add_path+'/read'):
-            return npc_planning_add(self)
-
-        from .single_target_delete import PATH as single_delete_path,NPC_STANDALONE_CAPABILITY,NPC_ANIMATION_ITEM_CAPABILITY,NPC_PORTRAIT_GROUP_CAPABILITY,BACKGROUND_CAPABILITY,MAP_CAPABILITY,ASSEMBLY_CAPABILITY,ACTOR_CAPABILITY,MOTION_CAPABILITY,EFFECT_CAPABILITY,UI_CAPABILITY,TITLE_CAPABILITY,CINEMATIC_CAPABILITY,CINEMATIC_INVENTORY,serve as single_delete
-        if media_path in (single_delete_path,NPC_STANDALONE_CAPABILITY,NPC_ANIMATION_ITEM_CAPABILITY,NPC_PORTRAIT_GROUP_CAPABILITY,BACKGROUND_CAPABILITY,MAP_CAPABILITY,ASSEMBLY_CAPABILITY,ACTOR_CAPABILITY,MOTION_CAPABILITY,EFFECT_CAPABILITY,UI_CAPABILITY,TITLE_CAPABILITY,CINEMATIC_CAPABILITY,CINEMATIC_INVENTORY):return single_delete(self)
-
-        from .workflow_motion_2d import ROUTES as motion_2d_routes,serve as motion_2d
-        if media_path in motion_2d_routes:return motion_2d(self)
-
-        from .workflow_npc_spritesheet_redraw import ROUTES as npc_sprite_redraw_routes,serve as npc_sprite_redraw
-        if media_path in npc_sprite_redraw_routes:return npc_sprite_redraw(self)
-        from .workflow_npc_spritesheet import ROUTES as npc_sprite_routes,serve as npc_sprite
-        if media_path in npc_sprite_routes:return npc_sprite(self)
-        from .workflow_npc_i2v import ROUTES as npc_i2v_routes,serve as npc_i2v
-        if media_path in npc_i2v_routes:return npc_i2v(self)
-        from .workflow_cinematic import ROUTES as cinematic_routes,serve as workflow_cinematic
-        if media_path in cinematic_routes:return workflow_cinematic(self)
-        from .workflow_cinematic_sequence import ROUTES as sequence_routes,serve as cinematic_sequence
-        if media_path in sequence_routes:return cinematic_sequence(self)
-        from .workflow_map import ROUTES as map_routes,serve as map_workflow
-        if media_path in map_routes:return map_workflow(self)
-        from .workflow_file_update import ROUTES as update_routes,serve as file_update
-        if media_path in update_routes:return file_update(self)
-        from .workflow_story import ROUTES as story_routes,serve as story_workflow
-        if media_path in story_routes:return story_workflow(self)
-        from .workflow_actor import ROUTES as actor_routes,serve as actor_workflow
-        if media_path in actor_routes:return actor_workflow(self)
-        from .workflow_title import ROUTES as title_routes,serve as title_workflow
-        if media_path in title_routes:return title_workflow(self)
-        from .workflow_assembly import ROUTES as assembly_routes,serve as assembly_workflow
-        if media_path in assembly_routes:return assembly_workflow(self)
-        from .workflow_cinematic_playback import ROUTES as playback_routes,serve as cinematic_playback
-        if media_path in playback_routes:return cinematic_playback(self)
-        from .workflow_background_layers import ROUTES as layer_routes,serve as layers_workflow
-        if media_path in layer_routes:return layers_workflow(self)
-        from .workflow_cinematic_project import ROUTES as cinematic_project_routes,serve as cinematic_project
-        if media_path in cinematic_project_routes:return cinematic_project(self)
-        from .workflow_named_portrait import ROUTES as named_portrait_routes,serve as named_portrait,EIGHT_ROUTES,serve_eight,PROD_ROUTES,serve_production
-        if media_path in named_portrait_routes:return named_portrait(self)
-        if media_path in EIGHT_ROUTES:return serve_eight(self)
-        if media_path in PROD_ROUTES:return serve_production(self)
-        from .workflow_ui_asset import ROUTES as ui_routes,serve as workflow_ui
-        if media_path in ui_routes:return workflow_ui(self)
-        from .workflow_prop_animation_remove import ROUTES as animation_remove_routes,serve as prop_animation_remove
-        if media_path in animation_remove_routes:return prop_animation_remove(self)
-
-        from .workflow_prop_stage import ROUTES as prop_stage_routes,serve as workflow_prop_stage
-        if media_path in prop_stage_routes:return workflow_prop_stage(self)
-
-        from .workflow_prop_package import ROUTES as prop_package_paths,serve as workflow_prop_package
-        if media_path in prop_package_paths:return workflow_prop_package(self)
-
-        from .workflow_prop_image import ROUTES as prop_image_paths,serve as workflow_prop_image
-        if media_path in prop_image_paths:return workflow_prop_image(self)
-
-        from .manual_audio_import import PATH as audio_import_path,serve as audio_import
-        if media_path==audio_import_path:return audio_import(self)
-
-        from .workflow_audio_separate import PATH as separate_path,serve as audio_separate
-        if media_path in (separate_path,separate_path+'/read',separate_path+'/asset'):return audio_separate(self)
-
-        from .workflow_audio_tts import PATH as tts_voice_path,READ as tts_voice_read,serve as tts_voice
-        from .workflow_audio_tts import DIALOGUE_PATH,DIALOGUE_READ,DIALOGUE_ASSET,serve_dialogue
-        if media_path in (tts_voice_path,tts_voice_read):return tts_voice(self)
-        if media_path in (DIALOGUE_PATH,DIALOGUE_READ,DIALOGUE_ASSET):return serve_dialogue(self)
-        from .workflow_audio_effect import ROUTES as effect_routes,serve as audio_effect
-        if media_path in effect_routes:return audio_effect(self)
-        from .workflow_audio import PATH as audio_workflow_path,serve as audio_workflow
-        if media_path in (audio_workflow_path,audio_workflow_path+'/read'):return audio_workflow(self)
-
-        from .workflow_concept_category import PATH as category_workflow_path,serve as category_workflow
-        if media_path in (category_workflow_path,category_workflow_path+'/read'):
-            return category_workflow(self)
-
-        from .workflow_npc_animation_scale import ROUTES as scale_routes,serve as npc_scale
-        if media_path in scale_routes:return npc_scale(self)
-        for kind in native_media_kinds:
-            base=native_media_prefix+kind
-            if media_path in (base,base+'/read',base+'/asset') or kind=='animation' and media_path==base+'/finish':
-                return native_media(self,kind)
-        for stage in ('overview','portrait-art','combat'):
-            path='/v1/npcs/ownership/workflow-plan-'+stage
-            if self.path.split('?',1)[0] in (path,path+'/read'):
-                from .workflow_plan_idle import serve as workflow_plan_current
-                return workflow_plan_current(self,stage)
-        idle_plan='/v1/npcs/ownership/workflow-plan-idle'
-        if self.path.split('?',1)[0] in (idle_plan,idle_plan+'/read'):
-            from .workflow_plan_idle import serve as workflow_plan_idle
-            return workflow_plan_idle(self)
-        for mode,suffix in (('representative','representative'),('idle','idle-reference'),('direction','direction'),('combat','combat-reference'),('combat_direction','combat-direction')):
-            portrait='/v1/npcs/ownership/workflow-portrait-'+suffix
-            if self.path.split('?',1)[0] in (portrait,portrait+'/read'):
-                from .workflow_portrait_representative import serve as workflow_portrait
-                return workflow_portrait(self,mode)
-        representative='/v1/npcs/ownership/workflow-plan-representative'
-        if self.path.split('?', 1)[0] in (representative,representative+'/read'):
-            from .workflow_plan_representative import serve as workflow_plan_representative
-            return workflow_plan_representative(self)
-        if self.path.split('?', 1)[0]=='/v1/npcs/ownership/workflow-preset':
-            from .workflow_preset import serve as workflow_preset
-            return workflow_preset(self)
-        if self.path.split('?', 1)[0]=='/v1/npcs/ownership/workflow-delete':
-            from .workflow_delete import serve as workflow_delete
-            return workflow_delete(self)
+        from .workflow_registry import workflows
+        if workflows().dispatch(self):return
         folders = getattr(self.server, 'project_folders', None)
         if folders is not None:
             parsed = urlsplit(self.path)
@@ -661,6 +552,8 @@ def serve(storage_root: Path, host: str, port: int):
     from .filex_writer_binding import CONFIG_ENV, fingerprint
     writer_binding_sha256=fingerprint() if os.environ.get(CONFIG_ENV) else None
     app = ProjectDataService(storage_root)
+    from .workflow_registry import workflows
+    workflows()  # Reject conflicting or unsupported registrations before binding.
     server = ThreadingHTTPServer((host, port), Handler)
     server.app = app
     server.filex_writer_binding_sha256=writer_binding_sha256

@@ -1,18 +1,14 @@
 """Official layered background orchestration, bound to exact Planner ledger rows."""
 import base64
+from contextlib import contextmanager
 from hashlib import sha256
 import json
-import logging
 import re
-from urllib.parse import urlsplit
 
 from .background_layer_png import inspect_background_layer_png,MAX_BYTES,valid_layer_geometry
 from .filex_writer_binding import writer as connect
-from .workflow_save_reservation import publish_claimed_artifact
-from .workflow_delete_claim import ClaimDenied
-from .workflow_cinematic_sequence import exact_claim, strict_json
-
-LOG=logging.getLogger(__name__)
+from .workflow_framework import Artifact, Route, require_workflow_entry, strict_json
+from .workflow_cinematic_sequence import exact_claim
 
 PATH = '/v1/background-layers/ownership/workflow'
 CAP = 'workflow.background-layer-write.v1'
@@ -210,6 +206,7 @@ class WorkflowBackgroundLayers:
         return True
 
     def operate(self,op,p):
+        require_workflow_entry(_SERVICE)
         if op=='archive':
             need(exact(p,('officialRequestId',)) and oid(p['officialRequestId']))
             parent_id=p['officialRequestId']
@@ -245,7 +242,25 @@ class WorkflowBackgroundLayers:
             need(proof['id']==bundle and proof['officialRequestId']==request_id and proof['revision']==prior+1 and
                  [a['sha256'] for a in proof['assets']]==[r['sha256'] for r in receipts])
             return {'ok':True,'bundleId':bundle,'revision':prior+1,'originalSha256':receipts[0]['sha256'],'count':count}
-        need(op in ('read','publish','reconcile') and exact(p,('claim','artifact') if op=='publish' else ('claim',)))
+        need(op in ('read','reconcile') and exact(p,('claim',)))
+        with self.bound_claim(p) as (_,binding):
+            request_id,inp,reuse=binding
+            if op=='read':
+                out={'input':inp,'design':self.current_pin(inp['parentId'])}
+                if inp['index']:
+                    parent,_=self.prior(inp['parentId'],0)
+                    raw=self.store('source',{k:parent[k] for k in SLOT_KEYS})
+                    digest_value=inp['originalSha256']
+                    need(raw['receipt']['sha256']==digest_value and
+                         sha256(base64.b64decode(raw['base64'],validate=True)).hexdigest()==digest_value)
+                    out['reference']={'sha256':digest_value,'assetId':digest_value+'.png','base64':raw['base64']}
+                elif reuse:out['reference']=self.shared_reference(reuse)
+                return out
+            if op=='reconcile':return self.image_proof(inp)
+
+    @contextmanager
+    def bound_claim(self,p):
+        require_workflow_entry(_SERVICE)
         claim=p['claim']
         def graph(db,request_id):
             row=db.execute('SELECT request_type FROM workflow_runs WHERE official_request_id=?',(request_id,)).fetchone()
@@ -261,67 +276,52 @@ class WorkflowBackgroundLayers:
                 inp=self.single_inputs(request_id,inp['index'])
                 if inp['index']==0:
                     _,parent=self.parent(request_id)
-                    if 'reference' in parent:reuse=parent['reference']
+                    if 'reference' in parent:reuse=parent
             else:self.validate_child(inp)
-            if op=='read':
-                out={'input':inp,'design':self.current_pin(inp['parentId'])}
-                if inp['index']:
-                    parent,_=self.prior(inp['parentId'],0)
-                    raw=self.store('source',{k:parent[k] for k in SLOT_KEYS})
-                    digest_value=inp['originalSha256']
-                    need(raw['receipt']['sha256']==digest_value and
-                         sha256(base64.b64decode(raw['base64'],validate=True)).hexdigest()==digest_value)
-                    out['reference']={'sha256':digest_value,'assetId':digest_value+'.png','base64':raw['base64']}
-                elif reuse:out['reference']=self.shared_reference(parent)
-                return out
-            if op=='reconcile':return self.image_proof(inp)
-            def validate_and_write():
-                data=p['artifact'];need(exact(data,('base64','sha256')) and hs(data['sha256']) and
-                    type(data['base64'])is str and 0<len(data['base64'])<=4*((MAX_BYTES+2)//3))
-                raw=base64.b64decode(data['base64'],validate=True)
-                need(sha256(raw).hexdigest()==data['sha256'] and data['sha256']!=inp['originalSha256'] and
-                     (not reuse or self.shared_reference(parent)['sha256']==data['sha256']))
-                expected='opaque' if inp['role'] in ('original','far') else 'transparency'
-                if inspect_background_layer_png(raw,inp.get('aspectRatio'))['alpha']!=expected:
-                    raise ValueError('BACKGROUND_LAYER_ALPHA_MISMATCH')
-                slot={k:inp[k] for k in (*SLOT_KEYS,'role','masterSha256','originalSha256','aspectRatio') if k in inp}
-                saved=self.store('publish',{'slot':slot,'base64':data['base64']})
-                proof=self.image_proof(inp)
-                need(saved['receipt']==proof and proof['sha256']==data['sha256'])
-                return proof
-            try:
-                return publish_claimed_artifact(self.planner,claim,validate_and_write)
-            except (OSError,ValueError,ClaimDenied) as error:
-                code=str(error)
-                if not re.fullmatch(r'(?:BACKGROUND_LAYER|WORKFLOW|FILEX)_[A-Z0-9_]{1,100}',code):
-                    code=type(error).__name__
-                LOG.warning('background layer save failed task=%s code=%s',claim['taskId'],code)
-                raise
+            yield claim,(request_id,inp,reuse)
+
+    def publication_claim(self,p):
+        need(exact(p,('claim','artifact')))
+        return self.bound_claim(p)
+
+    def prepare_publication(self,p,binding):
+        _,inp,reuse=binding
+        data=p['artifact'];need(exact(data,('base64','sha256')) and hs(data['sha256']) and
+            type(data['base64'])is str and 0<len(data['base64'])<=4*((MAX_BYTES+2)//3))
+        raw=base64.b64decode(data['base64'],validate=True)
+        need(sha256(raw).hexdigest()==data['sha256'] and data['sha256']!=inp['originalSha256'] and
+             (not reuse or self.shared_reference(reuse)['sha256']==data['sha256']))
+        expected='opaque' if inp['role'] in ('original','far') else 'transparency'
+        if inspect_background_layer_png(raw,inp.get('aspectRatio'))['alpha']!=expected:
+            raise ValueError('BACKGROUND_LAYER_ALPHA_MISMATCH')
+        slot={k:inp[k] for k in (*SLOT_KEYS,'role','masterSha256','originalSha256','aspectRatio') if k in inp}
+        return slot,inp,data
+
+    def persist_publication(self,prepared):
+        slot,inp,data=prepared
+        return self.store('publish',{'slot':slot,'base64':data['base64']})
+
+    def verify_publication(self,prepared,saved):
+        _,inp,data=prepared
+        proof=self.image_proof(inp)
+        need(saved['receipt']==proof and proof['sha256']==data['sha256'])
+        return proof
 
 
-def serve(handler):
-    obj=getattr(handler.server,'workflow_background_layers',None)
-    if obj is None:return handler.respond(404,{'error':'BACKGROUND_LAYER_WORKFLOW_UNAVAILABLE'})
-    url=urlsplit(handler.path);op=url.path.rsplit('/',1)[-1]
-    if (handler.client_address[0]!='127.0.0.1' or handler.headers.get_all('Host')!=['127.0.0.1:'+str(handler.server.server_port)] or
-        handler.headers.get('Origin') is not None or url.query or handler.headers.get('Transfer-Encoding') is not None):
-        return handler.respond(403,{'error':'BACKGROUND_LAYER_INTERNAL_ONLY'})
-    try:
-        if handler.command=='GET' and op=='readiness':
-            active=obj.ready()
-            return handler.respond(200,{'capability':CAP,'createEnabled':active,'updateEnabled':active})
-        if handler.command!='POST' or op=='readiness':
-            return handler.respond(404,{'error':'BACKGROUND_LAYER_ROUTE_INVALID'})
-        if not obj.ready():return handler.respond(503,{'error':'BACKGROUND_LAYER_WORKFLOW_UNAVAILABLE'})
-        n=handler.headers.get('Content-Length','')
-        if (handler.headers.get_all('Content-Length')!=[n] or handler.headers.get('Content-Type')!='application/json' or
-            not n.isascii() or not n.isdecimal() or len(n)>9 or not 0<int(n)<=(MAX_BODY if op=='publish' else 16*1024)):
-            return handler.respond(400,{'error':'BACKGROUND_LAYER_BODY_INVALID'})
-        handler.connection.settimeout(20)
-        raw=handler.rfile.read(int(n))
-        if len(raw)!=int(n):return handler.respond(400,{'error':'BACKGROUND_LAYER_BODY_INVALID'})
-        return handler.respond(200,obj.operate(op,strict_json(raw)))
-    except ClaimDenied:return handler.respond(409,{'error':'BACKGROUND_LAYER_CLAIM_NOT_AVAILABLE'})
-    except FileNotFoundError:return handler.respond(404,{'error':'BACKGROUND_LAYER_NOT_FOUND'})
-    except (OSError,ValueError,KeyError,IndexError,TypeError):
-        return handler.respond(503,{'error':'BACKGROUND_LAYER_UNCONFIRMED'})
+_SERVICE='workflow_background_layers'
+_ERRORS='BACKGROUND_LAYER'
+def _operate(op):
+    return lambda service, packet: service.operate(op,packet)
+
+
+WORKFLOW_ROUTES=(
+    ((PATH+'/readiness',),Route(_SERVICE,'GET',_ERRORS,ready_response=lambda ready:
+        {'capability':CAP,'createEnabled':ready,'updateEnabled':ready})),
+    ((PATH+'/publish',),Route(_SERVICE,'POST',_ERRORS,limit=MAX_BODY,
+        artifact=Artifact(WRITER+'/publish',WorkflowBackgroundLayers.publication_claim,
+                          WorkflowBackgroundLayers.prepare_publication,
+                          WorkflowBackgroundLayers.persist_publication,
+                          WorkflowBackgroundLayers.verify_publication))),
+    *(( (PATH+'/'+op,),Route(_SERVICE,'POST',_ERRORS,limit=16*1024,action=_operate(op)))
+      for op in OPS if op not in ('readiness','publish')),
+)

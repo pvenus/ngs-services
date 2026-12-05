@@ -36,3 +36,21 @@ For every new Filex publication, test: direct transport must fail before I/O;
 valid publication has a saving marker at the actual writer call and clears it
 on completion; rejected media and an unreachable PDS yield retryable failure;
 a lost success response recovers the exact receipt without a second write.
+
+## PDS framework entry
+
+`http_server.Handler` dispatches internal workflow requests only through the PDS
+workflow registry. Add new requests as `Route` definitions in the registry,
+not as HTTP handlers or compatibility callbacks. For an artifact, supply an
+`Artifact` definition: the expected Filex route and the claim, validation,
+write and receipt-verification callbacks. The framework admits and parses the
+request and establishes the exact save reservation. It opens only the declared
+writer route for the duration of the write callback. The PDS Filex bridge
+rejects unregistered workflow writes; changing the suffix is not an escape.
+The provider / Worker / Filex contracts are not changed by this arrangement.
+
+The existing handler paths and existing nonstandard Filex paths are explicitly
+frozen in the compatibility inventory while their callbacks are migrated. Their
+special request-specific parsing and save semantics remain unchanged. The
+background-layer workflow has been migrated to the framework lifecycle, not
+just routed through the compatibility entry.
