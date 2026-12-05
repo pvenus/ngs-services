@@ -1,4 +1,5 @@
-import {layerTypes,layerSchemas,layerImageType,layerPublicTypes,layerImageKey,layerUnavailable,layerInvalid,validateLayer,layerManifest} from './background-layer-envelope.mjs';
+import {layerTypes,layerSchemas,layerImageType,layerPublicTypes,layerImageKey,layerUnavailable,layerInvalid,validateLayer,layerManifest,layerHash} from './background-layer-envelope.mjs';
+import {buildSingleLayerWorkflow} from './background-layer-single-workflow-plan.mjs';
 import {coordinateBackgroundLayers} from './background-layer-coordinator.mjs';
 import {storyTypes,storyTask,storyRef,validateStory} from './story-contract.mjs';
 import {actorTypes,actorTask,actorRef,validateActor} from './actor-contract.mjs';
@@ -123,7 +124,8 @@ export function buildPlan(row,{pixelPortraits=true,multiDependencies=false,split
 }
 
 function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true){
- if(layerPublicTypes.includes(row.requestType))return {payload,tasks:[]}; // children are separately registered by Planner
+ if(layerPublicTypes.includes(row.requestType))return {payload,tasks:buildSingleLayerWorkflow(JSON.parse(payload),row.officialRequestId,'0'.repeat(64)).tasks.map(
+  ({id,key,workerType,dependsOn,image:{index,id:asset,role}})=>({id,key:'background_layer_render_'+index,type:layerImageType,workerType,dependsOn,input:{index,id:asset,role}}))};
  if(row.requestType===layerImageType)return {payload,tasks:[{
   id:'workflow.task.'+sha(canonical([row.officialRequestId,layerImageKey])),key:layerImageKey,
   type:layerImageType,workerType:'image',dependsOn:null,input:JSON.parse(payload),
@@ -534,6 +536,7 @@ function hasExhaustedPortraitGraph(run,readTasks){
 }
 const failurePolicies=new Map([
  [layerImageType,hasExhaustedSingleTask],
+ ...layerPublicTypes.map(type=>[type,hasExhaustedPortraitGraph]),
  [npcI2vType,hasExhaustedSingleTask],
  [redrawType,hasExhaustedSingleTask],
  [spriteType,hasExhaustedPortraitGraph],
@@ -682,7 +685,7 @@ export class PlannerStore{
  async advanceBackgroundLayers(rs){
   if(!this.#backgroundLayerPorts)return {completed:0,failed:0,errors:0};
   const parents=this.db.prepare(`SELECT * FROM workflow_runs WHERE state='planned' AND reason IS NULL
-    AND request_type IN (?,?) ORDER BY registered_at,official_request_id LIMIT 8`).all(...layerPublicTypes);
+    AND request_type IN (?,?) AND NOT EXISTS (SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=workflow_runs.official_request_id) ORDER BY registered_at,official_request_id LIMIT 8`).all(...layerPublicTypes);
   const child=this.db.prepare("SELECT * FROM workflow_runs WHERE official_request_id=?"),
    tasks=this.db.prepare("SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 2");
   let completed=0,failed=0,errors=0;
@@ -713,6 +716,16 @@ export class PlannerStore{
     ORDER BY r.registered_at,r.official_request_id`).all();
    const evidence=this.db.prepare('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT ?');
    for(const row of candidates){
+    if(layerPublicTypes.includes(row.request_type)){
+     if(!this.#backgroundLayerPorts)continue;
+     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,8),byId=new Map(rows.map(t=>[t.task_id,t]));
+     if(!plan||rows.length!==plan.tasks.length)continue;
+     const payload=JSON.parse(row.payload), images=buildSingleLayerWorkflow(payload,row.official_request_id,'0'.repeat(64)).tasks;
+     if(!plan.tasks.every(t=>exactStoredTask(byId.get(t.id),t))||!images.every(t=>byId.get(t.id)?.result_ref===t.image.outputPath))continue;
+     result.push({official_request_id:row.official_request_id,
+      publication:{family:'background-layer-set',officialRequestId:row.official_request_id,bundleId:images[0].image.bundleId,count:images.length,revision:(payload.expectedRevision??0)+1}});
+     continue;
+    }
     if(row.request_type===layerImageType){
      if(!this.#backgroundLayerPorts)continue;
      const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,2);
@@ -921,6 +934,11 @@ export class PlannerStore{
  }
  async verifyCompletion({publication}){
   if(!publication)return true;
+  if(publication.family==='background-layer-set'){
+   try{const proof=await this.#backgroundLayerPorts?.publishSet({officialRequestId:publication.officialRequestId});
+    return proof?.ok===true&&proof.bundleId===publication.bundleId&&proof.count===publication.count&&proof.revision===publication.revision&&layerHash(proof.originalSha256);
+   }catch{return false;}
+  }
   if(publication.family===layerImageType){
    try{const receipt=await this.#backgroundLayerPorts?.readPublication({officialRequestId:publication.officialRequestId});
     return receipt?.status==='published'&&receipt.path===publication.resultRef;}

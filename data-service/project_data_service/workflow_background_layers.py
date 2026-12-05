@@ -71,6 +71,26 @@ def checked_image(db,request_id):
     return r,t,p
 
 
+def single_graph(db,request_id):
+    run,parent=planned(db,request_id,(CREATE,UPDATE))
+    rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 8',(request_id,)).fetchall()
+    desired=[{'id':'original','role':'original','direction':parent['scene']},*parent['layers']]
+    need(len(rows)==len(desired))
+    by_id={r['task_id']:r for r in rows}
+    graph=[]
+    for i,layer in enumerate(desired):
+        tid='workflow.task.'+digest([request_id,'background.layer.render-image',i,layer['id']])
+        t=by_id.get(tid)
+        need(t is not None and t['task_key']==TASK+'_'+str(i) and t['task_type']==IMAGE and t['worker_type']=='image' and
+             t['task_input']==wire({'index':i,'id':layer['id'],'role':layer['role']}).decode() and
+             t['depends_on_task_id']==(graph[-1][0]['task_id'] if i else None) and
+             all(t[k] is None for k in t.keys() if k.startswith('depends_on_task_id_')))
+        graph.append((t,{**layer,'index':i,'schemaVersion':SCHEMA[IMAGE],'parentId':request_id,
+                      'bundleId':parent.get('targetId',bundle_id(request_id)), 'projectId':'binari',
+                      'masterConceptId':MASTER,'title':parent['title']}))
+    return run,graph
+
+
 def get_design(snapshot):
     rows=snapshot.get('document',{}).get('sections',[])
     matches=[s for s in rows if s.get('id')==MASTER and s.get('title')=='배경(레이어) 디자인 설계']
@@ -110,6 +130,29 @@ class WorkflowBackgroundLayers:
              hs(row['sha256']) and sha256(row['markdown'].encode()).hexdigest()==row['sha256'])
         return row
 
+    def pin(self,request_id):
+        self.parent(request_id)
+        try:return self.current_pin(request_id)
+        except FileNotFoundError:
+            design=self.store('pin',{'officialRequestId':request_id,'design':get_design(self.concept_reader())})
+            need(design==self.current_pin(request_id))
+            return design
+
+    def single_inputs(self,request_id,index):
+        with self.planner.snapshot() as db:
+            _,graph=single_graph(db,request_id)
+        master=self.pin(request_id)['sha256']
+        original=previous=None
+        for task,slot in graph[:index+1]:
+            i=slot['index']
+            inp={**slot,'masterSha256':master,'originalSha256':original,'previousSha256':previous}
+            if i==index:return inp
+            need(task['status']=='completed' and task['result_ref']==result_ref(inp))
+            proof=self.image_proof(inp)
+            if i==0:original=proof['sha256']
+            previous=proof['sha256']
+        raise ValueError('BACKGROUND_LAYER_INDEX_INVALID')
+
     def image_proof(self,p):
         saved=self.store('result',{k:p[k] for k in SLOT_KEYS},missing=True)
         if saved is None:raise FileNotFoundError('BACKGROUND_LAYER_RESULT_MISSING')
@@ -123,8 +166,14 @@ class WorkflowBackgroundLayers:
 
     def prior(self,parent_id,index):
         with self.planner.snapshot() as db:
-            run,task,inp=checked_image(db,child_id(parent_id,index))
-            need(task['status']=='completed' and task['result_ref']==result_ref(inp))
+            single=db.execute('SELECT 1 FROM workflow_tasks WHERE official_request_id=?',(parent_id,)).fetchone()
+            if single:
+                _,graph=single_graph(db,parent_id)
+                task,_=graph[index]
+            else:
+                _,task,inp=checked_image(db,child_id(parent_id,index))
+        if single:inp=self.single_inputs(parent_id,index)
+        need(task['status']=='completed' and task['result_ref']==result_ref(inp))
         return inp,self.image_proof(inp)
 
     def validate_child(self,p):
@@ -146,16 +195,13 @@ class WorkflowBackgroundLayers:
     def operate(self,op,p):
         if op=='validate-child':
             need(exact(p,('child',)))
+            with self.planner.snapshot() as db:
+                need(db.execute('SELECT 1 FROM workflow_tasks WHERE official_request_id=?',(p['child']['parentId'],)).fetchone() is None)
             return {'ok':self.validate_child(p['child'])}
         if op in ('pin','result','set'):
             need(exact(p,('officialRequestId',)));request_id=p['officialRequestId']
             if op=='pin':
-                self.parent(request_id)
-                try:design=self.current_pin(request_id)
-                except FileNotFoundError:
-                    design=self.store('pin',{**p,'design':get_design(self.concept_reader())})
-                    need(design==self.current_pin(request_id))
-                return {'masterSha256':design['sha256']}
+                return {'masterSha256':self.pin(request_id)['sha256']}
             if op=='result':
                 with self.planner.snapshot() as db:
                     _,task,inp=checked_image(db,request_id)
@@ -171,8 +217,18 @@ class WorkflowBackgroundLayers:
                  [a['sha256'] for a in proof['assets']]==[r['sha256'] for r in receipts])
             return {'ok':True,'bundleId':bundle,'revision':prior+1,'originalSha256':receipts[0]['sha256'],'count':count}
         need(op in ('read','publish','reconcile') and exact(p,('claim','artifact') if op=='publish' else ('claim',)))
-        with exact_claim(self.planner,p['claim'],checked_image) as (_,inp):
-            self.validate_child(inp)
+        claim=p['claim']
+        def graph(db,request_id):
+            row=db.execute('SELECT request_type FROM workflow_runs WHERE official_request_id=?',(request_id,)).fetchone()
+            if row is None or row['request_type']==IMAGE:return checked_image(db,request_id)
+            run,tasks=single_graph(db,request_id)
+            matches=[(t,x) for t,x in tasks if t['task_id']==claim.get('taskId')]
+            need(len(matches)==1)
+            task,inp=matches[0]
+            return run,task,inp
+        with exact_claim(self.planner,claim,graph) as (request_id,inp):
+            if inp['parentId']==request_id:inp=self.single_inputs(request_id,inp['index'])
+            else:self.validate_child(inp)
             if op=='read':
                 out={'input':inp,'design':self.current_pin(inp['parentId'])}
                 if inp['index']:

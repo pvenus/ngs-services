@@ -1363,3 +1363,29 @@ test('Actor MCP intake preserves exact settings, idempotency, and editable Actor
  assert.ok(rows.every(r=>r.targetNpcId===created.officialRequestId));
  assert.equal((await api.workflow({limit:10})).result.structuredContent.requests.length,2);
 });
+
+test('OPS lists the layer set title and labels each already-registered child without rewriting payload',async t=>{
+ const layer=await import('./background-layer-envelope.mjs');
+ const {directory}=folder(t);
+ const inbox=openOfficialInbox(directory,{backgroundLayerEnabled:true,verifyBackgroundLayerChild:async()=>true});
+ t.after(()=>inbox.close());
+ const title='폐가 진입부',projectId='binari',masterSha256='a'.repeat(64);
+ const request={schemaVersion:layer.layerCreateSchema,projectId,title,scene:'기준 구도',
+  layers:[{id:'far',role:'far',direction:'하늘'},{id:'middle',role:'middle',direction:'숲'},{id:'near',role:'near',direction:'바위'}]};
+ const {officialRequestId:parentId}=inbox.register({sourceId:'local',requestType:layer.layerCreateType,idempotencyKey:'layer-name',payload:request});
+ inbox.updateStatus({officialRequestId:parentId,status:'planned'});
+ const bundleId=layer.layerSetId(parentId);
+ const idByRole=new Map();
+ for(const [index,role] of ['original','far','middle'].entries()){
+  const payload={schemaVersion:layer.layerImageSchema,projectId,parentId,bundleId,masterConceptId:layer.layerMasterConceptId,masterSha256,index,
+   id:index===0?'original':request.layers[index-1].id,role,title,direction:index===0?request.scene:request.layers[index-1].direction,
+   originalSha256:index===0?null:'b'.repeat(64),previousSha256:index===0?null:'b'.repeat(64)};
+  const result=await inbox.registerLayerChild({sourceId:'local',requestType:layer.layerImageType,idempotencyKey:layer.layerChildKey(parentId,index),payload});
+  idByRole.set(role,result.officialRequestId);
+ }
+ const byId=new Map(inbox.list({}).requests.map(row=>[row.officialRequestId,row]));
+ assert.equal(byId.get(parentId).targetName,title);
+ for(const [role,label] of [['original','메인 원본'],['far','원경'],['middle','중경']]){
+  const row=byId.get(idByRole.get(role));assert.equal(row.targetName,title+' · '+label);assert.equal(row.targetNpcId,bundleId);
+ }
+});

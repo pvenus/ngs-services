@@ -56,7 +56,8 @@ const workerNames={file:'파일',document:'문서',image:'이미지',animation:'
 const taskNames={audio_generate:'BGM 생성',audio_effect_generate:'효과음 생성',audio_effect_trim:'효과음 앞뒤 무음 제거',audio_separate:'음원 분리',delete:'기존 NPC 폴더 삭제',preset:'프리셋 생성',planning_representative:'대표 기획',
  portrait_representative:'대표 포트레이트',planning_idle:'아이들 기획',portrait_idle_reference:'아이들 기준 포트레이트',
  assembly_metadata:'조립·플레이 메타',map_start:'시작 맵',map_portals:'이동 연결',map_collisions:'충돌 영역',
- motion_2d_image:'2D 기준 이미지 생성',motion_2d_finalize:'2D 프리셋 최종 등록'};
+ background_layer_render_0:'메인 원본 생성',background_layer_render_1:'원경 레이어 생성',background_layer_render_2:'중경 레이어 생성',background_layer_render_3:'근경 레이어 생성',
+ background_layer_render:'배경 레이어 이미지 생성',motion_2d_image:'2D 기준 이미지 생성',motion_2d_finalize:'2D 프리셋 최종 등록'};
 const directionNames={n:'북',ne:'북동',e:'동',se:'남동',s:'남',sw:'남서',w:'서',nw:'북서'};
 function taskName(key){
  if(!key)return '—';
@@ -168,15 +169,38 @@ function retryButton(requestId,task,after,notice){
  });
  return button;
 }
+const layerRoles={original:'메인 원본',far:'원경',middle:'중경',near:'근경',occluder:'가림 레이어'};
+function drawLayerProgress(plan){
+ const rows=plan.map(step=>{
+  const tr=document.createElement('tr');
+  const state=step.status;
+  tr.dataset.taskState=state==='not_registered'?'pending':state;
+  const name=cell(layerRoles[step.role]||step.role);
+  if(step.requestId){const id=document.createElement('small');id.textContent=' '+step.requestId.slice(-10);name.append(id);}
+  const status=state==='not_registered'?'앞 단계 게시 대기':state==='registered'?'접수됨':progressLabels[state]||state;
+  tr.append(name,cell('이미지'),cell(status),
+   cell(Number.isInteger(step.retryCount)?step.retryCount+' / '+step.retryLimit:'—'),
+   cell(layerRoles[step.dependsOn]||'—'),cell('—'));
+  return tr;
+ });
+ const completed=plan.filter(step=>step.status==='completed').length;
+ const summary=$('progress-summary');
+ summary.className='';
+ summary.textContent='이미지 워크플로 '+plan.length+'건 · 완료 '+completed+'건 · 앞 이미지 게시 후 다음 요청 접수';
+ $('progress-list').hidden=false;
+ $('progress-rows').replaceChildren(...rows);
+ $('progress-updated').textContent='최근 조회 '+shortTime(Date.now());
+}
 function drawProgress(data){
  const selection=progressSelection;
- const signature=JSON.stringify([data.workflowState,data.tasks]);
+ const signature=JSON.stringify([data.workflowState,data.tasks,data.layerPlan]);
  const summary=$('progress-summary');
  if(selection.signature===signature&&summary.className!=='error'){
   $('progress-updated').textContent='최근 조회 '+shortTime(Date.now());
   return;
  }
  selection.signature=signature;
+ if(Array.isArray(data.layerPlan)){drawLayerProgress(data.layerPlan);return;}
  const tasks=data.tasks, keys=new Map(tasks.map(task=>[task.key,task])),counts={};
  const rows=tasks.map(task=>{
   const state=stateFor(task,keys,data.workflowState);

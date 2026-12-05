@@ -44,3 +44,7 @@ Produce only the mountain-gate pilot before any scale-up. Compare the QHD origin
 ### Pilot movement and reveal acceptance
 
 Use the original project proof camera and its actual limits, not an assumed pixel offset. In the no-shader pass compare four views: reference alignment, leftmost camera pose, rightmost camera pose, and the second-row reveal after the specific foreground cover clears. Capture the two traversals as well so brief gaps do not pass between stills. The far and middle art must extend continuously under whatever the actual camera or reveal uncovers. Derive hidden content from the same original’s structure, palette, light, and materials; leave visible anchors unchanged and keep the output canvas fixed. Inspect for gaps, old foreground silhouettes burned into the backing, and seams. Separately inspect premultiplied/filter edges: a clean edge does not recreate scenery missing behind a layer. Failures go back to layer artwork, not shader strength. This is part of the single pilot, with no live-map or pre-existing loop changes.
+
+### 현재 Local 생성 계약: 정식 요청 한 건
+
+새 요청은 원본과 함께 `far`, `middle`, `near`를 이 순서로 전부 작성한다. UI는 레이어별 요청 사항만 받고 ID·역할은 고정한다. 각 PNG는 원래 정식 요청 ID 아래에 완전한 의존성으로 계획되며, 이전 단계의 게시가 확인된 후 같은 원본으로 다음 단계가 실행된다. 내부 보관 슬롯의 식별자는 운영 기록을 위한 것이며 별도 정식 요청을 만들지 않는다. 기존 독립 하위 요청 방식으로 접수된 건만 종전 경로로 마무리한다. 생성·수정 모두 마지막 단계 검증 후 한 세트를 게시한다.

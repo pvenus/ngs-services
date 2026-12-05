@@ -45,7 +45,7 @@ const rs={call:async(tool,v)=>{
  if(tool==='request_background_layer_submit_image'){seen.push(v);return inbox.registerLayerChild(v);}
  throw Error(tool);
 }};
-const {runBackgroundLayerImage}=await import(workerPath);
+const {runBackgroundLayerImage,nextBackgroundLayerImage}=await import(workerPath);
 let count=0;
 const pds={
  readBackgroundLayer:claim=>call(parentPath+'/read',{claim}),
@@ -57,40 +57,47 @@ async function drive(requestType,payload) {
  assert.equal(parent.status,'registered');
  const accepted=await pollOnce(store,rs);
  assert.equal(accepted.pollError,false);
- const batch=[];
- for(let index=0;index<=payload.layers.length;index++){
-  const pending=inbox.workflowList({limit:8}).requests;
-  assert.equal(pending.length,1);
-  assert.equal(pending[0].payload.index,index);
-  assert.equal(pending[0].payload.parentId,parent.officialRequestId);
-  await pollOnce(store,rs);
-  const child=pending[0];
-  const task=store.db.prepare('SELECT task_id FROM workflow_tasks WHERE official_request_id=?').get(child.officialRequestId);
+ const roles=['original','far','middle','near'];
+ const tasks=store.db.prepare('SELECT task_id,task_key,depends_on_task_id FROM workflow_tasks WHERE official_request_id=? ORDER BY task_key').all(parent.officialRequestId);
+ assert.equal(tasks.length,4);
+ assert.deepEqual(tasks.map(t=>t.depends_on_task_id),[null,...tasks.slice(0,-1).map(t=>t.task_id)]);
+ let original;
+ for(let index=0;index<roles.length;index++){
+  const next=nextBackgroundLayerImage(dbPath);
+  assert.equal(next.officialRequestId,parent.officialRequestId);
+  assert.equal(next.taskId,tasks[index].task_id);
   assert.equal(inbox.workflowList({limit:8}).requests.length,0);
-  const output=await runBackgroundLayerImage({dbPath,officialRequestId:child.officialRequestId,
-   taskId:task.task_id,pds,renderBackgroundLayer:async data=>{
-    assert.equal(data.role,child.payload.role);
-    if(index)assert.equal(data.reference.sha256,batch[0].sha256);else assert.equal(data.reference,undefined);
-    return readFileSync(fixtureDir+'/'+(count*4+index)+'.png');
+  if(index<3){
+   const early=await runBackgroundLayerImage({dbPath,officialRequestId:parent.officialRequestId,
+    taskId:tasks[index+1].task_id,pds,renderBackgroundLayer:async()=>assert.fail('early dispatch')});
+   assert.equal(early.state,'not_claimable');
+  }
+  const image=readFileSync(fixtureDir+'/'+(count*4+index)+'.png');
+  if(!index)original=(await import('node:crypto')).createHash('sha256').update(image).digest('hex');
+  const output=await runBackgroundLayerImage({dbPath,officialRequestId:parent.officialRequestId,
+   taskId:next.taskId,pds,renderBackgroundLayer:async data=>{
+    assert.equal(data.role,roles[index]);
+    if(index)assert.equal(data.reference.sha256,original);else assert.equal(data.reference,undefined);
+    return image;
    }});
   assert.equal(output.state,'completed',JSON.stringify(output));
-  batch.push(await ports.readPublication({officialRequestId:child.officialRequestId}));
   const checked=await pollOnce(store,rs);
   assert.equal(checked.pollError,false);
+  assert.equal(inbox.list({status:'completed'}).requests.some(x=>x.officialRequestId===parent.officialRequestId),index===3);
  }
- assert.equal(inbox.list({status:'completed'}).requests.some(x=>x.officialRequestId===parent.officialRequestId),true);
- assert.equal(store.db.prepare('SELECT count(*) n FROM workflow_tasks WHERE official_request_id=?').get(parent.officialRequestId).n,0);
  count++;
- return batch[0].bundleId;
+ const out=await ports.publishSet({officialRequestId:parent.officialRequestId});
+ return out.bundleId;
 }
+
 try{
  const source={schemaVersion:'ngs.background-layer-workflow.v1',projectId:'binari',title:'폐가 진입',
-  scene:'높은 산과 어두운 초저녁',layers:[{id:'valley',role:'far',direction:'원경 산'},{id:'forest',role:'middle',direction:'솔숲'}, {id:'edge',role:'near',direction:'가장자리 돌'}]};
+  scene:'높은 산과 어두운 초저녁',layers:[{id:'far',role:'far',direction:'원경 산'},{id:'middle',role:'middle',direction:'솔숲'}, {id:'near',role:'near',direction:'가장자리 돌'}]};
  const target=await drive(layerCreateType,source);
  const revised=await drive(layerUpdateType,{...source,schemaVersion:'ngs.background-layer-update.v1',
   title:'폐가 진입 수정',expectedRevision:1,targetId:target});
  assert.equal(revised,target);
- assert.equal(seen.length,8);
+ assert.equal(seen.length,0);
  console.log(JSON.stringify({target,children:seen.map(x=>x.payload.role)}));
 } finally{store.close();inbox.close();}
 """
@@ -144,4 +151,4 @@ class BackgroundLayerFixture(UnifiedFixture):
         row=json.loads(head);self.assertEqual(row['revision'],2)
         self.assertEqual(len(list((root/target/'versions').iterdir())),2)
         self.assertEqual(len(list((root/target).glob('*.png'))),8)
-        self.assertEqual(summary['children'],['original','far','middle','near']*2)
+        self.assertEqual(summary['children'],[])

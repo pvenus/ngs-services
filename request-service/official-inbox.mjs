@@ -1,4 +1,4 @@
-import {layerPublicTypes,layerTypes,layerImageType,layerUnavailable,layerChildUnauthorized,validateLayerChildAgainstParent} from './background-layer-envelope.mjs';
+import {layerPublicTypes,layerTypes,layerImageType,layerUnavailable,layerInvalid,layerChildUnauthorized,validateLayerChildAgainstParent} from './background-layer-envelope.mjs';
 /** Standalone Request Service registration ledger, never the workflow/Common database. */
 import {closeSync,constants,lstatSync,mkdirSync,openSync,realpathSync} from 'node:fs';
 import {dirname,isAbsolute,join,resolve} from 'node:path';
@@ -120,6 +120,10 @@ export function openOfficialInbox(directory,{now=Date.now,readSpaceRequest,propI
      if(!evidence||!isSite&&!isPlannerChild&&prior.state!=='registered')
       throw Error('OFFICIAL_REQUEST_IDEMPOTENCY_CONFLICT');
     }else{
+     if(layerPublicTypes.includes(kind)){
+      const layers=JSON.parse(payload).layers,roles=['far','middle','near'];
+      if(layers.length!==roles.length||!roles.every((role,i)=>layers[i].id===role&&layers[i].role===role))throw Error(layerInvalid);
+     }
      if(isPlannerChild){
       const child=JSON.parse(payload),parent=layerParent.get(child.parentId);
       if(!parent||parent.state!=='planned'||!layerPublicTypes.includes(parent.request_type))

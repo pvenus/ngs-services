@@ -167,3 +167,27 @@ class ProgressTests(unittest.TestCase):
         with started(S.server(0,request_progress=self.reader)) as p:
             self.assertEqual(get(p,ROOT+'?requestId='+A)[0],503)
         self.assertEqual(list(self.db.parent.iterdir()),before)
+
+    def test_layer_parent_projects_order_and_only_existing_child_requests(self):
+        from hashlib import sha256
+        def digest(v): return sha256(json.dumps(v,separators=(',',':')).encode()).hexdigest()
+        key='background.layer.'+digest(['background.layer.workflow',A,0])
+        child_id='request.official.'+digest(['request.official.v1','local','binari',key])
+        with sqlite3.connect(self.db) as db:
+            db.execute('ALTER TABLE workflow_runs ADD COLUMN request_type TEXT')
+            value={'layers':[{'id':'valley','role':'far','direction':'PRIVATE'},
+                             {'id':'wood','role':'middle','direction':'PRIVATE'},
+                             {'id':'edges','role':'near','direction':'PRIVATE'}]}
+            db.execute("UPDATE workflow_runs SET request_type=?,payload=? WHERE official_request_id=?",
+                       ('background.layer.workflow',json.dumps(value),A))
+            db.execute('DELETE FROM workflow_tasks WHERE official_request_id=?',(A,))
+            db.execute('INSERT INTO workflow_runs VALUES (?,?,?,?)',(child_id,'planned',
+                       json.dumps({'parentId':A,'index':0,'role':'original','id':'original'}),'background.layer.image'))
+            db.execute("INSERT INTO workflow_tasks VALUES (?,?,?,'background.layer.image','image','completed',NULL,100,NULL,'PRIVATE')",
+                       ('single',child_id,'background_layer_render'))
+        data=self.reader(A)
+        self.assertEqual(data['tasks'],[])
+        self.assertEqual([step['status'] for step in data['layerPlan']],['completed','not_registered','not_registered','not_registered'])
+        self.assertEqual([step['role'] for step in data['layerPlan']],['original','far','middle','near'])
+        self.assertEqual([step['requestId'] for step in data['layerPlan']],[child_id,None,None,None])
+        self.assertNotIn('PRIVATE',json.dumps(data))

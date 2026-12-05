@@ -1,5 +1,6 @@
 """Exact owner-local, read-only projection of the dedicated workflow planner."""
 from contextlib import closing
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
@@ -60,6 +61,54 @@ def _identity(path):
     if not header.startswith(b'SQLite format 3\0') or header[18:20] != b'\x01\x01':
         raise ProgressUnavailable()
     return entry.st_dev, entry.st_ino
+
+
+LAYER_PARENT_TYPES = {'background.layer.workflow', 'background.layer.update'}
+LAYER_ROLES = {'far', 'middle', 'near', 'occluder'}
+
+
+def _layer_plan(db, request_id, run_fields, task_fields):
+    if not {'request_type', 'payload'} <= run_fields:
+        return None
+    kind, raw = db.execute('SELECT request_type,payload FROM workflow_runs WHERE official_request_id=?', (request_id,)).fetchone()
+    if kind not in LAYER_PARENT_TYPES:
+        return None
+    if type(raw) is not str or len(raw.encode('utf-8')) > CANONICAL_PAYLOAD_BYTES:
+        raise ProgressUnavailable()
+    value = json.loads(raw)
+    specs = value.get('layers') if type(value) is dict else None
+    if (type(specs) is not list or not 2 <= len(specs) <= 6 or
+            any(type(spec) is not dict or spec.get('role') not in LAYER_ROLES or
+                not TASK_LABEL.fullmatch(spec.get('id', '')) for spec in specs)):
+        raise ProgressUnavailable()
+    result = []
+    def digest(fields):
+        return sha256(json.dumps(fields, separators=(',', ':')).encode('utf-8')).hexdigest()
+    for index, spec in enumerate([{'role':'original','id':'original'}, *specs]):
+        key = 'background.layer.' + digest(['background.layer.workflow', request_id, index])
+        oid = 'request.official.' + digest(['request.official.v1','local','binari',key])
+        prev = result[-1]['role'] if result else None
+        child = db.execute('SELECT request_type,payload,state FROM workflow_runs WHERE official_request_id=?', (oid,)).fetchone()
+        item={'index':index,'role':spec['role'],'layerId':spec['id'],'dependsOn':prev,'requestId':None,'status':'not_registered'}
+        if child is not None:
+            child_kind, raw_child, child_state = child
+            actual = json.loads(raw_child)
+            if (child_kind!='background.layer.image' or child_state not in RUN_STATES or
+                    actual.get('parentId')!=request_id or actual.get('index')!=index or
+                    actual.get('role')!=spec['role'] or actual.get('id')!=spec['id']):
+                raise ProgressUnavailable()
+            item.update(requestId=oid,status='registered')
+            save = 'save_started_at' if 'save_started_at' in task_fields else 'NULL'
+            retry = 'retry_count' if 'retry_count' in task_fields else 'NULL'
+            limit = 'retry_limit' if 'retry_limit' in task_fields else 'NULL'
+            rows=db.execute(f'SELECT status,{save},{retry},{limit} FROM workflow_tasks WHERE official_request_id=? AND task_key=? LIMIT 2',
+                            (oid,'background_layer_render')).fetchall()
+            if len(rows)!=1 or rows[0][0] not in TASK_STATES:
+                raise ProgressUnavailable()
+            status, saving, count, retry_limit = rows[0]
+            item.update(status='saving' if status=='running' and saving is not None else status, retryCount=count, retryLimit=retry_limit)
+        result.append(item)
+    return result
 
 
 def read_progress(request_id, path=WORKFLOW_DB):
@@ -127,10 +176,14 @@ def read_progress(request_id, path=WORKFLOW_DB):
                     if len(ids)>1:
                         tasks[-1]['dependencies']=[labels[parent] for parent in ids]
                 payload = {'workflowState':run[0], 'tasks':tasks}
+                run_fields = {r[1] for r in db.execute('PRAGMA table_info(workflow_runs)')}
+                layer_plan = None if tasks else _layer_plan(db, request_id, run_fields, fields)
+                if layer_plan is not None:
+                    payload['layerPlan'] = layer_plan
             if _identity(path) != identity:
                 raise ProgressUnavailable()
             return payload
-    except (OSError, RuntimeError, sqlite3.Error) as exc:
+    except (OSError, RuntimeError, ValueError, TypeError, sqlite3.Error) as exc:
         raise ProgressUnavailable() from exc
 
 

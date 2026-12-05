@@ -1,0 +1,42 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {outputSchema} from './background-layer-chain.mjs';
+import {buildSingleLayerWorkflow,bindLayerTaskClaim,layerSingleImageTaskType} from './background-layer-single-workflow-plan.mjs';
+const official='request.official.'+'a'.repeat(64);
+const template=JSON.parse(readFileSync(new URL('../docs/background-layer-pilot.example.json',import.meta.url)));
+const plan=buildSingleLayerWorkflow(template.payload,official,'b'.repeat(64));
+const hash=i=>String(i+1).repeat(64);
+const published=i=>{
+ const {image}=plan.tasks[i];
+ return {schemaVersion:outputSchema,status:'published',childKey:image.idempotencyKey,parentId:official,bundleId:image.bundleId,
+  index:i,path:image.outputPath,sha256:hash(i),originalSha256:i===0?null:hash(0),
+  width:2560,height:1440,alpha:image.expectedAlpha,masterSha256:plan.masterSha256};
+};
+test('one official request pre-plans four separately claimable one-image tasks in sequence',()=>{
+ assert.equal(plan.officialRequestId,official);
+ assert.deepEqual(plan.tasks.map(t=>t.image.role),['original','far','middle','near']);
+ assert.equal(new Set(plan.tasks.map(t=>t.id)).size,4);
+ assert.equal(new Set(plan.tasks.map(t=>t.officialRequestId)).size,1);
+ assert.ok(plan.tasks.every((task,i)=>task.officialRequestId===official&&task.type===layerSingleImageTaskType&&
+   task.workerType==='image'&&task.dependsOn===(i===0?null:plan.tasks[i-1].id)));
+});
+test('each later task waits for actual predecessor publication but always references the original',()=>{
+ const receipts=new Map(), [orig,far,middle,near]=plan.tasks.map(t=>t.id);
+ assert.equal(bindLayerTaskClaim(plan,orig,receipts).referenceSha256,null);
+ assert.throws(()=>bindLayerTaskClaim(plan,far,receipts),/PREDECESSOR_UNPUBLISHED/);
+ receipts.set(orig,{...published(0),status:'stored'});
+ assert.throws(()=>bindLayerTaskClaim(plan,far,receipts),/PUBLISH_BINDING_INVALID/);
+ receipts.set(orig,published(0));
+ assert.equal(bindLayerTaskClaim(plan,far,receipts).referenceSha256,hash(0));
+ assert.throws(()=>bindLayerTaskClaim(plan,orig,receipts),/ALREADY_PUBLISHED/);
+ assert.throws(()=>bindLayerTaskClaim(plan,middle,receipts),/PREDECESSOR_UNPUBLISHED/);
+ receipts.set(far,published(1));receipts.set(middle,published(2));
+ const last=bindLayerTaskClaim(plan,near,receipts);
+ assert.equal(last.officialRequestId,official);
+ assert.equal(last.referenceSha256,hash(0));
+ assert.equal(last.previousSha256,hash(2));
+ const tampered={...published(2),originalSha256:hash(1)};
+ receipts.set(middle,tampered);
+ assert.throws(()=>bindLayerTaskClaim(plan,near,receipts),/PUBLISH_BINDING_INVALID/);
+});

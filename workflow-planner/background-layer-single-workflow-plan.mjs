@@ -1,0 +1,40 @@
+/** One official request, multiple ordered one-PNG tasks. Not an intake adapter. */
+import {createHash} from 'node:crypto';
+import {buildLayerImagePlan, verifyLayerPublication} from './background-layer-chain.mjs';
+
+export const layerSingleImageTaskType='background.layer.render-image';
+const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
+const failure=code=>Error('BACKGROUND_LAYER_GRAPH_'+code);
+
+export function buildSingleLayerWorkflow(request,officialRequestId,masterSha256){
+ const images=buildLayerImagePlan(request,officialRequestId,masterSha256);
+ const ids=images.map(image=>'workflow.task.'+hash([officialRequestId,layerSingleImageTaskType,image.index,image.id]));
+ if(new Set(ids).size!==ids.length)throw failure('DUPLICATE_TASK');
+ return Object.freeze({officialRequestId,bundleId:images[0].bundleId,masterSha256,
+  tasks:Object.freeze(images.map((image,index)=>{
+   const key='background_layer_'+String(index).padStart(2,'0')+'_'+image.id.replaceAll('-','_');
+   return Object.freeze({id:ids[index],officialRequestId,key,type:layerSingleImageTaskType,
+    workerType:'image',dependsOn:index===0?null:ids[index-1],image});
+  }))});
+}
+
+// The planned task input has stable identities but no speculative original SHA.
+// Real published bytes are resolved at claim, not when writing the graph.
+// A partially stored/rendered/failed predecessor must not unblock the next task.
+export function bindLayerTaskClaim(workflow,taskId,receiptByTask){
+ if(!(receiptByTask instanceof Map))throw failure('RECEIPTS_INVALID');
+ const index=workflow.tasks.findIndex(t=>t.id===taskId);
+ if(index<0)throw failure('TASK_NOT_FOUND');
+ let originalSha256=null,previousSha256=null;
+ for(const task of workflow.tasks.slice(0,index)){
+  const proof=receiptByTask.get(task.id);
+  if(!proof)throw failure('PREDECESSOR_UNPUBLISHED');
+  const verified=verifyLayerPublication(task.image,proof,originalSha256);
+  if(task.image.index===0)originalSha256=verified.sha256;
+  previousSha256=verified.sha256;
+ }
+ const {image}=workflow.tasks[index];
+ if(receiptByTask.has(taskId))throw failure('ALREADY_PUBLISHED');
+ return Object.freeze({officialRequestId:workflow.officialRequestId,taskId,image,
+  originalSha256,previousSha256,referenceSha256:originalSha256});
+}
