@@ -112,3 +112,15 @@ test('named NPC animation folder deletion is planned as one exact pinned operati
   assert.throws(()=>plan({schemaVersion,projectId,target:{...target,path},expected}));
  assert.throws(()=>plan({schemaVersion,projectId,target,expected:{...expected,revision:1}}));
 });
+
+test('published background layer deletion plans exactly one pinned set folder',()=>{
+ const target={root:'canonical-files/binari/cinematics/background-layer-sets',path:'background.layers.'+'a'.repeat(64),kind:'directory'};
+ const expected={revision:2,officialRequestId:'request.official.'+'b'.repeat(64)};
+ const plan=payload=>buildPlan({officialRequestId:'request.official.'+'c'.repeat(64),requestType:'file.delete',
+  schemaVersion:payload.schemaVersion,projectId:'binari',payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:1});
+ const payload={schemaVersion:'ngs.file-delete.v1',projectId:'binari',target,expected};
+ assert.deepEqual(plan(payload).tasks.map(({key,type,workerType,input})=>({key,type,workerType,input})),
+  [{key:'file_delete',type:'file.delete',workerType:'file',input:{target,expected}}]);
+ for(const path of ['meta',target.path+'/source.json',expected.officialRequestId])
+  assert.throws(()=>plan({...payload,target:{...target,path}}));
+});

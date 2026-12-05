@@ -11,6 +11,7 @@ from server import Conflict
 ROUTE = '/v1/workflow/background-layers'
 BASE = 'background-layer-sets'
 CATALOG = BASE + '/meta/content.json'
+LAYER_DELETE_ROOT='canonical-files/binari/cinematics/background-layer-sets'
 CATALOG_SCHEMA = 'ngs.background-layer-folder-catalog.v1'
 MASTER = 'category.add.f32e8c81a6de299eb8dca2007545cdfc'
 RECEIPT = 'ngs.background-layer-published.v1'
@@ -275,6 +276,58 @@ def archive(store,packet):
     return proof
 
 
+def remove_background_layer_folder(store,command):
+    """Delete exactly the selected published folder through the common recoverable move."""
+    from types import SimpleNamespace
+    from single_target_delete import PinnedDeleteRejected,SingleTargetDelete,validate_target
+    try:
+        need(exact(command,('operationId','target','expected')))
+        target=validate_target(command['target']);expected=command['expected'];operation=command['operationId']
+        need(target['root']==LAYER_DELETE_ROOT and target['kind']=='directory' and bundle(target['path'])
+             and match(operation,r'workflow[.]task[.][a-f0-9]{64}') and exact(expected,('revision','officialRequestId'))
+             and type(expected['revision']) is int and 1<=expected['revision']<2**53 and oid(expected['officialRequestId']))
+    except (ValueError,KeyError) as exc:raise PinnedDeleteRejected('layer delete binding') from exc
+    bid=target['path'];marker=f'{BASE}/.deleted/{bid}.json'
+    with store.lock():
+        try:
+            frozen=load(store,marker,4096)
+            need(frozen is None or frozen==command)
+            catalog=load(store,CATALOG)
+            need(exact(catalog,('schemaVersion','entries','itemIds')) and catalog['schemaVersion']==CATALOG_SCHEMA
+                 and type(catalog['entries']) is dict and type(catalog['itemIds']) is list
+                 and len(set(catalog['itemIds']))==len(catalog['itemIds']) and set(catalog['itemIds'])==set(catalog['entries']))
+            entry=catalog['entries'].get(bid)
+            if entry is not None:
+                raw=store._read(store.layout_path(f'{BASE}/{bid}/source.json'),64*1024)
+                current=json.loads(raw)
+                need(entry.get('sha256')==sha(raw) and current.get('id')==bid and
+                     all(current.get(k)==v and entry.get(k)==v for k,v in expected.items()))
+                for other in catalog['itemIds']:
+                    if other==bid:continue
+                    need(bundle(other))
+                    data=store._read(store.layout_path(f'{BASE}/{other}/source.json'),64*1024)
+                    need(sha(data)==catalog['entries'][other].get('sha256'))
+                    ref=json.loads(data).get('reference')
+                    need(ref is None or ref.get('bundleId')!=bid)
+            else:
+                need(frozen is not None)
+        except (FileNotFoundError,NotADirectoryError,ValueError,TypeError,KeyError) as exc:
+            raise PinnedDeleteRejected('stale or referenced layer set before moving') from exc
+        if frozen is None:dump(store,marker,command)
+        # Publish the catalog change first: no canonical index points at the move.
+        # The durable fence makes a retry after either step deterministic.
+        if entry is not None:
+            entries={key:value for key,value in catalog['entries'].items() if key!=bid}
+            dump(store,CATALOG,{**catalog,'entries':entries,'itemIds':sorted(entries)})
+        return SingleTargetDelete(SimpleNamespace(root=store.layout_path(BASE)),LAYER_DELETE_ROOT).remove_locked(
+            {'operationId':operation,'target':target})
+
+
+def assert_bundle_live(store,bid):
+    if bundle(bid) and load(store,f'{BASE}/.deleted/{bid}.json',4096) is not None:
+        raise Conflict('BACKGROUND_LAYER_DELETED')
+
+
 def call(store, operation, packet):
     with store.lock():
         if operation=='archive':return archive(store,packet)
@@ -295,13 +348,17 @@ def call(store, operation, packet):
             return pin
         if operation=='publish':
             slot=packet.get('slot')
-            if type(slot) is dict and oid(slot.get('parentId')):assert_not_archived(store,slot['parentId'])
+            if type(slot) is dict and oid(slot.get('parentId')):
+                assert_not_archived(store,slot['parentId'])
+                assert_bundle_live(store,slot.get('bundleId'))
             return publish_image(store,packet)
         if operation in ('result','source'):
             need(exact(packet,('bundleId','parentId','index','id')) and slot_valid(packet))
             row,raw=read_image(store,packet)
             return row if operation=='result' else {**row,'base64':base64.b64encode(raw).decode('ascii')}
         if operation=='set':
-            if oid(packet.get('parentId')):assert_not_archived(store,packet['parentId'])
+            if oid(packet.get('parentId')):
+                assert_not_archived(store,packet['parentId'])
+                assert_bundle_live(store,packet.get('bundleId'))
             return publish_set(store,packet)
         raise ValueError('BACKGROUND_LAYER_STORAGE_INVALID')

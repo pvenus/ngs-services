@@ -673,7 +673,7 @@ def serve(storage_root: Path, host: str, port: int):
             def prop_delete_ready():
                 with writer('props') as conn:return conn.capabilities().get('workflowPinnedPropFolderDeleteV1') is True
             roots[PROP_ROOT]=storage_provider(planner,lambda:writer('props'),prop_delete_ready)
-        from .workflow_file_delete import BACKGROUND_ROOT,MAP_ROOT,ASSEMBLY_ROOT,ACTOR_ROOT,MOTION_ROOT,UI_ROOT,TITLE_ROOT,EFFECT_ROOT,NPC_ANIMATION_ITEM_ROOT,NPC_PORTRAIT_GROUP_ROOT
+        from .workflow_file_delete import BACKGROUND_ROOT,MAP_ROOT,LAYER_ROOT,ASSEMBLY_ROOT,ACTOR_ROOT,MOTION_ROOT,UI_ROOT,TITLE_ROOT,EFFECT_ROOT,NPC_ANIMATION_ITEM_ROOT,NPC_PORTRAIT_GROUP_ROOT
         if background_delete=='1':
             from .workflow_file_delete import storage_provider
             from .filex_writer_binding import writer
@@ -696,6 +696,9 @@ def serve(storage_root: Path, host: str, port: int):
             def map_delete_ready():
                 with writer('cinematics') as conn:return conn.capabilities().get('workflowPinnedMapFolderDeleteV1') is True
             roots[MAP_ROOT]=storage_provider(planner,lambda:writer('cinematics'),map_delete_ready,root=MAP_ROOT)
+            def layer_delete_ready():
+                with writer('cinematics') as conn:return conn.capabilities().get('workflowPinnedBackgroundLayerFolderDeleteV1') is True
+            roots[LAYER_ROOT]=storage_provider(planner,lambda:writer('cinematics'),layer_delete_ready,root=LAYER_ROOT)
         if host=='127.0.0.1' and hasattr(server,'workflow_delete'):
             from .workflow_file_delete import storage_provider
             from .filex_writer_binding import writer
@@ -746,7 +749,7 @@ def serve(storage_root: Path, host: str, port: int):
                 npc_animation_item_delete_ready,root=NPC_ANIMATION_ITEM_ROOT)
             roots[NPC_PORTRAIT_GROUP_ROOT]=storage_provider(planner,lambda:writer('npc'),
                 npc_portrait_group_delete_ready,root=NPC_PORTRAIT_GROUP_ROOT)
-        server.single_target_delete=SingleTargetDelete(roots,planner=planner,dedicated=[k for k in roots if k in (BACKGROUND_ROOT,MAP_ROOT,ASSEMBLY_ROOT,ACTOR_ROOT,MOTION_ROOT,UI_ROOT,TITLE_ROOT,EFFECT_ROOT,NPC_ANIMATION_ITEM_ROOT,NPC_PORTRAIT_GROUP_ROOT,'canonical-files/binari/cinematics')])
+        server.single_target_delete=SingleTargetDelete(roots,planner=planner,dedicated=[k for k in roots if k in (BACKGROUND_ROOT,LAYER_ROOT,MAP_ROOT,ASSEMBLY_ROOT,ACTOR_ROOT,MOTION_ROOT,UI_ROOT,TITLE_ROOT,EFFECT_ROOT,NPC_ANIMATION_ITEM_ROOT,NPC_PORTRAIT_GROUP_ROOT,'canonical-files/binari/cinematics')])
     representative_enabled=os.environ.get('PDS_WORKFLOW_PLAN_REPRESENTATIVE','0')
     if representative_enabled not in ('0','1'):raise ValueError('WORKFLOW_REPRESENTATIVE_OPT_IN')
     if representative_enabled=='1':

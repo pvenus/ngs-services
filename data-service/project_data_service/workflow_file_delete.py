@@ -24,6 +24,8 @@ PORTRAIT_GROUP_PATH=r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}/(?:sta
 MOTION_ROOT='canonical-files/binari/motion-presets'
 MOTION_ID=r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}'
 BACKGROUND_ROOT='canonical-files/binari/cinematics/backgrounds'
+LAYER_ROOT='canonical-files/binari/cinematics/background-layer-sets'
+LAYER_ID=r'background\.layers\.[a-f0-9]{64}'
 MAP_ROOT='canonical-files/binari/cinematics/maps'
 ACTOR_ROOT='canonical-files/binari/cinematics/actors'
 ASSEMBLY_ROOT='canonical-files/binari/cinematics/assemblies'
@@ -165,11 +167,19 @@ def authorize_for(planner,root):
             need((target['kind']=='directory' and re.fullmatch(r'[a-f0-9]{64}',target['path']) or
                   target['kind']=='file' and re.fullmatch(r'[a-f0-9]{64}\.(?:png|json)',target['path'])) and keys(expected,('sourceRequestId',))
                  and type(expected['sourceRequestId']) is str and re.fullmatch(r'request\.official\.[a-f0-9]{64}',expected['sourceRequestId']))
-        elif root in (MAP_ROOT,ASSEMBLY_ROOT,ACTOR_ROOT):
-            need(target['kind']=='directory' and re.fullmatch(MAP_ID,target['path']) and
+        elif root in (MAP_ROOT,ASSEMBLY_ROOT,ACTOR_ROOT,LAYER_ROOT):
+            need(target['kind']=='directory' and re.fullmatch(LAYER_ID if root==LAYER_ROOT else MAP_ID,target['path']) and
                  keys(expected,('revision','officialRequestId')) and type(expected['revision']) is int and
                  1<=expected['revision']<2**53 and type(expected['officialRequestId']) is str and
                  re.fullmatch(MAP_ID,expected['officialRequestId']))
+            if root==LAYER_ROOT:
+                active=db.execute("""SELECT 1 FROM workflow_runs r LEFT JOIN workflow_tasks t USING(official_request_id)
+                  WHERE r.project_id='binari' AND r.reason IS NULL AND r.state IN ('awaiting_rs','planned')
+                  AND r.request_type IN ('background.layer.workflow','background.layer.update')
+                  AND (json_extract(r.payload,'$.targetId')=? OR json_extract(r.payload,'$.reference.bundleId')=?)
+                  AND (t.status IS NULL OR t.status IN ('pending','running','saving') OR
+                       t.status='failed' AND t.retry_count<t.retry_limit) LIMIT 1""",(target['path'],target['path'])).fetchone()
+                need(active is None)
         elif root==MOTION_ROOT:
             preset=target['path']
             need(target['kind']=='directory' and re.fullmatch(MOTION_ID,preset)
