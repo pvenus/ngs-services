@@ -336,7 +336,7 @@ console.log(payloadSha256);s.close();"""
         parent='request.official.'+'7'*64
         raws={v:png(i,2560,1440) for i,v in enumerate(('original','spiritual'),25)}
         refs={v:sha(raw) for v,raw in raws.items()}
-        for v,title in (('original','비영안'),('spiritual','영안')):
+        for v,title in (('original','비영안'),('spiritual','영적 시야')):
             raw=raws[v]
             meta={'schemaVersion':'ngs.background-source-result.v2','projectId':'binari','title':'안채 · '+title,
                   'officialRequestId':'request.official.'+digest([parent,'background_'+v]),'parentRequestId':parent,

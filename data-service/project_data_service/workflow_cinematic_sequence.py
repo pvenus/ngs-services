@@ -377,14 +377,17 @@ class WorkflowCinematicSequence(WorkflowCinematic):
             parent=identity.get('parentRequestId')
             need(identity.get('schemaVersion')=='ngs.background-source-result.v2' and identity.get('variant')=='original' and
                  identity.get('title','').endswith(' · 비영안') and identity.get('sha256')==anchor and
-                 (identity['width'],identity['height'])==QHD and match(parent,OFFICIAL) and len(refs)==1)
+                 (identity['width'],identity['height'])==QHD and match(parent,OFFICIAL) and len(refs)==1 and
+                 identity.get('officialRequestId')=='request.official.'+digest([parent,'background_original']))
             variant,source=next(iter(refs.items()))
             if variant=='normal':need(source==anchor)
             else:
                 need(variant=='spiritual')
                 linked=self.background_call('/identity',{'sourceSha256':source})
                 need(linked.get('schemaVersion')=='ngs.background-source-result.v2' and linked.get('variant')=='spiritual' and
-                     linked.get('parentRequestId')==parent and linked.get('sourceSha256')==anchor and linked.get('sha256')==source and (linked['width'],linked['height'])==QHD)
+                     linked.get('parentRequestId')==parent and linked.get('sourceSha256')==anchor and linked.get('sha256')==source and
+                     linked.get('officialRequestId')=='request.official.'+digest([parent,'background_spiritual']) and
+                     linked.get('title')==title.removesuffix(' · 비영안')+' · 영적 시야' and (linked['width'],linked['height'])==QHD)
             return {'ok':True}
         if v3:need(identity.get('schemaVersion')=='ngs.background-source-result.v2')
         if identity.get('schemaVersion')=='ngs.background-source-result.v2':
