@@ -5,7 +5,7 @@ import json
 import os
 import re
 
-from background_layer_png import inspect_background_layer_png, MAX_BYTES
+from background_layer_png import inspect_background_layer_png, MAX_BYTES, RATIO_WIDTH
 from server import Conflict
 
 ROUTE = '/v1/workflow/background-layers'
@@ -132,7 +132,8 @@ def read_image(store, slot):
          receipt['parentId'] == slot['parentId'] and digest(receipt['sha256']) and
          receipt['childKey'] == child_key(slot['parentId'], slot['index']))
     raw = read_asset(store, slot['bundleId'], receipt['sha256'])
-    info = inspect_background_layer_png(raw)
+    info = inspect_background_layer_png(raw,saved.get('aspectRatio'))
+    need(slot.get('aspectRatio',saved.get('aspectRatio'))==saved.get('aspectRatio'))
     need(saved['bytes'] == len(raw) and exact(info, ('width', 'height', 'alpha', 'hasVisiblePixels')) and
          all(info[k] == receipt[k] for k in ('width', 'height', 'alpha')))
     return saved, raw
@@ -140,22 +141,25 @@ def read_image(store, slot):
 
 def publish_image(store, packet):
     slot = packet.get('slot')
+    ratio=slot.get('aspectRatio') if type(slot) is dict else None
+    keys=('bundleId','parentId','index','id','role','originalSha256','masterSha256')
     need(exact(packet, ('slot','base64')) and slot_valid(slot) and
-         exact(slot,('bundleId','parentId','index','id','role','originalSha256','masterSha256')) and
+         exact(slot,(*keys,'aspectRatio') if ratio is not None else keys) and
+         (ratio is None or slot['index']>0 and ratio in RATIO_WIDTH) and
          slot['role'] in ROLES and digest(slot['masterSha256']) and
          (slot['id']=='original' and slot['role']=='original' and slot['originalSha256'] is None if slot['index']==0
           else slot['id']!='original' and slot['role']!='original' and digest(slot['originalSha256'])))
     raw = decode_png(packet['base64'])
-    info = inspect_background_layer_png(raw)
+    info = inspect_background_layer_png(raw,ratio)
     need(info['alpha'] == ('opaque' if slot['role'] in ('original','far') else 'transparency'))
     receipt = receipt_for(slot, raw, info)
     need(receipt['sha256'] != slot['originalSha256'])
     pin = load(store, f'{BASE}/.pins/{slot["parentId"]}.json')
     need(valid_pin(pin) and pin['sha256']==slot['masterSha256'])
     if slot['index']:
-        parent, _ = read_image(store, {**slot,'id':'original','index':0})
+        parent, _ = read_image(store, {'bundleId':slot['bundleId'],'parentId':slot['parentId'],'id':'original','index':0})
         need(parent['receipt']['sha256']==slot['originalSha256'])
-    saved = {'receipt':receipt,'bytes':len(raw),'role':slot['role']}
+    saved = {'receipt':receipt,'bytes':len(raw),'role':slot['role'],**({'aspectRatio':ratio} if ratio is not None else {})}
     path = asset_path(slot['bundleId'], receipt['sha256'])
     prior = load(store, slot_path(slot), 4096)
     if prior is not None and prior != saved:
@@ -171,7 +175,9 @@ def publish_image(store, packet):
 def publish_set(store,packet):
     base=('parentId','bundleId','expectedRevision','title','scene','layers','publishedAt')
     grouped='depthGroup' in packet or 'reference' in packet
-    need(exact(packet,(*base,'depthGroup','reference') if grouped else base) and
+    ratio=packet.get('aspectRatio')
+    fields=(*base,'depthGroup','reference') if grouped else base
+    need(exact(packet,(*fields,'aspectRatio') if ratio is not None else fields) and (ratio is None or grouped and ratio in RATIO_WIDTH) and
          oid(packet['parentId']) and bundle(packet['bundleId']) and
          type(packet['expectedRevision']) is int and packet['expectedRevision']>=0 and type(packet['publishedAt'])is int and
          packet['publishedAt']>0 and type(packet['title'])is str and 0<len(packet['title'])<=105 and
@@ -194,16 +200,18 @@ def publish_set(store,packet):
     for index,layer in enumerate([{'id':'original','role':'original'},*layers]):
         slot={**{k:packet[k] for k in ('parentId','bundleId')},'index':index,'id':layer['id']}
         saved, raw = read_image(store,slot);receipt=saved['receipt']
-        need(saved['role']==layer['role'] and receipt['originalSha256']==original and
+        need(saved['role']==layer['role'] and receipt['originalSha256']==original and saved.get('aspectRatio')==(ratio if index else None) and
              (index==0 or receipt['masterSha256']==master))
         if index==0:original,master=receipt['sha256'],receipt['masterSha256']
-        assets.append({'id':layer['id'],'role':layer['role'],'sha256':receipt['sha256'],'bytes':len(raw)})
+        assets.append({'id':layer['id'],'role':layer['role'],'sha256':receipt['sha256'],'bytes':len(raw),
+                       **({'width':receipt['width'],'height':receipt['height']} if grouped else {})})
     row={'id':packet['bundleId'],'title':packet['title'],'scene':packet['scene'],'layers':layers,
          'revision':packet['expectedRevision']+1,'publishedAt':packet['publishedAt'],'assets':assets,
          'officialRequestId':packet['parentId']}
     if grouped:
         need(original==reference['sha256'])
         row.update(depthGroup=group,reference=reference)
+        if ratio is not None:row['aspectRatio']=ratio
     cat=load(store,CATALOG) or {'schemaVersion':CATALOG_SCHEMA,'itemIds':[],'entries':{}}
     need(exact(cat,('schemaVersion','itemIds','entries')) and cat['schemaVersion']==CATALOG_SCHEMA and
          type(cat['itemIds'])is list and type(cat['entries'])is dict and len(cat['itemIds'])<=512 and

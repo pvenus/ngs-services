@@ -100,7 +100,7 @@ try{
   title:'폐가 진입 수정',expectedRevision:1,targetId:target});
  assert.equal(revised.bundleId,target);
  const reference={bundleId:target,officialRequestId:base.officialRequestId,sha256:base.originalSha256};
- const group=(depthGroup,roles)=>({...source,depthGroup,reference,title:depthGroup+' 연출',
+ const group=(depthGroup,roles)=>({...source,depthGroup,reference,aspectRatio:depthGroup==='far'?'2:1':'3:1',title:depthGroup+' 연출',
   layers:roles.map((role,i)=>({id:depthGroup+'-0'+(i+1),role,direction:'새 공간 연출'}))});
  const far=await drive(layerCreateType,group('far',['far','middle','middle']));
  const near=await drive(layerCreateType,group('near',['near','near']));
@@ -111,8 +111,8 @@ try{
 } finally{store.close();inbox.close();}
 """
 
-def png(index,transparent):
-    w,h=2560,1440
+def png(index,transparent,shape=(2560,1440)):
+    w,h=shape
     rgb=bytes((70+index,30,77));colors=rgb+b'\xff' if transparent else rgb
     row=bytes([0])+colors+((rgb+b'\x00') if transparent else rgb)*(w-1)
     def chunk(kind,raw):
@@ -145,7 +145,9 @@ class BackgroundLayerFixture(UnifiedFixture):
         origin=f'http://127.0.0.1:{app.server_port}'
         with urlopen(origin+PATH+'/readiness') as r:self.assertEqual(json.load(r).get('createEnabled'),True)
         original_operate=app.workflow_background_layers.operate
-        for i in range(16):(self.root/f'{i}.png').write_bytes(png(i,i%4>=2 or i>=13))
+        for i in range(16):
+            shape=(640,320) if 9<=i<=11 else (900,300) if 13<=i<=14 else (2560,1440)
+            (self.root/f'{i}.png').write_bytes(png(i,i%4>=2 or i>=13,shape))
         result=subprocess.run([*NODE,MAIN,str(db),str(self.root/'inbox'),origin,
             (workers/'workflow-production/image/background-layer-worker.mjs').as_uri(),str(self.root)],
             cwd=REPO,capture_output=True,timeout=180,text=True)
@@ -160,6 +162,9 @@ class BackgroundLayerFixture(UnifiedFixture):
             self.assertEqual(group['depthGroup'],name)
             self.assertEqual(group['reference'],summary['reference'])
             self.assertEqual(group['assets'][0]['sha256'],summary['reference']['sha256'])
+            self.assertEqual((group['assets'][0]['width'],group['assets'][0]['height']),(2560,1440))
+            self.assertEqual(group['aspectRatio'],'2:1' if name=='far' else '3:1')
+            self.assertTrue(all((x['width'],x['height'])==((640,320) if name=='far' else (900,300)) for x in group['assets'][1:]))
             self.assertEqual(len(group['assets']),counts)
         head=(root/target/'source.json').read_bytes()
         self.assertEqual(catalog['entries'][target]['sha256'],hashlib.sha256(head).hexdigest())

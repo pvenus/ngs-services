@@ -5,7 +5,7 @@ import json
 import re
 from urllib.parse import urlsplit
 
-from .background_layer_png import inspect_background_layer_png,MAX_BYTES
+from .background_layer_png import inspect_background_layer_png,MAX_BYTES,valid_layer_geometry
 from .filex_writer_binding import writer as connect
 from .workflow_cinematic import optionally_save
 from .workflow_cinematic_sequence import exact_claim, strict_json
@@ -87,7 +87,8 @@ def single_graph(db,request_id):
              all(t[k] is None for k in t.keys() if k.startswith('depends_on_task_id_')))
         graph.append((t,{**layer,'index':i,'schemaVersion':SCHEMA[IMAGE],'parentId':request_id,
                       'bundleId':parent.get('targetId',bundle_id(request_id)), 'projectId':'binari',
-                      'masterConceptId':MASTER,'title':parent['title']}))
+                      'masterConceptId':MASTER,'title':parent['title'],
+                      **({'aspectRatio':parent['aspectRatio']} if i and 'aspectRatio' in parent else {})}))
     return run,graph
 
 
@@ -173,7 +174,7 @@ class WorkflowBackgroundLayers:
              m['schemaVersion']=='ngs.background-layer-published.v1' and m['status']=='published' and
              m['childKey']==child_key(p['parentId'],p['index']) and all(m[k]==p[k] for k in ('parentId','bundleId','index','masterSha256','originalSha256')) and
              m['path']==result_ref(p) and hs(m['sha256']) and m['sha256']!=p['originalSha256'] and
-             m['width']==2560 and m['height']==1440 and m['alpha']==('opaque' if p['role'] in ('original','far') else 'transparency'))
+             valid_layer_geometry(m['width'],m['height'],p.get('aspectRatio')) and m['alpha']==('opaque' if p['role'] in ('original','far') else 'transparency'))
         return m
 
     def prior(self,parent_id,index):
@@ -234,7 +235,7 @@ class WorkflowBackgroundLayers:
             count=len(parent['layers'])+1
             receipts=[self.prior(request_id,i)[1] for i in range(count)]
             bundle=parent.get('targetId',bundle_id(request_id));prior=parent.get('expectedRevision',0)
-            grouped={k:parent[k] for k in ('depthGroup','reference')} if 'depthGroup' in parent else {}
+            grouped={k:parent[k] for k in ('depthGroup','reference','aspectRatio') if k in parent}
             proof=self.store('set',{**grouped,'parentId':request_id,'bundleId':bundle,'expectedRevision':prior,
                 'title':parent['title'],'scene':parent['scene'],'layers':parent['layers'],'publishedAt':max(1,row['registered_at'])})
             need(proof['id']==bundle and proof['officialRequestId']==request_id and proof['revision']==prior+1 and
@@ -276,9 +277,9 @@ class WorkflowBackgroundLayers:
             need(sha256(raw).hexdigest()==data['sha256'] and data['sha256']!=inp['originalSha256'] and
                  (not reuse or self.shared_reference(parent)['sha256']==data['sha256']))
             expected='opaque' if inp['role'] in ('original','far') else 'transparency'
-            need(inspect_background_layer_png(raw)['alpha']==expected)
+            need(inspect_background_layer_png(raw,inp.get('aspectRatio'))['alpha']==expected)
             with optionally_save(self.planner,p['claim'],True):
-                slot={k:inp[k] for k in (*SLOT_KEYS,'role','masterSha256','originalSha256')}
+                slot={k:inp[k] for k in (*SLOT_KEYS,'role','masterSha256','originalSha256','aspectRatio') if k in inp}
                 saved=self.store('publish',{'slot':slot,'base64':data['base64']})
                 proof=self.image_proof(inp)
                 need(saved['receipt']==proof and proof['sha256']==data['sha256'])

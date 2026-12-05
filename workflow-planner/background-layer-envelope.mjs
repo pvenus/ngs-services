@@ -26,6 +26,7 @@ const id=v=>typeof v==='string'&&/^[a-z][a-z0-9-]{0,35}$/u.test(v)&&v!=='origina
 const publicKeys=['schemaVersion','projectId','title','scene','layers'];
 const updateKeys=[...publicKeys,'targetId','expectedRevision'];
 const groupedKeys=['depthGroup','reference'];
+export const layerAspectRatios=Object.freeze(['2:1','3:1','4:1']);
 export const backgroundDepthGroups=Object.freeze(['far','near']);
 export const depthLayerRole=(group,index)=>group==='far'?(index===0?'far':'middle'):'near';
 function validGroup(v){
@@ -38,7 +39,9 @@ const imageKeys=['schemaVersion','projectId','parentId','bundleId','masterConcep
 export function validateLayer(type,v,project='binari'){
  const grouped=layerPublicTypes.includes(type)&&(Object.hasOwn(v??{},'depthGroup')||Object.hasOwn(v??{},'reference'));
  const base=type===layerCreateType?publicKeys:type===layerUpdateType?updateKeys:imageKeys;
- if(!layerTypes.includes(type)||!exact(v,grouped?[...base,...groupedKeys]:base)||grouped&&!validGroup(v)||
+ const ratio=Object.hasOwn(v??{},'aspectRatio');
+ const expected=[...base,...(grouped?groupedKeys:[]),...(ratio?['aspectRatio']:[])];
+ if(!layerTypes.includes(type)||!exact(v,expected)||grouped&&!validGroup(v)||ratio&&(!layerAspectRatios.includes(v.aspectRatio)||!grouped&&(type!==layerImageType||v.index===0))||
     v.projectId!==project||project!=='binari'||v.schemaVersion!==layerSchemas[type]||!text(v.title,105))throw Error(layerInvalid);
  if(type===layerImageType){
   if(!layerOfficial(v.parentId)||!setId(v.bundleId)||v.masterConceptId!==layerMasterConceptId||!layerHash(v.masterSha256)||
@@ -78,7 +81,7 @@ const digestSchema={type:'string',pattern:'^[a-f0-9]{64}$'};
 const groupFields={depthGroup:{enum:['far','near']},reference:object({
  bundleId:{type:'string',pattern:'^background[.]layers[.][a-f0-9]{64}$'},
  officialRequestId:{type:'string',pattern:'^request[.]official[.][a-f0-9]{64}$'},sha256:digestSchema})};
-const publicSchema=fields=>({anyOf:[object(fields),object({...fields,...groupFields,layers:{...fields.layers,minItems:1}})]});
+const publicSchema=fields=>({anyOf:[object(fields),...([false,true].map(ratio=>object({...fields,...groupFields,layers:{...fields.layers,minItems:1},...(ratio?{aspectRatio:{enum:layerAspectRatios}}:{})}))) ]});
 const sourceFields={projectId:literal('binari'),title:string(105),scene:string(1400),layers:{type:'array',minItems:2,maxItems:6,
  items:object({id:string(36),role:{enum:layerRoles},direction:string(650)})}};
 export const layerJsonSchemas=Object.freeze({
