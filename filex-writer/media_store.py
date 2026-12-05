@@ -503,7 +503,7 @@ def seq_manifest(m):
   group=m['group']
   require(type(group)is dict and set(group)=={'requestId','variant','backgroundSha256'} and
    cinematic_match(group['requestId'],CINEMATIC_ID) and cinematic_match(group['backgroundSha256'],CINEMATIC_DIGEST) and
-   group['variant'] in ('cinematic','spiritual','pixel') and m['officialRequestId']==(group['requestId'] if bg_derived else 'request.official.'+
+   group['variant'] in ('normal','cinematic','spiritual','pixel') and m['officialRequestId']==(group['requestId'] if bg_derived else 'request.official.'+
    sha(json.dumps([group['requestId'],'background_animation_'+group['variant']],separators=(',',':')).encode())),'sequence group integrity')
  return m
 
@@ -983,6 +983,11 @@ class CinematicProjectStore(CinematicPlaybackStore):
     # A hidden unedited original is a valid scene reference only after the
     # complete source family exists. It is still not an animation input.
     pid=parent['parentRequestId']
+    if parent['title'].endswith(' · 비영안'):
+     spirit=self._result_source('request.official.'+sha(wire([pid,'background_spiritual'])),True)
+     require(spirit.get('variant')=='spiritual' and spirit.get('parentRequestId')==pid and
+      spirit['sourceSha256']==parent['sha256'],'background vision pair incomplete')
+     return
     roles={'original':'background_original','spiritual':'background_spiritual','pixel-draft':'background_pixel_generate'}
     family={v:self._result_source('request.official.'+sha(wire([pid,k])),True) for v,k in roles.items()}
     family['pixel']=self._result_source(pid,True)
@@ -1112,7 +1117,13 @@ class CinematicProjectStore(CinematicPlaybackStore):
     owner=self._result_source(oid,True)
     require(owner['sha256']==digest,'background folder ownership changed')
     members=[owner]
-    if owner['schemaVersion']==BACKGROUND_VARIANT_SCHEMA:
+    if owner['schemaVersion']==BACKGROUND_VARIANT_SCHEMA and owner['variant']=='original' and owner['title'].endswith(' · 비영안'):
+     parent=owner['parentRequestId']
+     spirit=self._result_source('request.official.'+sha(wire([parent,'background_spiritual'])),True)
+     require(spirit.get('variant')=='spiritual' and spirit.get('parentRequestId')==parent and
+      spirit['sourceSha256']==owner['sha256'],'background vision pair binding changed')
+     members.append(spirit)
+    elif owner['schemaVersion']==BACKGROUND_VARIANT_SCHEMA:
      require(owner['variant']=='pixel' and owner['parentRequestId']==oid,'background folder target not canonical')
      peers={}
      for variant,key in {'original':'background_original','spiritual':'background_spiritual',

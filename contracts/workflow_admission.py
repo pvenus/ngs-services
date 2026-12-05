@@ -119,6 +119,16 @@ def validate_aggregate(request,request_type):
      raise ValueError('NPC_NAMED_ANIMATION_REQUEST_INVALID')
     seen.add(name.lower())
   return
+ if request_type=='background.vision.workflow':
+  limits={'title':105,'timeOfDay':80,'season':80,'mood':160,'color':120,'location':160,'requirements':900,'additionalNotes':900,'spiritualRequirements':900}
+  pin=request.get('sourceSceneSha256')
+  if (schema!='ngs.background-vision-workflow.v1' or request.get('projectId')!='binari' or
+      set(request)-{'sourceSceneSha256'}!={'schemaVersion','projectId',*limits} or
+      any(type(request[k])is not str or not (0 if k=='additionalNotes' else 1)<=len(request[k])<=limit or
+          request[k]!=request[k].strip() for k,limit in limits.items()) or
+      'sourceSceneSha256' in request and (type(pin)is not str or not re.fullmatch('[a-f0-9]{64}',pin))):
+   raise ValueError('BACKGROUND_GENERATION_REQUEST_INVALID')
+  return
  if request_type=='background.pixel.workflow':
   limits={'title':105,'timeOfDay':80,'season':80,'mood':160,'color':120,'location':160,'requirements':900,'additionalNotes':900}
   optional={'sourceSceneSha256'} if schema=='ngs.background-pixel-workflow.v2' else set()
@@ -132,12 +142,16 @@ def validate_aggregate(request,request_type):
   return
  if request_type=='background.animation.workflow':
   refs=request.get('references');anchor=request.get('backgroundSha256')
-  permitted={'spiritual','pixel'} if schema=='ngs.background-animation-workflow.v3' else {'cinematic','pixel'}
-  if (schema not in ('ngs.background-animation-workflow.v2','ngs.background-animation-workflow.v3') or
+  split=schema=='ngs.background-animation-workflow.v4'
+  permitted={'normal','spiritual'} if split else {'spiritual','pixel'} if schema=='ngs.background-animation-workflow.v3' else {'cinematic','pixel'}
+  if (schema not in ('ngs.background-animation-workflow.v2','ngs.background-animation-workflow.v3','ngs.background-animation-workflow.v4') or
       set(request)!={'schemaVersion','projectId','backgroundSha256','references','motionPrompt','playback'} or request.get('projectId')!='binari' or
-      type(anchor)is not str or not re.fullmatch('[a-f0-9]{64}',anchor) or type(refs)is not dict or not refs or not set(refs)<=permitted or
+      type(anchor)is not str or not re.fullmatch('[a-f0-9]{64}',anchor) or type(refs)is not dict or not refs or split and len(refs)!=1 or not set(refs)<=permitted or
       any(type(x)is not str or not re.fullmatch('[a-f0-9]{64}',x) for x in refs.values()) or len(set(refs.values()))!=len(refs) or
       type(request['motionPrompt'])is not str or not request['motionPrompt'].strip() or type(request['playback'])is not dict):
+   raise ValueError('BACKGROUND_ANIMATION_REQUEST_INVALID')
+  if split and (request['playback']!={'durationFrames':17,'speedCurve':[{'frame':0,'rate':1}],'cameraCurve':[{'frame':0,'zoom':1,'x':.5,'y':.5}]} or
+      not request['motionPrompt'].startswith('Continuous seamless ambient loop, static camera. ')):
    raise ValueError('BACKGROUND_ANIMATION_REQUEST_INVALID')
   return
  if request_type=='npc.workflow':

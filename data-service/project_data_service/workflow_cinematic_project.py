@@ -29,6 +29,9 @@ SPIRITUAL='background-spiritual'
 V2_MODES=(ORIGINAL,SPIRITUAL,DRAFT,PIXEL)
 ALL_PIXEL_MODES=tuple(dict.fromkeys((*PIXEL_MODES,*V2_MODES)))
 V2_SCHEMA='ngs.background-pixel-workflow.v2'
+VISION_TYPE='background.vision.workflow'
+VISION_SCHEMA='ngs.background-vision-workflow.v1'
+VISION_MODES=(ORIGINAL,SPIRITUAL)
 V2_VARIANT={ORIGINAL:'original',SPIRITUAL:'spiritual',DRAFT:'pixel-draft',PIXEL:'pixel'}
 V2_PARENT={SPIRITUAL:ORIGINAL,DRAFT:ORIGINAL,PIXEL:DRAFT}
 SOURCE_MODES=(SOURCE,CROP,*ALL_PIXEL_MODES)
@@ -105,12 +108,14 @@ def validate_input(mode,v,v2=False):
 def graph(mode,db,oid):
     need(match(oid,OFFICIAL));c=CONFIG[mode]
     r=db.execute('SELECT * FROM workflow_runs WHERE official_request_id=?',(oid,)).fetchone()
-    need(r is not None and r['request_type']==c['type'] and r['project_id']=='binari'
+    vision=r is not None and r['request_type']==VISION_TYPE and r['schema_version']==VISION_SCHEMA
+    need(r is not None and (r['request_type']==c['type'] or vision and mode in VISION_MODES) and r['project_id']=='binari'
          and r['state']=='planned' and r['reason'] in (None,'RS_COMPLETED'))
-    v2=mode in ALL_PIXEL_MODES and r['schema_version']==V2_SCHEMA
-    modes=V2_MODES if v2 else PIXEL_MODES if mode in ALL_PIXEL_MODES else (mode,)
+    v2=mode in ALL_PIXEL_MODES and (vision or r['schema_version']==V2_SCHEMA)
+    modes=VISION_MODES if vision else V2_MODES if v2 else PIXEL_MODES if mode in ALL_PIXEL_MODES else (mode,)
     need(mode in modes and (v2 or r['schema_version']==c['schema']))
     raw=r['payload'].encode('utf8');p=strict_json(raw)
+    if vision:need('spiritualRequirements' in p)
     input_fields=(*c['input'],*(('references',) if mode==SOURCE and 'references' in p else ()))
     fields=('schemaVersion','projectId',*input_fields)
     need(keys(p,(*fields,*(k for k in ('sourceSceneSha256','spiritualRequirements') if k in p)) if v2 else fields) and
@@ -129,7 +134,7 @@ def graph(mode,db,oid):
         parent=V2_PARENT.get(stage) if v2 else None
         dependency=('workflow.task.'+digest([oid,CONFIG[parent]['key']]) if parent else None) if v2 else previous
         need(t is not None and t['task_id']=='workflow.task.'+digest([oid,key]) and
-             t['task_type']==c['type'] and t['worker_type']==spec['worker'] and
+             t['task_type']==r['request_type'] and t['worker_type']==spec['worker'] and
              t['depends_on_task_id']==dependency and validate_input(stage,strict_json(t['task_input'].encode('utf8')),v2)==inp)
         previous=t['task_id']
     return r,by_key[c['key']],inp
@@ -175,6 +180,13 @@ class WorkflowCinematicProject(WorkflowCinematic):
     @staticmethod
     def publication_id(oid,mode):
         return 'request.official.'+digest([oid,CONFIG[mode]['key']]) if mode in (CINE_BG,DRAFT,ORIGINAL,SPIRITUAL) else oid
+    def title_suffix(self,oid,mode=None):
+        mode=mode or self.mode
+        if mode==ORIGINAL:
+            with self.planner.snapshot() as db:
+                run=db.execute('SELECT request_type FROM workflow_runs WHERE official_request_id=?',(oid,)).fetchone()
+            if run and run['request_type']==VISION_TYPE:return ' · 비영안'
+        return PIXEL_SUFFIX.get(mode,'')
     def predecessor(self,oid,inp,mode=None):
         mode=mode or self.mode
         v2='sourceSceneSha256' in inp
@@ -187,7 +199,7 @@ class WorkflowCinematicProject(WorkflowCinematic):
         source_id=self.publication_id(oid,stage)
         m=self.provider('/result',{'officialRequestId':source_id},missing=True)
         prior=self.predecessor(oid,inp,stage) if v2 else None
-        need(task['result_ref']==source_result(m,source_id,inp['title']+PIXEL_SUFFIX[stage],stage,
+        need(task['result_ref']==source_result(m,source_id,inp['title']+self.title_suffix(oid,stage),stage,
             parent=oid if v2 else None,source=prior))
         return m['sha256']
 
@@ -203,12 +215,12 @@ class WorkflowCinematicProject(WorkflowCinematic):
             parent=item['parentRequestId']
             original_id=self.publication_id(parent,ORIGINAL)
             need(item['officialRequestId']==original_id and item.get('projectId')=='binari')
-            checker=WorkflowCinematicProject(self.planner,PIXEL,writer_factory=self.writer_factory)
+            checker=WorkflowCinematicProject(self.planner,SPIRITUAL if item['title'].endswith(' · 비영안') else PIXEL,writer_factory=self.writer_factory)
             checker.result({'officialRequestId':parent})
             with self.planner.snapshot() as db:
                 _,old_task,old_inp=graph(ORIGINAL,db,parent)
                 need(old_task['status']=='completed' and old_task['result_ref']==source_result(
-                    item,original_id,old_inp['title']+PIXEL_SUFFIX[ORIGINAL],ORIGINAL,
+                    item,original_id,old_inp['title']+self.title_suffix(parent,ORIGINAL),ORIGINAL,
                     parent=parent,source=old_inp['sourceSceneSha256']))
         if include_bytes:return {'sha256':digest,'base64':base64.b64encode(self.pixel_source(digest,True)).decode('ascii')}
     def source_reference_context(self,references):
@@ -282,7 +294,7 @@ class WorkflowCinematicProject(WorkflowCinematic):
         if self.mode in SOURCE_MODES:
             save_id=self.publication_id(oid,self.mode)
             m=self.provider('/result',{'officialRequestId':save_id},missing=True)
-            title=inp['title']+PIXEL_SUFFIX.get(self.mode,'')
+            title=inp['title']+self.title_suffix(oid)
             v2='sourceSceneSha256' in inp
             source=self.predecessor(oid,inp) if v2 else None
             if v2 and self.mode==PIXEL:
@@ -334,7 +346,7 @@ class WorkflowCinematicProject(WorkflowCinematic):
                 return raw
             if op=='asset':return self.pixel_source(source,include_bytes=True)
             save_id=self.publication_id(oid,self.mode)
-            title=None if self.mode==ARCHIVE else inp['title']+PIXEL_SUFFIX.get(self.mode,'')
+            title=None if self.mode==ARCHIVE else inp['title']+self.title_suffix(oid)
 
             if op=='reconcile':
                 value=self.provider('/reconcile',{'officialRequestId':save_id,'claimStamp':p['claim']['claimStamp']})

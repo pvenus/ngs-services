@@ -39,7 +39,7 @@ import {buildPropGeneratePlan,exactPropTask,isPropRef,isPropScaleKey,propKeys,pr
 import {propCompletionCandidate,verifyPropPublicationProof} from './prop-package-proof.mjs';
 import {propImageType,propImageKey,propImageInvalid,propImageUnavailable,validatePropImage,validPropImageRef} from './prop-image-envelope.mjs';
 
-import {cinematicType,cinematicTask,cinematicTaskType,cinematicInvalid,cinematicUnavailable,cinematicResultRef,validateCinematic,cinematicSequenceType,cinematicSequenceTask,cinematicSequenceTaskType,cinematicSequenceResultRef,nativeCinematicPlayback,validateCinematicSequence,cinematicPlaybackType,cinematicPlaybackTask,cinematicPlaybackResultRef,validateCinematicPlaybackUpdate,cinematicSourceType,backgroundPixelType,backgroundAnimationType,backgroundAnimationKeys,backgroundAnimationStages,backgroundAnimationStageSchema,backgroundAnimationSpiritualSchema,backgroundPixelStageSchema,sequenceOperations,cinematicArchiveType,propAnimationRemoveType,extraCinematicTypes,extraCinematicRequests,validateExtraCinematic,allCinematicTypes,uiAssetTypes} from './cinematic-envelope.mjs';
+import {cinematicType,cinematicTask,cinematicTaskType,cinematicInvalid,cinematicUnavailable,cinematicResultRef,validateCinematic,cinematicSequenceType,cinematicSequenceTask,cinematicSequenceTaskType,cinematicSequenceResultRef,nativeCinematicPlayback,validateCinematicSequence,cinematicPlaybackType,cinematicPlaybackTask,cinematicPlaybackResultRef,validateCinematicPlaybackUpdate,cinematicSourceType,backgroundPixelType,backgroundVisionType,backgroundAnimationType,backgroundAnimationKeys,backgroundAnimationStages,backgroundAnimationStageSchema,backgroundAnimationSpiritualSchema,backgroundAnimationSplitSchema,backgroundPixelStageSchema,sequenceOperations,cinematicArchiveType,propAnimationRemoveType,extraCinematicTypes,extraCinematicRequests,validateExtraCinematic,allCinematicTypes,uiAssetTypes} from './cinematic-envelope.mjs';
 import {verifyCinematicReadback,verifyCinematicSequenceReadback,verifyCinematicPlaybackReadback,verifyExtraCinematicReadback} from './cinematic-readback.mjs';
 export const spriteFrameStages=['position','reorder','delete-renumber'];
 const spriteFrameKey=stage=>'sprite_frames_'+stage.replace('-','_');
@@ -203,7 +203,7 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
  if(extraCinematicTypes.includes(row.requestType)){
   const cfg=extraCinematicRequests[row.requestType],input=Object.fromEntries(cfg.fields.map(k=>[k,row.payload[k]]));
   if(row.requestType===cinematicSourceType&&Object.hasOwn(row.payload,'references'))input.references=row.payload.references;
-  if(row.requestType===backgroundAnimationType&&[backgroundAnimationStageSchema,backgroundAnimationSpiritualSchema].includes(row.schemaVersion)){
+  if(row.requestType===backgroundAnimationType&&[backgroundAnimationStageSchema,backgroundAnimationSpiritualSchema,backgroundAnimationSplitSchema].includes(row.schemaVersion)){
    const id=key=>'workflow.task.'+sha(canonical([row.officialRequestId,key]));
    return {payload,tasks:Object.entries(backgroundAnimationKeys).filter(([variant])=>Object.hasOwn(input.references,variant)).flatMap(([variant,base])=>
     backgroundAnimationStages[variant].map((stage,i,chain)=>({id:id(base+'_'+stage),key:base+'_'+stage,type:sequenceOperations[stage],workerType:'animation',
@@ -214,6 +214,12 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
     id:'workflow.task.'+sha(canonical([row.officialRequestId,key])),key,type:backgroundAnimationType,workerType:'animation',dependsOn:null,
     input:{backgroundSha256:input.backgroundSha256,variant,sourceSha256:input.references[variant],motionPrompt:input.motionPrompt,playback:input.playback}
    }))};
+  }
+  if(row.requestType===backgroundVisionType){
+   const id=key=>'workflow.task.'+sha(canonical([row.officialRequestId,key]));
+   const stageInput={...input,sourceSceneSha256:row.payload.sourceSceneSha256??null};
+   return {payload,tasks:['background_original','background_spiritual'].map((key,i)=>({
+    id:id(key),key,type:row.requestType,workerType:'image',dependsOn:i?id('background_original'):null,input:stageInput}))};
   }
   if(row.requestType===backgroundPixelType){
    const v2=row.schemaVersion===backgroundPixelStageSchema;
@@ -519,6 +525,7 @@ const failurePolicies=new Map([
  [redrawType,hasExhaustedSingleTask],
  [spriteType,hasExhaustedPortraitGraph],
  [backgroundPixelType,hasExhaustedPortraitGraph],
+ [backgroundVisionType,hasExhaustedPortraitGraph],
  [eightType,hasExhaustedPortraitGraph],
  [directionRepairType,hasExhaustedPortraitGraph],
  [namedPortraitType,hasExhaustedPortraitGraph],
@@ -539,7 +546,7 @@ const failurePolicies=new Map([
  ...actorTypes.map(type=>[type,hasExhaustedSingleTask]),
  ...mapTypes.map(type=>[type,hasExhaustedMapGraph]),
  ...assemblyTypes.map(type=>[type,hasExhaustedSingleTask]),
- ...extraCinematicTypes.filter(type=>type!==backgroundPixelType).map(type=>[type,hasExhaustedSingleTask]),
+ ...extraCinematicTypes.filter(type=>type!==backgroundPixelType&&type!==backgroundVisionType).map(type=>[type,hasExhaustedSingleTask]),
  [backgroundAnimationType,(run,readTasks)=>{
   const outputs=backgroundAnimationRows(run,restoreStoredPlan(run),readTasks.all(run.official_request_id,8));
   if(!outputs||!outputs.some(o=>exhausted(o.row)))return false;
@@ -807,7 +814,7 @@ export class PlannerStore{
      if(typeof resultRef!=='string')continue;
      if(['cinematic.sequence.upscale','background.animation.upscale'].includes(row.request_type)&&resultRef!==cinematicSequenceResultRef(row.official_request_id))continue;
      if(uiAssetTypes.includes(row.request_type)&&resultRef!==`binari/ui/assets/${row.official_request_id}/manifest.json`||[cinematicSourceType,'cinematic.source.crop'].includes(row.request_type)&&!/^binari\/cinematics\/sources\/[a-f0-9]{64}\.json$/u.test(resultRef)||
-        row.request_type===backgroundPixelType&&!/^binari\/cinematics\/backgrounds\/[a-f0-9]{64}\.json$/u.test(resultRef)||
+        [backgroundPixelType,backgroundVisionType].includes(row.request_type)&&!/^binari\/cinematics\/backgrounds\/[a-f0-9]{64}\.json$/u.test(resultRef)||
         row.request_type===cinematicArchiveType&&resultRef!=='binari/cinematics/sequence-archive.json'||
         row.request_type===propAnimationRemoveType&&!/^prop\.package\.[a-f0-9]{64}$/u.test(resultRef))continue;
      result.push({official_request_id:row.official_request_id,publication:{

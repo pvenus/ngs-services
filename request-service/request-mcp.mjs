@@ -34,7 +34,7 @@ import {unsupportedReason} from './pending-unsupported.mjs';
 import {propTypes,propGenerateType,propGeneratePayloadSchema,propGenerateInvalid,propGenerateUnavailable,propGenerateMotionUnavailable,propMutationUnavailable,propRegenerateType,propRegenerateRetired,propAnimationType,propAnimationPayloadSchema,propScaleType,propScalePayloadSchema} from './prop-generate-envelope.mjs';
 import {propImageType,propImagePayloadSchema,propImageInvalid,propImageUnavailable} from './prop-image-envelope.mjs';
 
-import {cinematicType,cinematicInvalid,cinematicUnavailable,cinematicSourceMissing,cinematicPayloadSchema,validateCinematic,cinematicSequenceType,cinematicSequencePayloadSchema,validateCinematicSequence,cinematicLegacyRetired,cinematicPlaybackType,cinematicPlaybackStale,cinematicPlaybackRequestPayloadSchema,validateCinematicPlaybackUpdate,backgroundAnimationType,currentBackgroundRequestSchema,validBackgroundAnimationLoop,uiAssetTypes,extraCinematicTypes,extraCinematicRequests,validateExtraCinematic} from './cinematic-envelope.mjs';
+import {cinematicType,cinematicInvalid,cinematicUnavailable,cinematicSourceMissing,cinematicPayloadSchema,validateCinematic,cinematicSequenceType,cinematicSequencePayloadSchema,validateCinematicSequence,cinematicLegacyRetired,cinematicPlaybackType,cinematicPlaybackStale,cinematicPlaybackRequestPayloadSchema,validateCinematicPlaybackUpdate,backgroundAnimationType,backgroundPixelType,currentBackgroundRequestSchema,validBackgroundAnimationLoop,uiAssetTypes,extraCinematicTypes,extraCinematicRequests,validateExtraCinematic} from './cinematic-envelope.mjs';
 
 const version='2025-06-18';
 const maxBody=96*1024;
@@ -407,7 +407,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
   if(await sequenceReady())submit=addPropFamily(submit,cinematicSequenceType,cinematicSequencePayloadSchema);
   if(await playbackReady())submit=addPropFamily(submit,cinematicPlaybackType,cinematicPlaybackRequestPayloadSchema);
   if(typeof cinematicOperationReadiness==='function'){
-   const results=await Promise.all(extraCinematicTypes.filter(type=>cinematicEnabled===true||uiAssetTypes.includes(type)).map(async type=>[type,await cinematicOperationReadiness(type)===true]));
+   const results=await Promise.all(extraCinematicTypes.filter(type=>type!==backgroundPixelType&&(cinematicEnabled===true||uiAssetTypes.includes(type))).map(async type=>[type,await cinematicOperationReadiness(type)===true]));
    for(const [type,ready] of results)if(ready)submit=addPropFamily(submit,type,currentBackgroundRequestSchema(type));
   }
   if(await packageReady()){
@@ -474,6 +474,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
   }
   if((site||params.name===submitTool)&&extraCinematicTypes.includes(args?.requestType)){
    const type=args.requestType,payload=site?JSON.parse(args.payload):args.payload;
+   if(type===backgroundPixelType)throw Error(cinematicInvalid);
    validateExtraCinematic(payload,'binari',type);
    if((cinematicEnabled!==true&&!uiAssetTypes.includes(type))||typeof cinematicOperationReadiness!=='function'||await cinematicOperationReadiness(type)!==true)
     throw Error(cinematicUnavailable);

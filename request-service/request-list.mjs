@@ -27,7 +27,7 @@ import {audioSeparateType} from './audio-separate-envelope.mjs';
 import {allowedWorkflowSourceSql} from './space-intake.mjs';
 import {createPendingRetirement,unsupportedReason} from './pending-unsupported.mjs';
 import {propTypes,propGenerateType,propRegenerateType,propScaleType,propAnimationType} from './prop-generate-envelope.mjs';
-import {cinematicType,cinematicSequenceType,cinematicPlaybackType,allCinematicTypes,cinematicSourceType,cinematicCropType,cinematicUpscaleType,backgroundUpscaleType,uiAssetTypes,backgroundPixelType,backgroundAnimationType,cinematicArchiveType,propAnimationRemoveType} from './cinematic-envelope.mjs';
+import {cinematicType,cinematicSequenceType,cinematicPlaybackType,allCinematicTypes,cinematicSourceType,cinematicCropType,cinematicUpscaleType,backgroundUpscaleType,uiAssetTypes,backgroundPixelType,backgroundVisionType,backgroundAnimationType,cinematicArchiveType,propAnimationRemoveType} from './cinematic-envelope.mjs';
 import {propImageType} from './prop-image-envelope.mjs';
 // Historical label only; there is no intake or job for this type.
 const retiredBackgroundSourceType='background.source.generate';
@@ -83,6 +83,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    ${uiAssetTypes.map(t=>"WHEN '"+t+"' THEN official_request_id").join(' ')}
    WHEN '${cinematicSourceType}' THEN official_request_id
    WHEN '${retiredBackgroundSourceType}' THEN official_request_id
+   WHEN '${backgroundVisionType}' THEN official_request_id
    WHEN '${backgroundPixelType}' THEN official_request_id
    WHEN '${backgroundAnimationType}' THEN official_request_id
    WHEN '${cinematicArchiveType}' THEN official_request_id
@@ -153,6 +154,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${cinematicSourceType}' THEN json_extract(payload_json,'$.title')
    WHEN '${retiredBackgroundSourceType}' THEN json_extract(payload_json,'$.title')
    WHEN '${backgroundAnimationType}' THEN '배경 애니메이션 생성'
+   WHEN '${backgroundVisionType}' THEN json_extract(payload_json,'$.title')
    WHEN '${backgroundPixelType}' THEN json_extract(payload_json,'$.title')
    WHEN '${cinematicArchiveType}' THEN '시네마틱 애니메이션 삭제'
    WHEN '${propAnimationRemoveType}' THEN '프랍 애니메이션 삭제'

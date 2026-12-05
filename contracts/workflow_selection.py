@@ -49,9 +49,15 @@ def select_workflow(payload,snapshot):
             if request['schemaVersion'] not in by_schema:raise ValueError('WORKFLOW_REGISTERED_SCHEMA_UNSUPPORTED')
             ids=by_schema[request['schemaVersion']]
         if request_type=='background.animation.workflow':
-            ref_stages={'cinematic':'background.animation-cinematic','spiritual':'background.animation-spiritual',
-                         'pixel':'background.animation-pixel-v3' if request['schemaVersion'].endswith('.v3') else 'background.animation-pixel'}
-            ids=[i for i in ids if i in {ref_stages[k] for k in request['references']}]
+            if request['schemaVersion'].endswith('.v4'):
+                refs=request.get('references')
+                if not isinstance(refs,dict) or len(refs)!=1 or not set(refs)<={'normal','spiritual'}:
+                    raise ValueError('BACKGROUND_ANIMATION_REQUEST_INVALID')
+                ids=[i for i in ids if i=='background.animation-split']
+            else:
+                ref_stages={'cinematic':'background.animation-cinematic','spiritual':'background.animation-spiritual',
+                             'pixel':'background.animation-pixel-v3' if request['schemaVersion'].endswith('.v3') else 'background.animation-pixel'}
+                ids=[i for i in ids if i in {ref_stages[k] for k in request['references']}]
         single_schema=bool(by_schema and len(ids)==1 and request_type!='background.animation.workflow')
         if route['mode']!=mode and not (mode=='single' and single_schema):raise ValueError('LAYA_REQUEST_MODE_MISMATCH')
         eligible=ids if single_schema else route['eligibleStageIds']
