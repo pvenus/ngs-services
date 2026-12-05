@@ -603,6 +603,32 @@ class Tests(unittest.TestCase):
         paths={f['path'] for group in result['groups'] for f in group['files']}
         self.assertEqual(paths,{f'{base}/{bundle}/source.json',f'{base}/{bundle}/{asset}'})
 
+    def test_layer_catalog_gateway_accepts_unsorted_ids_without_domain_metadata_but_checks_scope(self):
+        project=self.file.parent
+        base=project/'cinematics/background-layer-sets'
+        a='background.layers.'+'a'*64
+        b='background.layers.'+'b'*64
+        (project/'cinematics/meta').mkdir(parents=True)
+        (project/'cinematics/meta/content.json').write_text('{}')
+        (base/'meta').mkdir(parents=True)
+        for item in (a,b):
+            (base/item).mkdir()
+        catalog=base/'meta/content.json'
+        def write(ids,entries):
+            catalog.write_text(json.dumps({'itemIds':ids,'entries':entries,'schemaVersion':'writer-owned-version'}))
+        def call():
+            return self.tool('npc_project_sync_folders',scope='binari',catalogScopes=3,backgroundLayerScopes=True)
+        entries={a:{'writerOwned':True},b:None}
+        write([b,a],entries)
+        result=call()
+        self.assertFalse(result.get('isError',False))
+        self.assertTrue(set('cinematics/background-layer-sets/'+i for i in (a,b))<=set(result['structuredContent']['folders']))
+        for ids,invalid in (([a,a],entries),([a,'../bad'],entries),([a,b],{a:{}})):
+            write(ids,invalid)
+            error=call()
+            self.assertTrue(error['isError'])
+            self.assertEqual(json.loads(error['content'][0]['text'])['error'],'FOLDER_SOURCE_UNSAFE')
+
     def test_map_assembly_revision3_discovery_uses_only_catalogs_and_exact_item_scopes(self):
         project=self.file.parent
         map_id='request.official.'+'a'*64

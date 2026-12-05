@@ -379,17 +379,28 @@ def _cinematic_item_ids(domain,group):
     except FileNotFoundError:return None
     try:value=json.loads(raw)
     except (ValueError,UnicodeError):_bad(409,'FOLDER_SOURCE_UNSAFE')
-    id_pattern=_LAYER_ITEM if group==_LAYERS else _OFFICIAL_ITEM
-    fields={'revision','sha256','officialRequestId'} if group==_LAYERS else {'revision','sha256'}
+    if group==_LAYERS:
+        # Filex owns the layer catalog format and ordering. Discovery only
+        # derives bounded, safe, unique folder IDs from its published index.
+        if type(value) is not dict or type(value.get('itemIds')) is not list:
+            _bad(409,'FOLDER_SOURCE_UNSAFE')
+        ids=value['itemIds']
+        if (len(ids)>MAX_DIRS or
+            any(type(item_id) is not str or not _LAYER_ITEM.fullmatch(item_id) for item_id in ids) or
+            len(set(ids))!=len(ids)):
+            _bad(409,'FOLDER_SOURCE_UNSAFE')
+        # Confirm membership, not the shape or semantics of domain metadata.
+        entries=value.get('entries')
+        if type(entries) is not dict or len(entries)!=len(ids) or any(item_id not in entries for item_id in ids):
+            _bad(409,'FOLDER_SOURCE_UNSAFE')
+        return ids
     if (type(value)is not dict or set(value)!={'schemaVersion','itemIds','entries'} or
         value['schemaVersion']!=f'ngs.{_CINEMATIC_ITEMS[group]}-folder-catalog.v1' or
         type(value['itemIds'])is not list or type(value['entries'])is not dict or
         value['itemIds']!=sorted(value['entries']) or len(value['itemIds'])>MAX_DIRS or
-        not all(id_pattern.fullmatch(oid) and type(entry)is dict and set(entry)==fields and
+        not all(_OFFICIAL_ITEM.fullmatch(oid) and type(entry)is dict and set(entry)=={'revision','sha256'} and
                 type(entry['revision'])is int and 1<=entry['revision']<=MAX_TRANSFER_INTEGER and
-                type(entry['sha256'])is str and SHA.fullmatch(entry['sha256']) and
-                (group!=_LAYERS or type(entry['officialRequestId'])is str and
-                 _OFFICIAL_ITEM.fullmatch(entry['officialRequestId'])) for oid,entry in value['entries'].items())):
+                type(entry['sha256'])is str and SHA.fullmatch(entry['sha256']) for oid,entry in value['entries'].items())):
         _bad(409,'FOLDER_SOURCE_UNSAFE')
     return value['itemIds']
 
