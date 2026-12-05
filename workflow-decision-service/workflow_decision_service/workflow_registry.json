@@ -26,6 +26,10 @@
         "reference"
       ],
       "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "enum": ["ngs.prop-assembly-generate.v1", "ngs.prop-assembly-revise.v1"]
+        },
         "projectId": {
           "type": "string",
           "const": "binari"
@@ -69,6 +73,10 @@
         "reference"
       ],
       "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "enum": ["ngs.prop-assembly-generate.v1", "ngs.prop-assembly-revise.v1"]
+        },
         "projectId": {
           "type": "string",
           "const": "binari"
@@ -5259,8 +5267,8 @@
   }
   ],
   "requestTypes": {
-    "prop.assembly.generate": {"stageIds": ["prop.assembly.original", "prop.assembly.sprite-sheet"], "eligibleStageIds": ["prop.assembly.original", "prop.assembly.sprite-sheet"]},
-    "prop.assembly.revise": {"stageIds": ["prop.assembly.original", "prop.assembly.sprite-sheet"], "eligibleStageIds": ["prop.assembly.original", "prop.assembly.sprite-sheet"]},
+    "prop.assembly.generate": {"stageIds": ["prop.assembly.original", "prop.assembly.sprite-sheet"], "eligibleStageIds": ["prop.assembly.original", "prop.assembly.sprite-sheet"], "stageSchemas": {"ngs.prop-assembly-generate.v1": ["prop.assembly.original", "prop.assembly.sprite-sheet"]}},
+    "prop.assembly.revise": {"stageIds": ["prop.assembly.original", "prop.assembly.sprite-sheet"], "eligibleStageIds": ["prop.assembly.original", "prop.assembly.sprite-sheet"], "stageSchemas": {"ngs.prop-assembly-revise.v1": ["prop.assembly.original", "prop.assembly.sprite-sheet"]}},
     "story.generate":{"stageIds":["story.generate"],"eligibleStageIds":["story.generate"],"requestContract":{"kind":"story.generate"}},
     "story.update":{"stageIds":["story.update"],"eligibleStageIds":["story.update"],"requestContract":{"kind":"story.update"}},
     "story.revise":{"stageIds":["story.revise"],"eligibleStageIds":["story.revise"],"requestContract":{"kind":"story.revise"}},

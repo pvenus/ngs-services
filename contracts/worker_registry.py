@@ -244,6 +244,21 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        policy.get('kind')!='single-result' or policy.get('count')!=1 or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_CINEMATIC_SOURCE_ADAPTER_CONTRACT')
+  elif action['id'] in ('prop.assembly.original','prop.assembly.sprite-sheet'):
+   stages=['prop.assembly.original','prop.assembly.sprite-sheet']
+   original='prop.assembly.original-png'
+   i=stages.index(action['id'])
+   schemas={'prop.assembly.generate':'ngs.prop-assembly-generate.v1','prop.assembly.revise':'ngs.prop-assembly-revise.v1'}
+   routes=registry['requestTypes']
+   if (worker!='image' or action.get('modelCalls')!=1 or action['dependsOn']!=stages[:i] or
+       action['requires']!=([original] if i else []) or action['provides']!=['prop.assembly.sheet-png' if i else original] or
+       action.get('requiredUserFields')!=['name','propKind','requirements','reference'] or
+       action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','enum':list(schemas.values())} or
+       any(routes.get(t,{}).get('stageIds')!=stages or routes[t].get('eligibleStageIds')!=stages or
+           routes[t].get('stageSchemas')!={schema:stages} for t,schema in schemas.items()) or
+       policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
+       policy.get('apply')!='authorized-mutation'):
+    raise ValueError('LAYA_ASSEMBLY_PROP_ADAPTER_CONTRACT')
   elif worker in ('image','postprocess'):
    expected=BACKGROUND_QUEUE_ADAPTERS.get(action['id'])
    if (expected!=(worker,action.get('modelCalls')) or

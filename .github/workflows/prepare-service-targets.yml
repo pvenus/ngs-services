@@ -24,6 +24,8 @@ jobs:
         run: python3 -B tools/release/prepare-targets.py "$RUNNER_TEMP/target-proof"
       - name: Check common Filex publication boundary
         run: PYTHONPATH=data-service python3 -B -m unittest discover -s data-service/tests -p test_filex_publish_boundary.py
+      - name: Check the packaged Decision registry on service startup
+        run: PYTHONPATH=workflow-decision-service python3 -B -m unittest discover -s workflow-decision-service/tests -p test_assembly_prop_registry.py
       - name: Check Planner startup heartbeat and task behavior in fixtures
         run: node --test workflow-planner/*.test.mjs
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
