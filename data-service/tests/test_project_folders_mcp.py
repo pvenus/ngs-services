@@ -577,6 +577,32 @@ class Tests(unittest.TestCase):
             self.assertTrue(failed['isError']);self.assertNotIn('structuredContent',failed)
             self.assertEqual(json.loads(failed['content'][0]['text'])['status'],400)
 
+    def test_layer_catalog_sync_exposes_only_published_sets_and_current_files(self):
+        project=self.file.parent
+        owner='request.official.'+'7'*64
+        bundle='background.layers.'+'a'*64
+        orphan='background.layers.'+'b'*64
+        base='cinematics/background-layer-sets'
+        asset='c'*64+'.png'
+        def write(path,raw):
+            p=project/path;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(raw)
+        write('cinematics/meta/content.json',b'{}')
+        source=b'{"title":"layers"}'
+        write(f'{base}/meta/content.json',json.dumps({
+            'schemaVersion':'ngs.background-layer-folder-catalog.v1','itemIds':[bundle],
+            'entries':{bundle:{'officialRequestId':owner,'revision':1,'sha256':hashlib.sha256(source).hexdigest()}}
+        }).encode())
+        write(f'{base}/{bundle}/source.json',source)
+        write(f'{base}/{bundle}/{asset}',b'frame')
+        write(f'{base}/{bundle}/versions/{owner}/receipt.json',b'internal')
+        write(f'{base}/{orphan}/source.json',b'not published')
+        roots=lambda **flags:set(self.value('npc_project_sync_folders',scope='binari',**flags)['folders'])
+        self.assertEqual({scope for scope in roots(catalogScopes=3,backgroundLayerScopes=True) if scope.startswith(base)}, {base,f'{base}/meta',f'{base}/{bundle}'})
+        self.assertFalse(any(scope.startswith(base) for scope in roots(catalogScopes=3)))
+        result=self.value('npc_folders_compare',scope='binari',folder=f'{base}/{bundle}',files=[],includeDeleted=True)
+        paths={f['path'] for group in result['groups'] for f in group['files']}
+        self.assertEqual(paths,{f'{base}/{bundle}/source.json',f'{base}/{bundle}/{asset}'})
+
     def test_map_assembly_revision3_discovery_uses_only_catalogs_and_exact_item_scopes(self):
         project=self.file.parent
         map_id='request.official.'+'a'*64

@@ -913,6 +913,7 @@ def serve(storage_root: Path, host: str, port: int):
         checkpoints=[(('binari','motion-presets'),'.motion-tx.json'),
                      (('binari','cinematics'),'.scene-tx.json'),
                      (('binari','cinematics','backgrounds'),None),
+                     (('binari','cinematics','background-layer-sets'),None),
                      *[(('binari','cinematics',group),'.catalog-txn.json') for group in ('maps','assemblies')],
                      (('binari','props'),'.catalog-txn.json'),
                      *[(('binari',group),'.catalog-txn.json') for group in ('bgm','effect','tts')],

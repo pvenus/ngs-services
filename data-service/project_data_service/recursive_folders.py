@@ -279,9 +279,11 @@ _CINEMATIC_DIRECT=(_CINEMATIC,'@root')
 _BACKGROUND=(_CINEMATIC,'backgrounds')
 _BACKGROUND_DIRECT=(*_BACKGROUND,'@root')
 _DIRECT_ALIASES=(_CINEMATIC_DIRECT,_BACKGROUND_DIRECT)
-_CINEMATIC_GROUPS=('actors','stories','assemblies','backgrounds','maps','meta','scene-index','sources','results','sequences')
+_CINEMATIC_GROUPS=('actors','stories','assemblies','background-layer-sets','backgrounds','maps','meta','scene-index','sources','results','sequences')
 _UI_GROUPS=('assets','titles')
-_CINEMATIC_ITEMS={'maps':'map','assemblies':'assembly'}
+_LAYERS='background-layer-sets'
+_CINEMATIC_ITEMS={'maps':'map','assemblies':'assembly',_LAYERS:'background-layer'}
+_LAYER_ITEM=re.compile(r'background\.layers\.[a-f0-9]{64}')
 _OFFICIAL_ITEM=re.compile(r'request\.official\.[a-f0-9]{64}')
 _ITEM=re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}')
 _OPTIONAL_CATALOGS={('motion-presets',),('cinematics',),('ui','assets'),('ui','titles'),('props',),('bgm',),('effect',),('tts',),_BACKGROUND,*((_CINEMATIC,group) for group in _CINEMATIC_ITEMS)}
@@ -291,7 +293,7 @@ def _valid_folder(scope):
     if scope in _DIRECT_ALIASES:return True
     if scope[:2]==_BACKGROUND and len(scope)==3:return scope[2] in ('meta','sequences') or SHA.fullmatch(scope[2]) is not None
     if len(scope)==3 and scope[0]==_CINEMATIC and scope[1] in _CINEMATIC_ITEMS:
-        return scope[2]=='meta' or _OFFICIAL_ITEM.fullmatch(scope[2]) is not None
+        return scope[2]=='meta' or (_LAYER_ITEM if scope[1]==_LAYERS else _OFFICIAL_ITEM).fullmatch(scope[2]) is not None
     if len(scope)==2:
         return (scope[0] in (*_SCOPED_CATALOGS,'props') and _ITEM.fullmatch(scope[1]) is not None or
                 scope[0]==_CINEMATIC and scope[1] in _CINEMATIC_GROUPS or
@@ -377,18 +379,22 @@ def _cinematic_item_ids(domain,group):
     except FileNotFoundError:return None
     try:value=json.loads(raw)
     except (ValueError,UnicodeError):_bad(409,'FOLDER_SOURCE_UNSAFE')
+    id_pattern=_LAYER_ITEM if group==_LAYERS else _OFFICIAL_ITEM
+    fields={'revision','sha256','officialRequestId'} if group==_LAYERS else {'revision','sha256'}
     if (type(value)is not dict or set(value)!={'schemaVersion','itemIds','entries'} or
         value['schemaVersion']!=f'ngs.{_CINEMATIC_ITEMS[group]}-folder-catalog.v1' or
         type(value['itemIds'])is not list or type(value['entries'])is not dict or
         value['itemIds']!=sorted(value['entries']) or len(value['itemIds'])>MAX_DIRS or
-        not all(_OFFICIAL_ITEM.fullmatch(oid) and type(entry)is dict and set(entry)=={'revision','sha256'} and
+        not all(id_pattern.fullmatch(oid) and type(entry)is dict and set(entry)==fields and
                 type(entry['revision'])is int and 1<=entry['revision']<=MAX_TRANSFER_INTEGER and
-                type(entry['sha256'])is str and SHA.fullmatch(entry['sha256']) for oid,entry in value['entries'].items())):
+                type(entry['sha256'])is str and SHA.fullmatch(entry['sha256']) and
+                (group!=_LAYERS or type(entry['officialRequestId'])is str and
+                 _OFFICIAL_ITEM.fullmatch(entry['officialRequestId'])) for oid,entry in value['entries'].items())):
         _bad(409,'FOLDER_SOURCE_UNSAFE')
     return value['itemIds']
 
 
-def _discover_new_catalogs(folders,root,project,project_path,name,device,*,asset_scopes=False,cinematic_item_scopes=False,actor_scopes=False):
+def _discover_new_catalogs(folders,root,project,project_path,name,device,*,asset_scopes=False,cinematic_item_scopes=False,actor_scopes=False,background_layer_scopes=False):
     if name=='props':
         paths=project_path+(name,)
         check=_checkpoint(folders,root,paths)
@@ -404,7 +410,7 @@ def _discover_new_catalogs(folders,root,project,project_path,name,device,*,asset
             marker=_catalog_marker(cinema)
             if marker is None:return []
             groups=_CINEMATIC_GROUPS if actor_scopes else tuple(g for g in _CINEMATIC_GROUPS if g not in ('actors','stories'))
-            children=[name+'/'+child for child in _child_dirs(cinema,device,groups)]
+            children=[name+'/'+child for child in _child_dirs(cinema,device,groups) if child!=_LAYERS or (cinematic_item_scopes and background_layer_scopes)]
             try:
                 with _under(cinema,('scenes',)) as scenes:
                     children.extend(name+'/scenes/'+child for child in _child_dirs(scenes,device))
@@ -445,7 +451,7 @@ def _discover_new_catalogs(folders,root,project,project_path,name,device,*,asset
     return ['ui/'+g for g in groups]+children if children else []
 
 
-def sync_folders(folders,scope,*,motion_preset_scopes=False,catalog_scopes=False,actor_scopes=False):
+def sync_folders(folders,scope,*,motion_preset_scopes=False,catalog_scopes=False,actor_scopes=False,background_layer_scopes=False):
     paths=_parts(scope)
     if len(paths)!=1 or not PROJECT.fullmatch(paths[0]):_bad(400,'FOLDER_PATH_INVALID')
     with folders._root() as root,folders._project(root,scope) as project:
@@ -462,7 +468,7 @@ def sync_folders(folders,scope,*,motion_preset_scopes=False,catalog_scopes=False
             names.append(name)
             if catalog_scopes and (name in (_CINEMATIC,'ui') or catalog_scopes in (2,3) and name=='props'):
                 names.extend(_discover_new_catalogs(folders,root,project,paths,name,before.st_dev,
-                                                    asset_scopes=catalog_scopes in (2,3),cinematic_item_scopes=catalog_scopes==3,actor_scopes=actor_scopes))
+                                                    asset_scopes=catalog_scopes in (2,3),cinematic_item_scopes=catalog_scopes==3,actor_scopes=actor_scopes,background_layer_scopes=background_layer_scopes))
             if name in _DIRECT_CATALOGS or name==_MOTION and (motion_preset_scopes or catalog_scopes):
                 with _under(project,(name,)) as domain:
                     checkpoint=_stat(os.fstat(domain))
@@ -540,8 +546,9 @@ def compare(folders,value,*,operation='internal_compare'):
     scope_folder=_parts(value['folder'],empty=True) if 'folder' in value else None
     if scope_folder is not None and (not _valid_folder(scope_folder) or len(paths)!=1 or not PROJECT.fullmatch(paths[0])):
         _bad(400,'FOLDER_COMPARE_INVALID')
-    direct_only=scope_folder in _DIRECT_ALIASES
-    folder=scope_folder[:-1] if direct_only else scope_folder
+    alias=scope_folder in _DIRECT_ALIASES
+    direct_only=alias or (scope_folder is not None and len(scope_folder)==3 and scope_folder[:2]==(_CINEMATIC,_LAYERS))
+    folder=scope_folder[:-1] if alias else scope_folder
     for item in value['files']:
         if (type(item) is not dict or set(item)!={'path','sha256'} or not isinstance(item['sha256'],str)
                 or not SHA.fullmatch(item['sha256'])):_bad(400,'FOLDER_COMPARE_INVALID')

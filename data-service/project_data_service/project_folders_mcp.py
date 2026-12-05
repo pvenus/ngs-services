@@ -31,6 +31,7 @@ _LIST_ARGS=object_()
 _SYNC_ARGS=object_(scope=_PATH)
 _SYNC_ARGS['properties']['motionPresetScopes']={'type':'boolean','const':True}
 _SYNC_ARGS['properties']['actorScopes']={'type':'boolean','const':True}
+_SYNC_ARGS['properties']['backgroundLayerScopes']={'type':'boolean','const':True}
 _SYNC_ARGS['properties']['catalogScopes']={'oneOf':[{'type':'boolean','const':True},{'type':'integer','enum':[2,3]}]}
 _COMPARE_ARGS=object_(scope=_PATH,files=array(object_(path=_PATH,sha256=_HASH),files.MAX_ENTRIES))
 _COMPARE_ARGS['properties']['folder']={'type':'string','maxLength':255,'description':'One top-level folder name; empty selects direct project files only.'}
@@ -78,13 +79,15 @@ def _call(handler,id,folders,name,args):
             or 'motionPresetScopes' in args and args['motionPresetScopes'] is not True
             or 'catalogScopes' in args and not (args['catalogScopes'] is True or type(args['catalogScopes']) is int and args['catalogScopes'] in (2,3))
             or 'actorScopes' in args and (args['actorScopes'] is not True or 'catalogScopes' not in args)
+            or 'backgroundLayerScopes' in args and (args['backgroundLayerScopes'] is not True or args.get('catalogScopes')!=3)
             or 'motionPresetScopes' in args and 'catalogScopes' in args):
         return _error(handler,id,-32602,'Invalid tool arguments')
     try:
         if name==_LIST:value={'projects':folders.projects()}
         elif name==_SYNC_FOLDERS:
             value=files.sync_folders(folders,args['scope'],motion_preset_scopes=args.get('motionPresetScopes',False),
-                                     catalog_scopes=args.get('catalogScopes',False),actor_scopes=args.get('actorScopes',False))
+                                     catalog_scopes=args.get('catalogScopes',False),actor_scopes=args.get('actorScopes',False),
+                                     background_layer_scopes=args.get('backgroundLayerScopes',False))
             # Echo the negotiated capability only for v3 opt-in. Senders
             # deliberately skip Actor/Story unless both peers acknowledge it.
             if args.get('catalogScopes')==3 and args.get('actorScopes') is True:
