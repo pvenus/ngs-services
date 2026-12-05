@@ -152,3 +152,24 @@ class BackgroundLayerFixture(UnifiedFixture):
         self.assertEqual(len(list((root/target/'versions').iterdir())),2)
         self.assertEqual(len(list((root/target).glob('*.png'))),8)
         self.assertEqual(summary['children'],[])
+        # Exercise scoped transport admission through PDS and the authenticated
+        # writer. A cancelled, never-published partial has no public catalog entry.
+        import sqlite3
+        parent='request.official.'+'f'*64
+        raw=json.dumps({'schemaVersion':'ngs.background-layer-workflow.v1','projectId':'binari'},
+                       sort_keys=True,separators=(',',':'))
+        with sqlite3.connect(db) as cx:
+            cx.execute("INSERT INTO workflow_runs VALUES(?,?,?,?,?,?,?,'not_claimable',?,'WORKFLOW_CANCELLED_BY_OWNER')",
+                       (parent,'binari','background.layer.workflow','ngs.background-layer-workflow.v1',raw,
+                        hashlib.sha256(raw.encode()).hexdigest(),1,1))
+        bundle='background.layers.'+hashlib.sha256(json.dumps(['background.layer.workflow',parent],separators=(',',':')).encode()).hexdigest()
+        temporary=root/bundle
+        temporary.mkdir()
+        (temporary/'sample.png').write_bytes(b'fixture')
+        for _ in range(2):
+            packet=Request(origin+PATH+'/archive',data=json.dumps({'officialRequestId':parent}).encode(),
+                           headers={'Content-Type':'application/json'},method='POST')
+            with urlopen(packet) as result:self.assertTrue(json.load(result)['archived'])
+        self.assertFalse(temporary.exists())
+        self.assertTrue((root/'.storage-quarantine'/parent/'target'/'sample.png').is_file())
+
