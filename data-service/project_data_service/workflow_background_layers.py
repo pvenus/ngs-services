@@ -9,11 +9,12 @@ from .background_layer_png import inspect_background_layer_png,MAX_BYTES,valid_l
 from .filex_writer_binding import writer as connect
 from .workflow_framework import Artifact, Route, require_workflow_entry, strict_json
 from .workflow_cinematic_sequence import exact_claim
+from .workflow_save_reservation import fail_abandoned_artifact
 
 PATH = '/v1/background-layers/ownership/workflow'
 CAP = 'workflow.background-layer-write.v1'
 WRITER = '/v1/workflow/background-layers'
-OPS = ('readiness','pin','validate-child','read','publish','result','reconcile','set','archive')
+OPS = ('readiness','pin','validate-child','read','publish','result','reconcile','recover','set','archive')
 ROUTES = tuple(PATH+'/'+op for op in OPS)
 CREATE,UPDATE,IMAGE = ('background.layer.workflow','background.layer.update','background.layer.image')
 SCHEMA = {CREATE:'ngs.background-layer-workflow.v1',UPDATE:'ngs.background-layer-update.v1',IMAGE:'ngs.background-layer-image.v1'}
@@ -242,6 +243,16 @@ class WorkflowBackgroundLayers:
             need(proof['id']==bundle and proof['officialRequestId']==request_id and proof['revision']==prior+1 and
                  [a['sha256'] for a in proof['assets']]==[r['sha256'] for r in receipts])
             return {'ok':True,'bundleId':bundle,'revision':prior+1,'originalSha256':receipts[0]['sha256'],'count':count}
+        if op=='recover':
+            need(exact(p,('claim',)))
+            with self.bound_claim(p) as (claim,binding):
+                _,inp,_=binding
+                def receipt():
+                    try:return self.image_proof(inp)
+                    except FileNotFoundError as exc:
+                        if str(exc)!='BACKGROUND_LAYER_RESULT_MISSING':raise
+                        return None
+                return fail_abandoned_artifact(self.planner,claim,receipt)
         need(op in ('read','reconcile') and exact(p,('claim',)))
         with self.bound_claim(p) as (_,binding):
             request_id,inp,reuse=binding

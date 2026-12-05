@@ -88,10 +88,17 @@ async function drive(requestType,payload) {
    assert.equal(nextBackgroundLayerImage(dbPath)?.taskId,next.taskId);
   }
   if(payload.depthGroup==='near'&&index===1){
-   const offline={...pds,publishBackgroundLayer:async()=>{throw Error('fixture: PDS not reached')}};
+   let abandoned;
+   const offline={...pds,readBackgroundLayer:c=>{abandoned=c;return pds.readBackgroundLayer(c);},
+    publishBackgroundLayer:async()=>{throw Error('fixture: PDS not reached')}};
    const rejected=await runBackgroundLayerImage({dbPath,officialRequestId:parent.officialRequestId,
     taskId:next.taskId,pds:offline,renderBackgroundLayer:async()=>image});
    assert.equal(rejected.state,'failed',JSON.stringify(rejected));
+   assert.deepEqual({...state()},{status:'failed',save_started_at:null,result_ref:null});
+   // Restore the old worker's stale state in this fixture only.
+   store.db.prepare("UPDATE workflow_tasks SET status='running',updated_at=? WHERE task_id=?").run(abandoned.claimStamp,next.taskId);
+   assert.deepEqual(await call(parentPath+'/recover',{claim:abandoned}),{state:'failed',taskId:next.taskId});
+   await assert.rejects(call(parentPath+'/recover',{claim:abandoned}));
    assert.deepEqual({...state()},{status:'failed',save_started_at:null,result_ref:null});
    elapseRetry();
   }

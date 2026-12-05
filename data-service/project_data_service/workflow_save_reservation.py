@@ -164,6 +164,27 @@ def publish_claimed_artifact(verifier, claim, validate_and_write):
         return validate_and_write()
 
 
+def fail_abandoned_artifact(verifier, claim, read_receipt):
+    """Owner-invoked recovery of an exact, unreserved stale publication.
+
+    A missing receipt is required, not a generic Filex error. This shares the
+    live-save lock and updates only the still-running exact claim, without
+    touching predecessors, content, the parent request, or the retry budget.
+    """
+    with inspect_save(claim['taskId']):
+        receipt=read_receipt()
+        if receipt is not None:return {'state':'already_published','receipt':receipt}
+        now=max(int(time.time()*1000),claim['claimStamp']+1)
+        reservation=SaveReservation(verifier,claim)
+        require(reservation._change("""UPDATE workflow_tasks SET status='failed',updated_at=?
+            WHERE task_id=? AND official_request_id=? AND updated_at=? AND status='running'
+              AND result_ref IS NULL AND save_started_at IS NULL AND portrait_read_owner_pid IS NULL
+              AND EXISTS(SELECT 1 FROM workflow_runs r WHERE r.official_request_id=workflow_tasks.official_request_id
+                AND r.state='planned' AND r.project_id='binari' AND r.reason IS NULL AND r.payload_sha256=?)""",
+            (now,claim['taskId'],claim['officialRequestId'],claim['claimStamp'],claim['payloadSha256']))==1)
+        return {'state':'failed','taskId':claim['taskId']}
+
+
 def optionally_save(verifier, claim, saving, *, continuation=False):
     return save_handoff(verifier,claim,continuation=continuation) if saving else nullcontext()
 
