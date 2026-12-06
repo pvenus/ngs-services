@@ -39,6 +39,8 @@ try{
 const rs=createRSClient();
 const layerProof=args.length===2&&process.env.NGS_BACKGROUND_LAYER_WORKFLOW!=='0'?startBackgroundLayerRuntimeProof(parent,'planner'):null;
 layerProof?.setReady(true);
+const adaptiveProof=layerProof?startBackgroundLayerRuntimeProof(parent,'planner',{name:'adaptive-background',schemaVersion:'ngs.adaptive-background-runtime.v1'}):null;
+adaptiveProof?.setReady(true);
 let stop=false,waiting;
 function halt(){stop=true;waiting?.abort();}
 process.on('SIGINT',halt);process.on('SIGTERM',halt);
@@ -53,4 +55,4 @@ try{
   if(!stop)await sleep(3000,undefined,{signal:waiting.signal}).catch(e=>{if(e.name!=='AbortError')throw e;});
  }while(!stop);
 }catch{console.error('WORKFLOW_PLANNER_RUN_FAILED');process.exitCode=1;}
-finally{layerProof?.close();stopHeartbeat();store.close();}
+finally{adaptiveProof?.close();layerProof?.close();stopHeartbeat();store.close();}

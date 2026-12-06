@@ -838,22 +838,25 @@ def serve(storage_root: Path, host: str, port: int):
         from .workflow_cinematic import WorkflowCinematic
         server.workflow_cinematic=WorkflowCinematic(planner)
         from .workflow_background_layers import WorkflowBackgroundLayers
-        from .background_layer_runtime import active_background_layer_runtime,active_assembly_prop_runtime
+        from .background_layer_runtime import active_background_layer_runtime,active_assembly_prop_runtime,active_adaptive_background_runtime
         server.workflow_background_layers=WorkflowBackgroundLayers(planner,app.concept.current,
             activation=lambda:active_background_layer_runtime(planner.path))
-        if os.environ.get('PDS_ADAPTIVE_BACKGROUND_STAGE_ROOT'):
+        if os.environ.get('PDS_ADAPTIVE_BACKGROUND_WORKFLOW')!='0':
             from functools import partial
             from .workflow_adaptive_background_stage import AdaptiveCheckpoints,WorkflowAdaptiveBackgrounds,publish_with_filex
             from .workflow_background_layers import get_design
             from .filex_writer_binding import writer
             def adaptive_activation():
-                return (os.environ.get('PDS_ADAPTIVE_BACKGROUND_WORKFLOW')=='1' and
-                        active_background_layer_runtime(planner.path))
+                if not active_adaptive_background_runtime(planner.path):return False
+                try:
+                    with writer('cinematics') as tx:
+                        return tx.capabilities().get('workflowAdaptiveBackgroundV1') is True
+                except (OSError,ValueError):return False
             def adaptive_existing_source(_):
                 # First rollout is new originals only; do not silently substitute a catalog item.
                 raise ValueError('BACKGROUND_ADAPTIVE_EXISTING_SOURCE_UNAVAILABLE')
             server.workflow_adaptive_backgrounds=WorkflowAdaptiveBackgrounds(
-                planner,AdaptiveCheckpoints(os.environ['PDS_ADAPTIVE_BACKGROUND_STAGE_ROOT']),
+                planner,AdaptiveCheckpoints(os.environ.get('PDS_ADAPTIVE_BACKGROUND_STAGE_ROOT',str(planner.path.parent/'adaptive-background-stage'))),
                 activation=adaptive_activation,design=lambda:get_design(app.concept.current()),
                 resolver=adaptive_existing_source,publish=partial(publish_with_filex,lambda:writer('cinematics')))
         from .workflow_assembly_props import WorkflowAssemblyProps

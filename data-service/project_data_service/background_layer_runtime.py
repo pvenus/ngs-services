@@ -32,15 +32,15 @@ def live_marker(path,role,*,clock=None,schema=SCHEMA):
     except (OSError,ValueError,RuntimeError):return False
 
 
-def request_service_live(*,opener=None):
+def request_service_live(*,opener=None,path='background-layer',schema=SCHEMA):
     class NoRedirect(HTTPRedirectHandler):
         def redirect_request(self,*args,**kwargs):raise ValueError('BACKGROUND_LAYER_RUNTIME_REDIRECT')
     try:
         with (opener or build_opener(ProxyHandler({}),NoRedirect())).open(
-           'http://127.0.0.1:8770/internal/background-layer-runtime',timeout=1.5) as response:
+           'http://127.0.0.1:8770/internal/'+path+'-runtime',timeout=1.5) as response:
             if response.status!=200 or response.getheader('Content-Type')!='application/json; charset=utf-8':return False
             raw=response.read(257)
-            return len(raw)<=256 and json.loads(raw)=={'schemaVersion':SCHEMA,'role':'request'}
+            return len(raw)<=256 and json.loads(raw)=={'schemaVersion':schema,'role':'request'}
     except (OSError,ValueError):return False
 
 
@@ -52,3 +52,11 @@ def active_background_layer_runtime(planner_path):
 def active_assembly_prop_runtime(planner_path):
     return (live_marker(planner_path.parent/FILE,'planner') and request_service_live() and
             any(live_marker(IMAGE_ROOT/str(slot)/'prop-assembly-runtime.json','image',schema='ngs.prop-assembly-runtime.v1') for slot in range(1,5)))
+
+def active_adaptive_background_runtime(planner_path):
+    schema='ngs.adaptive-background-runtime.v1'
+    file='adaptive-background-runtime.json'
+    return (os.environ.get('PDS_ADAPTIVE_BACKGROUND_WORKFLOW')!='0' and
+            live_marker(planner_path.parent/file,'planner',schema=schema) and
+            any(live_marker(IMAGE_ROOT/str(slot)/file,'image',schema=schema) for slot in range(1,5)) and
+            request_service_live(path='adaptive-background',schema=schema))

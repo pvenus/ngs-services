@@ -24,6 +24,13 @@ export function createRequestService({directory,readSpaceRequest,propImageEnable
  if(readSpaceRequest!==undefined&&typeof readSpaceRequest!=='function')throw Error('REQUEST_SPACE_INVALID');
  const inbox=openOfficialInbox(directory,{readSpaceRequest,propImageEnabled,propGenerateEnabled,propGenerateMotionEnabled,propAnimationEnabled,propMutationsEnabled,cinematicEnabled,backgroundLayerEnabled,verifyBackgroundLayerChild});
  const server=createServer({headersTimeout:15000,requestTimeout:15000},(req,res)=>{
+  if(req.url==='/internal/adaptive-background-runtime'){
+   const active=backgroundLayerEnabled&&typeof backgroundLayerReadiness==='function';
+   if(!active||req.method!=='GET'||req.socket.remoteAddress!=='127.0.0.1'||req.headers.host!=='127.0.0.1:'+server.address()?.port||req.headers.origin){res.writeHead(404).end();return;}
+   res.writeHead(200,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'})
+    .end(JSON.stringify({schemaVersion:'ngs.adaptive-background-runtime.v1',role:'request'}));
+   return;
+  }
   if(req.url==='/internal/background-layer-runtime'){
    const active=backgroundLayerEnabled&&typeof verifyBackgroundLayerChild==='function'&&typeof backgroundLayerReadiness==='function';
    if(!active||req.method!=='GET'||req.socket.remoteAddress!=='127.0.0.1'||req.headers.host!=='127.0.0.1:'+server.address()?.port||req.headers.origin){res.writeHead(404).end();return;}
