@@ -112,6 +112,13 @@ class UnifiedFixture(unittest.TestCase):
         self.call(pre,'media',packet(raw+box(b'free',b'mutation')),status=409)
         self.assertEqual((root/'results'/(expected_oid+'.mp4')).read_bytes(),raw)
         self.assertEqual(json.loads(self.call(pre+'/result','media',{'officialRequestId':expected_oid})),first['manifest'])
+    def test_adaptive_background_publish_reaches_cinematics_handler_only(self):
+        suffix='/workflow/background-decomposition/publish'
+        self.call('/v1/scopes/cinematics'+suffix,'media',{},status=400)
+        self.call('/v1/scopes/cinematics'+suffix,'concept',{},status=401)
+        self.call('/v1/scopes/ui'+suffix,'media',{},status=404)
+        self.assertFalse((self.data/'cinematics'/'background-layer-sets').exists())
+
     def test_missing_or_wrong_secret_mount_refuses_start(self):
         req={str(self.data/key.folder) for key in self.scope}
         with self.assertRaisesRegex(ValueError,'FILEX_SCOPE_MOUNT_REQUIRED'):
