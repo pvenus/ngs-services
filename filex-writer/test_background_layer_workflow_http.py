@@ -281,7 +281,7 @@ class BackgroundLayerFixture(UnifiedFixture):
                 (self.root/f'{i}.png').write_bytes(png(i,i>=26))
         if fresh:
             for i in range(11):
-                (self.root/f'{32+i}.png').write_bytes(png(32+i,i not in (0,1,4),(1536,1024) if i in (4,5,6) else (2560,1440)))
+                (self.root/f'{32+i}.png').write_bytes(png(32+i,i not in ((0,1,4,7) if props_first else (0,1,4)),(1536,1024) if i in (4,5,6) else (2560,1440)))
         result=subprocess.run([*NODE,MAIN,str(db),str(self.root/'inbox'),origin,
             (workers/'workflow-production/image/background-layer-worker.mjs').as_uri(),str(self.root),'fresh' if fresh else 'split-only' if split_only else 'legacy','props-first' if props_first else 'shared-far' if shared_far else 'vision-seven' if vision else 'split-seven' if seven else ''],
             cwd=REPO,capture_output=True,timeout=180,text=True)

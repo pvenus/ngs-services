@@ -228,6 +228,13 @@ class WorkflowBackgroundLayers:
         need(source['bundleId']==pin['bundleId'] and proof['sha256']==pin['sha256'])
         return self.reference_bytes(source,proof)
 
+    def valid_alpha(self, p, alpha):
+        if p['id']=='middle-props' and p['role']=='middle':
+            _,parent=self.parent(p['parentId'])
+            if parent.get('depthGroup') not in VISION_GROUPS:
+                return alpha in ('opaque','transparency')
+        return alpha==('opaque' if p['role'] in ('original','far') else 'transparency')
+
     def image_proof(self,p):
         saved=self.store('result',{k:p[k] for k in SLOT_KEYS},missing=True)
         if saved is None:raise FileNotFoundError('BACKGROUND_LAYER_RESULT_MISSING')
@@ -236,7 +243,7 @@ class WorkflowBackgroundLayers:
              m['schemaVersion']=='ngs.background-layer-published.v1' and m['status']=='published' and
              m['childKey']==child_key(p['parentId'],p['index']) and all(m[k]==p[k] for k in ('parentId','bundleId','index','masterSha256','originalSha256')) and
              m['path']==result_ref(p) and hs(m['sha256']) and m['sha256']!=p['originalSha256'] and
-             valid_layer_geometry(m['width'],m['height'],p.get('aspectRatio'),native_far=p.get('nativeFar') is True) and m['alpha']==('opaque' if p['role'] in ('original','far') else 'transparency'))
+             valid_layer_geometry(m['width'],m['height'],p.get('aspectRatio'),native_far=p.get('nativeFar') is True) and self.valid_alpha(p,m['alpha']))
         return m
 
     def prior(self,parent_id,index):
@@ -376,8 +383,7 @@ class WorkflowBackgroundLayers:
              (not reuse or self.shared_reference(reuse)['sha256']==data['sha256']))
         if inp['index'] in (2,3) and is_fresh(self.parent(inp['parentId'])[1]):
             need(all(data['sha256']!=self.prior(inp['parentId'],j)[1]['sha256'] for j in range(1,inp['index'])))
-        expected='opaque' if inp['role'] in ('original','far') else 'transparency'
-        if inspect_background_layer_png(raw,inp.get('aspectRatio'),native_far=inp.get('nativeFar') is True)['alpha']!=expected:
+        if not self.valid_alpha(inp, inspect_background_layer_png(raw,inp.get('aspectRatio'),native_far=inp.get('nativeFar') is True)['alpha']):
             raise ValueError('BACKGROUND_LAYER_ALPHA_MISMATCH')
         slot={k:inp[k] for k in (*SLOT_KEYS,'role','masterSha256','originalSha256','aspectRatio') if k in inp}
         if inp['index']:
