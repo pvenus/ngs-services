@@ -48,6 +48,10 @@
 #progress-rows tr>td:first-child{box-shadow:inset 3px 0 var(--progress-accent,transparent)}
 #progress-rows .progress-state{font-weight:700;white-space:nowrap;color:var(--progress-accent,#536b5b)}
 #progress-rows .progress-block-reason{margin-top:.2rem;max-width:18rem;white-space:normal;font-size:.78rem;font-weight:400}
+#progress-rows .progress-block-details{margin-top:.25rem;max-width:min(40rem,46vw);white-space:normal;font-size:.78rem;font-weight:400}
+#progress-rows .progress-block-details summary{cursor:pointer}
+#progress-rows .progress-block-details pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:16rem;overflow:auto;margin:.35rem 0;padding:.35rem}
+
 #progress-rows tr[data-task-state=completed]{--progress-bg:#e7f5ea;--progress-accent:#246148}
 #progress-rows tr[data-task-state=ready]{--progress-bg:#edf5fd;--progress-accent:#13547c}
 #progress-rows tr[data-task-state=running]{--progress-bg:#f0ebf8;--progress-accent:#67478e}

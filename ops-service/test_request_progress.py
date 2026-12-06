@@ -101,6 +101,31 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual(tasks['preset']['blockedReason'],'unspecified')
         self.assertNotIn('blockedReason',tasks['image_running'])
 
+    def test_background_conflict_projects_only_current_safe_diagnostic(self):
+        with sqlite3.connect(self.db) as db:
+            db.execute('ALTER TABLE workflow_tasks ADD COLUMN blocked_at INTEGER')
+            db.execute('ALTER TABLE workflow_tasks ADD COLUMN blocked_detail TEXT')
+            db.execute('ALTER TABLE workflow_tasks ADD COLUMN blocked_image_prompt TEXT')
+            exact={'stamp':55,'plate':'middle-props','prompt':'중경 프랍을 그린다.','transparent':True,'referenceCount':2}
+            values=[('exact','background.layer.image','55:source_conflict',exact),
+                    ('stale','background.layer.image','55:source_conflict',{**exact,'stamp':54}),
+                    ('private','background.layer.image','55:source_conflict',{**exact,'path':'NEVER LEAK'}),
+                    ('different_reason','background.layer.image','55:policy_blocked',exact),
+                    ('different_workflow','npc.image','55:source_conflict',exact),
+                    ('historical','background.layer.image','55:source_conflict',None)]
+            db.executemany("""INSERT INTO workflow_tasks
+                (task_id,official_request_id,task_key,task_type,worker_type,status,updated_at,blocked_at,blocked_detail,blocked_image_prompt)
+                VALUES (?, ?, ?, ?, 'image', 'failed', 55, 55, ?, ?)""",
+                [(key,A,key,kind,reason,json.dumps(diag)) for key,kind,reason,diag in values])
+        with started(S.server(0,request_progress=self.reader)) as port:
+            status,body=get(port,ROOT+'?requestId='+A)
+            self.assertEqual(status,200)
+        self.assertNotIn(b'NEVER LEAK',body)
+        rows={t['key']:t for t in json.loads(body)['tasks']}
+        self.assertEqual(rows['exact']['blockedPrompt'],{k:v for k,v in exact.items() if k!='stamp'})
+        for key in ('stale','private','different_reason','different_workflow','historical'):
+            self.assertNotIn('blockedPrompt',rows[key])
+
     def test_audio_workflow_is_projected_without_revealing_payload(self):
         with sqlite3.connect(self.db) as db:
             db.execute("INSERT INTO workflow_runs VALUES (?,?,?)",(UNKNOWN,'planned','PRIVATE SOUND BRIEF'))

@@ -198,7 +198,41 @@ try{
   const parent=inbox.register({sourceId:'local',requestType:layerCreateType,idempotencyKey:'depth-tabs-fixture',payload});
   const accepted=await pollOnce(store,rs);assert.equal(accepted.pollError,false);
   const tasks=store.db.prepare('SELECT task_id,task_input,depends_on_task_id FROM workflow_tasks WHERE official_request_id=? ORDER BY task_key').all(parent.officialRequestId);
-  const ordered=stagedMiddleThree?['far','middle-path','middle-background','middle-props','near']:['far','middle','near'];
+  if(stagedMiddleThree){
+   const names=['original','sky','distant-scenery','middle-path','middle-background','middle-props','near-background','near-path','near-props'];
+   assert.deepEqual(tasks.map(t=>JSON.parse(t.task_input).id),names);
+   assert.deepEqual(tasks.map(t=>t.depends_on_task_id),[null,...names.slice(1).map(()=>tasks[0].task_id)]);
+   const invokes=[];
+   const attempt=(i,block=false)=>runBackgroundLayerImage({dbPath,officialRequestId:parent.officialRequestId,
+    taskId:tasks[i].task_id,pds,renderBackgroundLayer:async data=>{
+     assert.ok(i,'reference copy performed a model call');
+     const band=[0,5,5,6,6,6,7,7,7][i];
+     assert.equal(data.reference.sha256,createHash('sha256').update(readFileSync(fixtureDir+'/'+band+'.png')).digest('hex'));
+     assert.equal(data.stagedSplit,true);
+     assert.equal(data.splitRole,names[i]);assert.equal(data.stagedMiddleThree===true,i>=3&&i<=5);assert.equal(data.stagedNearThree===true,i>=6);
+     invokes.push(names[i]);
+     if(block)throw Error('NODE_IMAGE_REQUEST_SOURCE_CONFLICT');
+     return readFileSync(fixtureDir+'/'+(16+i)+'.png');
+    }});
+   assert.equal((await attempt(6)).state,'not_claimable');
+   assert.equal((await attempt(0)).state,'completed');
+   assert.ok(nextBackgroundLayerImage(dbPath)?.taskId);
+   assert.equal((await attempt(2,true)).state,'failed');
+   // Even the same depth can now save out of order; an error in far does not
+   // prevent middle/near artifacts and neither completed output is redrawn.
+   for(const i of [8,3,6,7,5,4,1])assert.equal((await attempt(i)).state,'completed');
+   assert.equal((await pollOnce(store,rs)).pollError,false);
+   assert.equal(inbox.list({status:'completed'}).requests.some(x=>x.officialRequestId===parent.officialRequestId),false);
+   store.db.prepare("UPDATE workflow_tasks SET updated_at=updated_at-601000 WHERE task_id=? AND status='failed'").run(tasks[2].task_id);
+   assert.equal((await attempt(2)).state,'completed');
+   assert.deepEqual(invokes,['distant-scenery','near-props','middle-path','near-background','near-path','middle-props','middle-background','sky','distant-scenery']);
+   assert.equal((await pollOnce(store,rs)).pollError,false);
+   assert.ok(inbox.list({status:'completed'}).requests.some(x=>x.officialRequestId===parent.officialRequestId));
+   const details=await ports.publishSet({officialRequestId:parent.officialRequestId});
+   assert.equal(details.count,9);
+   console.log(JSON.stringify({target,regenerated:regenerate.bundleId,split:details.bundleId}));
+  }else{
+  const ordered=['far','middle','near'];
   assert.equal(tasks.length,ordered.length);
   assert.deepEqual(tasks.map(t=>JSON.parse(t.task_input).id),ordered);
   assert.deepEqual(tasks.map(t=>t.depends_on_task_id),[null,...tasks.slice(0,-1).map(t=>t.task_id)]);
@@ -228,6 +262,7 @@ try{
   const details=await ports.publishSet({officialRequestId:parent.officialRequestId});
   assert.equal(details.count,stagedMiddleThree?8:7);
   console.log(JSON.stringify({target,regenerated:regenerate.bundleId,split:details.bundleId}));
+  }
  }else if(splitOnly){
   const seven=vision||sharedFar||process.argv[7]==='split-seven';
   const split=await drive(layerCreateType,{...source,title:seven?'원경 세 장 · 총 일곱 장':'깊이 그룹 6장 분리',depthGroup:sharedFar?'split-seven-far':seven?'split-seven':'split-six',
@@ -333,7 +368,7 @@ class BackgroundLayerFixture(UnifiedFixture):
                 with sqlite3.connect(db) as conn:
                     group=json.loads(conn.execute('SELECT payload FROM workflow_runs WHERE official_request_id=?',(slot['parentId'],)).fetchone()[0]).get('depthGroup')
                     i=slot['index']
-                    job=(0,0,0,1,2,3,4,4)[i] if group=='detail-middle-three' else max(0,(i-1)//2) if group=='detail-three' else i
+                    job=max(0,(i-1)//2) if group=='detail-three' else i
                     row=conn.execute('SELECT status,save_started_at FROM workflow_tasks WHERE official_request_id=? AND task_key=?',
                                      (slot['parentId'],'background_layer_render_'+str(job))).fetchone()
                 live_writer_checks.append(row)
@@ -346,6 +381,8 @@ class BackgroundLayerFixture(UnifiedFixture):
         for i in range(24):
             shape=(640,320) if 9<=i<=11 else (900,300) if 13<=i<=14 else (2560,1440)
             (self.root/f'{i}.png').write_bytes(png(i,(i%4>=2 or i>=13) if i<16 else i>=18,shape))
+        if detail_mid:
+            (self.root/'24.png').write_bytes(png(24,True))
         if vision:
             for i in range(24,32):
                 (self.root/f'{i}.png').write_bytes(png(i,i>=26))
@@ -356,7 +393,7 @@ class BackgroundLayerFixture(UnifiedFixture):
             (workers/'workflow-production/image/background-layer-worker.mjs').as_uri(),str(self.root),'fresh' if fresh else 'split-only' if split_only else 'legacy','depth-mid-three' if detail_mid else 'depth-tabs' if depth_tabs else 'staged-depth' if staged else 'middle-background' if with_mid else 'props-first' if props_first else 'shared-far' if shared_far else 'vision-seven' if vision else 'split-seven' if seven else ''],
             cwd=REPO,capture_output=True,timeout=180,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
-        self.assertEqual(len(live_writer_checks),(16 if detail_mid else 15) if depth_tabs else (12 if with_mid else 11) if fresh else (20 if vision else 12 if seven else 11) if split_only else 15)
+        self.assertEqual(len(live_writer_checks),(17 if detail_mid else 15) if depth_tabs else (12 if with_mid else 11) if fresh else (20 if vision else 12 if seven else 11) if split_only else 15)
         summary=json.loads(result.stdout)
         target=summary['target'];root=self.data/'cinematics'/'background-layer-sets'
         catalog=json.loads((root/'meta'/'content.json').read_bytes())
@@ -369,7 +406,7 @@ class BackgroundLayerFixture(UnifiedFixture):
             split=json.loads((root/summary['split']/'source.json').read_bytes())
             self.assertEqual(split['reference']['bundleId'],summary['regenerated'])
             self.assertEqual(split['sourceDepthSha256'],{x['id']:x['sha256'] for x in regenerated['assets'][1:]})
-            self.assertEqual(len(split['assets']),8 if detail_mid else 7)
+            self.assertEqual(len(split['assets']),9 if detail_mid else 7)
             if detail_mid:self.assertEqual([p['id'] for p in split['assets']][3:6],['middle-path','middle-background','middle-props'])
             return
         if fresh:

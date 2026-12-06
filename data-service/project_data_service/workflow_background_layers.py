@@ -46,6 +46,7 @@ def is_fresh(p):
 
 SPLIT_GROUPS=('regenerate-three','split-six','detail-three','detail-middle-three','split-seven','split-seven-far',*VISION_GROUPS)
 def split_source_index(group,index):
+    if group=='detail-eight':return (0,1,1,2,2,2,3,3,3)[index]
     if group in (*VISION_GROUPS,'regenerate-three'):return index
     if group=='detail-middle-three':return (0,1,1,2,2,2,3,3)[index]
     if group=='split-seven-far':return (0,1,1,1,2,2,3,3)[index]
@@ -106,9 +107,17 @@ def single_graph(db,request_id):
     rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 13',(request_id,)).fetchall()
     desired=[{'id':'original','role':'original','direction':parent['scene']},*parent['layers']]
     group=parent.get('depthGroup')
+    independent=group=='detail-middle-three' and len(rows)==len(desired)+1
+    if independent:
+        child=next((r for r in rows if r['task_key']==TASK+'_6'),None)
+        need(child is not None)
+        art=strict_json(child['task_input'].encode())
+        need(exact(art,('index','id','role','direction')) and art['index']==6 and art['id']=='near-background' and art['role']=='near' and
+             type(art['direction']) is str and 0<len(art['direction'])<=650)
+        desired.insert(6,{k:art[k] for k in ('id','role','direction')})
     jobs=(('far','far',2),('middle','middle',4),('near','near',6)) if group=='detail-three' else (
           ('far','far',2),('middle-path','middle',3),('middle-background','middle',4),('middle-props','middle',5),('near','near',7)
-          ) if group=='detail-middle-three' else ()
+          ) if group=='detail-middle-three' and not independent else ()
     need(len(rows)==(len(jobs) if jobs else len(desired)))
     by_id={r['task_id']:r for r in rows}
     graph=[]
@@ -122,8 +131,8 @@ def single_graph(db,request_id):
             predecessor=make_id(jobs[job-1][0]) if job else None
         else:
             tid='workflow.task.'+digest([request_id,'background.layer.render-image',i,layer['id']])
-            input_={'index':i,'id':layer['id'],'role':layer['role']}
-            predecessor=graph[-1][0]['task_id'] if i else None
+            input_={'index':i,'id':layer['id'],'role':layer['role'],**({'direction':layer['direction']} if independent and i==6 else {})}
+            predecessor=graph[0 if independent else -1][0]['task_id'] if i else None
         t=by_id.get(tid)
         need(t is not None and t['task_key']==TASK+'_'+str(job) and t['task_type']==IMAGE and t['worker_type']=='image' and
              t['task_input']==wire(input_).decode() and
@@ -207,8 +216,8 @@ class WorkflowBackgroundLayers:
         master=self.pin(request_id)['sha256']
         if parent.get('depthGroup') in ('detail-three','detail-middle-three'):
             slot=graph[index][1]
-            pinned=subset[split_source_index(parent['depthGroup'],index)][1]['sha256'] if index else None
-            return {**slot,'masterSha256':master,'originalSha256':pinned,'previousSha256':pinned}
+            pinned=subset[split_source_index('detail-eight' if len(graph)==9 else parent['depthGroup'],index)][1]['sha256'] if index else None
+            return {**slot,'masterSha256':master,'originalSha256':pinned,'previousSha256':pinned,**({'splitGroupInternal':'detail-eight'} if len(graph)==9 else {})}
         original=previous=None
         known=[];fresh=is_fresh(parent)
         for task,slot in graph[:index+1]:
@@ -335,12 +344,16 @@ class WorkflowBackgroundLayers:
                     need(task['status']=='completed' and task['result_ref']==result_ref(inp))
                 return self.image_proof(inp)
             row,parent=self.parent(request_id)
-            count=len(parent['layers'])+1
+            with self.planner.snapshot() as db:
+                _,graph=single_graph(db,request_id)
+            layers=[{k:x[k] for k in ('id','role','direction')} for _,x in graph[1:]]
+            count=len(graph)
             receipts=[self.prior(request_id,i)[1] for i in range(count)]
             bundle=parent.get('targetId',bundle_id(request_id));prior=parent.get('expectedRevision',0)
             grouped={k:parent[k] for k in ('depthGroup','reference','aspectRatio') if k in parent}
+            if parent.get('depthGroup')=='detail-middle-three' and count==9:grouped['depthGroup']='detail-eight'
             proof=self.store('set',{**grouped,'parentId':request_id,'bundleId':bundle,'expectedRevision':prior,
-                'title':parent['title'],'scene':parent['scene'],'layers':parent['layers'],'publishedAt':max(1,row['registered_at'])})
+                'title':parent['title'],'scene':parent['scene'],'layers':layers,'publishedAt':max(1,row['registered_at'])})
             expected_hashes=[r['sha256'] for r in receipts]
             if is_fresh(parent):
                 # Composition order is independent of the exact sequential execution graph.
@@ -378,11 +391,11 @@ class WorkflowBackgroundLayers:
                 if op=='reconcile':return {'receipts':[self.image_proof(x) for x in slots]}
                 raise ValueError('BACKGROUND_LAYER_BATCH_OPERATION_INVALID')
             if op=='read':
-                out={'input':{k:v for k,v in inp.items() if k!='nativeFar'},'design':self.current_pin(inp['parentId'])}
+                out={'input':{k:v for k,v in inp.items() if k not in ('nativeFar','splitGroupInternal')},'design':self.current_pin(inp['parentId'])}
                 if inp['index']:
                     _,owner=self.parent(inp['parentId'])
                     if owner.get('depthGroup') in SPLIT_GROUPS:
-                        slot,proof=self.split_source_proofs(owner)[split_source_index(owner['depthGroup'],inp['index'])]
+                        slot,proof=self.split_source_proofs(owner)[split_source_index(inp.get('splitGroupInternal',owner['depthGroup']),inp['index'])]
                     else:
                         slot,proof=self.prior(inp['parentId'],fresh_source(inp["id"]) if is_fresh(owner) else 0)
                     need(proof['sha256']==inp['originalSha256'])
@@ -464,7 +477,7 @@ class WorkflowBackgroundLayers:
                 slot['nativeFar']=True
             if parent.get('depthGroup') in SPLIT_GROUPS:
                 slot['splitReference']=parent['reference']
-                if parent['depthGroup']!='split-six':slot['splitGroup']=parent['depthGroup']
+                if parent['depthGroup']!='split-six':slot['splitGroup']=inp.get('splitGroupInternal',parent['depthGroup'])
         return slot,inp,data
 
     def optional_image_proof(self,slot):

@@ -34,6 +34,26 @@ class ProgressUnavailable(Exception):
     pass
 
 
+def _image_conflict_prompt(raw, stamp):
+    if type(raw) is not str or not 0 < len(raw) <= 96_000:
+        return None
+    try:
+        value = json.loads(raw)
+    except ValueError:
+        return None
+    if (type(value) is not dict or set(value) != {'stamp','plate','prompt','transparent','referenceCount'}
+        or type(value['stamp']) is not int or value['stamp'] != stamp
+        or type(value['plate']) is not str or not re.fullmatch(r'[a-z][a-z-]{0,31}',value['plate'])
+        or type(value['transparent']) is not bool or type(value['referenceCount']) is not int
+        or not 0 <= value['referenceCount'] <= 8):
+        return None
+    prompt = value['prompt']
+    if prompt is not None and (type(prompt) is not str or not 0 < len(prompt) <= 48_000
+                               or any(0xD800 <= ord(c) <= 0xDFFF for c in prompt)):
+        return None
+    return {k:value[k] for k in ('plate','prompt','transparent','referenceCount')}
+
+
 def query_id(query):
     # One exact parameter; rejects absent, duplicated, encoded or extra tokens.
     prefix = 'requestId='
@@ -133,12 +153,15 @@ def read_progress(request_id, path=WORKFLOW_DB):
                 saving = "CASE WHEN t.status='running' AND t.save_started_at IS NOT NULL THEN 'saving' ELSE t.status END" if 'save_started_at' in fields else 't.status'
                 blocked = 't.blocked_at' if 'blocked_at' in fields else 'NULL'
                 blocked_detail = 't.blocked_detail' if 'blocked_detail' in fields else 'NULL'
-                layer_input = "CASE WHEN t.task_type='background.layer.image' AND length(t.task_input)<=160 THEN t.task_input ELSE NULL END" if 'task_input' in fields else 'NULL'
+                blocked_prompt = ("CASE WHEN t.task_type='background.layer.image' AND t.status='failed' "
+                                  "AND length(t.blocked_image_prompt)<=96000 THEN t.blocked_image_prompt END"
+                                  if 'blocked_image_prompt' in fields else 'NULL')
+                layer_input = "CASE WHEN t.task_type='background.layer.image' AND length(t.task_input)<=800 THEN t.task_input ELSE NULL END" if 'task_input' in fields else 'NULL'
                 extra = ','.join(f't.depends_on_task_id_{n}' if f'depends_on_task_id_{n}' in fields else 'NULL'
                                  for n in range(2,6))
                 rows = db.execute(f'''
                     SELECT t.task_id,t.task_key,t.task_type,t.worker_type,{saving},t.updated_at,
-                           {retry},{limit},{blocked},{blocked_detail},{layer_input},t.depends_on_task_id,{extra}
+                           {retry},{limit},{blocked},{blocked_detail},{blocked_prompt},{layer_input},t.depends_on_task_id,{extra}
                     FROM workflow_tasks AS t
                     WHERE t.official_request_id=?
                     ORDER BY t.rowid
@@ -148,7 +171,8 @@ def read_progress(request_id, path=WORKFLOW_DB):
                     raise ProgressUnavailable()
                 tasks = []
                 labels = {row[0]: row[1] for row in rows}
-                for task_id, key, task_type, worker, status, updated_at, count, retry_limit, blocked_at, blocked_detail, stage_input, *parents in rows:
+                independent_details = any(isinstance(row[11],str) and '"near-background"' in row[11] for row in rows)
+                for task_id, key, task_type, worker, status, updated_at, count, retry_limit, blocked_at, blocked_detail, blocked_prompt, stage_input, *parents in rows:
                     ids = [p for p in parents if p is not None]
                     if (any(not isinstance(v, str) or not TASK_LABEL.fullmatch(v) for v in (key, task_type))
                         or [*ids, *([None]*(5-len(ids)))] != parents
@@ -166,11 +190,12 @@ def read_progress(request_id, path=WORKFLOW_DB):
                         try: stage=json.loads(stage_input)
                         except ValueError: stage=None
                         if (type(stage) is dict and (set(stage)=={'id','role','index'} or
+                            (set(stage)=={'id','role','index','direction'} and stage['id']=='near-background') or
                             set(stage)=={'id','role','index','batch'} and stage['batch'] is True and stage['id'] in ('far','middle','near','middle-path','middle-background','middle-props')) and
                             type(stage['index']) is int and key==f"background_layer_render_{stage['index']}" and
                             stage['id'] in ('original','far','middle','near','sky','distant-scenery','near-backdrop',
-                                            'middle-background','middle-path','middle-props','near-path','near-props')):
-                            tasks[-1]['backgroundLayerStage']=('detail-' if stage.get('batch') is True else '')+stage['id']
+                                            'middle-background','middle-path','middle-props','near-background','near-path','near-props')):
+                            tasks[-1]['backgroundLayerStage']=('detail-' if stage.get('batch') is True or independent_details else '')+stage['id']
                     if status=='failed' and count==0 and updated_at>=RETRY_HOLD:
                         tasks[-1].update(retryHeld=True,retryRevision=updated_at,updatedAt=updated_at-RETRY_HOLD)
                     if (status=='failed' and worker in {'document','image'} and
@@ -183,6 +208,10 @@ def read_progress(request_id, path=WORKFLOW_DB):
                                 'source_conflict','tool_unavailable','tool_denied','output_unverified','policy_blocked','unspecified'}:
                                 reason=code
                         tasks[-1]['blockedReason']=reason
+                        if reason == 'source_conflict' and worker == 'image' and task_type == 'background.layer.image':
+                            detail = _image_conflict_prompt(blocked_prompt, blocked_at)
+                            if detail is not None:
+                                tasks[-1]['blockedPrompt'] = detail
                     if len(ids)>1:
                         tasks[-1]['dependencies']=[labels[parent] for parent in ids]
                 payload = {'workflowState':run[0], 'tasks':tasks}

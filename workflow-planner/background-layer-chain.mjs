@@ -42,12 +42,14 @@ export const imageRunKey = (parentId, index) => 'background.layer.' + digest([re
 const outputPath = (bundleId, parentId, index, key) => 'binari/cinematics/background-layer-sets/' + bundleId + '/versions/' + parentId + '/' +
   String(index).padStart(2, '0') + '-' + key + '.json';
 
-export function buildLayerImagePlan(p, parentId, masterSha256) {
+export function buildLayerImagePlan(p, parentId, masterSha256, {nearThree=false}={}) {
   const updating=p?.schemaVersion===layerUpdateSchema;
   if(updating)validateLayer(layerUpdateType,p);else if(p?.depthGroup||isFreshLayerPipeline(p)||isStagedDepthPipeline(p))validateLayer(layerCreateType,p);else validateBackgroundLayerRequest(p);
   if (!official(parentId) || !hash(masterSha256)) fail('BACKGROUND_LAYER_PLAN_PIN_INVALID');
   const bundleId = updating?p.targetId:bundleIdFor(parentId);
   const items = [{id:'original', role:'original', direction:p.scene}, ...p.layers];
+  if(nearThree&&p.depthGroup==='detail-middle-three')items.splice(6,0,{id:'near-background',role:'near',
+    direction:'기준 근경에 있는 나무, 풀, 바위 등 자연 배경을 분리. 보행로와 인공 건축 요소는 포함하지 않습니다.'});
   return Object.freeze(items.map((l, index) => Object.freeze({
     idempotencyKey: imageRunKey(parentId, index),
     requestType: imageRunType, schemaVersion: imageRunSchema,

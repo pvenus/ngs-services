@@ -108,3 +108,20 @@ test('only document and image provider blocks show a Blocked badge; failure hand
   assert.equal(api.blockedReasonLabel(task,'running'),null);
  }
 });
+
+test('background source conflict has a disclosure, shows exact text not HTML, and handles missing historical prompt',()=>{
+ const node=tag=>({tag,children:[],append(...children){this.children.push(...children)}});
+ const draw=runInNewContext(code+'\n;imageConflictDetails;',{
+  document:{getElementById(){return null;},createElement:node},location:{search:''}});
+ const task={type:'background.layer.image',workerType:'image',blockedReason:'source_conflict'};
+ const empty=draw(task);
+ assert.equal(empty.children[0].textContent,'상세보기');
+ assert.match(empty.children[1].textContent,/기록되지 않았습니다/);
+ const prompt='<img src=x onerror=alert(1)>\n중경 프랍을 그린다.';
+ const detail=draw({...task,blockedPrompt:{plate:'middle-props',prompt,transparent:true,referenceCount:2}});
+ assert.equal(detail.children[3].tag,'pre');
+ assert.equal(detail.children[3].textContent,prompt);
+ assert.equal(detail.children[3].innerHTML,undefined);
+ assert.match(detail.children[1].textContent,/참조 2장/);
+ assert.equal(draw({...task,blockedReason:'policy_blocked'}),null);
+});

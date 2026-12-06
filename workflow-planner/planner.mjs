@@ -131,16 +131,16 @@ export function checkRow(row){
  return payload;
 }
 
-export function buildPlan(row,{pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true}={}){
- return materializePlan(row,checkRow(row),pixelPortraits,multiDependencies,splitPropScales,replacePropScales,trimEffect);
+export function buildPlan(row,{pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true,legacyBackgroundBatch=false}={}){
+ return materializePlan(row,checkRow(row),pixelPortraits,multiDependencies,splitPropScales,replacePropScales,trimEffect,legacyBackgroundBatch);
 }
 
-function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true){
+function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true,legacyBackgroundBatch=false){
  if(assemblyPropTypes.includes(row.requestType))return {payload,tasks:buildAssemblyPropWorkflow(JSON.parse(payload),row.officialRequestId)};
  if(row.requestType===adaptiveLayerType)return {payload,tasks:buildAdaptivePlan(JSON.parse(payload),row.officialRequestId).tasks};
  if(layerPublicTypes.includes(row.requestType)){
-  const p=JSON.parse(payload),images=buildSingleLayerWorkflow(p,row.officialRequestId,'0'.repeat(64)).tasks;
-  const jobs=backgroundDetailJobs(p,row.officialRequestId,images);
+  const p=JSON.parse(payload),images=buildSingleLayerWorkflow(p,row.officialRequestId,'0'.repeat(64),{nearThree:!legacyBackgroundBatch}).tasks;
+  const jobs=backgroundDetailJobs(p,row.officialRequestId,images,{legacyBatch:legacyBackgroundBatch});
   return {payload,tasks:jobs?jobs.map(({resultPath,...task})=>({...task,type:layerImageType})):images.map(
     ({id,workerType,dependsOn,image:{index,id:asset,role}})=>({id,key:'background_layer_render_'+index,type:layerImageType,workerType,dependsOn,input:{index,id:asset,role}}))};
  }
@@ -444,11 +444,11 @@ export function migrateNpcPortraitReadOwner(db){
 // A legal worker transition cannot make this exact graph runnable again. In
 // particular, a running claim is never inferred to have failed, and a failed
 // task below the cap is still live even while its retry cooldown is in effect.
-function restoreStoredPlan(run,{multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true}={}){
+function restoreStoredPlan(run,{multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true,legacyBackgroundBatch=false}={}){
  try{
   const plan=buildPlan({officialRequestId:run.official_request_id,projectId:run.project_id,
    requestType:run.request_type,schemaVersion:run.schema_version,payload:JSON.parse(run.payload),
-   payloadSha256:run.payload_sha256,status:'registered',registeredAt:run.registered_at},{multiDependencies,splitPropScales,replacePropScales,trimEffect});
+   payloadSha256:run.payload_sha256,status:'registered',registeredAt:run.registered_at},{multiDependencies,splitPropScales,replacePropScales,trimEffect,legacyBackgroundBatch});
   return plan.payload===run.payload?plan:null;
  }catch{return null;}
 }
@@ -764,10 +764,13 @@ export class PlannerStore{
     }
     if(layerPublicTypes.includes(row.request_type)){
      if(!this.#backgroundLayerPorts)continue;
-     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,12),byId=new Map(rows.map(t=>[t.task_id,t]));
+     const rows=evidence.all(row.official_request_id,12),byId=new Map(rows.map(t=>[t.task_id,t]));
+     const payload=JSON.parse(row.payload);
+     const legacyBackgroundBatch=payload.depthGroup==='detail-middle-three'&&rows.length===5;
+     const images=buildSingleLayerWorkflow(payload,row.official_request_id,'0'.repeat(64),{nearThree:!legacyBackgroundBatch}).tasks;
+     const plan=restoreStoredPlan(row,{legacyBackgroundBatch});
      if(!plan||rows.length!==plan.tasks.length)continue;
-     const payload=JSON.parse(row.payload), images=buildSingleLayerWorkflow(payload,row.official_request_id,'0'.repeat(64)).tasks;
-     const jobs=backgroundDetailJobs(payload,row.official_request_id,images);
+     const jobs=backgroundDetailJobs(payload,row.official_request_id,images,{legacyBatch:legacyBackgroundBatch});
      if(!plan.tasks.every(t=>exactStoredTask(byId.get(t.id),t))||
        !(jobs?jobs.every(t=>byId.get(t.id)?.result_ref===t.resultPath):images.every(t=>byId.get(t.id)?.result_ref===t.image.outputPath)))continue;
      result.push({official_request_id:row.official_request_id,

@@ -6,8 +6,8 @@ export const layerSingleImageTaskType='background.layer.render-image';
 const hash=value=>createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const failure=code=>Error('BACKGROUND_LAYER_GRAPH_'+code);
 
-export function buildSingleLayerWorkflow(request,officialRequestId,masterSha256){
- const images=buildLayerImagePlan(request,officialRequestId,masterSha256);
+export function buildSingleLayerWorkflow(request,officialRequestId,masterSha256,options){
+ const images=buildLayerImagePlan(request,officialRequestId,masterSha256,options);
  const ids=images.map(image=>'workflow.task.'+hash([officialRequestId,layerSingleImageTaskType,image.index,image.id]));
  if(new Set(ids).size!==ids.length)throw failure('DUPLICATE_TASK');
  return Object.freeze({officialRequestId,bundleId:images[0].bundleId,masterSha256,
@@ -39,7 +39,14 @@ export function bindLayerTaskClaim(workflow,taskId,receiptByTask){
   originalSha256,previousSha256,referenceSha256:originalSha256});
 }
 
-export function backgroundDetailJobs(payload,requestId,images){
+export function backgroundDetailJobs(payload,requestId,images,{legacyBatch=false}={}){
+ // The original is copied from the pinned source (zero model calls). It is
+ // the common storage prerequisite, not the input of any render. All layers
+ // have their own pinned depth input and therefore no inter-image edges.
+ if(payload.depthGroup==='detail-middle-three'&&!legacyBatch)return images.map(({id,image,workerType},index)=>({
+  id,key:'background_layer_render_'+index,workerType,dependsOn:index?images[0].id:null,
+  input:{index,id:image.id,role:image.role,...(image.id==='near-background'?{direction:image.direction}:{})},resultPath:image.outputPath,
+ }));
  const parts=payload.depthGroup==='detail-three'?[['far','far',2],['middle','middle',4],['near','near',6]]:
   payload.depthGroup==='detail-middle-three'?[['far','far',2],['middle-path','middle',3],
    ['middle-background','middle',4],['middle-props','middle',5],['near','near',7]]:null;

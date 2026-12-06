@@ -59,9 +59,9 @@ const taskNames={audio_generate:'BGM 생성',audio_effect_generate:'효과음 �
  background_layer_render_0:'메인 원본 생성 또는 연결',background_layer_render_1:'원경 레이어 생성',background_layer_render_2:'중경 레이어 생성',background_layer_render_3:'근경 레이어 생성',
  background_layer_render:'배경 레이어 이미지 생성',motion_2d_image:'2D 기준 이미지 생성',motion_2d_finalize:'2D 프리셋 최종 등록'};
 const directionNames={n:'북',ne:'북동',e:'동',se:'남동',s:'남',sw:'남서',w:'서',nw:'북서'};
-const layerStageNames={'detail-middle-path':'중경 상세 · 길','detail-middle-background':'중경 상세 · 자연 배경','detail-middle-props':'중경 상세 · 건축물','detail-far':'원경 상세 레이어 분리','detail-middle':'중경 상세 레이어 분리','detail-near':'근경 상세 레이어 분리',original:'메인 원본 생성 또는 연결',far:'원경 레이어 생성',near:'근경 레이어 생성',middle:'중경 레이어 생성',
+const layerStageNames={'detail-original':'기준 원본 연결 · 생성 없음','detail-sky':'원경 상세 · 하늘','detail-distant-scenery':'원경 상세 · 하늘 외','detail-near-background':'근경 상세 · 자연 배경','detail-near-path':'근경 상세 · 길','detail-near-props':'근경 상세 · 건축물','detail-middle-path':'중경 상세 · 길','detail-middle-background':'중경 상세 · 자연 배경','detail-middle-props':'중경 상세 · 건축물','detail-far':'원경 상세 레이어 분리','detail-middle':'중경 상세 레이어 분리','detail-near':'근경 상세 레이어 분리',original:'메인 원본 생성 또는 연결',far:'원경 레이어 생성',near:'근경 레이어 생성',middle:'중경 레이어 생성',
  sky:'하늘 레이어 생성','distant-scenery':'하늘 외 원경 생성','near-backdrop':'가까운 배경 생성',
- 'middle-background':'중경 배경 생성','middle-path':'중경 길 생성','middle-props':'길 외 중경 생성','near-path':'근경 길 생성','near-props':'길 외 근경 생성'};
+ 'middle-background':'중경 배경 생성','middle-path':'중경 길 생성','middle-props':'길 외 중경 생성','near-background':'근경 자연 배경 생성','near-path':'근경 길 생성','near-props':'길 외 근경 생성'};
 function taskName(key,stage){
  if(stage&&Object.hasOwn(layerStageNames,stage))return layerStageNames[stage];
  if(!key)return '—';
@@ -113,6 +113,29 @@ const blockedReasonLabels={
 function blockedReasonLabel(task,state){
  return progressLabel(task,state)==='Blocked'?
   (Object.hasOwn(blockedReasonLabels,task.blockedReason)?blockedReasonLabels[task.blockedReason]:blockedReasonLabels.unspecified):null;
+}
+function imageConflictDetails(task){
+ if(task.type!=='background.layer.image'||task.workerType!=='image'||task.blockedReason!=='source_conflict')return null;
+ const details=document.createElement('details');details.className='progress-block-details';
+ const summary=document.createElement('summary');summary.textContent='상세보기';details.append(summary);
+ const detail=task.blockedPrompt;
+ if(detail){
+  const settings=document.createElement('div');
+  settings.textContent='대상: '+(layerStageNames[detail.plate]??detail.plate)+
+   ' · 참조 '+detail.referenceCount+'장 · 투명 배경 '+(detail.transparent?'사용':'미사용');
+  details.append(settings);
+ }
+ if(detail&&typeof detail.prompt==='string'){
+  const label=document.createElement('div');
+  label.textContent='ImageGen에 전달하도록 구성한 프롬프트 (실제 호출 여부는 별도)';
+  const prompt=document.createElement('pre');prompt.textContent=detail.prompt;
+  details.append(label,prompt);
+ }else{
+  const missing=document.createElement('div');
+  missing.textContent=detail?'경로나 민감 정보가 포함될 수 있어 프롬프트를 표시하지 않습니다.':'이 시도의 프롬프트가 기록되지 않았습니다.';
+  details.append(missing);
+ }
+ return details;
 }
 const progressRowId=key=>'progress-task-'+encodeURIComponent(key);
 function dependencyCell(task,keys,selection){
@@ -215,7 +238,8 @@ function drawProgress(data){
   const badge=cell(progressLabel(task,state));badge.className='progress-state';
   const blockedReason=blockedReasonLabel(task,state);
   if(blockedReason){const reason=document.createElement('div');reason.className='progress-block-reason';
-   reason.textContent=blockedReason;badge.append(reason);}
+   reason.textContent=blockedReason;badge.append(reason);
+   const details=imageConflictDetails(task);if(details)badge.append(details);}
   const label=cell(taskName(task.key,task.backgroundLayerStage));label.title=task.key;
   const retries=cell(retryLabel(task));
   if(canControlRetry(task)){
