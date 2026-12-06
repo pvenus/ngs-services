@@ -32,6 +32,10 @@ FRESH_PROPS_FIRST=(*FRESH_SLOTS[:6],FRESH_SLOTS[7],FRESH_SLOTS[6],*FRESH_SLOTS[8
 FRESH_DRAW=(*FRESH_SLOTS[:6],('middle-background','middle'),*FRESH_SLOTS[6:])
 FRESH_WITH_BACKDROP=(*FRESH_PROPS_FIRST[:6],('middle-background','middle'),*FRESH_PROPS_FIRST[6:])
 FRESH_SEQUENCE=(FRESH_SLOTS,FRESH_PROPS_FIRST,FRESH_WITH_BACKDROP)
+DRAW_DEPTHS=(('far','far'),('middle','middle'),('near','near'))
+STAGED_DEPTHS=(DRAW_DEPTHS[0],DRAW_DEPTHS[2],DRAW_DEPTHS[1])
+def is_staged(p):
+    return not any(k in p for k in ('depthGroup','reference')) and tuple((r['id'],r['role']) for r in p['layers'])==STAGED_DEPTHS
 def fresh_source(layer_id):
     if layer_id in ('far','middle','near'):return 0
     if layer_id in ('sky','distant-scenery','near-backdrop'):return 1
@@ -212,9 +216,10 @@ class WorkflowBackgroundLayers:
             count=len(source['layers'])+1
         else:
             need(not source.get('depthGroup') and not source.get('reference') and
-                 [(x['id'],x['role']) for x in source['layers']]==[(r,r) for r in ('far','middle','near')])
+                 tuple((x['id'],x['role']) for x in source['layers']) in (DRAW_DEPTHS,STAGED_DEPTHS))
             count=4
-        proofs=[self.prior(pin['officialRequestId'],index) for index in range(count)]
+        indices=(0,1,3,2) if is_staged(source) else range(count)
+        proofs=[self.prior(pin['officialRequestId'],index) for index in indices]
         need(all(slot['bundleId']==pin['bundleId'] for slot,_ in proofs) and proofs[0][1]['sha256']==pin['sha256'])
         return proofs
 
@@ -319,6 +324,7 @@ class WorkflowBackgroundLayers:
                 # Composition order is independent of the exact sequential execution graph.
                 by_id={layer['id']:receipt['sha256'] for layer,receipt in zip(parent['layers'],receipts[1:])}
                 expected_hashes=[receipts[0]['sha256'],*(by_id[id_] for id_,_ in FRESH_DRAW if id_ in by_id)]
+            if is_staged(parent):expected_hashes=[receipts[i]['sha256'] for i in (0,1,3,2)]
             need(proof['id']==bundle and proof['officialRequestId']==request_id and proof['revision']==prior+1 and
                  ([proof['assets'][0]['sha256'],*[a['sha256'] for a in proof.get('previewAssets',[])],*[a['sha256'] for a in proof['assets'][1:]]]
                   ==expected_hashes))
@@ -346,7 +352,7 @@ class WorkflowBackgroundLayers:
                         slot,proof=self.prior(inp['parentId'],fresh_source(inp["id"]) if is_fresh(owner) else 0)
                     need(proof['sha256']==inp['originalSha256'])
                     out['reference']=self.reference_bytes(slot,proof)
-                    if is_fresh(owner) and inp['index'] in (2,3):
+                    if (is_fresh(owner) or is_staged(owner)) and inp['index'] in (2,3):
                         prior=[self.prior(inp['parentId'],j) for j in range(1,inp['index'])]
                         need(prior[-1][1]['sha256']==inp['previousSha256'] and
                              len({proof['sha256'],*(r['sha256'] for _,r in prior)})==len(prior)+1)
@@ -388,7 +394,7 @@ class WorkflowBackgroundLayers:
         raw=base64.b64decode(data['base64'],validate=True)
         need(sha256(raw).hexdigest()==data['sha256'] and data['sha256']!=inp['originalSha256'] and
              (not reuse or self.shared_reference(reuse)['sha256']==data['sha256']))
-        if inp['index'] in (2,3) and is_fresh(self.parent(inp['parentId'])[1]):
+        if inp['index'] in (2,3) and any(f(self.parent(inp['parentId'])[1]) for f in (is_fresh,is_staged)):
             need(all(data['sha256']!=self.prior(inp['parentId'],j)[1]['sha256'] for j in range(1,inp['index'])))
         if not self.valid_alpha(inp, inspect_background_layer_png(raw,inp.get('aspectRatio'),native_far=inp.get('nativeFar') is True)['alpha']):
             raise ValueError('BACKGROUND_LAYER_ALPHA_MISMATCH')

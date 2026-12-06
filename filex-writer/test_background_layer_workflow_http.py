@@ -62,7 +62,9 @@ const pds={
  publishBackgroundLayer:(claim,artifact)=>call(parentPath+'/publish',{claim,artifact}),
  reconcileBackgroundLayer:claim=>call(parentPath+'/reconcile',{claim}),
 };
+const staged=process.argv[7]==='staged-depth';
 async function drive(requestType,payload) {
+ const stagedParent=staged&&!payload.reference;
  const parent=inbox.register({sourceId:'local',requestType,idempotencyKey:'layer-fixture-'+count,payload});
  assert.equal(parent.status,'registered');
  const accepted=await pollOnce(store,rs);
@@ -133,9 +135,11 @@ async function drive(requestType,payload) {
        createHash('sha256').update(readFileSync(fixtureDir+'/'+(16+index)+'.png')).digest('hex'):
        payload.depthGroup?.startsWith('split-')?
        createHash('sha256').update(readFileSync(fixtureDir+'/'+(payload.depthGroup==='split-seven-far'?[0,1,1,1,2,2,3,3][index]:
-        payload.depthGroup==='split-seven'?[0,1,1,2,2,2,3,3][index]:Math.ceil(index/2))+'.png')).digest('hex'):original;
+        payload.depthGroup==='split-seven'?[0,1,1,2,2,2,3,3][index]:(staged?[0,1,1,3,3,2,2][index]:Math.ceil(index/2)))+'.png')).digest('hex'):original;
      assert.equal(data.reference.sha256,expected);
-     assert.equal(data.depthStage===true,fresh&&[1,2,3].includes(index));
+     assert.equal(data.depthStage===true,(fresh||stagedParent)&&[1,2,3].includes(index));
+     assert.equal(data.stagedDepth===true,stagedParent);
+     assert.equal(data.stagedSplit===true,payload.depthGroup==='split-six');
      assert.equal(data.farPanorama===true,fresh&&[4,5,6].includes(index));
      if(fresh&&index===1)assert.equal(data.prompt,farPreview);
      if(fresh&&withMid&&[7,8,9].includes(index))assert.equal(data.splitRole,['middle-background','middle-props','middle-path'][index-7]);
@@ -146,12 +150,12 @@ async function drive(requestType,payload) {
       assert.equal(data.prompt,'Art direction within this single selected plane only: '+farNotes[slot]);
       assert.ok(Object.entries(farNotes).every(([other,note])=>other===slot||!data.prompt.includes(note)));
      }
-     if(fresh&&[2,3].includes(index)){
+     if((fresh||stagedParent)&&[2,3].includes(index)){
       assert.deepEqual(data.excludedReferences.map(r=>r.sha256),Array.from({length:index-1},(_,j)=>
-        createHash('sha256').update(readFileSync(fixtureDir+'/'+(33+j)+'.png')).digest('hex')));
+        createHash('sha256').update(readFileSync(fixtureDir+'/'+((fresh?33:1)+j)+'.png')).digest('hex')));
      }else assert.equal(data.excludedReferences,undefined);
      assert.equal(data.sharedFar===true,(payload.depthGroup==='split-seven-far'&&[1,2,3].includes(index)||fresh&&[4,5,6].includes(index)));
-    }else {assert.equal(data.reference,undefined);assert.equal(data.adaptiveOriginal===true,fresh);}
+    }else {assert.equal(data.reference,undefined);assert.equal(data.adaptiveOriginal===true,fresh||stagedParent);}
     return image;
    }});
   assert.equal(output.state,'completed',JSON.stringify(output));
@@ -174,7 +178,9 @@ try{
   assert.equal(out.count,withMid?12:11);assert.equal(seen.length,0);
   console.log(JSON.stringify({target:out.bundleId}));
  }else{
+ if(staged)source.layers=[source.layers[0],source.layers[2],source.layers[1]];
  const base=await drive(layerCreateType,source),target=base.bundleId;
+ if(staged)assert.equal(base.count,4);
  if(splitOnly){
   const seven=vision||sharedFar||process.argv[7]==='split-seven';
   const split=await drive(layerCreateType,{...source,title:seven?'원경 세 장 · 총 일곱 장':'깊이 그룹 6장 분리',depthGroup:sharedFar?'split-seven-far':seven?'split-seven':'split-six',
@@ -230,6 +236,9 @@ class BackgroundLayerFixture(UnifiedFixture):
     def test_shared_far_archives_reference_and_supports_vision_followup(self):
         self.run_workflow_fixture(True,seven=True,vision=True,shared_far=True)
 
+    def test_staged_depth_then_explicit_refinement_resolves_sources_by_role(self):
+        self.run_workflow_fixture(True,staged=True)
+
     def test_fresh_once_with_three_preview_and_seven_final_stages(self):
         self.run_workflow_fixture(False,fresh=True)
 
@@ -239,7 +248,7 @@ class BackgroundLayerFixture(UnifiedFixture):
     def test_fresh_middle_background_precedes_props_and_ground(self):
         self.run_workflow_fixture(False,fresh=True,with_mid=True)
 
-    def run_workflow_fixture(self,split_only,seven=False,vision=False,shared_far=False,fresh=False,props_first=False,with_mid=False):
+    def run_workflow_fixture(self,split_only,seven=False,vision=False,shared_far=False,fresh=False,props_first=False,with_mid=False,staged=False):
         workers=Path(os.environ.get('NGS_LAYER_E2E_WORKERS',str(WORKERS)))
         if not (workers/'workflow-production/image/background-layer-worker.mjs').is_file():
             self.skipTest('matching worker checkout needed')
@@ -288,7 +297,7 @@ class BackgroundLayerFixture(UnifiedFixture):
             for i in range(12 if with_mid else 11):
                 (self.root/f'{32+i}.png').write_bytes(png(32+i,i not in ((0,1,4,8) if with_mid else (0,1,4,7) if props_first else (0,1,4)),(1536,1024) if i in (4,5,6) else (2560,1440)))
         result=subprocess.run([*NODE,MAIN,str(db),str(self.root/'inbox'),origin,
-            (workers/'workflow-production/image/background-layer-worker.mjs').as_uri(),str(self.root),'fresh' if fresh else 'split-only' if split_only else 'legacy','middle-background' if with_mid else 'props-first' if props_first else 'shared-far' if shared_far else 'vision-seven' if vision else 'split-seven' if seven else ''],
+            (workers/'workflow-production/image/background-layer-worker.mjs').as_uri(),str(self.root),'fresh' if fresh else 'split-only' if split_only else 'legacy','staged-depth' if staged else 'middle-background' if with_mid else 'props-first' if props_first else 'shared-far' if shared_far else 'vision-seven' if vision else 'split-seven' if seven else ''],
             cwd=REPO,capture_output=True,timeout=180,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(len(live_writer_checks),(12 if with_mid else 11) if fresh else (20 if vision else 12 if seven else 11) if split_only else 15)
@@ -316,15 +325,17 @@ class BackgroundLayerFixture(UnifiedFixture):
                                 for x in [row['assets'][0],*row['assets'][4:],*row['previewAssets']]))
             return
         if split_only:
+            if staged:
+                row=json.loads((root/target/'source.json').read_bytes())
+                self.assertEqual([a['id'] for a in row['assets']],['original','far','middle','near'])
+                self.assertEqual(row['assets'][2]['sha256'],hashlib.sha256((self.root/'3.png').read_bytes()).hexdigest())
             self.assertEqual(set(catalog['itemIds']),({target,summary['split'],summary['vision']} if vision else {target,summary['split']}))
             split=json.loads((root/summary['split']/'source.json').read_bytes())
             self.assertEqual(split['depthGroup'],'split-seven-far' if shared_far else 'split-seven' if seven else 'split-six')
             self.assertEqual([x['id'] for x in split['assets']],
                              ['original','sky','distant-scenery',*(['near-backdrop'] if seven else []),'middle-path','middle-props','near-path','near-props'])
             self.assertEqual(split['sourceDepthSha256'],{role:hashlib.sha256((self.root/f'{i}.png').read_bytes()).hexdigest()
-                             for role,i in zip(('far','middle','near'),(1,2,3))})
-            for slot,a in zip((39,40) if not props_first else (40,39),row['assets'][4:6]):
-                self.assertEqual(a['sha256'],hashlib.sha256((self.root/f'{slot}.png').read_bytes()).hexdigest())
+                             for role,i in zip(('far','middle','near'),(1,3,2) if staged else (1,2,3))})
             self.assertTrue(all((x['width'],x['height'])==(2560,1440) for x in split['assets']))
             if shared_far:
                 ref=split['farSourceAsset']

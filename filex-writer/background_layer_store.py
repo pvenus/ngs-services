@@ -156,6 +156,7 @@ FRESH_PROPS_FIRST=(*FRESH_SLOTS[:6],FRESH_SLOTS[7],FRESH_SLOTS[6],*FRESH_SLOTS[8
 FRESH_WITH_BACKDROP=(*FRESH_PROPS_FIRST[:6],('middle-background','middle'),*FRESH_PROPS_FIRST[6:])
 FRESH_DRAW=(*SPLIT_SEVEN_SLOTS[:3],('middle-background','middle'),*SPLIT_SEVEN_SLOTS[3:])
 FRESH_SEQUENCE=(FRESH_SLOTS,FRESH_PROPS_FIRST,FRESH_WITH_BACKDROP)
+STAGED_DEPTHS=(('far','far'),('near','near'),('middle','middle'))
 def fresh_input(layer_id):
     if layer_id in ('far','middle','near'):return 0
     if layer_id in ('sky','distant-scenery','near-backdrop'):return 1
@@ -277,11 +278,13 @@ def publish_set(store,packet):
                  [l['role'] for l in layers]==(
                   ['far']+['middle']*(len(layers)-1) if group=='far' else ['near']*len(layers)) and
                  [l['id'] for l in layers]==[f'{group}-{i:02d}' for i in range(1,len(layers)+1)])
-    fresh=not grouped and tuple((l['id'],l['role']) for l in layers) in FRESH_SEQUENCE
+    sequence=tuple((l['id'],l['role']) for l in layers)
+    staged=not grouped and sequence==STAGED_DEPTHS
+    fresh=not grouped and sequence in FRESH_SEQUENCE
     need(len(layers)<=6 or grouped or fresh)
     names=[v['id'] for v in layers]
     indices=[ROLES.index(v['role']) for v in layers]
-    need(len(set(names))==len(names) and (fresh or indices==sorted(indices)))
+    need(len(set(names))==len(names) and (fresh or staged or indices==sorted(indices)))
     for index,layer in enumerate([{'id':'original','role':'original'},*layers]):
         slot={**{k:packet[k] for k in ('parentId','bundleId')},'index':index,'id':layer['id']}
         saved, raw = read_image(store,slot);receipt=saved['receipt']
@@ -299,6 +302,9 @@ def publish_set(store,packet):
     row={'id':packet['bundleId'],'title':packet['title'],'scene':packet['scene'],'layers':layers,
          'revision':packet['expectedRevision']+1,'publishedAt':packet['publishedAt'],'assets':assets,
          'officialRequestId':packet['parentId']}
+    if staged:
+        row['layers']=[layers[i] for i in (0,2,1)]
+        row['assets']=[assets[i] for i in (0,1,3,2)]
     if fresh:
         row['previewAssets']=assets[1:4]
         by_layer={l['id']:l for l in layers[3:]}
