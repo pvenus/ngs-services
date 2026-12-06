@@ -114,7 +114,7 @@ def decode_png(b64):
 
 def slot_valid(p):
     return (type(p) is dict and bundle(p.get('bundleId')) and oid(p.get('parentId')) and
-            type(p.get('index')) is int and 0 <= p['index'] <= 6 and layer_id(p.get('id')))
+            type(p.get('index')) is int and 0 <= p['index'] <= 7 and layer_id(p.get('id')))
 
 
 def receipt_for(slot, png, proof):
@@ -146,6 +146,14 @@ SPLIT_SIX_SLOTS=(('sky','far'),('distant-scenery','middle'),('middle-path','midd
                  ('middle-props','middle'),('near-path','near'),('near-props','near'))
 
 
+SPLIT_SEVEN_SLOTS=(*SPLIT_SIX_SLOTS[:2],('near-backdrop','middle'),*SPLIT_SIX_SLOTS[2:])
+SPLIT_SLOTS={'split-six':SPLIT_SIX_SLOTS,'split-seven':SPLIT_SEVEN_SLOTS}
+
+
+def split_source_index(group,index):
+    return (index+1)//2 if group=='split-six' else (0,1,1,2,2,2,3,3)[index]
+
+
 def split_source_digests(store,reference,destination):
     need(exact(reference,('bundleId','officialRequestId','sha256')) and bundle(reference['bundleId']) and
          oid(reference['officialRequestId']) and digest(reference['sha256']) and reference['bundleId']!=destination)
@@ -165,7 +173,8 @@ def publish_image(store, packet):
     slot = packet.get('slot')
     ratio=slot.get('aspectRatio') if type(slot) is dict else None
     split=type(slot) is dict and 'splitReference' in slot
-    keys=('bundleId','parentId','index','id','role','originalSha256','masterSha256',*(('splitReference',) if split else ()))
+    group=slot.get('splitGroup','split-six') if split else None
+    keys=('bundleId','parentId','index','id','role','originalSha256','masterSha256',*(('splitReference',) if split else ()),*(('splitGroup',) if group=='split-seven' else ()))
     need(exact(packet, ('slot','base64')) and slot_valid(slot) and
          exact(slot,(*keys,'aspectRatio') if ratio is not None else keys) and
          (ratio is None or slot['index']>0 and ratio in RATIO_WIDTH) and
@@ -182,9 +191,9 @@ def publish_image(store, packet):
     if slot['index']:
         parent, _ = read_image(store, {'bundleId':slot['bundleId'],'parentId':slot['parentId'],'id':'original','index':0})
         if split:
-            need(ratio is None and 1<=slot['index']<=6 and (slot['id'],slot['role'])==SPLIT_SIX_SLOTS[slot['index']-1])
+            need(group in SPLIT_SLOTS and ratio is None and 1<=slot['index']<=len(SPLIT_SLOTS[group]) and (slot['id'],slot['role'])==SPLIT_SLOTS[group][slot['index']-1])
             pins=split_source_digests(store,slot['splitReference'],slot['bundleId'])
-            need(parent['receipt']['sha256']==pins[0] and slot['originalSha256']==pins[(slot['index']+1)//2])
+            need(parent['receipt']['sha256']==pins[0] and slot['originalSha256']==pins[split_source_index(group,slot['index'])])
         else:
             need(parent['receipt']['sha256']==slot['originalSha256'])
     else:
@@ -212,7 +221,7 @@ def publish_set(store,packet):
          type(packet['expectedRevision']) is int and packet['expectedRevision']>=0 and type(packet['publishedAt'])is int and
          packet['publishedAt']>0 and type(packet['title'])is str and 0<len(packet['title'])<=105 and
          type(packet['scene'])is str and 0<len(packet['scene'])<=1400 and type(packet['layers'])is list and
-         (1 if grouped else 2)<=len(packet['layers'])<=6)
+         (1 if grouped else 2)<=len(packet['layers'])<=(7 if packet.get('depthGroup')=='split-seven' else 6))
     layers=packet['layers'];assets=[];original=None;master=None;split_pins=None
     need(all(exact(layer,('id','role','direction')) and layer_id(layer['id']) and layer['id']!='original' and
              layer['role'] in ROLES[1:] and type(layer['direction'])is str and 0<len(layer['direction'])<=650 for layer in layers))
@@ -220,9 +229,9 @@ def publish_set(store,packet):
         group,reference=packet['depthGroup'],packet['reference']
         need(exact(reference,('bundleId','officialRequestId','sha256')) and bundle(reference['bundleId']) and
              oid(reference['officialRequestId']) and digest(reference['sha256']))
-        if group=='split-six':
+        if group in SPLIT_SLOTS:
             need(ratio is None and packet['expectedRevision']==0 and
-                 tuple((l['id'],l['role']) for l in layers)==SPLIT_SIX_SLOTS)
+                 tuple((l['id'],l['role']) for l in layers)==SPLIT_SLOTS[group])
             split_pins=split_source_digests(store,reference,packet['bundleId'])
         else:
             need(group in ('far','near') and
@@ -235,7 +244,7 @@ def publish_set(store,packet):
     for index,layer in enumerate([{'id':'original','role':'original'},*layers]):
         slot={**{k:packet[k] for k in ('parentId','bundleId')},'index':index,'id':layer['id']}
         saved, raw = read_image(store,slot);receipt=saved['receipt']
-        want=split_pins[(index+1)//2] if split_pins and index else original
+        want=split_pins[split_source_index(group,index)] if split_pins and index else original
         need(saved['role']==layer['role'] and receipt['originalSha256']==want and saved.get('aspectRatio')==(ratio if index else None) and
              (index==0 or receipt['masterSha256']==master))
         if index==0:original,master=receipt['sha256'],receipt['masterSha256']

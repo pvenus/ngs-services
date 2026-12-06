@@ -24,7 +24,7 @@ MAIN="""
 import {PlannerStore,pollOnce} from './workflow-planner/planner.mjs';
 import {backgroundLayerPlannerPorts} from './workflow-planner/background-layer-pds.mjs';
 import {openOfficialInbox} from './request-service/official-inbox.mjs';
-import {layerCreateType,layerUpdateType,splitSixRoles} from './workflow-planner/background-layer-envelope.mjs';
+import {layerCreateType,layerUpdateType,splitSixRoles,splitSevenRoles} from './workflow-planner/background-layer-envelope.mjs';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
@@ -75,7 +75,7 @@ async function drive(requestType,payload) {
     taskId:tasks[index+1].task_id,pds,renderBackgroundLayer:async()=>assert.fail('early dispatch')});
    assert.equal(early.state,'not_claimable');
   }
-  const image=readFileSync(fixtureDir+'/'+((payload.depthGroup==='split-six'?16:count*4)+index)+'.png');
+  const image=readFileSync(fixtureDir+'/'+((payload.depthGroup?.startsWith('split-')?16:count*4)+index)+'.png');
   if(!index&&!payload.reference)original=(await import('node:crypto')).createHash('sha256').update(image).digest('hex');
   const elapseRetry=()=>assert.equal(store.db.prepare(
    "UPDATE workflow_tasks SET updated_at=updated_at-601000 WHERE task_id=? AND status='failed'"
@@ -116,8 +116,8 @@ async function drive(requestType,payload) {
     renderCalls++;if(!index&&payload.reference)assert.fail('shared original must not be rendered');
     assert.equal(data.role,roles[index]);
     if(index){
-     const expected=payload.depthGroup==='split-six'?
-       createHash('sha256').update(readFileSync(fixtureDir+'/'+Math.ceil(index/2)+'.png')).digest('hex'):original;
+     const expected=payload.depthGroup?.startsWith('split-')?
+       createHash('sha256').update(readFileSync(fixtureDir+'/'+(payload.depthGroup==='split-seven'?[0,1,1,2,2,2,3,3][index]:Math.ceil(index/2))+'.png')).digest('hex'):original;
      assert.equal(data.reference.sha256,expected);
     }else assert.equal(data.reference,undefined);
     return image;
@@ -139,10 +139,11 @@ try{
   scene:'높은 산과 어두운 초저녁',layers:[{id:'far',role:'far',direction:'원경 산'},{id:'middle',role:'middle',direction:'솔숲'}, {id:'near',role:'near',direction:'가장자리 돌'}]};
  const base=await drive(layerCreateType,source),target=base.bundleId;
  if(splitOnly){
-  const split=await drive(layerCreateType,{...source,title:'깊이 그룹 6장 분리',depthGroup:'split-six',
+  const seven=process.argv[7]==='split-seven';
+  const split=await drive(layerCreateType,{...source,title:seven?'원경 세 장 · 총 일곱 장':'깊이 그룹 6장 분리',depthGroup:seven?'split-seven':'split-six',
    reference:{bundleId:target,officialRequestId:base.officialRequestId,sha256:base.originalSha256},
-   layers:splitSixRoles.map(([id,role])=>({id,role,direction:'각 원본을 참조해 새로 제작'}))});
-  assert.equal(split.count,7);
+   layers:(seven?splitSevenRoles:splitSixRoles).map(([id,role])=>({id,role,direction:'각 원본을 참조해 새로 제작'}))});
+  assert.equal(split.count,seven?8:7);
   assert.equal(seen.length,0);
   console.log(JSON.stringify({split:split.bundleId,target}));
  }else{
@@ -179,7 +180,10 @@ class BackgroundLayerFixture(UnifiedFixture):
     def test_split_six_uses_each_exact_published_depth_source(self):
         self.run_workflow_fixture(True)
 
-    def run_workflow_fixture(self,split_only):
+    def test_split_seven_uses_near_backdrop_from_middle_source(self):
+        self.run_workflow_fixture(True,seven=True)
+
+    def run_workflow_fixture(self,split_only,seven=False):
         workers=Path(os.environ.get('NGS_LAYER_E2E_WORKERS',str(WORKERS)))
         if not (workers/'workflow-production/image/background-layer-worker.mjs').is_file():
             self.skipTest('matching worker checkout needed')
@@ -216,14 +220,14 @@ class BackgroundLayerFixture(UnifiedFixture):
             return original_store(op,p,**kwargs)
         app.workflow_background_layers.store=guarded_store
         (self.root/'invalid-alpha.png').write_bytes(png(18,False,(640,320)))
-        for i in range(23):
+        for i in range(24):
             shape=(640,320) if 9<=i<=11 else (900,300) if 13<=i<=14 else (2560,1440)
             (self.root/f'{i}.png').write_bytes(png(i,(i%4>=2 or i>=13) if i<16 else i>=18,shape))
         result=subprocess.run([*NODE,MAIN,str(db),str(self.root/'inbox'),origin,
-            (workers/'workflow-production/image/background-layer-worker.mjs').as_uri(),str(self.root),'split-only' if split_only else 'legacy'],
+            (workers/'workflow-production/image/background-layer-worker.mjs').as_uri(),str(self.root),'split-only' if split_only else 'legacy','split-seven' if seven else ''],
             cwd=REPO,capture_output=True,timeout=180,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
-        self.assertEqual(len(live_writer_checks),11 if split_only else 15)
+        self.assertEqual(len(live_writer_checks),(12 if seven else 11) if split_only else 15)
         summary=json.loads(result.stdout)
         target=summary['target'];root=self.data/'cinematics'/'background-layer-sets'
         catalog=json.loads((root/'meta'/'content.json').read_bytes())
@@ -231,9 +235,9 @@ class BackgroundLayerFixture(UnifiedFixture):
         if split_only:
             self.assertEqual(set(catalog['itemIds']),{target,summary['split']})
             split=json.loads((root/summary['split']/'source.json').read_bytes())
-            self.assertEqual(split['depthGroup'],'split-six')
+            self.assertEqual(split['depthGroup'],'split-seven' if seven else 'split-six')
             self.assertEqual([x['id'] for x in split['assets']],
-                             ['original','sky','distant-scenery','middle-path','middle-props','near-path','near-props'])
+                             ['original','sky','distant-scenery',*(['near-backdrop'] if seven else []),'middle-path','middle-props','near-path','near-props'])
             self.assertEqual(split['sourceDepthSha256'],{role:hashlib.sha256((self.root/f'{i}.png').read_bytes()).hexdigest()
                              for role,i in zip(('far','middle','near'),(1,2,3))})
             self.assertTrue(all((x['width'],x['height'])==(2560,1440) for x in split['assets']))

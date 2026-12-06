@@ -54,3 +54,8 @@ Use the original project proof camera and its actual limits, not an assumed pixe
 `background.layer.workflow`에 `depthGroup: "split-six"`를 넣고, `reference`에 게시된 원경·중경·근경 세트의 번들 ID, 정식 요청 ID, 메인 원본 SHA를 지정합니다. 비율 옵션은 없으며 동일한 풀 캔버스에 순서대로 `sky`, `distant-scenery`, `middle-path`, `middle-props`, `near-path`, `near-props`를 새 이미지로 그립니다. 이전 세트를 수정하지 않습니다.
 
 메인 원본 체크포인트(복사)는 비교용이며 실제 이미지 생성 6단계에 포함하지 않습니다. 각 2장 작업은 그 거리에 해당하는 원경·중경·근경의 원본 한 장을 사용합니다. 하늘만 불투명이며 나머지 다섯 장은 실제 사용 영역 밖을 투명하게 둡니다. 각 결과의 저장이 확인된 뒤 다음 단계가 실행되고 최종 게시에 여섯 장이 함께 들어갑니다. 재합성 화면에서 각 레이어 표시 여부를 독립적으로 조절할 수 있습니다.
+
+### 원경 3장 · 총 7장
+`depthGroup: "split-seven"`은 기존 `split-six`를 보존하는 별도 정식 계약이다.
+원본(유지) 뒤에 `sky → distant-scenery → near-backdrop → middle-path → middle-props → near-path → near-props`가 순차 실행된다.
+하늘만 불투명하고 나머지는 진짜 알파를 가진 QHD 레이어다. 가까운 배경은 원경 그룹의 앞쪽에서 중경 프랍 뒤를 이어 주며, 중경 원본 해시에 고정한다. 하늘과 먼 풍경은 원경 원본, 중경 길·프랍은 중경 원본, 근경 길·프랍은 근경 원본을 각자 사용한다. 결과는 하나의 공식 세트로만 게시한다.

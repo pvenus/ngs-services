@@ -30,13 +30,15 @@ export const layerAspectRatios=Object.freeze(['2:1','3:1','4:1']);
 export const splitSixRoles=Object.freeze([
  ['sky','far'],['distant-scenery','middle'],['middle-path','middle'],['middle-props','middle'],['near-path','near'],['near-props','near'],
 ].map(Object.freeze));
-export const backgroundDepthGroups=Object.freeze(['far','near','split-six']);
+export const splitSevenRoles=Object.freeze([...splitSixRoles.slice(0,2),Object.freeze(['near-backdrop','middle']),...splitSixRoles.slice(2)]);
+const splitSlots=group=>group==='split-six'?splitSixRoles:group==='split-seven'?splitSevenRoles:null;
+export const backgroundDepthGroups=Object.freeze(['far','near','split-six','split-seven']);
 export const depthLayerRole=(group,index)=>group==='far'?(index===0?'far':'middle'):'near';
 function validGroup(v){
  const ref=v.reference;
  return backgroundDepthGroups.includes(v.depthGroup)&&exact(ref,['bundleId','officialRequestId','sha256'])&&setId(ref.bundleId)&&layerOfficial(ref.officialRequestId)&&layerHash(ref.sha256)&&
-  Array.isArray(v.layers)&&v.layers.length>=1&&v.layers.length<=6&&(v.depthGroup==='split-six'?!Object.hasOwn(v,'aspectRatio')&&v.layers.length===6&&
-   v.layers.every((row,i)=>row?.id===splitSixRoles[i][0]&&row?.role===splitSixRoles[i][1]):
+  Array.isArray(v.layers)&&v.layers.length>=1&&v.layers.length<=(v.depthGroup==='split-seven'?7:6)&&(splitSlots(v.depthGroup)?!Object.hasOwn(v,'aspectRatio')&&v.layers.length===splitSlots(v.depthGroup).length&&
+   v.layers.every((row,i)=>row?.id===splitSlots(v.depthGroup)[i][0]&&row?.role===splitSlots(v.depthGroup)[i][1]):
    v.layers.every((row,i)=>row?.role===depthLayerRole(v.depthGroup,i)&&row.id===v.depthGroup+'-0'+(i+1)));
 }
 const imageKeys=['schemaVersion','projectId','parentId','bundleId','masterConceptId','masterSha256','index','id','role','title','direction','originalSha256','previousSha256'];
@@ -46,18 +48,18 @@ export function validateLayer(type,v,project='binari'){
  const base=type===layerCreateType?publicKeys:type===layerUpdateType?updateKeys:imageKeys;
  const ratio=Object.hasOwn(v??{},'aspectRatio');
  const expected=[...base,...(grouped?groupedKeys:[]),...(ratio?['aspectRatio']:[])];
- if(v?.depthGroup==='split-six'&&type!==layerCreateType||!layerTypes.includes(type)||!exact(v,expected)||grouped&&!validGroup(v)||ratio&&(!layerAspectRatios.includes(v.aspectRatio)||!grouped&&(type!==layerImageType||v.index===0))||
+ if(splitSlots(v?.depthGroup)&&type!==layerCreateType||!layerTypes.includes(type)||!exact(v,expected)||grouped&&!validGroup(v)||ratio&&(!layerAspectRatios.includes(v.aspectRatio)||!grouped&&(type!==layerImageType||v.index===0))||
     v.projectId!==project||project!=='binari'||v.schemaVersion!==layerSchemas[type]||!text(v.title,105))throw Error(layerInvalid);
  if(type===layerImageType){
   if(!layerOfficial(v.parentId)||!setId(v.bundleId)||v.masterConceptId!==layerMasterConceptId||!layerHash(v.masterSha256)||
-     !Number.isSafeInteger(v.index)||v.index<0||v.index>6||
+     !Number.isSafeInteger(v.index)||v.index<0||v.index>7||
      (v.index===0?v.id!=='original'||v.role!=='original'||v.originalSha256!==null||v.previousSha256!==null:
       !id(v.id)||!layerRoles.includes(v.role)||!layerHash(v.originalSha256)||!layerHash(v.previousSha256)||
       (v.index===1&&v.originalSha256!==v.previousSha256))||!text(v.direction,v.index===0?1400:650))throw Error(layerInvalid);
   return v;
  }
  if(type===layerUpdateType&&(!setId(v.targetId)||!Number.isSafeInteger(v.expectedRevision)||v.expectedRevision<1))throw Error(layerInvalid);
- if(!text(v.scene,1400)||!Array.isArray(v.layers)||v.layers.length<(grouped?1:2)||v.layers.length>6)throw Error(layerInvalid);
+ if(!text(v.scene,1400)||!Array.isArray(v.layers)||v.layers.length<(grouped?1:2)||v.layers.length>(v.depthGroup==='split-seven'?7:6))throw Error(layerInvalid);
  let previous=-1;
  const seen=new Set();
  for(const row of v.layers){
@@ -83,18 +85,18 @@ const literal=constValue=>({const:constValue});
 const object=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false});
 const string=(maxLength)=>({type:'string',minLength:1,maxLength});
 const digestSchema={type:'string',pattern:'^[a-f0-9]{64}$'};
-const groupFields={depthGroup:{enum:['far','near','split-six']},reference:object({
+const groupFields={depthGroup:{enum:['far','near','split-six','split-seven']},reference:object({
  bundleId:{type:'string',pattern:'^background[.]layers[.][a-f0-9]{64}$'},
  officialRequestId:{type:'string',pattern:'^request[.]official[.][a-f0-9]{64}$'},sha256:digestSchema})};
 const publicSchema=fields=>({anyOf:[object(fields),...([false,true].map(ratio=>object({...fields,...groupFields,layers:{...fields.layers,minItems:1},...(ratio?{aspectRatio:{enum:layerAspectRatios}}:{})}))) ]});
-const sourceFields={projectId:literal('binari'),title:string(105),scene:string(1400),layers:{type:'array',minItems:2,maxItems:6,
+const sourceFields={projectId:literal('binari'),title:string(105),scene:string(1400),layers:{type:'array',minItems:2,maxItems:7,
  items:object({id:string(36),role:{enum:layerRoles},direction:string(650)})}};
 export const layerJsonSchemas=Object.freeze({
  [layerCreateType]:publicSchema({schemaVersion:literal(layerCreateSchema),...sourceFields}),
  [layerUpdateType]:publicSchema({schemaVersion:literal(layerUpdateSchema),...sourceFields,targetId:{type:'string',pattern:'^background\\.layers\\.[a-f0-9]{64}$'},expectedRevision:{type:'integer',minimum:1}}),
  [layerImageType]:object({schemaVersion:literal(layerImageSchema),projectId:literal('binari'),
   parentId:{type:'string',pattern:'^request\\.official\\.[a-f0-9]{64}$'},bundleId:{type:'string',pattern:'^background\\.layers\\.[a-f0-9]{64}$'},
-  masterConceptId:literal(layerMasterConceptId),masterSha256:digestSchema,index:{type:'integer',minimum:0,maximum:6},id:string(36),
+  masterConceptId:literal(layerMasterConceptId),masterSha256:digestSchema,index:{type:'integer',minimum:0,maximum:7},id:string(36),
   role:{enum:['original',...layerRoles]},title:string(105),direction:string(1400),
   originalSha256:{anyOf:[digestSchema,literal(null)]},previousSha256:{anyOf:[digestSchema,literal(null)]}}),
 });

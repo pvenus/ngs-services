@@ -22,6 +22,10 @@ MASTER='category.add.f32e8c81a6de299eb8dca2007545cdfc'
 ROLES=('original','far','middle','near','occluder')
 TASK='background_layer_render'
 MAX_BODY=4*((MAX_BYTES+2)//3)+16*1024
+SPLIT_GROUPS=('split-six','split-seven')
+def split_source_index(group,index):
+    return (index+1)//2 if group=='split-six' else (0,1,1,2,2,2,3,3)[index]
+
 SLOT_KEYS=('bundleId','parentId','index','id')
 INPUT_KEYS=(*SLOT_KEYS,'schemaVersion','projectId','masterConceptId','masterSha256','role','title','direction','originalSha256','previousSha256')
 
@@ -61,7 +65,7 @@ def planned(db,request_id,types):
 
 def checked_image(db,request_id):
     r,p=planned(db,request_id,(IMAGE,))
-    need(exact(p,INPUT_KEYS) and oid(p['parentId']) and type(p['index'])is int and 0<=p['index']<=6 and
+    need(exact(p,INPUT_KEYS) and oid(p['parentId']) and type(p['index'])is int and 0<=p['index']<=7 and
          child_id(p['parentId'],p['index'])==request_id and p['masterConceptId']==MASTER and hs(p['masterSha256']))
     rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 2',(request_id,)).fetchall()
     need(len(rows)==1)
@@ -144,12 +148,12 @@ class WorkflowBackgroundLayers:
         with self.planner.snapshot() as db:
             _,graph=single_graph(db,request_id)
             _,parent=planned(db,request_id,(CREATE,UPDATE))
-        subset=self.split_source_proofs(parent) if parent.get('depthGroup')=='split-six' else None
+        subset=self.split_source_proofs(parent) if parent.get('depthGroup') in SPLIT_GROUPS else None
         master=self.pin(request_id)['sha256']
         original=previous=None
         for task,slot in graph[:index+1]:
             i=slot['index']
-            pinned_hash=subset[(i+1)//2][1]['sha256'] if subset and i else original
+            pinned_hash=subset[split_source_index(parent['depthGroup'],i)][1]['sha256'] if subset and i else original
             prior_hash=pinned_hash if subset and i==1 else previous
             inp={**slot,'masterSha256':master,'originalSha256':pinned_hash,'previousSha256':prior_hash}
             if i==index:return inp
@@ -209,7 +213,7 @@ class WorkflowBackgroundLayers:
 
     def validate_child(self,p):
         need(exact(p,INPUT_KEYS) and p['projectId']=='binari' and p['schemaVersion']==SCHEMA[IMAGE] and
-             p['masterConceptId']==MASTER and type(p['index'])is int and 0<=p['index']<=6)
+             p['masterConceptId']==MASTER and type(p['index'])is int and 0<=p['index']<=7)
         row,parent=self.parent(p['parentId'])
         need(row['reason'] is None and self.current_pin(p['parentId'])['sha256']==p['masterSha256'] and
              p['bundleId']==parent.get('targetId',bundle_id(p['parentId'])) and p['title']==parent['title'])
@@ -277,8 +281,8 @@ class WorkflowBackgroundLayers:
                 out={'input':inp,'design':self.current_pin(inp['parentId'])}
                 if inp['index']:
                     _,owner=self.parent(inp['parentId'])
-                    if owner.get('depthGroup')=='split-six':
-                        slot,proof=self.split_source_proofs(owner)[(inp['index']+1)//2]
+                    if owner.get('depthGroup') in SPLIT_GROUPS:
+                        slot,proof=self.split_source_proofs(owner)[split_source_index(owner['depthGroup'],inp['index'])]
                     else:
                         slot,proof=self.prior(inp['parentId'],0)
                     need(proof['sha256']==inp['originalSha256'])
@@ -326,8 +330,9 @@ class WorkflowBackgroundLayers:
         slot={k:inp[k] for k in (*SLOT_KEYS,'role','masterSha256','originalSha256','aspectRatio') if k in inp}
         if inp['index']:
             _,parent=self.parent(inp['parentId'])
-            if parent.get('depthGroup')=='split-six':
+            if parent.get('depthGroup') in SPLIT_GROUPS:
                 slot['splitReference']=parent['reference']
+                if parent['depthGroup']=='split-seven':slot['splitGroup']='split-seven'
         return slot,inp,data
 
     def persist_publication(self,prepared):
