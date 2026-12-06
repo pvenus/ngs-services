@@ -24,7 +24,7 @@ export function buildAdaptivePlan(payload,requestId){
  const v=validateAdaptiveRequest(payload);
  if(!official(requestId))throw fail('REQUEST_ID_INVALID');
  const bundleId='background.layers.'+sha([requestType,requestId]);
- const ids=stageDefinitions.map(([key])=>'workflow.task.'+sha([requestId,requestType,key]));
+ const ids=stageDefinitions.map(([key])=>'workflow.task.'+sha([requestId,requestType,'background_layer_adaptive_'+key]));
  return {requestId,bundleId,tasks:stageDefinitions.map(([stage,workerType],i)=>({id:ids[i],
    key:'background_layer_adaptive_'+stage,type:requestType+'.'+stage,workerType,
    dependsOn:i?ids[i-1]:null,input:{stage,bundleId,...(stage==='source'?{reuse:v.source}:{}),}}))};
