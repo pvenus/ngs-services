@@ -629,7 +629,7 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                         from assembly_prop_store import call as assembly_prop_call
                         routes.update({AP+'/'+op:(lambda p,op=op:assembly_prop_call(store,op,p))
                             for op in ('pin','pinned','reference','reference-check','head','publish','result','source','set')})
-                    from adaptive_background_store import ADAPTIVE_ROUTE,ADAPTIVE_BODY_MAX,adaptive_http_publish
+                    from background_layer_store import ADAPTIVE_ROUTE,ADAPTIVE_BODY_MAX,adaptive_http_publish
                     if url.path==ADAPTIVE_ROUTE and hasattr(store,'cinematic_source_generate'):
                         routes[ADAPTIVE_ROUTE]=lambda p:adaptive_http_publish(store,p)
                     action=routes.get(url.path)
