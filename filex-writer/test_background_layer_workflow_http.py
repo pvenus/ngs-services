@@ -30,6 +30,7 @@ import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 const [dbPath,inboxPath,origin,workerPath,fixtureDir,mode]=process.argv.slice(1);
 const splitOnly=mode==='split-only';
+const sharedFar=process.argv[7]==='shared-far';
 const vision=process.argv[7]==='vision-seven';
 const call=async (path,body)=>{const res=await fetch(origin+path,{method:'POST',
  headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -125,8 +126,10 @@ async function drive(requestType,payload) {
      const expected=payload.depthGroup==='vision-seven'?
        createHash('sha256').update(readFileSync(fixtureDir+'/'+(16+index)+'.png')).digest('hex'):
        payload.depthGroup?.startsWith('split-')?
-       createHash('sha256').update(readFileSync(fixtureDir+'/'+(payload.depthGroup==='split-seven'?[0,1,1,2,2,2,3,3][index]:Math.ceil(index/2))+'.png')).digest('hex'):original;
+       createHash('sha256').update(readFileSync(fixtureDir+'/'+(payload.depthGroup==='split-seven-far'?[0,1,1,1,2,2,3,3][index]:
+        payload.depthGroup==='split-seven'?[0,1,1,2,2,2,3,3][index]:Math.ceil(index/2))+'.png')).digest('hex'):original;
      assert.equal(data.reference.sha256,expected);
+     assert.equal(data.sharedFar===true,payload.depthGroup==='split-seven-far'&&[2,3].includes(index));
     }else assert.equal(data.reference,undefined);
     return image;
    }});
@@ -147,13 +150,13 @@ try{
   scene:'높은 산과 어두운 초저녁',layers:[{id:'far',role:'far',direction:'원경 산'},{id:'middle',role:'middle',direction:'솔숲'}, {id:'near',role:'near',direction:'가장자리 돌'}]};
  const base=await drive(layerCreateType,source),target=base.bundleId;
  if(splitOnly){
-  const seven=vision||process.argv[7]==='split-seven';
-  const split=await drive(layerCreateType,{...source,title:seven?'원경 세 장 · 총 일곱 장':'깊이 그룹 6장 분리',depthGroup:seven?'split-seven':'split-six',
+  const seven=vision||sharedFar||process.argv[7]==='split-seven';
+  const split=await drive(layerCreateType,{...source,title:seven?'원경 세 장 · 총 일곱 장':'깊이 그룹 6장 분리',depthGroup:sharedFar?'split-seven-far':seven?'split-seven':'split-six',
    reference:{bundleId:target,officialRequestId:base.officialRequestId,sha256:base.originalSha256},
    layers:(seven?splitSevenRoles:splitSixRoles).map(([id,role])=>({id,role,direction:'각 원본을 참조해 새로 제작'}))});
   assert.equal(split.count,seven?8:7);
   assert.equal(seen.length,0);
-  const spiritual=vision?await drive(layerCreateType,{...source,title:'영안 레이어 일곱 장',scene:'같은 장소',
+  const spiritual=(vision||sharedFar)?await drive(layerCreateType,{...source,title:'영안 레이어 일곱 장',scene:'같은 장소',
    depthGroup:'vision-seven',reference:{bundleId:split.bundleId,officialRequestId:split.officialRequestId,sha256:split.originalSha256},
    layers:splitSevenRoles.map(([id,role])=>({id,role,direction:'영안 먹빛'}))}):null;
   if(spiritual)assert.equal(spiritual.count,8);
@@ -198,7 +201,10 @@ class BackgroundLayerFixture(UnifiedFixture):
     def test_vision_uses_each_corresponding_non_spiritual_layer(self):
         self.run_workflow_fixture(True,seven=True,vision=True)
 
-    def run_workflow_fixture(self,split_only,seven=False,vision=False):
+    def test_shared_far_archives_reference_and_supports_vision_followup(self):
+        self.run_workflow_fixture(True,seven=True,vision=True,shared_far=True)
+
+    def run_workflow_fixture(self,split_only,seven=False,vision=False,shared_far=False):
         workers=Path(os.environ.get('NGS_LAYER_E2E_WORKERS',str(WORKERS)))
         if not (workers/'workflow-production/image/background-layer-worker.mjs').is_file():
             self.skipTest('matching worker checkout needed')
@@ -244,7 +250,7 @@ class BackgroundLayerFixture(UnifiedFixture):
             for i in range(24,32):
                 (self.root/f'{i}.png').write_bytes(png(i,i>=26))
         result=subprocess.run([*NODE,MAIN,str(db),str(self.root/'inbox'),origin,
-            (workers/'workflow-production/image/background-layer-worker.mjs').as_uri(),str(self.root),'split-only' if split_only else 'legacy','vision-seven' if vision else 'split-seven' if seven else ''],
+            (workers/'workflow-production/image/background-layer-worker.mjs').as_uri(),str(self.root),'split-only' if split_only else 'legacy','shared-far' if shared_far else 'vision-seven' if vision else 'split-seven' if seven else ''],
             cwd=REPO,capture_output=True,timeout=180,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(len(live_writer_checks),(20 if vision else 12 if seven else 11) if split_only else 15)
@@ -255,12 +261,17 @@ class BackgroundLayerFixture(UnifiedFixture):
         if split_only:
             self.assertEqual(set(catalog['itemIds']),({target,summary['split'],summary['vision']} if vision else {target,summary['split']}))
             split=json.loads((root/summary['split']/'source.json').read_bytes())
-            self.assertEqual(split['depthGroup'],'split-seven' if seven else 'split-six')
+            self.assertEqual(split['depthGroup'],'split-seven-far' if shared_far else 'split-seven' if seven else 'split-six')
             self.assertEqual([x['id'] for x in split['assets']],
                              ['original','sky','distant-scenery',*(['near-backdrop'] if seven else []),'middle-path','middle-props','near-path','near-props'])
             self.assertEqual(split['sourceDepthSha256'],{role:hashlib.sha256((self.root/f'{i}.png').read_bytes()).hexdigest()
                              for role,i in zip(('far','middle','near'),(1,2,3))})
             self.assertTrue(all((x['width'],x['height'])==(2560,1440) for x in split['assets']))
+            if shared_far:
+                ref=split['farSourceAsset']
+                self.assertEqual(ref['sha256'],split['sourceDepthSha256']['far'])
+                self.assertEqual((root/summary['split']/(ref['sha256']+'.png')).read_bytes(),(self.root/'1.png').read_bytes())
+                self.assertNotIn(ref['sha256'],[x['sha256'] for x in split['assets']])
             if vision:
                 row=json.loads((root/summary['vision']/'source.json').read_bytes())
                 self.assertEqual(row['depthGroup'],'vision-seven')

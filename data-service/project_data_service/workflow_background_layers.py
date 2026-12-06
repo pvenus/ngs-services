@@ -25,9 +25,10 @@ VISION_GROUPS=('vision-six','vision-seven')
 ROLES=('original','far','middle','near','occluder')
 TASK='background_layer_render'
 MAX_BODY=4*((MAX_BYTES+2)//3)+16*1024
-SPLIT_GROUPS=('split-six','split-seven',*VISION_GROUPS)
+SPLIT_GROUPS=('split-six','split-seven','split-seven-far',*VISION_GROUPS)
 def split_source_index(group,index):
     if group in VISION_GROUPS:return index
+    if group=='split-seven-far':return (0,1,1,1,2,2,3,3)[index]
     return (index+1)//2 if group=='split-six' else (0,1,1,2,2,2,3,3)[index]
 
 SLOT_KEYS=('bundleId','parentId','index','id')
@@ -188,7 +189,7 @@ class WorkflowBackgroundLayers:
         run,source=self.parent(pin['officialRequestId'])
         need(run['reason']=='RS_COMPLETED')
         if parent['depthGroup'] in VISION_GROUPS:
-            need(source.get('depthGroup')=='split-'+parent['depthGroup'].split('-')[1] and
+            need(source.get('depthGroup') in (('split-seven','split-seven-far') if parent['depthGroup']=='vision-seven' else ('split-six',)) and
                  [(x['id'],x['role']) for x in source['layers']]==[(x['id'],x['role']) for x in parent['layers']])
             count=len(source['layers'])+1
         else:

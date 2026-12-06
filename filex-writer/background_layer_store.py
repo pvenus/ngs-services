@@ -149,12 +149,13 @@ SPLIT_SIX_SLOTS=(('sky','far'),('distant-scenery','middle'),('middle-path','midd
 
 
 SPLIT_SEVEN_SLOTS=(*SPLIT_SIX_SLOTS[:2],('near-backdrop','middle'),*SPLIT_SIX_SLOTS[2:])
-SPLIT_SLOTS={'split-six':SPLIT_SIX_SLOTS,'split-seven':SPLIT_SEVEN_SLOTS,'vision-six':SPLIT_SIX_SLOTS,'vision-seven':SPLIT_SEVEN_SLOTS}
+SPLIT_SLOTS={'split-six':SPLIT_SIX_SLOTS,'split-seven':SPLIT_SEVEN_SLOTS,'split-seven-far':SPLIT_SEVEN_SLOTS,'vision-six':SPLIT_SIX_SLOTS,'vision-seven':SPLIT_SEVEN_SLOTS}
 VISION_GROUPS=('vision-six','vision-seven')
 
 
 def split_source_index(group,index):
     if group in VISION_GROUPS:return index
+    if group=='split-seven-far':return (0,1,1,1,2,2,3,3)[index]
     return (index+1)//2 if group=='split-six' else (0,1,1,2,2,2,3,3)[index]
 
 
@@ -169,7 +170,7 @@ def split_source_digests(store,reference,destination,group):
     head=(catalog or {}).get('entries',{}).get(reference['bundleId'])
     need(type(source) is dict and type(head) is dict and sha(wire(source))==head.get('sha256') and
          source.get('officialRequestId')==reference['officialRequestId']==head.get('officialRequestId') and
-         (source.get('depthGroup')==('split-'+group.split('-')[1] if vision else None)) and
+         (source.get('depthGroup') in (('split-seven','split-seven-far') if group=='vision-seven' else ('split-six',) if vision else (None,))) and
          tuple((a['id'],a['role']) for a in source.get('assets',[]))==slots and
          source['assets'][0]['sha256']==reference['sha256'] and all(digest(a.get('sha256')) for a in source['assets']))
     return [a['sha256'] for a in source['assets']]
@@ -227,7 +228,7 @@ def publish_set(store,packet):
          type(packet['expectedRevision']) is int and packet['expectedRevision']>=0 and type(packet['publishedAt'])is int and
          packet['publishedAt']>0 and type(packet['title'])is str and 0<len(packet['title'])<=105 and
          type(packet['scene'])is str and 0<len(packet['scene'])<=1400 and type(packet['layers'])is list and
-         (1 if grouped else 2)<=len(packet['layers'])<=(7 if packet.get('depthGroup') in ('split-seven','vision-seven') else 6))
+         (1 if grouped else 2)<=len(packet['layers'])<=(7 if packet.get('depthGroup') in ('split-seven','split-seven-far','vision-seven') else 6))
     layers=packet['layers'];assets=[];original=None;master=None;split_pins=None
     need(all(exact(layer,('id','role','direction')) and layer_id(layer['id']) and layer['id']!='original' and
              layer['role'] in ROLES[1:] and type(layer['direction'])is str and 0<len(layer['direction'])<=650 for layer in layers))
@@ -265,6 +266,18 @@ def publish_set(store,packet):
         if group in VISION_GROUPS:
             row['sourceLayerSha256']=dict(zip(names,split_pins[1:]))
         elif split_pins:row['sourceDepthSha256']=dict(zip(('far','middle','near'),split_pins[1:]))
+        if group=='split-seven-far':
+            # Archive the common far source in this bundle but never make it a renderable slot.
+            # This stays available even if the upstream set is subsequently archived.
+            far_sha=split_pins[1]
+            far_raw=read_asset(store,reference['bundleId'],far_sha)
+            info=inspect_background_layer_png(far_raw)
+            far_path=asset_path(packet['bundleId'],far_sha)
+            try:
+                need(read_asset(store,packet['bundleId'],far_sha)==far_raw)
+            except FileNotFoundError:
+                store.write(store.layout_path(far_path),far_raw)
+            row['farSourceAsset']={'sha256':far_sha,'bytes':len(far_raw),'width':info['width'],'height':info['height']}
         if ratio is not None:row['aspectRatio']=ratio
     cat=load(store,CATALOG) or {'schemaVersion':CATALOG_SCHEMA,'itemIds':[],'entries':{}}
     need(exact(cat,('schemaVersion','itemIds','entries')) and cat['schemaVersion']==CATALOG_SCHEMA and
