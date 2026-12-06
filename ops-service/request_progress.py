@@ -165,11 +165,12 @@ def read_progress(request_id, path=WORKFLOW_DB):
                     if type(stage_input) is str and re.fullmatch(r'background_layer_render_[0-9]+',key):
                         try: stage=json.loads(stage_input)
                         except ValueError: stage=None
-                        if (type(stage) is dict and set(stage)=={'id','role','index'} and
+                        if (type(stage) is dict and (set(stage)=={'id','role','index'} or
+                            set(stage)=={'id','role','index','batch'} and stage['batch'] is True and stage['id'] in ('far','middle','near')) and
                             type(stage['index']) is int and key==f"background_layer_render_{stage['index']}" and
                             stage['id'] in ('original','far','middle','near','sky','distant-scenery','near-backdrop',
                                             'middle-background','middle-path','middle-props','near-path','near-props')):
-                            tasks[-1]['backgroundLayerStage']=stage['id']
+                            tasks[-1]['backgroundLayerStage']=('detail-' if stage.get('batch') is True else '')+stage['id']
                     if status=='failed' and count==0 and updated_at>=RETRY_HOLD:
                         tasks[-1].update(retryHeld=True,retryRevision=updated_at,updatedAt=updated_at-RETRY_HOLD)
                     if (status=='failed' and worker in {'document','image'} and

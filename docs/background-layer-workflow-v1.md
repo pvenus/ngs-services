@@ -78,3 +78,27 @@ Use the original project proof camera and its actual limits, not an assumed pixe
 - 신규 팝업의 원경 세부 지시는 하늘·먼 풍경·가까운 배경 입력란으로 나뉜다. 원경 중간본은 세 지시를 합쳐 참고하지만, 최종 세 단계에는 각각의 입력만 전달한다. 세 단계 모두 같은 원경 중간본 파일을 참조한다.
 - 원경은 첫 원본을 참조한다. 중경은 첫 원본과 확정된 원경을, 근경은 첫 원본과 확정된 원경·중경을 순서대로 받는다. 이미 확정된 깊이의 이미지는 중복을 제외하는 데만 쓰며, 남은 근경 요소가 전혀 없을 때만 원본 화풍에 맞는 낮은 프랍과 이어지는 짧은 길을 보완한다. 하늘·먼 풍경·가까운 배경은 해당 요청에서 새로 만든 원경 단계, 중경 길·프랍은 중경 단계, 근경 길·프랍은 근경 단계의 파일과 해시를 참조한다. 새로 나오는 7장만 최종 합성에 쓰며, 3단 합성본은 검수용으로 별도 저장한다. 첫 원본은 양쪽 합성에 넣지 않는다. 하늘·먼 풍경·가까운 배경 3장의 생성 목표는 2560×960(8:3)이다. 도구가 다른 가로형 크기(예: 1536×1024)로 반환해도 원본 PNG를 자르거나 확대·패딩하지 않고 그대로 검증·저장한다. 게시 데이터의 width/height는 실제 PNG 크기, placement는 별도의 2560×1440 합성 좌표계 안 배치 영역을 나타낸다. 비교 뷰에서만 종횡비를 유지해 각 영역에 맞춘다. 하늘만 빈 좌우·하단을 뷰에서 가장자리 색으로 채우며, 먼 풍경과 가까운 배경의 알파는 그대로 사용한다. 기존 QHD 등록 결과에는 배치 메타가 없으므로 그대로 표시한다.
 - 근경의 경계는 이미지 행이 아니라 카메라 거리와 가까운 물체의 접지 위치 및 그 길 구간으로 정한다. 물체는 프랍, 물체가 가렸던 지면은 길에만 넣는다. 달·해·별·구름 등 하늘 요소는 근경에서 제외한다.
+
+### Local background-layer workspace
+
+The workspace creates only a new source set (original → far → near → middle),
+a pinned three-depth variation, or a pinned detailed split. Old request
+implementations remain compatible with already-admitted jobs and historical
+catalog rows but are not offered or admitted by the new Local workspace.
+
+A variation copies the first original as a comparison reference and redraws
+each depth from that depth's verified published plate. Camera, coordinates,
+depth ownership and opacity coverage stay fixed. It publishes a separate
+set and does not update or delete the selected baseline. Filex rejects
+deletion of published baseline sets that contain the three verified depths.
+
+Detailed split is one official request with exactly three ordered image-worker
+jobs (far → middle → near). Each job receives one verified depth PNG and its
+own brief. The default contract produces two PNGs per job: sky and remaining
+distance; path and remaining middle; path and remaining near. The image worker
+uses two per-plane model renders within each job, not one model call that
+returns multiple images. The first job adopts the comparison original without
+rendering it. All files in a job use one PDS save reservation and immutable
+Filex slots. On retry, existing verified per-image receipts are reused.
+The detail catalog appears only after all three jobs and all six outputs have
+verified receipts. Catalog order remains far-to-near; old rows still render.

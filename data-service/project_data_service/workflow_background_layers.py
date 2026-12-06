@@ -44,11 +44,11 @@ NATIVE_FAR_INDICES=(4,5,6)
 def is_fresh(p):
     return not any(k in p for k in ('depthGroup','reference')) and tuple((r['id'],r['role']) for r in p['layers']) in FRESH_SEQUENCE
 
-SPLIT_GROUPS=('split-six','split-seven','split-seven-far',*VISION_GROUPS)
+SPLIT_GROUPS=('regenerate-three','split-six','detail-three','split-seven','split-seven-far',*VISION_GROUPS)
 def split_source_index(group,index):
-    if group in VISION_GROUPS:return index
+    if group in (*VISION_GROUPS,'regenerate-three'):return index
     if group=='split-seven-far':return (0,1,1,1,2,2,3,3)[index]
-    return (index+1)//2 if group=='split-six' else (0,1,1,2,2,2,3,3)[index]
+    return (index+1)//2 if group in ('split-six','detail-three') else (0,1,1,2,2,2,3,3)[index]
 
 SLOT_KEYS=('bundleId','parentId','index','id')
 INPUT_KEYS=(*SLOT_KEYS,'schemaVersion','projectId','masterConceptId','masterSha256','role','title','direction','originalSha256','previousSha256')
@@ -104,15 +104,27 @@ def single_graph(db,request_id):
     run,parent=planned(db,request_id,(CREATE,UPDATE))
     rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 13',(request_id,)).fetchall()
     desired=[{'id':'original','role':'original','direction':parent['scene']},*parent['layers']]
-    need(len(rows)==len(desired))
+    batch=parent.get('depthGroup')=='detail-three'
+    need(len(rows)==(3 if batch else len(desired)))
+    depths=('far','middle','near')
     by_id={r['task_id']:r for r in rows}
     graph=[]
     for i,layer in enumerate(desired):
-        tid='workflow.task.'+digest([request_id,'background.layer.render-image',i,layer['id']])
+        job=max(0,(i-1)//2) if batch else i
+        if batch:
+            depth=depths[job]
+            make_id=lambda depth:'workflow.task.'+digest([request_id,'background.layer.detail-depth',depth])
+            tid=make_id(depth)
+            input_={'index':job,'id':depth,'role':depth,'batch':True}
+            predecessor=make_id(depths[job-1]) if job else None
+        else:
+            tid='workflow.task.'+digest([request_id,'background.layer.render-image',i,layer['id']])
+            input_={'index':i,'id':layer['id'],'role':layer['role']}
+            predecessor=graph[-1][0]['task_id'] if i else None
         t=by_id.get(tid)
-        need(t is not None and t['task_key']==TASK+'_'+str(i) and t['task_type']==IMAGE and t['worker_type']=='image' and
-             t['task_input']==wire({'index':i,'id':layer['id'],'role':layer['role']}).decode() and
-             t['depends_on_task_id']==(graph[-1][0]['task_id'] if i else None) and
+        need(t is not None and t['task_key']==TASK+'_'+str(job) and t['task_type']==IMAGE and t['worker_type']=='image' and
+             t['task_input']==wire(input_).decode() and
+             t['depends_on_task_id']==predecessor and
              all(t[k] is None for k in t.keys() if k.startswith('depends_on_task_id_')))
         graph.append((t,{**layer,'index':i,'schemaVersion':SCHEMA[IMAGE],'parentId':request_id,
                       'bundleId':parent.get('targetId',bundle_id(request_id)), 'projectId':'binari',
@@ -190,6 +202,10 @@ class WorkflowBackgroundLayers:
             _,parent=planned(db,request_id,(CREATE,UPDATE))
         subset=self.split_source_proofs(parent) if parent.get('depthGroup') in SPLIT_GROUPS else None
         master=self.pin(request_id)['sha256']
+        if parent.get('depthGroup')=='detail-three':
+            slot=graph[index][1]
+            pinned=subset[split_source_index('detail-three',index)][1]['sha256'] if index else None
+            return {**slot,'masterSha256':master,'originalSha256':pinned,'previousSha256':pinned}
         original=previous=None
         known=[];fresh=is_fresh(parent)
         for task,slot in graph[:index+1]:
@@ -215,8 +231,8 @@ class WorkflowBackgroundLayers:
                  [(x['id'],x['role']) for x in source['layers']]==[(x['id'],x['role']) for x in parent['layers']])
             count=len(source['layers'])+1
         else:
-            need(not source.get('depthGroup') and not source.get('reference') and
-                 tuple((x['id'],x['role']) for x in source['layers']) in (DRAW_DEPTHS,STAGED_DEPTHS))
+            need(source.get('depthGroup') in (None,'regenerate-three') and
+                 (tuple((x['id'],x['role']) for x in source['layers']) in (DRAW_DEPTHS,STAGED_DEPTHS) or is_fresh(source)))
             count=4
         indices=(0,1,3,2) if is_staged(source) else range(count)
         proofs=[self.prior(pin['officialRequestId'],index) for index in indices]
@@ -266,7 +282,10 @@ class WorkflowBackgroundLayers:
             else:
                 _,task,inp=checked_image(db,child_id(parent_id,index))
         if single:inp=self.single_inputs(parent_id,index)
-        need(task['status']=='completed' and task['result_ref']==result_ref(inp))
+        terminal=inp
+        if single and strict_json(task['task_input'].encode()).get('batch') is True:
+            terminal=graph[(max(0,(index-1)//2)+1)*2][1]
+        need(task['status']=='completed' and task['result_ref']==result_ref(terminal))
         return inp,self.image_proof(inp)
 
     def validate_child(self,p):
@@ -334,6 +353,9 @@ class WorkflowBackgroundLayers:
             with self.bound_claim(p) as (claim,binding):
                 _,inp,_=binding
                 def receipt():
+                    if isinstance(inp,list):
+                        proofs=[self.optional_image_proof(x) for x in inp]
+                        return {'receipts':proofs} if all(proofs) else None
                     try:return self.image_proof(inp)
                     except FileNotFoundError as exc:
                         if str(exc)!='BACKGROUND_LAYER_RESULT_MISSING':raise
@@ -342,6 +364,16 @@ class WorkflowBackgroundLayers:
         need(op in ('read','reconcile') and exact(p,('claim',)))
         with self.bound_claim(p) as (_,binding):
             request_id,inp,reuse=binding
+            if isinstance(inp,list):
+                slots=inp
+                if op=='read':
+                    _,parent=self.parent(request_id)
+                    band=split_source_index('detail-three',slots[-1]['index'])
+                    src,proof=self.split_source_proofs(parent)[band]
+                    return {'batch':slots,'reference':self.reference_bytes(src,proof),'design':self.current_pin(request_id),
+                            'saved':[self.optional_image_proof(x) for x in slots]}
+                if op=='reconcile':return {'receipts':[self.image_proof(x) for x in slots]}
+                raise ValueError('BACKGROUND_LAYER_BATCH_OPERATION_INVALID')
             if op=='read':
                 out={'input':{k:v for k,v in inp.items() if k!='nativeFar'},'design':self.current_pin(inp['parentId'])}
                 if inp['index']:
@@ -370,11 +402,16 @@ class WorkflowBackgroundLayers:
             if row is None or row['request_type']==IMAGE:return checked_image(db,request_id)
             run,tasks=single_graph(db,request_id)
             matches=[(t,x) for t,x in tasks if t['task_id']==claim.get('taskId')]
-            need(len(matches)==1)
+            need(bool(matches))
             task,inp=matches[0]
+            if strict_json(task['task_input'].encode()).get('batch') is True:return run,task,[x for _,x in matches]
+            need(len(matches)==1)
             return run,task,inp
         with exact_claim(self.planner,claim,graph) as (request_id,inp):
             reuse=None
+            if isinstance(inp,list):
+                yield claim,(request_id,[self.single_inputs(request_id,x['index']) for x in inp],None)
+                return
             if inp['parentId']==request_id:
                 inp=self.single_inputs(request_id,inp['index'])
                 if inp['index']==0:
@@ -388,7 +425,22 @@ class WorkflowBackgroundLayers:
         return self.bound_claim(p)
 
     def prepare_publication(self,p,binding):
-        _,inp,reuse=binding
+        request_id,inp,reuse=binding
+        if isinstance(inp,list):
+            data=p['artifact']
+            need(type(data) is list and len(data)==2)
+            _,parent=self.parent(request_id)
+            prepared=[]
+            for slot in inp:
+                current=self.optional_image_proof(slot)
+                if slot['index']==0:
+                    if not current:
+                        ref=self.shared_reference(parent);prepared.append(self.prepare_publication({'artifact':{'base64':ref['base64'],'sha256':ref['sha256']}},(request_id,slot,parent)))
+                else:
+                    candidate=data[(slot['index']-1)%2]
+                    if current:need(candidate is None or type(candidate)is dict and candidate.get('sha256')==current['sha256'])
+                    else:prepared.append(self.prepare_publication({'artifact':candidate},(request_id,slot,None)))
+            return {'slots':inp,'prepared':prepared}
         data=p['artifact'];need(exact(data,('base64','sha256')) and hs(data['sha256']) and
             type(data['base64'])is str and 0<len(data['base64'])<=4*((MAX_BYTES+2)//3))
         raw=base64.b64decode(data['base64'],validate=True)
@@ -410,11 +462,22 @@ class WorkflowBackgroundLayers:
                 if parent['depthGroup']!='split-six':slot['splitGroup']=parent['depthGroup']
         return slot,inp,data
 
+    def optional_image_proof(self,slot):
+        try:return self.image_proof(slot)
+        except FileNotFoundError as exc:
+            if str(exc)!='BACKGROUND_LAYER_RESULT_MISSING':raise
+            return None
+
     def persist_publication(self,prepared):
+        if isinstance(prepared,dict):return [self.persist_publication(item) for item in prepared['prepared']]
         slot,inp,data=prepared
         return self.store('publish',{'slot':slot,'base64':data['base64']})
 
     def verify_publication(self,prepared,saved):
+        if isinstance(prepared,dict):
+            need(len(saved)==len(prepared['prepared']))
+            for item,receipt in zip(prepared['prepared'],saved):self.verify_publication(item,receipt)
+            return {'receipts':[self.image_proof(slot) for slot in prepared['slots']]}
         _,inp,data=prepared
         proof=self.image_proof(inp)
         need(saved['receipt']==proof and proof['sha256']==data['sha256'])
@@ -430,8 +493,9 @@ def _operate(op):
 WORKFLOW_ROUTES=(
     ((PATH+'/readiness',),Route(_SERVICE,'GET',_ERRORS,ready_response=lambda ready:
         {'capability':CAP,'createEnabled':bool(ready),'updateEnabled':bool(ready),
+         **({'regenerateEnabled':True,'detailSplitEnabled':True} if ready else {}),
          **({'visionEnabled':True} if ready and ready['visionEnabled'] else {})})),
-    ((PATH+'/publish',),Route(_SERVICE,'POST',_ERRORS,limit=MAX_BODY,
+    ((PATH+'/publish',),Route(_SERVICE,'POST',_ERRORS,limit=2*MAX_BODY,
         artifact=Artifact(WRITER+'/publish',WorkflowBackgroundLayers.publication_claim,
                           WorkflowBackgroundLayers.prepare_publication,
                           WorkflowBackgroundLayers.persist_publication,

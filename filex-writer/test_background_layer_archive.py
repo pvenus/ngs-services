@@ -51,6 +51,11 @@ class ArchiveTest(unittest.TestCase):
             with self.assertRaises(PinnedDeleteRejected):
                 remove_background_layer_folder(store,command)
             add(other)
+            add(bid,assets=[{'id':x,'role':x} for x in ('original','far','middle','near')])
+            with self.assertRaises(PinnedDeleteRejected):
+                remove_background_layer_folder(store,command)
+            self.assertTrue(store.layout_path(f'background-layer-sets/{bid}/source.json').exists())
+            add(bid)
             with self.assertRaises(PinnedDeleteRejected):
                 remove_background_layer_folder(store,{**command,'expected':{**command['expected'],'revision':1}})
             result=remove_background_layer_folder(store,command)

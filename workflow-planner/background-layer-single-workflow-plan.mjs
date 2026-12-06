@@ -38,3 +38,11 @@ export function bindLayerTaskClaim(workflow,taskId,receiptByTask){
  return Object.freeze({officialRequestId:workflow.officialRequestId,taskId,image,
   originalSha256,previousSha256,referenceSha256:originalSha256});
 }
+
+export function backgroundDetailJobs(payload,requestId,images){
+ if(payload.depthGroup!=='detail-three')return null;
+ const depths=['far','middle','near'],ids=depths.map(depth=>'workflow.task.'+hash([requestId,'background.layer.detail-depth',depth]));
+ return depths.map((depth,index)=>({id:ids[index],key:'background_layer_render_'+index,
+  workerType:'image',dependsOn:ids[index-1]??null,input:{index,id:depth,role:depth,batch:true},
+  resultPath:images[index*2+2].image.outputPath}));
+}

@@ -1,7 +1,7 @@
 import {requestType as adaptiveLayerType, schemaVersion as adaptiveLayerSchema,validateAdaptiveRequest,buildAdaptivePlan} from './adaptive-background-plan.mjs';
 import {assemblyPropTypes,assemblyPropSchemas,validateAssemblyProp,assemblyPropInvalid,assemblyPropUnavailable,buildAssemblyPropWorkflow,assemblyPropId,assemblyPropResultRef} from './prop-assembly-envelope.mjs';
 import {layerTypes,layerSchemas,layerImageType,layerPublicTypes,layerImageKey,layerUnavailable,layerInvalid,validateLayer,layerManifest,layerHash} from './background-layer-envelope.mjs';
-import {buildSingleLayerWorkflow} from './background-layer-single-workflow-plan.mjs';
+import {buildSingleLayerWorkflow,backgroundDetailJobs} from './background-layer-single-workflow-plan.mjs';
 import {coordinateBackgroundLayers} from './background-layer-coordinator.mjs';
 import {storyTypes,storyTask,storyRef,validateStory} from './story-contract.mjs';
 import {actorTypes,actorTask,actorRef,validateActor} from './actor-contract.mjs';
@@ -138,8 +138,12 @@ export function buildPlan(row,{pixelPortraits=true,multiDependencies=false,split
 function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true){
  if(assemblyPropTypes.includes(row.requestType))return {payload,tasks:buildAssemblyPropWorkflow(JSON.parse(payload),row.officialRequestId)};
  if(row.requestType===adaptiveLayerType)return {payload,tasks:buildAdaptivePlan(JSON.parse(payload),row.officialRequestId).tasks};
- if(layerPublicTypes.includes(row.requestType))return {payload,tasks:buildSingleLayerWorkflow(JSON.parse(payload),row.officialRequestId,'0'.repeat(64)).tasks.map(
-  ({id,key,workerType,dependsOn,image:{index,id:asset,role}})=>({id,key:'background_layer_render_'+index,type:layerImageType,workerType,dependsOn,input:{index,id:asset,role}}))};
+ if(layerPublicTypes.includes(row.requestType)){
+  const p=JSON.parse(payload),images=buildSingleLayerWorkflow(p,row.officialRequestId,'0'.repeat(64)).tasks;
+  const jobs=backgroundDetailJobs(p,row.officialRequestId,images);
+  return {payload,tasks:jobs?jobs.map(({resultPath,...task})=>({...task,type:layerImageType})):images.map(
+    ({id,workerType,dependsOn,image:{index,id:asset,role}})=>({id,key:'background_layer_render_'+index,type:layerImageType,workerType,dependsOn,input:{index,id:asset,role}}))};
+ }
  if(row.requestType===layerImageType)return {payload,tasks:[{
   id:'workflow.task.'+sha(canonical([row.officialRequestId,layerImageKey])),key:layerImageKey,
   type:layerImageType,workerType:'image',dependsOn:null,input:JSON.parse(payload),
@@ -763,7 +767,9 @@ export class PlannerStore{
      const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,12),byId=new Map(rows.map(t=>[t.task_id,t]));
      if(!plan||rows.length!==plan.tasks.length)continue;
      const payload=JSON.parse(row.payload), images=buildSingleLayerWorkflow(payload,row.official_request_id,'0'.repeat(64)).tasks;
-     if(!plan.tasks.every(t=>exactStoredTask(byId.get(t.id),t))||!images.every(t=>byId.get(t.id)?.result_ref===t.image.outputPath))continue;
+     const jobs=backgroundDetailJobs(payload,row.official_request_id,images);
+     if(!plan.tasks.every(t=>exactStoredTask(byId.get(t.id),t))||
+       !(jobs?jobs.every(t=>byId.get(t.id)?.result_ref===t.resultPath):images.every(t=>byId.get(t.id)?.result_ref===t.image.outputPath)))continue;
      result.push({official_request_id:row.official_request_id,
       publication:{family:'background-layer-set',officialRequestId:row.official_request_id,bundleId:images[0].image.bundleId,count:images.length,revision:(payload.expectedRevision??0)+1}});
      continue;

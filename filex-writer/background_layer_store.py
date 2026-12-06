@@ -149,7 +149,7 @@ SPLIT_SIX_SLOTS=(('sky','far'),('distant-scenery','middle'),('middle-path','midd
 
 
 SPLIT_SEVEN_SLOTS=(*SPLIT_SIX_SLOTS[:2],('near-backdrop','middle'),*SPLIT_SIX_SLOTS[2:])
-SPLIT_SLOTS={'split-six':SPLIT_SIX_SLOTS,'split-seven':SPLIT_SEVEN_SLOTS,'split-seven-far':SPLIT_SEVEN_SLOTS,'vision-six':SPLIT_SIX_SLOTS,'vision-seven':SPLIT_SEVEN_SLOTS}
+SPLIT_SLOTS={'regenerate-three':tuple((k,k) for k in ('far','middle','near')),'split-six':SPLIT_SIX_SLOTS,'detail-three':SPLIT_SIX_SLOTS,'split-seven':SPLIT_SEVEN_SLOTS,'split-seven-far':SPLIT_SEVEN_SLOTS,'vision-six':SPLIT_SIX_SLOTS,'vision-seven':SPLIT_SEVEN_SLOTS}
 VISION_GROUPS=('vision-six','vision-seven')
 FRESH_SLOTS=(('far','far'),('middle','middle'),('near','near'),*SPLIT_SEVEN_SLOTS)
 FRESH_PROPS_FIRST=(*FRESH_SLOTS[:6],FRESH_SLOTS[7],FRESH_SLOTS[6],*FRESH_SLOTS[8:])
@@ -170,9 +170,9 @@ FRESH_FAR_PLACEMENT={
 
 
 def split_source_index(group,index):
-    if group in VISION_GROUPS:return index
+    if group in (*VISION_GROUPS,'regenerate-three'):return index
     if group=='split-seven-far':return (0,1,1,1,2,2,3,3)[index]
-    return (index+1)//2 if group=='split-six' else (0,1,1,2,2,2,3,3)[index]
+    return (index+1)//2 if group in ('split-six','detail-three') else (0,1,1,2,2,2,3,3)[index]
 
 
 def split_source_digests(store,reference,destination,group):
@@ -184,12 +184,15 @@ def split_source_digests(store,reference,destination,group):
     source=load(store,f'{BASE}/{reference["bundleId"]}/source.json')
     catalog=load(store,CATALOG)
     head=(catalog or {}).get('entries',{}).get(reference['bundleId'])
+    assets=source.get('assets',[]) if isinstance(source,dict) else []
+    if assets and not vision and source.get('previewAssets'):
+        assets=[assets[0],*source['previewAssets']]
     need(type(source) is dict and type(head) is dict and sha(wire(source))==head.get('sha256') and
          source.get('officialRequestId')==reference['officialRequestId']==head.get('officialRequestId') and
-         (source.get('depthGroup') in (('split-seven','split-seven-far') if group=='vision-seven' else ('split-six',) if vision else (None,))) and
-         tuple((a['id'],a['role']) for a in source.get('assets',[]))==slots and
-         source['assets'][0]['sha256']==reference['sha256'] and all(digest(a.get('sha256')) for a in source['assets']))
-    return [a['sha256'] for a in source['assets']]
+         (source.get('depthGroup') in (('split-seven','split-seven-far') if group=='vision-seven' else ('split-six',) if vision else (None,'regenerate-three'))) and
+         tuple((a['id'],a['role']) for a in assets)==slots and
+         assets[0]['sha256']==reference['sha256'] and all(digest(a.get('sha256')) for a in assets))
+    return [a['sha256'] for a in assets]
 
 
 def publish_image(store, packet):
@@ -419,6 +422,9 @@ def remove_background_layer_folder(store,command):
                 current=json.loads(raw)
                 need(entry.get('sha256')==sha(raw) and current.get('id')==bid and
                      all(current.get(k)==v and entry.get(k)==v for k,v in expected.items()))
+                plates=current.get('previewAssets') or current.get('assets',[])[1:]
+                if tuple((a.get('id'),a.get('role')) for a in plates)==(('far','far'),('middle','middle'),('near','near')):
+                    raise ValueError('BACKGROUND_LAYER_BASE_PROTECTED')
                 for other in catalog['itemIds']:
                     if other==bid:continue
                     need(bundle(other))
