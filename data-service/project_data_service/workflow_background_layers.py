@@ -44,9 +44,10 @@ NATIVE_FAR_INDICES=(4,5,6)
 def is_fresh(p):
     return not any(k in p for k in ('depthGroup','reference')) and tuple((r['id'],r['role']) for r in p['layers']) in FRESH_SEQUENCE
 
-SPLIT_GROUPS=('regenerate-three','split-six','detail-three','split-seven','split-seven-far',*VISION_GROUPS)
+SPLIT_GROUPS=('regenerate-three','split-six','detail-three','detail-middle-three','split-seven','split-seven-far',*VISION_GROUPS)
 def split_source_index(group,index):
     if group in (*VISION_GROUPS,'regenerate-three'):return index
+    if group=='detail-middle-three':return (0,1,1,2,2,2,3,3)[index]
     if group=='split-seven-far':return (0,1,1,1,2,2,3,3)[index]
     return (index+1)//2 if group in ('split-six','detail-three') else (0,1,1,2,2,2,3,3)[index]
 
@@ -104,19 +105,21 @@ def single_graph(db,request_id):
     run,parent=planned(db,request_id,(CREATE,UPDATE))
     rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 13',(request_id,)).fetchall()
     desired=[{'id':'original','role':'original','direction':parent['scene']},*parent['layers']]
-    batch=parent.get('depthGroup')=='detail-three'
-    need(len(rows)==(3 if batch else len(desired)))
-    depths=('far','middle','near')
+    group=parent.get('depthGroup')
+    jobs=(('far','far',2),('middle','middle',4),('near','near',6)) if group=='detail-three' else (
+          ('far','far',2),('middle-path','middle',3),('middle-background','middle',4),('middle-props','middle',5),('near','near',7)
+          ) if group=='detail-middle-three' else ()
+    need(len(rows)==(len(jobs) if jobs else len(desired)))
     by_id={r['task_id']:r for r in rows}
     graph=[]
     for i,layer in enumerate(desired):
-        job=max(0,(i-1)//2) if batch else i
-        if batch:
-            depth=depths[job]
+        job=next(j for j,(_,_,last) in enumerate(jobs) if i<=last) if jobs else i
+        if jobs:
+            depth,role,_=jobs[job]
             make_id=lambda depth:'workflow.task.'+digest([request_id,'background.layer.detail-depth',depth])
             tid=make_id(depth)
-            input_={'index':job,'id':depth,'role':depth,'batch':True}
-            predecessor=make_id(depths[job-1]) if job else None
+            input_={'index':job,'id':depth,'role':role,'batch':True}
+            predecessor=make_id(jobs[job-1][0]) if job else None
         else:
             tid='workflow.task.'+digest([request_id,'background.layer.render-image',i,layer['id']])
             input_={'index':i,'id':layer['id'],'role':layer['role']}
@@ -202,9 +205,9 @@ class WorkflowBackgroundLayers:
             _,parent=planned(db,request_id,(CREATE,UPDATE))
         subset=self.split_source_proofs(parent) if parent.get('depthGroup') in SPLIT_GROUPS else None
         master=self.pin(request_id)['sha256']
-        if parent.get('depthGroup')=='detail-three':
+        if parent.get('depthGroup') in ('detail-three','detail-middle-three'):
             slot=graph[index][1]
-            pinned=subset[split_source_index('detail-three',index)][1]['sha256'] if index else None
+            pinned=subset[split_source_index(parent['depthGroup'],index)][1]['sha256'] if index else None
             return {**slot,'masterSha256':master,'originalSha256':pinned,'previousSha256':pinned}
         original=previous=None
         known=[];fresh=is_fresh(parent)
@@ -284,7 +287,7 @@ class WorkflowBackgroundLayers:
         if single:inp=self.single_inputs(parent_id,index)
         terminal=inp
         if single and strict_json(task['task_input'].encode()).get('batch') is True:
-            terminal=graph[(max(0,(index-1)//2)+1)*2][1]
+            terminal=next(x for t,x in reversed(graph) if t['task_id']==task['task_id'])
         need(task['status']=='completed' and task['result_ref']==result_ref(terminal))
         return inp,self.image_proof(inp)
 
@@ -368,7 +371,7 @@ class WorkflowBackgroundLayers:
                 slots=inp
                 if op=='read':
                     _,parent=self.parent(request_id)
-                    band=split_source_index('detail-three',slots[-1]['index'])
+                    band=split_source_index(parent['depthGroup'],slots[-1]['index'])
                     src,proof=self.split_source_proofs(parent)[band]
                     return {'batch':slots,'reference':self.reference_bytes(src,proof),'design':self.current_pin(request_id),
                             'saved':[self.optional_image_proof(x) for x in slots]}
@@ -428,16 +431,18 @@ class WorkflowBackgroundLayers:
         request_id,inp,reuse=binding
         if isinstance(inp,list):
             data=p['artifact']
-            need(type(data) is list and len(data)==2)
+            need(type(data) is list and len(data)==sum(slot['index']!=0 for slot in inp))
             _,parent=self.parent(request_id)
             prepared=[]
+            artifact_index=0
             for slot in inp:
                 current=self.optional_image_proof(slot)
                 if slot['index']==0:
                     if not current:
                         ref=self.shared_reference(parent);prepared.append(self.prepare_publication({'artifact':{'base64':ref['base64'],'sha256':ref['sha256']}},(request_id,slot,parent)))
                 else:
-                    candidate=data[(slot['index']-1)%2]
+                    candidate=data[artifact_index]
+                    artifact_index+=1
                     if current:need(candidate is None or type(candidate)is dict and candidate.get('sha256')==current['sha256'])
                     else:prepared.append(self.prepare_publication({'artifact':candidate},(request_id,slot,None)))
             return {'slots':inp,'prepared':prepared}

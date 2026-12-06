@@ -33,14 +33,15 @@ export const splitSixRoles=Object.freeze([
  ['sky','far'],['distant-scenery','middle'],['middle-path','middle'],['middle-props','middle'],['near-path','near'],['near-props','near'],
 ].map(Object.freeze));
 export const splitSevenRoles=Object.freeze([...splitSixRoles.slice(0,2),Object.freeze(['near-backdrop','middle']),...splitSixRoles.slice(2)]);
+const detailMiddleSlots=Object.freeze([...splitSixRoles.slice(0,3),Object.freeze(['middle-background','middle']),...splitSixRoles.slice(3)]);
 const regenerateRoles=Object.freeze(['far','middle','near'].map(role=>Object.freeze([role,role])));
-const splitSlots=group=>group==='regenerate-three'?regenerateRoles:['split-six','detail-three','vision-six'].includes(group)?splitSixRoles:['split-seven','split-seven-far','vision-seven'].includes(group)?splitSevenRoles:null;
-export const backgroundDepthGroups=Object.freeze(['far','near','split-six','split-seven','split-seven-far','vision-six','vision-seven','regenerate-three','detail-three']);
+const splitSlots=group=>group==='detail-middle-three'?detailMiddleSlots:group==='regenerate-three'?regenerateRoles:['split-six','detail-three','vision-six'].includes(group)?splitSixRoles:['split-seven','split-seven-far','vision-seven'].includes(group)?splitSevenRoles:null;
+export const backgroundDepthGroups=Object.freeze(['far','near','split-six','split-seven','split-seven-far','vision-six','vision-seven','regenerate-three','detail-three','detail-middle-three']);
 export const depthLayerRole=(group,index)=>group==='far'?(index===0?'far':'middle'):'near';
 function validGroup(v){
  const ref=v.reference;
  return backgroundDepthGroups.includes(v.depthGroup)&&exact(ref,['bundleId','officialRequestId','sha256'])&&setId(ref.bundleId)&&layerOfficial(ref.officialRequestId)&&layerHash(ref.sha256)&&
-  Array.isArray(v.layers)&&v.layers.length>=1&&v.layers.length<=(['split-seven','split-seven-far','vision-seven'].includes(v.depthGroup)?7:6)&&(splitSlots(v.depthGroup)?!Object.hasOwn(v,'aspectRatio')&&v.layers.length===splitSlots(v.depthGroup).length&&
+  Array.isArray(v.layers)&&v.layers.length>=1&&v.layers.length<=(['split-seven','split-seven-far','vision-seven','detail-middle-three'].includes(v.depthGroup)?7:6)&&(splitSlots(v.depthGroup)?!Object.hasOwn(v,'aspectRatio')&&v.layers.length===splitSlots(v.depthGroup).length&&
    v.layers.every((row,i)=>row?.id===splitSlots(v.depthGroup)[i][0]&&row?.role===splitSlots(v.depthGroup)[i][1]):
    v.layers.every((row,i)=>row?.role===depthLayerRole(v.depthGroup,i)&&row.id===v.depthGroup+'-0'+(i+1)));
 }
@@ -76,7 +77,7 @@ export function validateLayer(type,v,project='binari'){
   return v;
  }
  if(type===layerUpdateType&&(!setId(v.targetId)||!Number.isSafeInteger(v.expectedRevision)||v.expectedRevision<1))throw Error(layerInvalid);
- if(!text(v.scene,1400)||!Array.isArray(v.layers)||v.layers.length<(grouped?1:2)||v.layers.length>(['split-seven','split-seven-far','vision-seven'].includes(v.depthGroup)?7:6))throw Error(layerInvalid);
+ if(!text(v.scene,1400)||!Array.isArray(v.layers)||v.layers.length<(grouped?1:2)||v.layers.length>(['split-seven','split-seven-far','vision-seven','detail-middle-three'].includes(v.depthGroup)?7:6))throw Error(layerInvalid);
  let previous=-1;
  const seen=new Set();
  for(const row of v.layers){
@@ -102,7 +103,7 @@ const literal=constValue=>({const:constValue});
 const object=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false});
 const string=(maxLength)=>({type:'string',minLength:1,maxLength});
 const digestSchema={type:'string',pattern:'^[a-f0-9]{64}$'};
-const groupFields={depthGroup:{enum:['far','near','split-six','split-seven','split-seven-far','vision-six','vision-seven','regenerate-three','detail-three']},reference:object({
+const groupFields={depthGroup:{enum:['far','near','split-six','split-seven','split-seven-far','vision-six','vision-seven','regenerate-three','detail-three','detail-middle-three']},reference:object({
  bundleId:{type:'string',pattern:'^background[.]layers[.][a-f0-9]{64}$'},
  officialRequestId:{type:'string',pattern:'^request[.]official[.][a-f0-9]{64}$'},sha256:digestSchema})};
 const publicSchema=fields=>({anyOf:[object(fields),...([false,true].map(ratio=>object({...fields,...groupFields,layers:{...fields.layers,minItems:1},...(ratio?{aspectRatio:{enum:layerAspectRatios}}:{})}))) ]});

@@ -59,7 +59,7 @@ const taskNames={audio_generate:'BGM 생성',audio_effect_generate:'효과음 �
  background_layer_render_0:'메인 원본 생성 또는 연결',background_layer_render_1:'원경 레이어 생성',background_layer_render_2:'중경 레이어 생성',background_layer_render_3:'근경 레이어 생성',
  background_layer_render:'배경 레이어 이미지 생성',motion_2d_image:'2D 기준 이미지 생성',motion_2d_finalize:'2D 프리셋 최종 등록'};
 const directionNames={n:'북',ne:'북동',e:'동',se:'남동',s:'남',sw:'남서',w:'서',nw:'북서'};
-const layerStageNames={'detail-far':'원경 상세 레이어 분리','detail-middle':'중경 상세 레이어 분리','detail-near':'근경 상세 레이어 분리',original:'메인 원본 생성 또는 연결',far:'원경 레이어 생성',near:'근경 레이어 생성',middle:'중경 레이어 생성',
+const layerStageNames={'detail-middle-path':'중경 상세 · 길','detail-middle-background':'중경 상세 · 자연 배경','detail-middle-props':'중경 상세 · 건축물','detail-far':'원경 상세 레이어 분리','detail-middle':'중경 상세 레이어 분리','detail-near':'근경 상세 레이어 분리',original:'메인 원본 생성 또는 연결',far:'원경 레이어 생성',near:'근경 레이어 생성',middle:'중경 레이어 생성',
  sky:'하늘 레이어 생성','distant-scenery':'하늘 외 원경 생성','near-backdrop':'가까운 배경 생성',
  'middle-background':'중경 배경 생성','middle-path':'중경 길 생성','middle-props':'길 외 중경 생성','near-path':'근경 길 생성','near-props':'길 외 근경 생성'};
 function taskName(key,stage){

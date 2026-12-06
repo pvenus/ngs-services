@@ -40,9 +40,11 @@ export function bindLayerTaskClaim(workflow,taskId,receiptByTask){
 }
 
 export function backgroundDetailJobs(payload,requestId,images){
- if(payload.depthGroup!=='detail-three')return null;
- const depths=['far','middle','near'],ids=depths.map(depth=>'workflow.task.'+hash([requestId,'background.layer.detail-depth',depth]));
- return depths.map((depth,index)=>({id:ids[index],key:'background_layer_render_'+index,
-  workerType:'image',dependsOn:ids[index-1]??null,input:{index,id:depth,role:depth,batch:true},
-  resultPath:images[index*2+2].image.outputPath}));
+ const parts=payload.depthGroup==='detail-three'?[['far','far',2],['middle','middle',4],['near','near',6]]:
+  payload.depthGroup==='detail-middle-three'?[['far','far',2],['middle-path','middle',3],
+   ['middle-background','middle',4],['middle-props','middle',5],['near','near',7]]:null;
+ if(!parts)return null;
+ const ids=parts.map(([id])=>'workflow.task.'+hash([requestId,'background.layer.detail-depth',id]));
+ return parts.map(([id,role,last],index)=>({id:ids[index],key:'background_layer_render_'+index,
+  workerType:'image',dependsOn:ids[index-1]??null,input:{index,id,role,batch:true},resultPath:images[last].image.outputPath}));
 }

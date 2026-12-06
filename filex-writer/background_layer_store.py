@@ -149,7 +149,7 @@ SPLIT_SIX_SLOTS=(('sky','far'),('distant-scenery','middle'),('middle-path','midd
 
 
 SPLIT_SEVEN_SLOTS=(*SPLIT_SIX_SLOTS[:2],('near-backdrop','middle'),*SPLIT_SIX_SLOTS[2:])
-SPLIT_SLOTS={'regenerate-three':tuple((k,k) for k in ('far','middle','near')),'split-six':SPLIT_SIX_SLOTS,'detail-three':SPLIT_SIX_SLOTS,'split-seven':SPLIT_SEVEN_SLOTS,'split-seven-far':SPLIT_SEVEN_SLOTS,'vision-six':SPLIT_SIX_SLOTS,'vision-seven':SPLIT_SEVEN_SLOTS}
+SPLIT_SLOTS={'regenerate-three':tuple((k,k) for k in ('far','middle','near')),'split-six':SPLIT_SIX_SLOTS,'detail-three':SPLIT_SIX_SLOTS,'detail-middle-three':(*SPLIT_SIX_SLOTS[:3],('middle-background','middle'),*SPLIT_SIX_SLOTS[3:]),'split-seven':SPLIT_SEVEN_SLOTS,'split-seven-far':SPLIT_SEVEN_SLOTS,'vision-six':SPLIT_SIX_SLOTS,'vision-seven':SPLIT_SEVEN_SLOTS}
 VISION_GROUPS=('vision-six','vision-seven')
 FRESH_SLOTS=(('far','far'),('middle','middle'),('near','near'),*SPLIT_SEVEN_SLOTS)
 FRESH_PROPS_FIRST=(*FRESH_SLOTS[:6],FRESH_SLOTS[7],FRESH_SLOTS[6],*FRESH_SLOTS[8:])
@@ -171,6 +171,7 @@ FRESH_FAR_PLACEMENT={
 
 def split_source_index(group,index):
     if group in (*VISION_GROUPS,'regenerate-three'):return index
+    if group=='detail-middle-three':return (0,1,1,2,2,2,3,3)[index]
     if group=='split-seven-far':return (0,1,1,1,2,2,3,3)[index]
     return (index+1)//2 if group in ('split-six','detail-three') else (0,1,1,2,2,2,3,3)[index]
 
@@ -264,7 +265,7 @@ def publish_set(store,packet):
          type(packet['expectedRevision']) is int and packet['expectedRevision']>=0 and type(packet['publishedAt'])is int and
          packet['publishedAt']>0 and type(packet['title'])is str and 0<len(packet['title'])<=105 and
          type(packet['scene'])is str and 0<len(packet['scene'])<=1400 and type(packet['layers'])is list and
-         (1 if grouped else 2)<=len(packet['layers'])<=(7 if packet.get('depthGroup') in ('split-seven','split-seven-far','vision-seven') else 6 if grouped else 11))
+         (1 if grouped else 2)<=len(packet['layers'])<=(7 if packet.get('depthGroup') in ('split-seven','split-seven-far','vision-seven','detail-middle-three') else 6 if grouped else 11))
     layers=packet['layers'];assets=[];original=None;master=None;split_pins=None
     need(all(exact(layer,('id','role','direction')) and layer_id(layer['id']) and layer['id']!='original' and
              layer['role'] in ROLES[1:] and type(layer['direction'])is str and 0<len(layer['direction'])<=650 for layer in layers))

@@ -166,7 +166,7 @@ def read_progress(request_id, path=WORKFLOW_DB):
                         try: stage=json.loads(stage_input)
                         except ValueError: stage=None
                         if (type(stage) is dict and (set(stage)=={'id','role','index'} or
-                            set(stage)=={'id','role','index','batch'} and stage['batch'] is True and stage['id'] in ('far','middle','near')) and
+                            set(stage)=={'id','role','index','batch'} and stage['batch'] is True and stage['id'] in ('far','middle','near','middle-path','middle-background','middle-props')) and
                             type(stage['index']) is int and key==f"background_layer_render_{stage['index']}" and
                             stage['id'] in ('original','far','middle','near','sky','distant-scenery','near-backdrop',
                                             'middle-background','middle-path','middle-props','near-path','near-props')):
