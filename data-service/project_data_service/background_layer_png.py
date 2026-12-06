@@ -7,7 +7,9 @@ from .media_validation import _png
 QHD = (2560, 1440)
 RATIO_WIDTH = {"2:1":2,"3:1":3,"4:1":4}
 
-def valid_layer_geometry(width,height,aspect_ratio=None):
+def valid_layer_geometry(width,height,aspect_ratio=None,*,native_far=False):
+    if native_far:
+        return aspect_ratio is None and 128<=width<=4096 and 64<=height<=2160 and width>=height and width*height<=8388608
     if aspect_ratio is None:return (width,height)==QHD
     return aspect_ratio in RATIO_WIDTH and 128<=width<=4096 and 64<=height<=2160 and width==RATIO_WIDTH[aspect_ratio]*height
 MAX_BYTES = 16 * 1024 * 1024
@@ -46,12 +48,12 @@ def _alpha_state(rows, width, height):
     return 'invalid' if translucent else 'opaque'
 
 
-def inspect_background_layer_png(data,aspect_ratio=None):
+def inspect_background_layer_png(data,aspect_ratio=None,*,native_far=False):
     """Use decoded samples: require a visible image and (for layers) real empty coverage."""
     try:
         if type(data) is not bytes or not 57 <= len(data) <= MAX_BYTES:
             raise ValueError(INVALID)
-        if not valid_layer_geometry(*struct.unpack_from('>II', data, 16),aspect_ratio):
+        if not valid_layer_geometry(*struct.unpack_from('>II', data, 16),aspect_ratio,native_far=native_far):
             raise ValueError(INVALID)
         width, height, depth, color, chunks, raw = _png(data, with_scanlines=True)
         if depth != 8 or color not in (2, 6) or any(k in chunks for k in (b'tRNS', b'acTL', b'fcTL', b'fdAT')):

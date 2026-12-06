@@ -137,7 +137,7 @@ def read_image(store, slot):
          receipt['parentId'] == slot['parentId'] and digest(receipt['sha256']) and
          receipt['childKey'] == child_key(slot['parentId'], slot['index']))
     raw = read_asset(store, slot['bundleId'], receipt['sha256'])
-    info = inspect_background_layer_png(raw,saved.get('aspectRatio'))
+    info = inspect_background_layer_png(raw,saved.get('aspectRatio'),native_far=saved.get('nativeFar') is True)
     need(slot.get('aspectRatio',saved.get('aspectRatio'))==saved.get('aspectRatio'))
     need(saved['bytes'] == len(raw) and exact(info, ('width', 'height', 'alpha', 'hasVisiblePixels')) and
          all(info[k] == receipt[k] for k in ('width', 'height', 'alpha')))
@@ -153,6 +153,12 @@ SPLIT_SLOTS={'split-six':SPLIT_SIX_SLOTS,'split-seven':SPLIT_SEVEN_SLOTS,'split-
 VISION_GROUPS=('vision-six','vision-seven')
 FRESH_SLOTS=(('far','far'),('middle','middle'),('near','near'),*SPLIT_SEVEN_SLOTS)
 FRESH_INPUT=(None,0,0,0,1,1,1,2,2,3,3)
+# QHD composition coordinates, not source image dimensions. Historical padded files omit this.
+FRESH_FAR_PLACEMENT={
+    'sky':(0,'top'),
+    'distant-scenery':(270,'center'),
+    'near-backdrop':(480,'bottom'),
+}
 
 
 def split_source_index(group,index):
@@ -186,14 +192,19 @@ def publish_image(store, packet):
     source_slot=slot.get('sourceSlot') if type(slot) is dict else None
     keys=('bundleId','parentId','index','id','role','originalSha256','masterSha256',*(('splitReference',) if split else ()),*(('splitGroup',) if group!='split-six' and split else ()))
     if source_slot is not None:keys=(*keys,'sourceSlot')
+    native_far=type(slot) is dict and 'nativeFar' in slot
+    if native_far:keys=(*keys,'nativeFar')
     need(exact(packet, ('slot','base64')) and slot_valid(slot) and
          exact(slot,(*keys,'aspectRatio') if ratio is not None else keys) and
          (ratio is None or slot['index']>0 and ratio in RATIO_WIDTH) and
          slot['role'] in ROLES and digest(slot['masterSha256']) and
          (slot['id']=='original' and slot['role']=='original' and slot['originalSha256'] is None if slot['index']==0
           else slot['id']!='original' and slot['role']!='original' and digest(slot['originalSha256'])))
+    need(not native_far or (slot['nativeFar'] is True and type(source_slot) is int and source_slot==1 and
+         not split and ratio is None and slot['index'] in (4,5,6) and
+         (slot['id'],slot['role'])==FRESH_SLOTS[slot['index']-1]))
     raw = decode_png(packet['base64'])
-    info = inspect_background_layer_png(raw,ratio)
+    info = inspect_background_layer_png(raw,ratio,native_far=native_far)
     need(info['alpha'] == ('opaque' if slot['role'] in ('original','far') else 'transparency'))
     receipt = receipt_for(slot, raw, info)
     need(receipt['sha256'] != slot['originalSha256'])
@@ -216,7 +227,8 @@ def publish_image(store, packet):
             need(slot['index']<=7 and parent['receipt']['sha256']==slot['originalSha256'])
     else:
         need(not split and source_slot is None)
-    saved = {'receipt':receipt,'bytes':len(raw),'role':slot['role'],**({'aspectRatio':ratio} if ratio is not None else {})}
+    saved = {'receipt':receipt,'bytes':len(raw),'role':slot['role'],**({'aspectRatio':ratio} if ratio is not None else {}),
+             **({'nativeFar':True} if native_far else {})}
     path = asset_path(slot['bundleId'], receipt['sha256'])
     prior = load(store, slot_path(slot), 4096)
     if prior is not None and prior != saved:
@@ -268,7 +280,12 @@ def publish_set(store,packet):
         need(saved['role']==layer['role'] and receipt['originalSha256']==want and saved.get('aspectRatio')==(ratio if index else None) and
              (index==0 or receipt['masterSha256']==master))
         if index==0:original,master=receipt['sha256'],receipt['masterSha256']
-        assets.append({'id':layer['id'],'role':layer['role'],'sha256':receipt['sha256'],'bytes':len(raw),
+        placement={}
+        if saved.get('nativeFar') is True:
+            need(fresh and index in (4,5,6) and layer['id'] in FRESH_FAR_PLACEMENT)
+            top,align=FRESH_FAR_PLACEMENT[layer['id']]
+            placement={'placement':{'x':0,'y':top,'width':2560,'height':960,'fit':'contain','alignY':align}}
+        assets.append({'id':layer['id'],'role':layer['role'],'sha256':receipt['sha256'],'bytes':len(raw),**placement,
                        **({'width':receipt['width'],'height':receipt['height']} if grouped or fresh else {})})
     row={'id':packet['bundleId'],'title':packet['title'],'scene':packet['scene'],'layers':layers,
          'revision':packet['expectedRevision']+1,'publishedAt':packet['publishedAt'],'assets':assets,

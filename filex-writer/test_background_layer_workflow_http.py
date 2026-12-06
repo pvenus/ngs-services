@@ -276,7 +276,7 @@ class BackgroundLayerFixture(UnifiedFixture):
                 (self.root/f'{i}.png').write_bytes(png(i,i>=26))
         if fresh:
             for i in range(11):
-                (self.root/f'{32+i}.png').write_bytes(png(32+i,i not in (0,1,4)))
+                (self.root/f'{32+i}.png').write_bytes(png(32+i,i not in (0,1,4),(1536,1024) if i in (4,5,6) else (2560,1440)))
         result=subprocess.run([*NODE,MAIN,str(db),str(self.root/'inbox'),origin,
             (workers/'workflow-production/image/background-layer-worker.mjs').as_uri(),str(self.root),'fresh' if fresh else 'split-only' if split_only else 'legacy','shared-far' if shared_far else 'vision-seven' if vision else 'split-seven' if seven else ''],
             cwd=REPO,capture_output=True,timeout=180,text=True)
@@ -293,7 +293,14 @@ class BackgroundLayerFixture(UnifiedFixture):
             self.assertNotIn('reference',row)
             self.assertEqual([x['id'] for x in row['previewAssets']],['far','middle','near'])
             self.assertEqual([x['id'] for x in row['assets']],['original','sky','distant-scenery','near-backdrop','middle-path','middle-props','near-path','near-props'])
-            self.assertTrue(all((x['width'],x['height'])==(2560,1440) for x in row['assets']+row['previewAssets']))
+            for y,align,a,i in zip((0,270,480),('top','center','bottom'),row['assets'][1:4],(36,37,38)):
+                self.assertEqual((a['width'],a['height']),(1536,1024))
+                self.assertEqual(a['placement'],dict(x=0,y=y,width=2560,height=960,fit='contain',alignY=align))
+                src=(self.root/f'{i}.png').read_bytes()
+                self.assertEqual(a['sha256'],hashlib.sha256(src).hexdigest())
+                self.assertEqual((root/target/(a['sha256']+'.png')).read_bytes(),src)
+            self.assertTrue(all((x['width'],x['height'])==(2560,1440) and 'placement' not in x
+                                for x in [row['assets'][0],*row['assets'][4:],*row['previewAssets']]))
             return
         if split_only:
             self.assertEqual(set(catalog['itemIds']),({target,summary['split'],summary['vision']} if vision else {target,summary['split']}))

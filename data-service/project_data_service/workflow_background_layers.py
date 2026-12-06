@@ -29,6 +29,7 @@ FRESH_SLOTS=(('far','far'),('middle','middle'),('near','near'),('sky','far'),
              ('distant-scenery','middle'),('near-backdrop','middle'),('middle-path','middle'),
              ('middle-props','middle'),('near-path','near'),('near-props','near'))
 FRESH_SOURCE=(None,0,0,0,1,1,1,2,2,3,3)
+NATIVE_FAR_INDICES=(4,5,6)
 def is_fresh(p):
     return not any(k in p for k in ('depthGroup','reference')) and tuple((r['id'],r['role']) for r in p['layers'])==FRESH_SLOTS
 
@@ -184,7 +185,8 @@ class WorkflowBackgroundLayers:
             i=slot['index']
             pinned_hash=known[FRESH_SOURCE[i]] if fresh and i else subset[split_source_index(parent['depthGroup'],i)][1]['sha256'] if subset and i else original
             prior_hash=pinned_hash if subset and i==1 else previous
-            inp={**slot,'masterSha256':master,'originalSha256':pinned_hash,'previousSha256':prior_hash}
+            inp={**slot,'masterSha256':master,'originalSha256':pinned_hash,'previousSha256':prior_hash,
+                 **({'nativeFar':True} if fresh and i in NATIVE_FAR_INDICES else {})}
             if i==index:return inp
             need(task['status']=='completed' and task['result_ref']==result_ref(inp))
             proof=self.image_proof(inp)
@@ -233,7 +235,7 @@ class WorkflowBackgroundLayers:
              m['schemaVersion']=='ngs.background-layer-published.v1' and m['status']=='published' and
              m['childKey']==child_key(p['parentId'],p['index']) and all(m[k]==p[k] for k in ('parentId','bundleId','index','masterSha256','originalSha256')) and
              m['path']==result_ref(p) and hs(m['sha256']) and m['sha256']!=p['originalSha256'] and
-             valid_layer_geometry(m['width'],m['height'],p.get('aspectRatio')) and m['alpha']==('opaque' if p['role'] in ('original','far') else 'transparency'))
+             valid_layer_geometry(m['width'],m['height'],p.get('aspectRatio'),native_far=p.get('nativeFar') is True) and m['alpha']==('opaque' if p['role'] in ('original','far') else 'transparency'))
         return m
 
     def prior(self,parent_id,index):
@@ -316,7 +318,7 @@ class WorkflowBackgroundLayers:
         with self.bound_claim(p) as (_,binding):
             request_id,inp,reuse=binding
             if op=='read':
-                out={'input':inp,'design':self.current_pin(inp['parentId'])}
+                out={'input':{k:v for k,v in inp.items() if k!='nativeFar'},'design':self.current_pin(inp['parentId'])}
                 if inp['index']:
                     _,owner=self.parent(inp['parentId'])
                     if owner.get('depthGroup') in SPLIT_GROUPS:
@@ -370,13 +372,15 @@ class WorkflowBackgroundLayers:
         if inp['index'] in (2,3) and is_fresh(self.parent(inp['parentId'])[1]):
             need(all(data['sha256']!=self.prior(inp['parentId'],j)[1]['sha256'] for j in range(1,inp['index'])))
         expected='opaque' if inp['role'] in ('original','far') else 'transparency'
-        if inspect_background_layer_png(raw,inp.get('aspectRatio'))['alpha']!=expected:
+        if inspect_background_layer_png(raw,inp.get('aspectRatio'),native_far=inp.get('nativeFar') is True)['alpha']!=expected:
             raise ValueError('BACKGROUND_LAYER_ALPHA_MISMATCH')
         slot={k:inp[k] for k in (*SLOT_KEYS,'role','masterSha256','originalSha256','aspectRatio') if k in inp}
         if inp['index']:
             _,parent=self.parent(inp['parentId'])
             if is_fresh(parent) and inp['index']>=4:
                 slot['sourceSlot']=FRESH_SOURCE[inp['index']]
+            if inp.get('nativeFar') is True:
+                slot['nativeFar']=True
             if parent.get('depthGroup') in SPLIT_GROUPS:
                 slot['splitReference']=parent['reference']
                 if parent['depthGroup']!='split-six':slot['splitGroup']=parent['depthGroup']
