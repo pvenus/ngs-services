@@ -19,6 +19,8 @@ MASTER = 'category.add.f32e8c81a6de299eb8dca2007545cdfc'
 VISION_MASTER = 'category.add.2cf78db06e4c4db6b3dfab058936fd7d'
 MASTER_TITLES = {MASTER: '배경(레이어) 디자인 설계', VISION_MASTER: '영안 배경 레이어 디자인 설계'}
 RECEIPT = 'ngs.background-layer-published.v1'
+SKIP_ROLES={'middle-props':'no_architecture','near-props':'no_architecture',
+            'middle-background':'no_nature','near-background':'no_nature'}
 ROLES = ('original', 'far', 'middle', 'near', 'occluder')
 
 
@@ -132,6 +134,16 @@ def read_image(store, slot):
     if saved is None:
         raise FileNotFoundError('BACKGROUND_LAYER_RESULT_MISSING')
     receipt = saved['receipt']
+    if receipt.get('status')=='skipped':
+        need(slot['id'] in SKIP_ROLES and
+             saved=={'receipt':receipt,'role':slot['id'].split('-')[0]} and
+             exact(receipt,('schemaVersion','status','reason','childKey','parentId','bundleId','index','path','originalSha256','masterSha256')) and
+             receipt['schemaVersion']==RECEIPT and receipt['reason']==SKIP_ROLES[slot['id']] and
+             all(receipt[k]==slot[k] for k in ('parentId','bundleId','index')) and
+             receipt['path']=='binari/cinematics/'+slot_path(slot) and
+             receipt['childKey']==child_key(slot['parentId'],slot['index']) and
+             digest(receipt['originalSha256']) and digest(receipt['masterSha256']))
+        return saved, None
     need(receipt['path'] == 'binari/cinematics/' + slot_path(slot) and
          receipt['index'] == slot['index'] and receipt['bundleId'] == slot['bundleId'] and
          receipt['parentId'] == slot['parentId'] and digest(receipt['sha256']) and
@@ -208,7 +220,8 @@ def publish_image(store, packet):
     if source_slot is not None:keys=(*keys,'sourceSlot')
     native_far=type(slot) is dict and 'nativeFar' in slot
     if native_far:keys=(*keys,'nativeFar')
-    need(exact(packet, ('slot','base64')) and slot_valid(slot) and
+    skipped=exact(packet,('slot','skipped')) and packet['skipped'] in ('no_architecture','no_nature')
+    need((skipped or exact(packet, ('slot','base64'))) and slot_valid(slot) and
          exact(slot,(*keys,'aspectRatio') if ratio is not None else keys) and
          (ratio is None or slot['index']>0 and ratio in RATIO_WIDTH) and
          slot['role'] in ROLES and digest(slot['masterSha256']) and
@@ -217,13 +230,6 @@ def publish_image(store, packet):
     need(not native_far or (slot['nativeFar'] is True and type(source_slot) is int and source_slot==1 and
          not split and ratio is None and slot['index'] in (4,5,6) and
          (slot['id'],slot['role'])==FRESH_SLOTS[slot['index']-1]))
-    raw = decode_png(packet['base64'])
-    info = inspect_background_layer_png(raw,ratio,native_far=native_far)
-    flex_alpha=slot['id']=='middle-props' and slot['role']=='middle' and group not in ('vision-six','vision-seven') and (split or source_slot==2)
-    expected_alpha=('opaque','transparency') if flex_alpha else (('opaque',) if slot['role'] in ('original','far') else ('transparency',))
-    need(info['alpha'] in expected_alpha)
-    receipt = receipt_for(slot, raw, info)
-    need(receipt['sha256'] != slot['originalSha256'])
     pin = load(store, f'{BASE}/.pins/{slot["parentId"]}.json')
     need(valid_pin(pin) and pin['sha256']==slot['masterSha256'])
     if slot['index']:
@@ -243,6 +249,22 @@ def publish_image(store, packet):
             need(slot['index']<=7 and parent['receipt']['sha256']==slot['originalSha256'])
     else:
         need(not split and source_slot is None)
+    if skipped:
+        need(group=='detail-eight' and SKIP_ROLES.get(slot['id'])==packet['skipped'])
+        receipt=dict(schemaVersion=RECEIPT,status='skipped',reason=packet['skipped'],
+                     childKey=child_key(slot['parentId'],slot['index']),
+                     path='binari/cinematics/'+slot_path(slot),
+                     **{k:slot[k] for k in ('parentId','bundleId','index','originalSha256','masterSha256')})
+        saved={'receipt':receipt,'role':slot['role']}
+        save_immutable(store,slot_path(slot),saved)
+        return saved
+    raw = decode_png(packet['base64'])
+    info = inspect_background_layer_png(raw,ratio,native_far=native_far)
+    flex_alpha=slot['id']=='middle-props' and slot['role']=='middle' and group not in ('vision-six','vision-seven') and (split or source_slot==2)
+    expected_alpha=('opaque','transparency') if flex_alpha else (('opaque',) if slot['role'] in ('original','far') else ('transparency',))
+    need(info['alpha'] in expected_alpha)
+    receipt = receipt_for(slot, raw, info)
+    need(receipt['sha256'] != slot['originalSha256'])
     saved = {'receipt':receipt,'bytes':len(raw),'role':slot['role'],**({'aspectRatio':ratio} if ratio is not None else {}),
              **({'nativeFar':True} if native_far else {})}
     path = asset_path(slot['bundleId'], receipt['sha256'])
@@ -268,7 +290,7 @@ def publish_set(store,packet):
          packet['publishedAt']>0 and type(packet['title'])is str and 0<len(packet['title'])<=105 and
          type(packet['scene'])is str and 0<len(packet['scene'])<=1400 and type(packet['layers'])is list and
          (1 if grouped else 2)<=len(packet['layers'])<=(8 if packet.get('depthGroup')=='detail-eight' else 7 if packet.get('depthGroup') in ('split-seven','split-seven-far','vision-seven','detail-middle-three') else 6 if grouped else 11))
-    layers=packet['layers'];assets=[];original=None;master=None;split_pins=None
+    layers=packet['layers'];assets=[];skipped_layers={};original=None;master=None;split_pins=None
     need(all(exact(layer,('id','role','direction')) and layer_id(layer['id']) and layer['id']!='original' and
              layer['role'] in ROLES[1:] and type(layer['direction'])is str and 0<len(layer['direction'])<=650 for layer in layers))
     if grouped:
@@ -297,6 +319,10 @@ def publish_set(store,packet):
         want=assets[fresh_input(layer['id'])]['sha256'] if fresh and index else split_pins[split_source_index(group,index)] if split_pins and index else original
         need(saved['role']==layer['role'] and receipt['originalSha256']==want and saved.get('aspectRatio')==(ratio if index else None) and
              (index==0 or receipt['masterSha256']==master))
+        if receipt['status']=='skipped':
+            need(grouped and group=='detail-eight' and index>0)
+            skipped_layers[layer['id']]=receipt['reason']
+            continue
         if index==0:original,master=receipt['sha256'],receipt['masterSha256']
         placement={}
         if saved.get('nativeFar') is True:
@@ -308,6 +334,9 @@ def publish_set(store,packet):
     row={'id':packet['bundleId'],'title':packet['title'],'scene':packet['scene'],'layers':layers,
          'revision':packet['expectedRevision']+1,'publishedAt':packet['publishedAt'],'assets':assets,
          'officialRequestId':packet['parentId']}
+    if skipped_layers:
+        row['skippedLayers']=skipped_layers
+        row['layers']=[layer for layer in layers if layer['id'] not in skipped_layers]
     if staged:
         row['layers']=[layers[i] for i in (0,2,1)]
         row['assets']=[assets[i] for i in (0,1,3,2)]
@@ -487,7 +516,9 @@ def call(store, operation, packet):
         if operation in ('result','source'):
             need(exact(packet,('bundleId','parentId','index','id')) and slot_valid(packet))
             row,raw=read_image(store,packet)
-            return row if operation=='result' else {**row,'base64':base64.b64encode(raw).decode('ascii')}
+            if operation=='result':return row
+            if raw is None:raise FileNotFoundError('BACKGROUND_LAYER_RESULT_MISSING')
+            return {**row,'base64':base64.b64encode(raw).decode('ascii')}
         if operation=='set':
             if oid(packet.get('parentId')):
                 assert_not_archived(store,packet['parentId'])

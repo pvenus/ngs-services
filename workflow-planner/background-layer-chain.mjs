@@ -48,8 +48,12 @@ export function buildLayerImagePlan(p, parentId, masterSha256, {nearThree=false}
   if (!official(parentId) || !hash(masterSha256)) fail('BACKGROUND_LAYER_PLAN_PIN_INVALID');
   const bundleId = updating?p.targetId:bundleIdFor(parentId);
   const items = [{id:'original', role:'original', direction:p.scene}, ...p.layers];
-  if(nearThree&&p.depthGroup==='detail-middle-three')items.splice(6,0,{id:'near-background',role:'near',
-    direction:'기준 근경에 있는 나무, 풀, 바위 등 자연 배경을 분리. 보행로와 인공 건축 요소는 포함하지 않습니다.'});
+  if(nearThree&&p.depthGroup==='detail-middle-three'){
+    const direction='원본에서 자연 요소만 분리해 주세요.';
+    const sharedNote=p.layers.find(l=>l.id==='near-path')?.direction.split(' / ').slice(1).join(' / ').trim();
+    items.splice(6,0,{id:'near-background',role:'near',
+      direction:sharedNote?(direction+' / '+sharedNote).slice(0,650):direction});
+  }
   return Object.freeze(items.map((l, index) => Object.freeze({
     idempotencyKey: imageRunKey(parentId, index),
     requestType: imageRunType, schemaVersion: imageRunSchema,

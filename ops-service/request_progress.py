@@ -196,6 +196,13 @@ def read_progress(request_id, path=WORKFLOW_DB):
                             stage['id'] in ('original','far','middle','near','sky','distant-scenery','near-backdrop',
                                             'middle-background','middle-path','middle-props','near-background','near-path','near-props')):
                             tasks[-1]['backgroundLayerStage']=('detail-' if stage.get('batch') is True or independent_details else '')+stage['id']
+                    if task_type=='background.layer.image' and type(blocked_detail) is str:
+                        phase_stamp, _, phase = blocked_detail.partition(':')
+                        if phase_stamp==str(updated_at):
+                            if status=='completed' and phase in ('no_architecture','no_nature'):
+                                tasks[-1]['resultDetail']=phase
+                            if status=='running' and phase in ('separation_preflight','separation_render'):
+                                tasks[-1]['executionPhase']=phase
                     if status=='failed' and count==0 and updated_at>=RETRY_HOLD:
                         tasks[-1].update(retryHeld=True,retryRevision=updated_at,updatedAt=updated_at-RETRY_HOLD)
                     if (status=='failed' and worker in {'document','image'} and

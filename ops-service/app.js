@@ -99,6 +99,10 @@ function stateFor(task,keys,state){
 }
 const progressLabels={completed:'완료',running:'진행 중',saving:'저장 중',ready:'인수 가능',pending:'대기',failed:'실패',blocked:'선행 실패',held:'수동 재시작 대기'};
 function progressLabel(task,state){
+ if(state==='completed'&&task.resultDetail==='no_nature')return '정상 패스 · 원본에 자연 요소 없음';
+ if(state==='completed'&&task.resultDetail==='no_architecture')return '정상 패스 · 원본에 건축물 없음';
+ if(state==='running'&&task.executionPhase==='separation_preflight')return '대상 확인 중';
+ if(state==='running'&&task.executionPhase==='separation_render')return '이미지 생성 중';
  if(state==='failed'&&['document','image'].includes(task.workerType)&&task.displayStatus==='blocked')return 'Blocked';
  return progressLabels[state]||task.status;
 }

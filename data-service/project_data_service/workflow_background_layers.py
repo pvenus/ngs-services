@@ -15,6 +15,8 @@ PATH = '/v1/background-layers/ownership/workflow'
 CAP = 'workflow.background-layer-write.v1'
 WRITER = '/v1/workflow/background-layers'
 OPS = ('readiness','pin','validate-child','read','publish','result','reconcile','recover','set','archive')
+SKIP_ROLES={'middle-props':'no_architecture','near-props':'no_architecture',
+            'middle-background':'no_nature','near-background':'no_nature'}
 ROUTES = tuple(PATH+'/'+op for op in OPS)
 CREATE,UPDATE,IMAGE = ('background.layer.workflow','background.layer.update','background.layer.image')
 SCHEMA = {CREATE:'ngs.background-layer-workflow.v1',UPDATE:'ngs.background-layer-update.v1',IMAGE:'ngs.background-layer-image.v1'}
@@ -278,6 +280,13 @@ class WorkflowBackgroundLayers:
         saved=self.store('result',{k:p[k] for k in SLOT_KEYS},missing=True)
         if saved is None:raise FileNotFoundError('BACKGROUND_LAYER_RESULT_MISSING')
         m=saved.get('receipt')
+        if isinstance(m,dict) and m.get('status')=='skipped':
+            need(p.get('splitGroupInternal')=='detail-eight' and p['id'] in SKIP_ROLES and
+                 exact(m,('schemaVersion','status','reason','childKey','parentId','bundleId','index','path','originalSha256','masterSha256')) and
+                 m['schemaVersion']=='ngs.background-layer-published.v1' and m['reason']==SKIP_ROLES[p['id']] and
+                 m['childKey']==child_key(p['parentId'],p['index']) and m['path']==result_ref(p) and
+                 all(m[k]==p[k] for k in ('parentId','bundleId','index','masterSha256','originalSha256')))
+            return m
         need(exact(m,('schemaVersion','status','childKey','parentId','bundleId','index','path','sha256','originalSha256','masterSha256','width','height','alpha')) and
              m['schemaVersion']=='ngs.background-layer-published.v1' and m['status']=='published' and
              m['childKey']==child_key(p['parentId'],p['index']) and all(m[k]==p[k] for k in ('parentId','bundleId','index','masterSha256','originalSha256')) and
@@ -354,7 +363,9 @@ class WorkflowBackgroundLayers:
             if parent.get('depthGroup')=='detail-middle-three' and count==9:grouped['depthGroup']='detail-eight'
             proof=self.store('set',{**grouped,'parentId':request_id,'bundleId':bundle,'expectedRevision':prior,
                 'title':parent['title'],'scene':parent['scene'],'layers':layers,'publishedAt':max(1,row['registered_at'])})
-            expected_hashes=[r['sha256'] for r in receipts]
+            expected_hashes=[r['sha256'] for r in receipts if r['status']!='skipped']
+            expected_skips={x['id']:r['reason'] for (_,x),r in zip(graph,receipts) if r['status']=='skipped'}
+            need(proof.get('skippedLayers',{})==expected_skips)
             if is_fresh(parent):
                 # Composition order is independent of the exact sequential execution graph.
                 by_id={layer['id']:receipt['sha256'] for layer,receipt in zip(parent['layers'],receipts[1:])}
@@ -459,7 +470,14 @@ class WorkflowBackgroundLayers:
                     if current:need(candidate is None or type(candidate)is dict and candidate.get('sha256')==current['sha256'])
                     else:prepared.append(self.prepare_publication({'artifact':candidate},(request_id,slot,None)))
             return {'slots':inp,'prepared':prepared}
-        data=p['artifact'];need(exact(data,('base64','sha256')) and hs(data['sha256']) and
+        data=p['artifact']
+        if exact(data,('skipped','originalSha256')):
+            need(inp['id'] in SKIP_ROLES and data['skipped']==SKIP_ROLES[inp['id']] and
+                 inp.get('splitGroupInternal')=='detail-eight' and data['originalSha256']==inp['originalSha256'] and not reuse)
+            _,parent=self.parent(inp['parentId'])
+            slot={k:inp[k] for k in (*SLOT_KEYS,'role','masterSha256','originalSha256')}
+            return {**slot,'splitReference':parent['reference'],'splitGroup':'detail-eight'},inp,data
+        need(exact(data,('base64','sha256')) and hs(data['sha256']) and
             type(data['base64'])is str and 0<len(data['base64'])<=4*((MAX_BYTES+2)//3))
         raw=base64.b64decode(data['base64'],validate=True)
         need(sha256(raw).hexdigest()==data['sha256'] and data['sha256']!=inp['originalSha256'] and
@@ -489,7 +507,7 @@ class WorkflowBackgroundLayers:
     def persist_publication(self,prepared):
         if isinstance(prepared,dict):return [self.persist_publication(item) for item in prepared['prepared']]
         slot,inp,data=prepared
-        return self.store('publish',{'slot':slot,'base64':data['base64']})
+        return self.store('publish',{'slot':slot,**({'skipped':data['skipped']} if 'skipped' in data else {'base64':data['base64']})})
 
     def verify_publication(self,prepared,saved):
         if isinstance(prepared,dict):
@@ -498,7 +516,7 @@ class WorkflowBackgroundLayers:
             return {'receipts':[self.image_proof(slot) for slot in prepared['slots']]}
         _,inp,data=prepared
         proof=self.image_proof(inp)
-        need(saved['receipt']==proof and proof['sha256']==data['sha256'])
+        need(saved['receipt']==proof and (proof.get('reason')==data['skipped'] if 'skipped' in data else proof['sha256']==data['sha256']))
         return proof
 
 
