@@ -31,6 +31,8 @@ import assert from 'node:assert/strict';
 const [dbPath,inboxPath,origin,workerPath,fixtureDir,mode]=process.argv.slice(1);
 const splitOnly=mode==='split-only';
 const fresh=mode==='fresh';
+const farNotes=Object.freeze({sky:'푸른 달빛과 구름','distant-scenery':'멀리 이어지는 산 능선','near-backdrop':'중경 뒤 소나무 수목대'});
+const farPreview='하늘: '+farNotes.sky+' / 먼 풍경: '+farNotes['distant-scenery']+' / 가까운 배경: '+farNotes['near-backdrop'];
 const sharedFar=process.argv[7]==='shared-far';
 const vision=process.argv[7]==='vision-seven';
 const call=async (path,body)=>{const res=await fetch(origin+path,{method:'POST',
@@ -133,6 +135,13 @@ async function drive(requestType,payload) {
      assert.equal(data.reference.sha256,expected);
      assert.equal(data.depthStage===true,fresh&&[1,2,3].includes(index));
      assert.equal(data.farPanorama===true,fresh&&[4,5,6].includes(index));
+     if(fresh&&index===1)assert.equal(data.prompt,farPreview);
+     if(fresh&&data.farPanorama){
+      const slot=payload.layers[index-1].id;
+      assert.equal(data.splitRole,slot);
+      assert.equal(data.prompt,'Art direction within this single selected plane only: '+farNotes[slot]);
+      assert.ok(Object.entries(farNotes).every(([other,note])=>other===slot||!data.prompt.includes(note)));
+     }
      if(fresh&&[2,3].includes(index)){
       assert.deepEqual(data.excludedReferences.map(r=>r.sha256),Array.from({length:index-1},(_,j)=>
         createHash('sha256').update(readFileSync(fixtureDir+'/'+(33+j)+'.png')).digest('hex')));
@@ -157,7 +166,7 @@ try{
  const source={schemaVersion:'ngs.background-layer-workflow.v1',projectId:'binari',title:'폐가 진입',
   scene:'높은 산과 어두운 초저녁',layers:[{id:'far',role:'far',direction:'원경 산'},{id:'middle',role:'middle',direction:'솔숲'}, {id:'near',role:'near',direction:'가장자리 돌'}]};
  if(fresh){
-  const out=await drive(layerCreateType,{...source,layers:freshLayerSlots.map(([id,role])=>({id,role,direction:'새 원본 분리'}))});
+  const out=await drive(layerCreateType,{...source,layers:freshLayerSlots.map(([id,role])=>({id,role,direction:id==='far'?farPreview:farNotes[id]??'새 원본 분리'}))});
   assert.equal(out.count,11);assert.equal(seen.length,0);
   console.log(JSON.stringify({target:out.bundleId}));
  }else{
