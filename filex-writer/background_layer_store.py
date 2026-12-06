@@ -424,7 +424,13 @@ def remove_background_layer_folder(store,command):
                      all(current.get(k)==v and entry.get(k)==v for k,v in expected.items()))
                 plates=current.get('previewAssets') or current.get('assets',[])[1:]
                 if tuple((a.get('id'),a.get('role')) for a in plates)==(('far','far'),('middle','middle'),('near','near')):
-                    raise ValueError('BACKGROUND_LAYER_BASE_PROTECTED')
+                    # Only formal variants with an intact source pin are mutable results.
+                    # Earlier or unknown three-depth sets remain protected.
+                    if current.get('depthGroup')!='regenerate-three' or current.get('previewAssets'):
+                        raise ValueError('BACKGROUND_LAYER_BASE_PROTECTED')
+                    pins=split_source_digests(store,current.get('reference'),bid,'regenerate-three')
+                    need(current['assets'][0]['sha256']==pins[0] and
+                         current.get('sourceDepthSha256')==dict(zip(('far','middle','near'),pins[1:])))
                 for other in catalog['itemIds']:
                     if other==bid:continue
                     need(bundle(other))
@@ -434,7 +440,7 @@ def remove_background_layer_folder(store,command):
                     need(ref is None or ref.get('bundleId')!=bid)
             else:
                 need(frozen is not None)
-        except (FileNotFoundError,NotADirectoryError,ValueError,TypeError,KeyError) as exc:
+        except (FileNotFoundError,NotADirectoryError,ValueError,TypeError,KeyError,Conflict) as exc:
             raise PinnedDeleteRejected('stale or referenced layer set before moving') from exc
         if frozen is None:dump(store,marker,command)
         # Publish the catalog change first: no canonical index points at the move.

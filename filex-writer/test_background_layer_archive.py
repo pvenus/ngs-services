@@ -66,3 +66,37 @@ class ArchiveTest(unittest.TestCase):
             self.assertTrue(store.layout_path('background-layer-sets/.storage-quarantine/'+result['recoveryId']+'/target/source.json').exists())
             with self.assertRaisesRegex(Conflict,'DELETED'):
                 call(store,'set',{'parentId':oid,'bundleId':bid})
+
+
+    def test_only_unreferenced_formal_three_depth_variation_is_deletable(self):
+        from single_target_delete import PinnedDeleteRejected
+        with tempfile.TemporaryDirectory() as tmp:
+            store=CinematicProjectStore(tmp)
+            ids={k:'background.layers.'+k*64 for k in 'abc'}
+            requests={k:'request.official.'+k*64 for k in 'abc'}
+            assets=[{'id':x,'role':x,'sha256':str(i)*64}
+                    for i,x in enumerate(('original','far','middle','near'))]
+            source_depth={a['id']:a['sha256'] for a in assets[1:]}
+            entries={}
+            def add(k,**extra):
+                bid=ids[k]
+                row={'id':bid,'revision':1,'officialRequestId':requests[k],**extra}
+                dump(store,f'background-layer-sets/{bid}/source.json',row)
+                entries[bid]={'sha256':sha(wire(row)),'revision':1,'officialRequestId':requests[k]}
+                dump(store,CATALOG,{'schemaVersion':CATALOG_SCHEMA,'entries':entries,'itemIds':sorted(entries)})
+            def ref(k):
+                return {'bundleId':ids[k],'officialRequestId':requests[k],'sha256':assets[0]['sha256']}
+            def delete(k):
+                return remove_background_layer_folder(store,{'operationId':'workflow.task.'+k*64,
+                    'target':{'root':LAYER_DELETE_ROOT,'path':ids[k],'kind':'directory'},
+                    'expected':{'officialRequestId':requests[k],'revision':1}})
+            add('a',assets=assets)
+            add('b',assets=assets,depthGroup='regenerate-three',reference=ref('a'),sourceDepthSha256={})
+            with self.assertRaises(PinnedDeleteRejected):delete('b')
+            add('b',assets=assets,depthGroup='regenerate-three',reference=ref('a'),sourceDepthSha256=source_depth)
+            add('c',reference=ref('b'))
+            with self.assertRaises(PinnedDeleteRejected):delete('a')
+            with self.assertRaises(PinnedDeleteRejected):delete('b')
+            self.assertTrue(delete('c')['targetAbsent'])
+            self.assertTrue(delete('b')['targetAbsent'])
+            self.assertTrue(store.layout_path(f'background-layer-sets/{ids["a"]}/source.json').exists())
