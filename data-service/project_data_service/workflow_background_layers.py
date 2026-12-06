@@ -25,6 +25,13 @@ VISION_GROUPS=('vision-six','vision-seven')
 ROLES=('original','far','middle','near','occluder')
 TASK='background_layer_render'
 MAX_BODY=4*((MAX_BYTES+2)//3)+16*1024
+FRESH_SLOTS=(('far','far'),('middle','middle'),('near','near'),('sky','far'),
+             ('distant-scenery','middle'),('near-backdrop','middle'),('middle-path','middle'),
+             ('middle-props','middle'),('near-path','near'),('near-props','near'))
+FRESH_SOURCE=(None,0,0,0,1,1,1,2,2,3,3)
+def is_fresh(p):
+    return not any(k in p for k in ('depthGroup','reference')) and tuple((r['id'],r['role']) for r in p['layers'])==FRESH_SLOTS
+
 SPLIT_GROUPS=('split-six','split-seven','split-seven-far',*VISION_GROUPS)
 def split_source_index(group,index):
     if group in VISION_GROUPS:return index
@@ -83,7 +90,7 @@ def checked_image(db,request_id):
 
 def single_graph(db,request_id):
     run,parent=planned(db,request_id,(CREATE,UPDATE))
-    rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 8',(request_id,)).fetchall()
+    rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 12',(request_id,)).fetchall()
     desired=[{'id':'original','role':'original','direction':parent['scene']},*parent['layers']]
     need(len(rows)==len(desired))
     by_id={r['task_id']:r for r in rows}
@@ -172,9 +179,10 @@ class WorkflowBackgroundLayers:
         subset=self.split_source_proofs(parent) if parent.get('depthGroup') in SPLIT_GROUPS else None
         master=self.pin(request_id)['sha256']
         original=previous=None
+        known=[];fresh=is_fresh(parent)
         for task,slot in graph[:index+1]:
             i=slot['index']
-            pinned_hash=subset[split_source_index(parent['depthGroup'],i)][1]['sha256'] if subset and i else original
+            pinned_hash=known[FRESH_SOURCE[i]] if fresh and i else subset[split_source_index(parent['depthGroup'],i)][1]['sha256'] if subset and i else original
             prior_hash=pinned_hash if subset and i==1 else previous
             inp={**slot,'masterSha256':master,'originalSha256':pinned_hash,'previousSha256':prior_hash}
             if i==index:return inp
@@ -182,6 +190,7 @@ class WorkflowBackgroundLayers:
             proof=self.image_proof(inp)
             if i==0:original=proof['sha256']
             previous=proof['sha256']
+            known.append(previous)
         raise ValueError('BACKGROUND_LAYER_INDEX_INVALID')
 
     def split_source_proofs(self,parent):
@@ -290,7 +299,8 @@ class WorkflowBackgroundLayers:
             proof=self.store('set',{**grouped,'parentId':request_id,'bundleId':bundle,'expectedRevision':prior,
                 'title':parent['title'],'scene':parent['scene'],'layers':parent['layers'],'publishedAt':max(1,row['registered_at'])})
             need(proof['id']==bundle and proof['officialRequestId']==request_id and proof['revision']==prior+1 and
-                 [a['sha256'] for a in proof['assets']]==[r['sha256'] for r in receipts])
+                 ([proof['assets'][0]['sha256'],*[a['sha256'] for a in proof.get('previewAssets',[])],*[a['sha256'] for a in proof['assets'][1:]]]
+                  ==[r['sha256'] for r in receipts]))
             return {'ok':True,'bundleId':bundle,'revision':prior+1,'originalSha256':receipts[0]['sha256'],'count':count}
         if op=='recover':
             need(exact(p,('claim',)))
@@ -312,7 +322,7 @@ class WorkflowBackgroundLayers:
                     if owner.get('depthGroup') in SPLIT_GROUPS:
                         slot,proof=self.split_source_proofs(owner)[split_source_index(owner['depthGroup'],inp['index'])]
                     else:
-                        slot,proof=self.prior(inp['parentId'],0)
+                        slot,proof=self.prior(inp['parentId'],FRESH_SOURCE[inp['index']] if is_fresh(owner) else 0)
                     need(proof['sha256']==inp['originalSha256'])
                     out['reference']=self.reference_bytes(slot,proof)
                 elif reuse:out['reference']=self.shared_reference(reuse)
@@ -358,6 +368,8 @@ class WorkflowBackgroundLayers:
         slot={k:inp[k] for k in (*SLOT_KEYS,'role','masterSha256','originalSha256','aspectRatio') if k in inp}
         if inp['index']:
             _,parent=self.parent(inp['parentId'])
+            if is_fresh(parent) and inp['index']>=4:
+                slot['sourceSlot']=FRESH_SOURCE[inp['index']]
             if parent.get('depthGroup') in SPLIT_GROUPS:
                 slot['splitReference']=parent['reference']
                 if parent['depthGroup']!='split-six':slot['splitGroup']=parent['depthGroup']

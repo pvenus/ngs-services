@@ -116,7 +116,7 @@ def decode_png(b64):
 
 def slot_valid(p):
     return (type(p) is dict and bundle(p.get('bundleId')) and oid(p.get('parentId')) and
-            type(p.get('index')) is int and 0 <= p['index'] <= 7 and layer_id(p.get('id')))
+            type(p.get('index')) is int and 0 <= p['index'] <= 10 and layer_id(p.get('id')))
 
 
 def receipt_for(slot, png, proof):
@@ -151,6 +151,8 @@ SPLIT_SIX_SLOTS=(('sky','far'),('distant-scenery','middle'),('middle-path','midd
 SPLIT_SEVEN_SLOTS=(*SPLIT_SIX_SLOTS[:2],('near-backdrop','middle'),*SPLIT_SIX_SLOTS[2:])
 SPLIT_SLOTS={'split-six':SPLIT_SIX_SLOTS,'split-seven':SPLIT_SEVEN_SLOTS,'split-seven-far':SPLIT_SEVEN_SLOTS,'vision-six':SPLIT_SIX_SLOTS,'vision-seven':SPLIT_SEVEN_SLOTS}
 VISION_GROUPS=('vision-six','vision-seven')
+FRESH_SLOTS=(('far','far'),('middle','middle'),('near','near'),*SPLIT_SEVEN_SLOTS)
+FRESH_INPUT=(None,0,0,0,1,1,1,2,2,3,3)
 
 
 def split_source_index(group,index):
@@ -181,7 +183,9 @@ def publish_image(store, packet):
     ratio=slot.get('aspectRatio') if type(slot) is dict else None
     split=type(slot) is dict and 'splitReference' in slot
     group=slot.get('splitGroup','split-six') if split else None
+    source_slot=slot.get('sourceSlot') if type(slot) is dict else None
     keys=('bundleId','parentId','index','id','role','originalSha256','masterSha256',*(('splitReference',) if split else ()),*(('splitGroup',) if group!='split-six' and split else ()))
+    if source_slot is not None:keys=(*keys,'sourceSlot')
     need(exact(packet, ('slot','base64')) and slot_valid(slot) and
          exact(slot,(*keys,'aspectRatio') if ratio is not None else keys) and
          (ratio is None or slot['index']>0 and ratio in RATIO_WIDTH) and
@@ -201,10 +205,17 @@ def publish_image(store, packet):
             need(group in SPLIT_SLOTS and pin['categoryId']==(VISION_MASTER if group in VISION_GROUPS else MASTER) and ratio is None and 1<=slot['index']<=len(SPLIT_SLOTS[group]) and (slot['id'],slot['role'])==SPLIT_SLOTS[group][slot['index']-1])
             pins=split_source_digests(store,slot['splitReference'],slot['bundleId'],group)
             need(parent['receipt']['sha256']==pins[0] and slot['originalSha256']==pins[split_source_index(group,slot['index'])])
+        elif source_slot is not None:
+            i=slot['index']
+            need(not split and ratio is None and 4<=i<=10 and type(source_slot)is int and source_slot==FRESH_INPUT[i] and
+                 (slot['id'],slot['role'])==FRESH_SLOTS[i-1] and pin['categoryId']==MASTER)
+            source, _=read_image(store,{'bundleId':slot['bundleId'],'parentId':slot['parentId'],
+                                       'index':source_slot,'id':FRESH_SLOTS[source_slot-1][0]})
+            need(source['receipt']['sha256']==slot['originalSha256'])
         else:
-            need(parent['receipt']['sha256']==slot['originalSha256'])
+            need(slot['index']<=7 and parent['receipt']['sha256']==slot['originalSha256'])
     else:
-        need(not split)
+        need(not split and source_slot is None)
     saved = {'receipt':receipt,'bytes':len(raw),'role':slot['role'],**({'aspectRatio':ratio} if ratio is not None else {})}
     path = asset_path(slot['bundleId'], receipt['sha256'])
     prior = load(store, slot_path(slot), 4096)
@@ -228,7 +239,7 @@ def publish_set(store,packet):
          type(packet['expectedRevision']) is int and packet['expectedRevision']>=0 and type(packet['publishedAt'])is int and
          packet['publishedAt']>0 and type(packet['title'])is str and 0<len(packet['title'])<=105 and
          type(packet['scene'])is str and 0<len(packet['scene'])<=1400 and type(packet['layers'])is list and
-         (1 if grouped else 2)<=len(packet['layers'])<=(7 if packet.get('depthGroup') in ('split-seven','split-seven-far','vision-seven') else 6))
+         (1 if grouped else 2)<=len(packet['layers'])<=(7 if packet.get('depthGroup') in ('split-seven','split-seven-far','vision-seven') else 6 if grouped else 10))
     layers=packet['layers'];assets=[];original=None;master=None;split_pins=None
     need(all(exact(layer,('id','role','direction')) and layer_id(layer['id']) and layer['id']!='original' and
              layer['role'] in ROLES[1:] and type(layer['direction'])is str and 0<len(layer['direction'])<=650 for layer in layers))
@@ -245,21 +256,27 @@ def publish_set(store,packet):
                  [l['role'] for l in layers]==(
                   ['far']+['middle']*(len(layers)-1) if group=='far' else ['near']*len(layers)) and
                  [l['id'] for l in layers]==[f'{group}-{i:02d}' for i in range(1,len(layers)+1)])
+    fresh=not grouped and tuple((l['id'],l['role']) for l in layers)==FRESH_SLOTS
+    need(len(layers)<=6 or grouped or fresh)
     names=[v['id'] for v in layers]
     indices=[ROLES.index(v['role']) for v in layers]
-    need(len(set(names))==len(names) and indices==sorted(indices))
+    need(len(set(names))==len(names) and (fresh or indices==sorted(indices)))
     for index,layer in enumerate([{'id':'original','role':'original'},*layers]):
         slot={**{k:packet[k] for k in ('parentId','bundleId')},'index':index,'id':layer['id']}
         saved, raw = read_image(store,slot);receipt=saved['receipt']
-        want=split_pins[split_source_index(group,index)] if split_pins and index else original
+        want=assets[FRESH_INPUT[index]]['sha256'] if fresh and index else split_pins[split_source_index(group,index)] if split_pins and index else original
         need(saved['role']==layer['role'] and receipt['originalSha256']==want and saved.get('aspectRatio')==(ratio if index else None) and
              (index==0 or receipt['masterSha256']==master))
         if index==0:original,master=receipt['sha256'],receipt['masterSha256']
         assets.append({'id':layer['id'],'role':layer['role'],'sha256':receipt['sha256'],'bytes':len(raw),
-                       **({'width':receipt['width'],'height':receipt['height']} if grouped else {})})
+                       **({'width':receipt['width'],'height':receipt['height']} if grouped or fresh else {})})
     row={'id':packet['bundleId'],'title':packet['title'],'scene':packet['scene'],'layers':layers,
          'revision':packet['expectedRevision']+1,'publishedAt':packet['publishedAt'],'assets':assets,
          'officialRequestId':packet['parentId']}
+    if fresh:
+        row['previewAssets']=assets[1:4]
+        row['layers']=layers[3:]
+        row['assets']=[assets[0],*assets[4:]]
     if grouped:
         need(original==reference['sha256'])
         row.update(depthGroup=group,reference=reference)

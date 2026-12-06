@@ -760,7 +760,7 @@ export class PlannerStore{
     }
     if(layerPublicTypes.includes(row.request_type)){
      if(!this.#backgroundLayerPorts)continue;
-     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,8),byId=new Map(rows.map(t=>[t.task_id,t]));
+     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,12),byId=new Map(rows.map(t=>[t.task_id,t]));
      if(!plan||rows.length!==plan.tasks.length)continue;
      const payload=JSON.parse(row.payload), images=buildSingleLayerWorkflow(payload,row.official_request_id,'0'.repeat(64)).tasks;
      if(!plan.tasks.every(t=>exactStoredTask(byId.get(t.id),t))||!images.every(t=>byId.get(t.id)?.result_ref===t.image.outputPath))continue;

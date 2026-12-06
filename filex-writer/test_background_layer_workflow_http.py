@@ -24,12 +24,13 @@ MAIN="""
 import {PlannerStore,pollOnce} from './workflow-planner/planner.mjs';
 import {backgroundLayerPlannerPorts} from './workflow-planner/background-layer-pds.mjs';
 import {openOfficialInbox} from './request-service/official-inbox.mjs';
-import {layerCreateType,layerUpdateType,splitSixRoles,splitSevenRoles,visionLayerMasterConceptId} from './workflow-planner/background-layer-envelope.mjs';
+import {layerCreateType,layerUpdateType,splitSixRoles,splitSevenRoles,freshLayerSlots,visionLayerMasterConceptId} from './workflow-planner/background-layer-envelope.mjs';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 const [dbPath,inboxPath,origin,workerPath,fixtureDir,mode]=process.argv.slice(1);
 const splitOnly=mode==='split-only';
+const fresh=mode==='fresh';
 const sharedFar=process.argv[7]==='shared-far';
 const vision=process.argv[7]==='vision-seven';
 const call=async (path,body)=>{const res=await fetch(origin+path,{method:'POST',
@@ -63,7 +64,7 @@ async function drive(requestType,payload) {
  const accepted=await pollOnce(store,rs);
  assert.equal(accepted.pollError,false);
  const roles=['original',...payload.layers.map(l=>l.role)];
- const tasks=store.db.prepare('SELECT task_id,task_key,depends_on_task_id FROM workflow_tasks WHERE official_request_id=? ORDER BY task_key').all(parent.officialRequestId);
+ const tasks=store.db.prepare('SELECT task_id,task_key,depends_on_task_id FROM workflow_tasks WHERE official_request_id=? ORDER BY length(task_key),task_key').all(parent.officialRequestId);
  assert.equal(tasks.length,roles.length);
  assert.deepEqual(tasks.map(t=>t.depends_on_task_id),[null,...tasks.slice(0,-1).map(t=>t.task_id)]);
  let original=payload.reference?.sha256,renderCalls=0;
@@ -77,7 +78,7 @@ async function drive(requestType,payload) {
     taskId:tasks[index+1].task_id,pds,renderBackgroundLayer:async()=>assert.fail('early dispatch')});
    assert.equal(early.state,'not_claimable');
   }
-  const image=readFileSync(fixtureDir+'/'+((payload.depthGroup==='vision-seven'?24:payload.depthGroup?.startsWith('split-')?16:count*4)+index)+'.png');
+  const image=readFileSync(fixtureDir+'/'+((fresh?32:payload.depthGroup==='vision-seven'?24:payload.depthGroup?.startsWith('split-')?16:count*4)+index)+'.png');
   if(!index&&!payload.reference)original=(await import('node:crypto')).createHash('sha256').update(image).digest('hex');
   const elapseRetry=()=>assert.equal(store.db.prepare(
    "UPDATE workflow_tasks SET updated_at=updated_at-601000 WHERE task_id=? AND status='failed'"
@@ -123,14 +124,15 @@ async function drive(requestType,payload) {
       assert.equal(data.design.categoryId,visionLayerMasterConceptId);
       assert.match(data.prompt,/같은 장소/);
      }
-     const expected=payload.depthGroup==='vision-seven'?
+     const expected=fresh?createHash('sha256').update(readFileSync(fixtureDir+'/'+(32+[0,0,0,0,1,1,1,2,2,3,3][index])+'.png')).digest('hex'):
+       payload.depthGroup==='vision-seven'?
        createHash('sha256').update(readFileSync(fixtureDir+'/'+(16+index)+'.png')).digest('hex'):
        payload.depthGroup?.startsWith('split-')?
        createHash('sha256').update(readFileSync(fixtureDir+'/'+(payload.depthGroup==='split-seven-far'?[0,1,1,1,2,2,3,3][index]:
         payload.depthGroup==='split-seven'?[0,1,1,2,2,2,3,3][index]:Math.ceil(index/2))+'.png')).digest('hex'):original;
      assert.equal(data.reference.sha256,expected);
-     assert.equal(data.sharedFar===true,payload.depthGroup==='split-seven-far'&&[1,2,3].includes(index));
-    }else assert.equal(data.reference,undefined);
+     assert.equal(data.sharedFar===true,(payload.depthGroup==='split-seven-far'&&[1,2,3].includes(index)||fresh&&[4,5,6].includes(index)));
+    }else {assert.equal(data.reference,undefined);assert.equal(data.adaptiveOriginal===true,fresh);}
     return image;
    }});
   assert.equal(output.state,'completed',JSON.stringify(output));
@@ -148,6 +150,11 @@ async function drive(requestType,payload) {
 try{
  const source={schemaVersion:'ngs.background-layer-workflow.v1',projectId:'binari',title:'폐가 진입',
   scene:'높은 산과 어두운 초저녁',layers:[{id:'far',role:'far',direction:'원경 산'},{id:'middle',role:'middle',direction:'솔숲'}, {id:'near',role:'near',direction:'가장자리 돌'}]};
+ if(fresh){
+  const out=await drive(layerCreateType,{...source,layers:freshLayerSlots.map(([id,role])=>({id,role,direction:'새 원본 분리'}))});
+  assert.equal(out.count,11);assert.equal(seen.length,0);
+  console.log(JSON.stringify({target:out.bundleId}));
+ }else{
  const base=await drive(layerCreateType,source),target=base.bundleId;
  if(splitOnly){
   const seven=vision||sharedFar||process.argv[7]==='split-seven';
@@ -175,7 +182,7 @@ try{
   assert.equal(seen.length,0);
   console.log(JSON.stringify({target,far:far.bundleId,near:near.bundleId,reference,children:seen.map(x=>x.payload.role)}));
  }
-} finally{store.close();inbox.close();}
+} } finally{store.close();inbox.close();}
 """
 
 def png(index,transparent,shape=(2560,1440)):
@@ -204,7 +211,10 @@ class BackgroundLayerFixture(UnifiedFixture):
     def test_shared_far_archives_reference_and_supports_vision_followup(self):
         self.run_workflow_fixture(True,seven=True,vision=True,shared_far=True)
 
-    def run_workflow_fixture(self,split_only,seven=False,vision=False,shared_far=False):
+    def test_fresh_once_with_three_preview_and_seven_final_stages(self):
+        self.run_workflow_fixture(False,fresh=True)
+
+    def run_workflow_fixture(self,split_only,seven=False,vision=False,shared_far=False,fresh=False):
         workers=Path(os.environ.get('NGS_LAYER_E2E_WORKERS',str(WORKERS)))
         if not (workers/'workflow-production/image/background-layer-worker.mjs').is_file():
             self.skipTest('matching worker checkout needed')
@@ -249,15 +259,27 @@ class BackgroundLayerFixture(UnifiedFixture):
         if vision:
             for i in range(24,32):
                 (self.root/f'{i}.png').write_bytes(png(i,i>=26))
+        if fresh:
+            for i in range(11):
+                (self.root/f'{32+i}.png').write_bytes(png(32+i,i not in (0,1,4)))
         result=subprocess.run([*NODE,MAIN,str(db),str(self.root/'inbox'),origin,
-            (workers/'workflow-production/image/background-layer-worker.mjs').as_uri(),str(self.root),'split-only' if split_only else 'legacy','shared-far' if shared_far else 'vision-seven' if vision else 'split-seven' if seven else ''],
+            (workers/'workflow-production/image/background-layer-worker.mjs').as_uri(),str(self.root),'fresh' if fresh else 'split-only' if split_only else 'legacy','shared-far' if shared_far else 'vision-seven' if vision else 'split-seven' if seven else ''],
             cwd=REPO,capture_output=True,timeout=180,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
-        self.assertEqual(len(live_writer_checks),(20 if vision else 12 if seven else 11) if split_only else 15)
+        self.assertEqual(len(live_writer_checks),11 if fresh else (20 if vision else 12 if seven else 11) if split_only else 15)
         summary=json.loads(result.stdout)
         target=summary['target'];root=self.data/'cinematics'/'background-layer-sets'
         catalog=json.loads((root/'meta'/'content.json').read_bytes())
         self.assertEqual(catalog['schemaVersion'],'ngs.background-layer-folder-catalog.v1')
+        if fresh:
+            self.assertEqual(catalog['itemIds'],[target])
+            row=json.loads((root/target/'source.json').read_bytes())
+            self.assertNotIn('depthGroup',row)
+            self.assertNotIn('reference',row)
+            self.assertEqual([x['id'] for x in row['previewAssets']],['far','middle','near'])
+            self.assertEqual([x['id'] for x in row['assets']],['original','sky','distant-scenery','near-backdrop','middle-path','middle-props','near-path','near-props'])
+            self.assertTrue(all((x['width'],x['height'])==(2560,1440) for x in row['assets']+row['previewAssets']))
+            return
         if split_only:
             self.assertEqual(set(catalog['itemIds']),({target,summary['split'],summary['vision']} if vision else {target,summary['split']}))
             split=json.loads((root/summary['split']/'source.json').read_bytes())
