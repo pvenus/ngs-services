@@ -43,3 +43,14 @@ export function adaptivePublicationReady(workflow,stored,receipt){
      (t.type!==requestType+'.publish'||actual.manifestSha256===receipt.manifestSha256);
  });
 }
+
+const pinSchema={type:'object',additionalProperties:false,required:['bundleId','officialRequestId','sha256'],properties:{
+ bundleId:{type:'string',pattern:'^background[.]layers[.][a-f0-9]{64}$'},
+ officialRequestId:{type:'string',pattern:'^request[.]official[.][a-f0-9]{64}$'},
+ sha256:{type:'string',pattern:'^[a-f0-9]{64}$'}
+}};
+export const adaptiveRequestJsonSchema={type:'object',additionalProperties:false,required:['schemaVersion','projectId','title','scene','source'],properties:{
+ schemaVersion:{const:schemaVersion},projectId:{const:'binari'},
+ title:{type:'string',minLength:1,maxLength:105},scene:{type:'string',minLength:1,maxLength:1400},
+ source:{anyOf:[{type:'null'},pinSchema]}
+}};

@@ -1,3 +1,4 @@
+import {requestType as adaptiveLayerType, schemaVersion as adaptiveLayerSchema,validateAdaptiveRequest,buildAdaptivePlan} from './adaptive-background-plan.mjs';
 import {assemblyPropTypes,assemblyPropSchemas,validateAssemblyProp,assemblyPropInvalid,assemblyPropUnavailable,buildAssemblyPropWorkflow,assemblyPropId,assemblyPropResultRef} from './prop-assembly-envelope.mjs';
 import {layerTypes,layerSchemas,layerImageType,layerPublicTypes,layerImageKey,layerUnavailable,layerInvalid,validateLayer,layerManifest,layerHash} from './background-layer-envelope.mjs';
 import {buildSingleLayerWorkflow} from './background-layer-single-workflow-plan.mjs';
@@ -61,12 +62,17 @@ export function checkRow(row){
  const site=exact(row,[...rowKeys,'sourceId','sourceKey'])&&row.sourceId==='space'&&
   typeof row.sourceKey==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(row.sourceKey)&&
   row.officialRequestId==='request.official.'+sha(canonical(['request.official.v1','space',row.projectId,row.sourceKey]));
- ensure((exact(row,rowKeys)||site)&&typeof row.officialRequestId==='string'&&identity.test(row.officialRequestId)&&!(site&&(assemblyPropTypes.includes(row.requestType)||layerTypes.includes(row.requestType)||row.requestType===redrawType||row.requestType===spriteType||row.requestType===fileUpdateType&&row.payload?.target?.root===spriteUpdateRoot))&&[...assemblyPropTypes,...layerTypes,redrawType,spriteType,npcI2vType,'npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,eightType,directionRepairType,audioRequestType,audioEffectType,...ttsTypes,audioDeleteType,fileDeleteType,...npcScaleTypes,fileUpdateType,audioSeparateType,motion2DRequestType,npcAnimationRegenerateType,npcAnimationGenerateType,propImageType,...allCinematicTypes,...uiAssetTypes,...propTypes,...mapTypes,...assemblyTypes,titleType,...actorTypes,...storyTypes].includes(row.requestType)&&row.projectId==='binari'&&
+ ensure((exact(row,rowKeys)||site)&&typeof row.officialRequestId==='string'&&identity.test(row.officialRequestId)&&!(site&&(row.requestType===adaptiveLayerType||assemblyPropTypes.includes(row.requestType)||layerTypes.includes(row.requestType)||row.requestType===redrawType||row.requestType===spriteType||row.requestType===fileUpdateType&&row.payload?.target?.root===spriteUpdateRoot))&&[adaptiveLayerType,...assemblyPropTypes,...layerTypes,redrawType,spriteType,npcI2vType,'npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,eightType,directionRepairType,audioRequestType,audioEffectType,...ttsTypes,audioDeleteType,fileDeleteType,...npcScaleTypes,fileUpdateType,audioSeparateType,motion2DRequestType,npcAnimationRegenerateType,npcAnimationGenerateType,propImageType,...allCinematicTypes,...uiAssetTypes,...propTypes,...mapTypes,...assemblyTypes,titleType,...actorTypes,...storyTypes].includes(row.requestType)&&row.projectId==='binari'&&
    row.status==='registered'&&Number.isSafeInteger(row.registeredAt)&&row.registeredAt>=0&&
    typeof row.payloadSha256==='string'&&/^[a-f0-9]{64}$/.test(row.payloadSha256),'WORKFLOW_ROW_INVALID');
  if(assemblyPropTypes.includes(row.requestType)){
   const body=canonical(validateAssemblyProp(row.requestType,row.payload,row.projectId));
   ensure(row.schemaVersion===assemblyPropSchemas[row.requestType]&&sha(body)===row.payloadSha256,assemblyPropInvalid);
+  return body;
+ }
+ if(row.requestType===adaptiveLayerType){
+  const body=canonical(validateAdaptiveRequest(row.payload));
+  ensure(row.schemaVersion===adaptiveLayerSchema&&sha(body)===row.payloadSha256,'BACKGROUND_ADAPTIVE_REQUEST_INVALID');
   return body;
  }
  if(layerTypes.includes(row.requestType)){
@@ -131,6 +137,7 @@ export function buildPlan(row,{pixelPortraits=true,multiDependencies=false,split
 
 function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true){
  if(assemblyPropTypes.includes(row.requestType))return {payload,tasks:buildAssemblyPropWorkflow(JSON.parse(payload),row.officialRequestId)};
+ if(row.requestType===adaptiveLayerType)return {payload,tasks:buildAdaptivePlan(JSON.parse(payload),row.officialRequestId).tasks};
  if(layerPublicTypes.includes(row.requestType))return {payload,tasks:buildSingleLayerWorkflow(JSON.parse(payload),row.officialRequestId,'0'.repeat(64)).tasks.map(
   ({id,key,workerType,dependsOn,image:{index,id:asset,role}})=>({id,key:'background_layer_render_'+index,type:layerImageType,workerType,dependsOn,input:{index,id:asset,role}}))};
  if(row.requestType===layerImageType)return {payload,tasks:[{
@@ -650,6 +657,7 @@ export class PlannerStore{
  stage(row){
   const payload=checkRow(row);
   if(assemblyPropTypes.includes(row.requestType)&&!this.#assemblyPropPublish)throw Error(assemblyPropUnavailable);
+  if(row.requestType===adaptiveLayerType)throw Error('BACKGROUND_ADAPTIVE_RUNTIME_UNAVAILABLE');
   if(layerTypes.includes(row.requestType)&&!this.#backgroundLayerPorts)throw Error(layerUnavailable);
   if(propTypes.includes(row.requestType)){
    if(!this.#propGenerateEnabled)throw Error(propGenerateUnavailable);

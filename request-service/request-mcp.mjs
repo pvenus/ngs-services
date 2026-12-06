@@ -1,3 +1,4 @@
+import {requestType as adaptiveLayerType, schemaVersion as adaptiveLayerSchema, validateAdaptiveRequest,adaptiveRequestJsonSchema} from '../workflow-planner/adaptive-background-plan.mjs';
 import {assemblyPropTypes,assemblyPropJsonSchemas,assemblyPropInvalid,assemblyPropUnavailable} from './prop-assembly-envelope.mjs';
 import {layerPublicTypes,layerTypes,layerImageType,layerJsonSchemas,layerPlannerSubmitTool,layerPlannerToolSchema,layerInvalid,layerUnavailable,layerChildUnauthorized} from './background-layer-envelope.mjs';
 import {redrawType,redrawPayloadSchema} from "./npc-spritesheet-redraw.mjs";
@@ -397,6 +398,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
   let submit=await ready()?addPropImage(tool):tool;
   if(await assemblyPropReadiness?.()===true)for(const type of assemblyPropTypes)submit=addPropFamily(submit,type,assemblyPropJsonSchemas[type]);
   for(const type of layerPublicTypes)if(await layerReady(type))submit=addPropFamily(submit,type,layerJsonSchemas[type]);
+  if(await layerReady(adaptiveLayerType))submit=addPropFamily(submit,adaptiveLayerType,adaptiveRequestJsonSchema);
   if(await npcSpriteReadiness?.()===true)submit=addPropFamily(submit,spriteType,spritePayloadSchema);
   if(await npcSpriteRedrawReadiness?.()===true)submit=addPropFamily(submit,redrawType,redrawPayloadSchema);
   if(await npcI2vReadiness?.()===true)submit=addPropFamily(submit,npcI2vType,npcI2vPayloadSchema);
@@ -444,6 +446,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
  try{
   const args=site?await verifiedSpaceRequest(params.arguments,readSpaceRequest):params.arguments;
   if(assemblyPropTypes.includes(args?.requestType)&&(site||params.name!==submitTool||await assemblyPropReadiness?.(args.payload)!==true))throw Error(assemblyPropUnavailable);
+  if(args?.requestType===adaptiveLayerType&&(site||params.name!==submitTool||!await layerReady(adaptiveLayerType)))throw Error(layerUnavailable);
   if(params.name===layerPlannerSubmitTool&&!await layerReady(layerImageType))throw Error(layerUnavailable);
   if((site||params.name===submitTool)&&layerTypes.includes(args?.requestType)&&
    (site||!layerPublicTypes.includes(args.requestType)||!await layerReady(args.requestType)))throw Error(layerUnavailable);

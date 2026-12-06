@@ -1,3 +1,4 @@
+import {requestType as adaptiveLayerType, schemaVersion as adaptiveLayerSchema, validateAdaptiveRequest,adaptiveRequestJsonSchema} from '../workflow-planner/adaptive-background-plan.mjs';
 import {assemblyPropTypes,assemblyPropSchemas,validateAssemblyProp,assemblyPropInvalid,assemblyPropUnavailable,buildAssemblyPropWorkflow,assemblyPropId,assemblyPropResultRef} from './prop-assembly-envelope.mjs';
 import {layerTypes,layerSchemas,layerImageType,validateLayer} from './background-layer-envelope.mjs';
 import {storyTypes,storySchemas,validateStory} from './story-contract.mjs';
@@ -38,6 +39,7 @@ import {cinematicType,cinematicSchema,validateCinematic,cinematicSequenceType,ci
 
 const fields=['sourceId','requestType','idempotencyKey','payload'];
 const workflowFamilies=new Map([
+ [adaptiveLayerType,{schemas:[adaptiveLayerSchema],validate:p=>canonical(validateAdaptiveRequest(p))}],
  ...assemblyPropTypes.map(type=>[type,{schemas:[assemblyPropSchemas[type]],validate:(p,project)=>canonical(validateAssemblyProp(type,p,project))}]),
  ...layerTypes.map(type=>[type,{schemas:[layerSchemas[type]],validate:(p,project)=>canonical(validateLayer(type,p,project))}]),
  ...storyTypes.map((type,i)=>[type,{schemas:[storySchemas[i]],validate:v=>validateStory(v,type)}]),
@@ -116,4 +118,4 @@ export const validateOfficialSubmit=value=>{
 };
 export const validatePlannerLayerSubmit=value=>validateSubmit(value,'local',type=>type===layerImageType);
 // This entry point receives only snapshots re-fetched by the configured Site reader.
-export const validateVerifiedSpaceSubmit=value=>validateSubmit(value,'space',type=>!assemblyPropTypes.includes(type)&&!layerTypes.includes(type)&&!(type===fileUpdateType&&value?.payload?.target?.root===spriteUpdateRoot)&&![redrawType,spriteType,namedPortraitType,eightType,directionRepairType,...npcScaleTypes].includes(type));
+export const validateVerifiedSpaceSubmit=value=>validateSubmit(value,'space',type=>type!==adaptiveLayerType&&!assemblyPropTypes.includes(type)&&!layerTypes.includes(type)&&!(type===fileUpdateType&&value?.payload?.target?.root===spriteUpdateRoot)&&![redrawType,spriteType,namedPortraitType,eightType,directionRepairType,...npcScaleTypes].includes(type));

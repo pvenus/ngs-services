@@ -1,3 +1,4 @@
+import {requestType as adaptiveLayerType, schemaVersion as adaptiveLayerSchema, validateAdaptiveRequest,adaptiveRequestJsonSchema} from '../workflow-planner/adaptive-background-plan.mjs';
 import {layerUpdateType} from './background-layer-envelope.mjs';
 const path='/v1/background-layers/ownership/workflow',capability='workflow.background-layer-write.v1';
 async function exactRequest(op,body,timeout){
@@ -11,7 +12,9 @@ async function exactRequest(op,body,timeout){
 }
 export async function backgroundLayerReadiness(type){
  try{const r=await exactRequest('readiness',null,5000);
-  return r?.capability===capability&&r[type===layerUpdateType?'updateEnabled':'createEnabled']===true;
+  return r?.capability===capability&&(type===adaptiveLayerType
+    ?r.adaptiveEnabled===true&&r.adaptiveCapability==='workflow.background-layer-decompose.v1'
+    :r[type===layerUpdateType?'updateEnabled':'createEnabled']===true);
  }catch{return false;}
 }
 export async function verifyBackgroundLayerChild({child}){

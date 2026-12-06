@@ -1,3 +1,4 @@
+import {requestType as adaptiveLayerType, schemaVersion as adaptiveLayerSchema, validateAdaptiveRequest,adaptiveRequestJsonSchema} from '../workflow-planner/adaptive-background-plan.mjs';
 import {layerPublicTypes,layerTypes,layerImageType,layerUnavailable,layerInvalid,layerChildUnauthorized,validateLayerChildAgainstParent} from './background-layer-envelope.mjs';
 /** Standalone Request Service registration ledger, never the workflow/Common database. */
 import {closeSync,constants,lstatSync,mkdirSync,openSync,realpathSync} from 'node:fs';
@@ -100,6 +101,7 @@ export function openOfficialInbox(directory,{now=Date.now,readSpaceRequest,propI
  }
  function register(request,isSite=false,raw,isPlannerChild=false){
    const {sourceId,projectId,requestType:kind,idempotencyKey,payload,payloadSha256,schemaVersion,npcId,npcSlug,categoryId}=request;
+   if(kind===adaptiveLayerType&&(!layersOn||isSite))throw Error(layerUnavailable);
    if(layerTypes.includes(kind)&&!layersOn)throw Error(layerUnavailable);
    if(kind===layerImageType&&!isPlannerChild)throw Error(layerChildUnauthorized);
    if(kind===propRegenerateType)throw Error(propRegenerateRetired);
