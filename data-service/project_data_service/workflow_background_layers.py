@@ -325,6 +325,11 @@ class WorkflowBackgroundLayers:
                         slot,proof=self.prior(inp['parentId'],FRESH_SOURCE[inp['index']] if is_fresh(owner) else 0)
                     need(proof['sha256']==inp['originalSha256'])
                     out['reference']=self.reference_bytes(slot,proof)
+                    if is_fresh(owner) and inp['index'] in (2,3):
+                        prior=[self.prior(inp['parentId'],j) for j in range(1,inp['index'])]
+                        need(prior[-1][1]['sha256']==inp['previousSha256'] and
+                             len({proof['sha256'],*(r['sha256'] for _,r in prior)})==len(prior)+1)
+                        out['excludedReferences']=[self.reference_bytes(src,receipt) for src,receipt in prior]
                 elif reuse:out['reference']=self.shared_reference(reuse)
                 return out
             if op=='reconcile':return self.image_proof(inp)
@@ -362,6 +367,8 @@ class WorkflowBackgroundLayers:
         raw=base64.b64decode(data['base64'],validate=True)
         need(sha256(raw).hexdigest()==data['sha256'] and data['sha256']!=inp['originalSha256'] and
              (not reuse or self.shared_reference(reuse)['sha256']==data['sha256']))
+        if inp['index'] in (2,3) and is_fresh(self.parent(inp['parentId'])[1]):
+            need(all(data['sha256']!=self.prior(inp['parentId'],j)[1]['sha256'] for j in range(1,inp['index'])))
         expected='opaque' if inp['role'] in ('original','far') else 'transparency'
         if inspect_background_layer_png(raw,inp.get('aspectRatio'))['alpha']!=expected:
             raise ValueError('BACKGROUND_LAYER_ALPHA_MISMATCH')

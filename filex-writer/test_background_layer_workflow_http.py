@@ -131,6 +131,12 @@ async function drive(requestType,payload) {
        createHash('sha256').update(readFileSync(fixtureDir+'/'+(payload.depthGroup==='split-seven-far'?[0,1,1,1,2,2,3,3][index]:
         payload.depthGroup==='split-seven'?[0,1,1,2,2,2,3,3][index]:Math.ceil(index/2))+'.png')).digest('hex'):original;
      assert.equal(data.reference.sha256,expected);
+     assert.equal(data.depthStage===true,fresh&&[1,2,3].includes(index));
+     assert.equal(data.farPanorama===true,fresh&&[4,5,6].includes(index));
+     if(fresh&&[2,3].includes(index)){
+      assert.deepEqual(data.excludedReferences.map(r=>r.sha256),Array.from({length:index-1},(_,j)=>
+        createHash('sha256').update(readFileSync(fixtureDir+'/'+(33+j)+'.png')).digest('hex')));
+     }else assert.equal(data.excludedReferences,undefined);
      assert.equal(data.sharedFar===true,(payload.depthGroup==='split-seven-far'&&[1,2,3].includes(index)||fresh&&[4,5,6].includes(index)));
     }else {assert.equal(data.reference,undefined);assert.equal(data.adaptiveOriginal===true,fresh);}
     return image;
