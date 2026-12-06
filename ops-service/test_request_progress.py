@@ -43,6 +43,20 @@ class ProgressTests(unittest.TestCase):
         finally: db.close()
         self.reader=partial(read_progress,path=self.db)
 
+    def test_staged_depth_exposes_actual_role_not_old_number_label(self):
+        with sqlite3.connect(self.db) as db:
+            db.execute("DELETE FROM workflow_tasks WHERE official_request_id=?",(A,))
+            first=None
+            for n,role in enumerate(('original','far','near','middle')):
+                tid=f'depth.{n}'
+                db.execute('INSERT INTO workflow_tasks VALUES (?,?,?,?,?,?,?,?,?,?)',
+                           (tid,A,f'background_layer_render_{n}','background.layer.image','image',
+                            'pending',first,n,json.dumps(dict(index=n,id=role,role=role)),None))
+                first=tid
+        rows=self.reader(A)['tasks']
+        self.assertEqual([x['backgroundLayerStage'] for x in rows],['original','far','near','middle'])
+        self.assertNotIn('task_input',rows[2])
+
     def test_ordered_exact_projection_and_no_storage_writes(self):
         original=self.db.read_bytes()
         mtime=self.db.stat().st_mtime_ns

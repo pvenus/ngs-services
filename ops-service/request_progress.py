@@ -133,11 +133,12 @@ def read_progress(request_id, path=WORKFLOW_DB):
                 saving = "CASE WHEN t.status='running' AND t.save_started_at IS NOT NULL THEN 'saving' ELSE t.status END" if 'save_started_at' in fields else 't.status'
                 blocked = 't.blocked_at' if 'blocked_at' in fields else 'NULL'
                 blocked_detail = 't.blocked_detail' if 'blocked_detail' in fields else 'NULL'
+                layer_input = "CASE WHEN t.task_type='background.layer.image' AND length(t.task_input)<=160 THEN t.task_input ELSE NULL END" if 'task_input' in fields else 'NULL'
                 extra = ','.join(f't.depends_on_task_id_{n}' if f'depends_on_task_id_{n}' in fields else 'NULL'
                                  for n in range(2,6))
                 rows = db.execute(f'''
                     SELECT t.task_id,t.task_key,t.task_type,t.worker_type,{saving},t.updated_at,
-                           {retry},{limit},{blocked},{blocked_detail},t.depends_on_task_id,{extra}
+                           {retry},{limit},{blocked},{blocked_detail},{layer_input},t.depends_on_task_id,{extra}
                     FROM workflow_tasks AS t
                     WHERE t.official_request_id=?
                     ORDER BY t.rowid
@@ -147,7 +148,7 @@ def read_progress(request_id, path=WORKFLOW_DB):
                     raise ProgressUnavailable()
                 tasks = []
                 labels = {row[0]: row[1] for row in rows}
-                for task_id, key, task_type, worker, status, updated_at, count, retry_limit, blocked_at, blocked_detail, *parents in rows:
+                for task_id, key, task_type, worker, status, updated_at, count, retry_limit, blocked_at, blocked_detail, stage_input, *parents in rows:
                     ids = [p for p in parents if p is not None]
                     if (any(not isinstance(v, str) or not TASK_LABEL.fullmatch(v) for v in (key, task_type))
                         or [*ids, *([None]*(5-len(ids)))] != parents
@@ -161,6 +162,14 @@ def read_progress(request_id, path=WORKFLOW_DB):
                     tasks.append({'key':key, 'type':task_type, 'workerType':worker,
                                   'status':status, 'dependsOn':labels[ids[0]] if ids else None,
                                   'updatedAt':updated_at,'retryCount':count, 'retryLimit':retry_limit})
+                    if type(stage_input) is str and re.fullmatch(r'background_layer_render_[0-9]+',key):
+                        try: stage=json.loads(stage_input)
+                        except ValueError: stage=None
+                        if (type(stage) is dict and set(stage)=={'id','role','index'} and
+                            type(stage['index']) is int and key==f"background_layer_render_{stage['index']}" and
+                            stage['id'] in ('original','far','middle','near','sky','distant-scenery','near-backdrop',
+                                            'middle-background','middle-path','middle-props','near-path','near-props')):
+                            tasks[-1]['backgroundLayerStage']=stage['id']
                     if status=='failed' and count==0 and updated_at>=RETRY_HOLD:
                         tasks[-1].update(retryHeld=True,retryRevision=updated_at,updatedAt=updated_at-RETRY_HOLD)
                     if (status=='failed' and worker in {'document','image'} and
