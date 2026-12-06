@@ -1,4 +1,4 @@
-import {layerCreateType,layerUpdateType,layerUpdateSchema,validateLayer} from './background-layer-envelope.mjs';
+import {layerCreateType,layerUpdateType,layerUpdateSchema,visionLayerGroup,visionLayerMasterConceptId,validateLayer} from './background-layer-envelope.mjs';
 import { createHash } from 'node:crypto';
 
 export const masterConceptId = 'category.add.f32e8c81a6de299eb8dca2007545cdfc';
@@ -51,7 +51,7 @@ export function buildLayerImagePlan(p, parentId, masterSha256) {
   return Object.freeze(items.map((l, index) => Object.freeze({
     idempotencyKey: imageRunKey(parentId, index),
     requestType: imageRunType, schemaVersion: imageRunSchema,
-    projectId: p.projectId, parentId, bundleId, masterConceptId, masterSha256, index,
+    projectId: p.projectId, parentId, bundleId, masterConceptId:visionLayerGroup(p.depthGroup)?visionLayerMasterConceptId:masterConceptId, masterSha256, index,
     id: assetKey(l.id, index), role: l.role, direction: l.direction, title: p.title,
     outputPath: outputPath(bundleId, parentId, index, assetKey(l.id, index)),
     workerType: 'image', expectedWidth: 2560, expectedHeight: 1440,

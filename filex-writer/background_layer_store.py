@@ -16,6 +16,8 @@ CATALOG = BASE + '/meta/content.json'
 LAYER_DELETE_ROOT='canonical-files/binari/cinematics/background-layer-sets'
 CATALOG_SCHEMA = 'ngs.background-layer-folder-catalog.v1'
 MASTER = 'category.add.f32e8c81a6de299eb8dca2007545cdfc'
+VISION_MASTER = 'category.add.2cf78db06e4c4db6b3dfab058936fd7d'
+MASTER_TITLES = {MASTER: '배경(레이어) 디자인 설계', VISION_MASTER: '영안 배경 레이어 디자인 설계'}
 RECEIPT = 'ngs.background-layer-published.v1'
 ROLES = ('original', 'far', 'middle', 'near', 'occluder')
 
@@ -99,9 +101,9 @@ def read_asset(store, bundle_id, digest_value):
 
 
 def valid_pin(row):
-    return (exact(row, ('categoryId', 'sha256', 'markdown')) and row['categoryId'] == MASTER and
+    return (exact(row, ('categoryId', 'sha256', 'markdown')) and row['categoryId'] in MASTER_TITLES and
             digest(row['sha256']) and type(row['markdown']) is str and
-            row['markdown'].startswith('# 배경(레이어) 디자인 설계\n') and
+            row['markdown'].startswith('# '+MASTER_TITLES[row['categoryId']]+'\n') and
             0 < len(row['markdown'].encode()) <= 24000 and sha(row['markdown'].encode()) == row['sha256'])
 
 
@@ -147,14 +149,18 @@ SPLIT_SIX_SLOTS=(('sky','far'),('distant-scenery','middle'),('middle-path','midd
 
 
 SPLIT_SEVEN_SLOTS=(*SPLIT_SIX_SLOTS[:2],('near-backdrop','middle'),*SPLIT_SIX_SLOTS[2:])
-SPLIT_SLOTS={'split-six':SPLIT_SIX_SLOTS,'split-seven':SPLIT_SEVEN_SLOTS}
+SPLIT_SLOTS={'split-six':SPLIT_SIX_SLOTS,'split-seven':SPLIT_SEVEN_SLOTS,'vision-six':SPLIT_SIX_SLOTS,'vision-seven':SPLIT_SEVEN_SLOTS}
+VISION_GROUPS=('vision-six','vision-seven')
 
 
 def split_source_index(group,index):
+    if group in VISION_GROUPS:return index
     return (index+1)//2 if group=='split-six' else (0,1,1,2,2,2,3,3)[index]
 
 
-def split_source_digests(store,reference,destination):
+def split_source_digests(store,reference,destination,group):
+    vision=group in VISION_GROUPS
+    slots=(('original','original'),*SPLIT_SLOTS[group]) if vision else tuple((k,k) for k in ('original','far','middle','near'))
     need(exact(reference,('bundleId','officialRequestId','sha256')) and bundle(reference['bundleId']) and
          oid(reference['officialRequestId']) and digest(reference['sha256']) and reference['bundleId']!=destination)
     assert_bundle_live(store,reference['bundleId'])
@@ -163,8 +169,8 @@ def split_source_digests(store,reference,destination):
     head=(catalog or {}).get('entries',{}).get(reference['bundleId'])
     need(type(source) is dict and type(head) is dict and sha(wire(source))==head.get('sha256') and
          source.get('officialRequestId')==reference['officialRequestId']==head.get('officialRequestId') and
-         not source.get('depthGroup') and len(source.get('assets',[]))==4 and
-         [a['id'] for a in source['assets']]==['original','far','middle','near'] and
+         (source.get('depthGroup')==('split-'+group.split('-')[1] if vision else None)) and
+         tuple((a['id'],a['role']) for a in source.get('assets',[]))==slots and
          source['assets'][0]['sha256']==reference['sha256'] and all(digest(a.get('sha256')) for a in source['assets']))
     return [a['sha256'] for a in source['assets']]
 
@@ -174,7 +180,7 @@ def publish_image(store, packet):
     ratio=slot.get('aspectRatio') if type(slot) is dict else None
     split=type(slot) is dict and 'splitReference' in slot
     group=slot.get('splitGroup','split-six') if split else None
-    keys=('bundleId','parentId','index','id','role','originalSha256','masterSha256',*(('splitReference',) if split else ()),*(('splitGroup',) if group=='split-seven' else ()))
+    keys=('bundleId','parentId','index','id','role','originalSha256','masterSha256',*(('splitReference',) if split else ()),*(('splitGroup',) if group!='split-six' and split else ()))
     need(exact(packet, ('slot','base64')) and slot_valid(slot) and
          exact(slot,(*keys,'aspectRatio') if ratio is not None else keys) and
          (ratio is None or slot['index']>0 and ratio in RATIO_WIDTH) and
@@ -191,8 +197,8 @@ def publish_image(store, packet):
     if slot['index']:
         parent, _ = read_image(store, {'bundleId':slot['bundleId'],'parentId':slot['parentId'],'id':'original','index':0})
         if split:
-            need(group in SPLIT_SLOTS and ratio is None and 1<=slot['index']<=len(SPLIT_SLOTS[group]) and (slot['id'],slot['role'])==SPLIT_SLOTS[group][slot['index']-1])
-            pins=split_source_digests(store,slot['splitReference'],slot['bundleId'])
+            need(group in SPLIT_SLOTS and pin['categoryId']==(VISION_MASTER if group in VISION_GROUPS else MASTER) and ratio is None and 1<=slot['index']<=len(SPLIT_SLOTS[group]) and (slot['id'],slot['role'])==SPLIT_SLOTS[group][slot['index']-1])
+            pins=split_source_digests(store,slot['splitReference'],slot['bundleId'],group)
             need(parent['receipt']['sha256']==pins[0] and slot['originalSha256']==pins[split_source_index(group,slot['index'])])
         else:
             need(parent['receipt']['sha256']==slot['originalSha256'])
@@ -221,7 +227,7 @@ def publish_set(store,packet):
          type(packet['expectedRevision']) is int and packet['expectedRevision']>=0 and type(packet['publishedAt'])is int and
          packet['publishedAt']>0 and type(packet['title'])is str and 0<len(packet['title'])<=105 and
          type(packet['scene'])is str and 0<len(packet['scene'])<=1400 and type(packet['layers'])is list and
-         (1 if grouped else 2)<=len(packet['layers'])<=(7 if packet.get('depthGroup')=='split-seven' else 6))
+         (1 if grouped else 2)<=len(packet['layers'])<=(7 if packet.get('depthGroup') in ('split-seven','vision-seven') else 6))
     layers=packet['layers'];assets=[];original=None;master=None;split_pins=None
     need(all(exact(layer,('id','role','direction')) and layer_id(layer['id']) and layer['id']!='original' and
              layer['role'] in ROLES[1:] and type(layer['direction'])is str and 0<len(layer['direction'])<=650 for layer in layers))
@@ -232,7 +238,7 @@ def publish_set(store,packet):
         if group in SPLIT_SLOTS:
             need(ratio is None and packet['expectedRevision']==0 and
                  tuple((l['id'],l['role']) for l in layers)==SPLIT_SLOTS[group])
-            split_pins=split_source_digests(store,reference,packet['bundleId'])
+            split_pins=split_source_digests(store,reference,packet['bundleId'],group)
         else:
             need(group in ('far','near') and
                  [l['role'] for l in layers]==(
@@ -256,7 +262,9 @@ def publish_set(store,packet):
     if grouped:
         need(original==reference['sha256'])
         row.update(depthGroup=group,reference=reference)
-        if split_pins:row['sourceDepthSha256']=dict(zip(('far','middle','near'),split_pins[1:]))
+        if group in VISION_GROUPS:
+            row['sourceLayerSha256']=dict(zip(names,split_pins[1:]))
+        elif split_pins:row['sourceDepthSha256']=dict(zip(('far','middle','near'),split_pins[1:]))
         if ratio is not None:row['aspectRatio']=ratio
     cat=load(store,CATALOG) or {'schemaVersion':CATALOG_SCHEMA,'itemIds':[],'entries':{}}
     need(exact(cat,('schemaVersion','itemIds','entries')) and cat['schemaVersion']==CATALOG_SCHEMA and

@@ -24,12 +24,13 @@ MAIN="""
 import {PlannerStore,pollOnce} from './workflow-planner/planner.mjs';
 import {backgroundLayerPlannerPorts} from './workflow-planner/background-layer-pds.mjs';
 import {openOfficialInbox} from './request-service/official-inbox.mjs';
-import {layerCreateType,layerUpdateType,splitSixRoles,splitSevenRoles} from './workflow-planner/background-layer-envelope.mjs';
+import {layerCreateType,layerUpdateType,splitSixRoles,splitSevenRoles,visionLayerMasterConceptId} from './workflow-planner/background-layer-envelope.mjs';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 const [dbPath,inboxPath,origin,workerPath,fixtureDir,mode]=process.argv.slice(1);
 const splitOnly=mode==='split-only';
+const vision=process.argv[7]==='vision-seven';
 const call=async (path,body)=>{const res=await fetch(origin+path,{method:'POST',
  headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
  if(!res.ok)throw Error('PDS '+path+' '+res.status+' '+await res.text());
@@ -75,7 +76,7 @@ async function drive(requestType,payload) {
     taskId:tasks[index+1].task_id,pds,renderBackgroundLayer:async()=>assert.fail('early dispatch')});
    assert.equal(early.state,'not_claimable');
   }
-  const image=readFileSync(fixtureDir+'/'+((payload.depthGroup?.startsWith('split-')?16:count*4)+index)+'.png');
+  const image=readFileSync(fixtureDir+'/'+((payload.depthGroup==='vision-seven'?24:payload.depthGroup?.startsWith('split-')?16:count*4)+index)+'.png');
   if(!index&&!payload.reference)original=(await import('node:crypto')).createHash('sha256').update(image).digest('hex');
   const elapseRetry=()=>assert.equal(store.db.prepare(
    "UPDATE workflow_tasks SET updated_at=updated_at-601000 WHERE task_id=? AND status='failed'"
@@ -116,7 +117,14 @@ async function drive(requestType,payload) {
     renderCalls++;if(!index&&payload.reference)assert.fail('shared original must not be rendered');
     assert.equal(data.role,roles[index]);
     if(index){
-     const expected=payload.depthGroup?.startsWith('split-')?
+     if(payload.depthGroup==='vision-seven'){
+      assert.equal(data.visionRole,payload.layers[index-1].id);
+      assert.equal(data.design.categoryId,visionLayerMasterConceptId);
+      assert.match(data.prompt,/같은 장소/);
+     }
+     const expected=payload.depthGroup==='vision-seven'?
+       createHash('sha256').update(readFileSync(fixtureDir+'/'+(16+index)+'.png')).digest('hex'):
+       payload.depthGroup?.startsWith('split-')?
        createHash('sha256').update(readFileSync(fixtureDir+'/'+(payload.depthGroup==='split-seven'?[0,1,1,2,2,2,3,3][index]:Math.ceil(index/2))+'.png')).digest('hex'):original;
      assert.equal(data.reference.sha256,expected);
     }else assert.equal(data.reference,undefined);
@@ -139,13 +147,17 @@ try{
   scene:'높은 산과 어두운 초저녁',layers:[{id:'far',role:'far',direction:'원경 산'},{id:'middle',role:'middle',direction:'솔숲'}, {id:'near',role:'near',direction:'가장자리 돌'}]};
  const base=await drive(layerCreateType,source),target=base.bundleId;
  if(splitOnly){
-  const seven=process.argv[7]==='split-seven';
+  const seven=vision||process.argv[7]==='split-seven';
   const split=await drive(layerCreateType,{...source,title:seven?'원경 세 장 · 총 일곱 장':'깊이 그룹 6장 분리',depthGroup:seven?'split-seven':'split-six',
    reference:{bundleId:target,officialRequestId:base.officialRequestId,sha256:base.originalSha256},
    layers:(seven?splitSevenRoles:splitSixRoles).map(([id,role])=>({id,role,direction:'각 원본을 참조해 새로 제작'}))});
   assert.equal(split.count,seven?8:7);
   assert.equal(seen.length,0);
-  console.log(JSON.stringify({split:split.bundleId,target}));
+  const spiritual=vision?await drive(layerCreateType,{...source,title:'영안 레이어 일곱 장',scene:'같은 장소',
+   depthGroup:'vision-seven',reference:{bundleId:split.bundleId,officialRequestId:split.officialRequestId,sha256:split.originalSha256},
+   layers:splitSevenRoles.map(([id,role])=>({id,role,direction:'영안 먹빛'}))}):null;
+  if(spiritual)assert.equal(spiritual.count,8);
+  console.log(JSON.stringify({split:split.bundleId,target,vision:spiritual?.bundleId}));
  }else{
   const revised=await drive(layerUpdateType,{...source,schemaVersion:'ngs.background-layer-update.v1',
    title:'폐가 진입 수정',expectedRevision:1,targetId:target});
@@ -183,7 +195,10 @@ class BackgroundLayerFixture(UnifiedFixture):
     def test_split_seven_uses_near_backdrop_from_middle_source(self):
         self.run_workflow_fixture(True,seven=True)
 
-    def run_workflow_fixture(self,split_only,seven=False):
+    def test_vision_uses_each_corresponding_non_spiritual_layer(self):
+        self.run_workflow_fixture(True,seven=True,vision=True)
+
+    def run_workflow_fixture(self,split_only,seven=False,vision=False):
         workers=Path(os.environ.get('NGS_LAYER_E2E_WORKERS',str(WORKERS)))
         if not (workers/'workflow-production/image/background-layer-worker.mjs').is_file():
             self.skipTest('matching worker checkout needed')
@@ -197,7 +212,9 @@ class BackgroundLayerFixture(UnifiedFixture):
               'endpoint':self.origin,'tokenFile':str(self.secret/'media'/'writer_token'),'writerScope':'cinematics'})
         def concept():
             return {'document':{'sections':[{'id':'category.add.f32e8c81a6de299eb8dca2007545cdfc','title':'배경(레이어) 디자인 설계',
-                     'fields':[{'id':'content','value':'# 배경(레이어) 디자인 설계\n원본을 보존한다.'}]}]}}
+                     'fields':[{'id':'content','value':'# 배경(레이어) 디자인 설계\n원본을 보존한다.'}]},
+                     {'id':'category.add.2cf78db06e4c4db6b3dfab058936fd7d','title':'영안 배경 레이어 디자인 설계',
+                     'fields':[{'id':'content','value':'# 영안 배경 레이어 디자인 설계\n원본 구도에 먹빛을 입힌다.'}]}]}}
         app=ThreadingHTTPServer(('127.0.0.1',0),Handler)
         app.workflow_background_layers=WorkflowBackgroundLayers(planner,concept,writer_factory=bind,activation=lambda:True)
         thread=Thread(target=app.serve_forever,daemon=True);thread.start()
@@ -223,17 +240,20 @@ class BackgroundLayerFixture(UnifiedFixture):
         for i in range(24):
             shape=(640,320) if 9<=i<=11 else (900,300) if 13<=i<=14 else (2560,1440)
             (self.root/f'{i}.png').write_bytes(png(i,(i%4>=2 or i>=13) if i<16 else i>=18,shape))
+        if vision:
+            for i in range(24,32):
+                (self.root/f'{i}.png').write_bytes(png(i,i>=26))
         result=subprocess.run([*NODE,MAIN,str(db),str(self.root/'inbox'),origin,
-            (workers/'workflow-production/image/background-layer-worker.mjs').as_uri(),str(self.root),'split-only' if split_only else 'legacy','split-seven' if seven else ''],
+            (workers/'workflow-production/image/background-layer-worker.mjs').as_uri(),str(self.root),'split-only' if split_only else 'legacy','vision-seven' if vision else 'split-seven' if seven else ''],
             cwd=REPO,capture_output=True,timeout=180,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
-        self.assertEqual(len(live_writer_checks),(12 if seven else 11) if split_only else 15)
+        self.assertEqual(len(live_writer_checks),(20 if vision else 12 if seven else 11) if split_only else 15)
         summary=json.loads(result.stdout)
         target=summary['target'];root=self.data/'cinematics'/'background-layer-sets'
         catalog=json.loads((root/'meta'/'content.json').read_bytes())
         self.assertEqual(catalog['schemaVersion'],'ngs.background-layer-folder-catalog.v1')
         if split_only:
-            self.assertEqual(set(catalog['itemIds']),{target,summary['split']})
+            self.assertEqual(set(catalog['itemIds']),({target,summary['split'],summary['vision']} if vision else {target,summary['split']}))
             split=json.loads((root/summary['split']/'source.json').read_bytes())
             self.assertEqual(split['depthGroup'],'split-seven' if seven else 'split-six')
             self.assertEqual([x['id'] for x in split['assets']],
@@ -241,6 +261,13 @@ class BackgroundLayerFixture(UnifiedFixture):
             self.assertEqual(split['sourceDepthSha256'],{role:hashlib.sha256((self.root/f'{i}.png').read_bytes()).hexdigest()
                              for role,i in zip(('far','middle','near'),(1,2,3))})
             self.assertTrue(all((x['width'],x['height'])==(2560,1440) for x in split['assets']))
+            if vision:
+                row=json.loads((root/summary['vision']/'source.json').read_bytes())
+                self.assertEqual(row['depthGroup'],'vision-seven')
+                self.assertEqual(row['reference']['bundleId'],split['id'])
+                self.assertEqual(row['sourceLayerSha256'],{a['id']:a['sha256'] for a in split['assets'][1:]})
+                self.assertNotIn('sourceDepthSha256',row)
+                self.assertNotEqual(row['assets'][1:],split['assets'][1:])
             return
         self.assertEqual(set(catalog['itemIds']),{target,summary['far'],summary['near']})
         for name,counts in [('far',4),('near',3)]:

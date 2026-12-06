@@ -19,11 +19,15 @@ ROUTES = tuple(PATH+'/'+op for op in OPS)
 CREATE,UPDATE,IMAGE = ('background.layer.workflow','background.layer.update','background.layer.image')
 SCHEMA = {CREATE:'ngs.background-layer-workflow.v1',UPDATE:'ngs.background-layer-update.v1',IMAGE:'ngs.background-layer-image.v1'}
 MASTER='category.add.f32e8c81a6de299eb8dca2007545cdfc'
+VISION_MASTER='category.add.2cf78db06e4c4db6b3dfab058936fd7d'
+MASTER_TITLES={MASTER:'배경(레이어) 디자인 설계',VISION_MASTER:'영안 배경 레이어 디자인 설계'}
+VISION_GROUPS=('vision-six','vision-seven')
 ROLES=('original','far','middle','near','occluder')
 TASK='background_layer_render'
 MAX_BODY=4*((MAX_BYTES+2)//3)+16*1024
-SPLIT_GROUPS=('split-six','split-seven')
+SPLIT_GROUPS=('split-six','split-seven',*VISION_GROUPS)
 def split_source_index(group,index):
+    if group in VISION_GROUPS:return index
     return (index+1)//2 if group=='split-six' else (0,1,1,2,2,2,3,3)[index]
 
 SLOT_KEYS=('bundleId','parentId','index','id')
@@ -92,20 +96,22 @@ def single_graph(db,request_id):
              all(t[k] is None for k in t.keys() if k.startswith('depends_on_task_id_')))
         graph.append((t,{**layer,'index':i,'schemaVersion':SCHEMA[IMAGE],'parentId':request_id,
                       'bundleId':parent.get('targetId',bundle_id(request_id)), 'projectId':'binari',
-                      'masterConceptId':MASTER,'title':parent['title'],
+                      'masterConceptId':VISION_MASTER if parent.get('depthGroup') in VISION_GROUPS else MASTER,'title':parent['title'],
                       **({'aspectRatio':parent['aspectRatio']} if i and 'aspectRatio' in parent else {})}))
     return run,graph
 
 
-def get_design(snapshot):
+def get_design(snapshot, master=MASTER):
+    title=MASTER_TITLES[master]
+    archived=snapshot.get('document',{}).get('hierarchy',{}).get('archivedCategoryIds',[])
     rows=snapshot.get('document',{}).get('sections',[])
-    matches=[s for s in rows if s.get('id')==MASTER and s.get('title')=='배경(레이어) 디자인 설계']
+    matches=[s for s in rows if s.get('id')==master and s.get('title')==title and master not in archived]
     need(len(matches)==1)
     fields=[f for f in matches[0].get('fields',[]) if f.get('id')=='content']
     need(len(fields)==1)
     md=fields[0]['value']
-    need(type(md)is str and md.startswith('# 배경(레이어) 디자인 설계\n') and 0<len(md.encode())<=24000)
-    return {'categoryId':MASTER,'markdown':md,'sha256':sha256(md.encode()).hexdigest()}
+    need(type(md)is str and md.startswith('# '+title+'\n') and 0<len(md.encode())<=24000)
+    return {'categoryId':master,'markdown':md,'sha256':sha256(md.encode()).hexdigest()}
 
 
 class WorkflowBackgroundLayers:
@@ -119,7 +125,16 @@ class WorkflowBackgroundLayers:
         with self.planner.snapshot():pass
         with self.writer_factory() as tx:
             caps=tx.capabilities()
-            return caps.get('namespace')=='canonical-files/binari/cinematics/' and caps.get('workflowBackgroundLayerV1') is True and bool(get_design(self.concept_reader()))
+            if caps.get('namespace')!='canonical-files/binari/cinematics/' or caps.get('workflowBackgroundLayerV1') is not True:
+                return False
+        snapshot=self.concept_reader()
+        get_design(snapshot)
+        try:
+            get_design(snapshot,VISION_MASTER)
+            vision=True
+        except ValueError:
+            vision=False
+        return {'createEnabled':True,'updateEnabled':True,'visionEnabled':vision}
 
     def store(self,op,p,*,missing=False):
         with self.writer_factory() as tx:
@@ -130,17 +145,22 @@ class WorkflowBackgroundLayers:
             return planned(db,request_id,(CREATE,UPDATE))
 
     def current_pin(self,parent):
+        _,payload=self.parent(parent)
+        master=VISION_MASTER if payload.get('depthGroup') in VISION_GROUPS else MASTER
         row=self.store('pinned',{'officialRequestId':parent},missing=True)
         if row is None:raise FileNotFoundError('BACKGROUND_LAYER_PIN_MISSING')
-        need(exact(row,('categoryId','sha256','markdown')) and row['categoryId']==MASTER and
+        need(exact(row,('categoryId','sha256','markdown')) and row['categoryId']==master and
              hs(row['sha256']) and sha256(row['markdown'].encode()).hexdigest()==row['sha256'])
         return row
 
     def pin(self,request_id):
-        self.parent(request_id)
+        _,payload=self.parent(request_id)
+        master=VISION_MASTER if payload.get('depthGroup') in VISION_GROUPS else MASTER
         try:return self.current_pin(request_id)
         except FileNotFoundError:
-            design=self.store('pin',{'officialRequestId':request_id,'design':get_design(self.concept_reader())})
+            if master==VISION_MASTER:
+                self.split_source_proofs(payload)
+            design=self.store('pin',{'officialRequestId':request_id,'design':get_design(self.concept_reader(),master)})
             need(design==self.current_pin(request_id))
             return design
 
@@ -166,9 +186,16 @@ class WorkflowBackgroundLayers:
     def split_source_proofs(self,parent):
         pin=parent['reference']
         run,source=self.parent(pin['officialRequestId'])
-        need(run['reason']=='RS_COMPLETED' and not source.get('depthGroup') and not source.get('reference') and
-             [(layer['id'],layer['role']) for layer in source['layers']]==[(r,r) for r in ('far','middle','near')])
-        proofs=[self.prior(pin['officialRequestId'],index) for index in range(4)]
+        need(run['reason']=='RS_COMPLETED')
+        if parent['depthGroup'] in VISION_GROUPS:
+            need(source.get('depthGroup')=='split-'+parent['depthGroup'].split('-')[1] and
+                 [(x['id'],x['role']) for x in source['layers']]==[(x['id'],x['role']) for x in parent['layers']])
+            count=len(source['layers'])+1
+        else:
+            need(not source.get('depthGroup') and not source.get('reference') and
+                 [(x['id'],x['role']) for x in source['layers']]==[(r,r) for r in ('far','middle','near')])
+            count=4
+        proofs=[self.prior(pin['officialRequestId'],index) for index in range(count)]
         need(all(slot['bundleId']==pin['bundleId'] for slot,_ in proofs) and proofs[0][1]['sha256']==pin['sha256'])
         return proofs
 
@@ -332,7 +359,7 @@ class WorkflowBackgroundLayers:
             _,parent=self.parent(inp['parentId'])
             if parent.get('depthGroup') in SPLIT_GROUPS:
                 slot['splitReference']=parent['reference']
-                if parent['depthGroup']=='split-seven':slot['splitGroup']='split-seven'
+                if parent['depthGroup']!='split-six':slot['splitGroup']=parent['depthGroup']
         return slot,inp,data
 
     def persist_publication(self,prepared):
@@ -354,7 +381,8 @@ def _operate(op):
 
 WORKFLOW_ROUTES=(
     ((PATH+'/readiness',),Route(_SERVICE,'GET',_ERRORS,ready_response=lambda ready:
-        {'capability':CAP,'createEnabled':ready,'updateEnabled':ready})),
+        {'capability':CAP,'createEnabled':bool(ready),'updateEnabled':bool(ready),
+         **({'visionEnabled':True} if ready and ready['visionEnabled'] else {})})),
     ((PATH+'/publish',),Route(_SERVICE,'POST',_ERRORS,limit=MAX_BODY,
         artifact=Artifact(WRITER+'/publish',WorkflowBackgroundLayers.publication_claim,
                           WorkflowBackgroundLayers.prepare_publication,

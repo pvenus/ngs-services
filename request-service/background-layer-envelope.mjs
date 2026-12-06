@@ -4,6 +4,8 @@ export const layerCreateType='background.layer.workflow', layerCreateSchema='ngs
 export const layerUpdateType='background.layer.update', layerUpdateSchema='ngs.background-layer-update.v1';
 export const layerImageType='background.layer.image', layerImageSchema='ngs.background-layer-image.v1';
 export const layerMasterConceptId='category.add.f32e8c81a6de299eb8dca2007545cdfc';
+export const visionLayerMasterConceptId='category.add.2cf78db06e4c4db6b3dfab058936fd7d';
+export const visionLayerGroup=group=>group==='vision-six'||group==='vision-seven';
 export const layerTypes=Object.freeze([layerCreateType,layerUpdateType,layerImageType]);
 export const layerPublicTypes=Object.freeze(layerTypes.slice(0,2));
 export const layerSchemas=Object.freeze({[layerCreateType]:layerCreateSchema,[layerUpdateType]:layerUpdateSchema,[layerImageType]:layerImageSchema});
@@ -31,13 +33,13 @@ export const splitSixRoles=Object.freeze([
  ['sky','far'],['distant-scenery','middle'],['middle-path','middle'],['middle-props','middle'],['near-path','near'],['near-props','near'],
 ].map(Object.freeze));
 export const splitSevenRoles=Object.freeze([...splitSixRoles.slice(0,2),Object.freeze(['near-backdrop','middle']),...splitSixRoles.slice(2)]);
-const splitSlots=group=>group==='split-six'?splitSixRoles:group==='split-seven'?splitSevenRoles:null;
-export const backgroundDepthGroups=Object.freeze(['far','near','split-six','split-seven']);
+const splitSlots=group=>['split-six','vision-six'].includes(group)?splitSixRoles:['split-seven','vision-seven'].includes(group)?splitSevenRoles:null;
+export const backgroundDepthGroups=Object.freeze(['far','near','split-six','split-seven','vision-six','vision-seven']);
 export const depthLayerRole=(group,index)=>group==='far'?(index===0?'far':'middle'):'near';
 function validGroup(v){
  const ref=v.reference;
  return backgroundDepthGroups.includes(v.depthGroup)&&exact(ref,['bundleId','officialRequestId','sha256'])&&setId(ref.bundleId)&&layerOfficial(ref.officialRequestId)&&layerHash(ref.sha256)&&
-  Array.isArray(v.layers)&&v.layers.length>=1&&v.layers.length<=(v.depthGroup==='split-seven'?7:6)&&(splitSlots(v.depthGroup)?!Object.hasOwn(v,'aspectRatio')&&v.layers.length===splitSlots(v.depthGroup).length&&
+  Array.isArray(v.layers)&&v.layers.length>=1&&v.layers.length<=(['split-seven','vision-seven'].includes(v.depthGroup)?7:6)&&(splitSlots(v.depthGroup)?!Object.hasOwn(v,'aspectRatio')&&v.layers.length===splitSlots(v.depthGroup).length&&
    v.layers.every((row,i)=>row?.id===splitSlots(v.depthGroup)[i][0]&&row?.role===splitSlots(v.depthGroup)[i][1]):
    v.layers.every((row,i)=>row?.role===depthLayerRole(v.depthGroup,i)&&row.id===v.depthGroup+'-0'+(i+1)));
 }
@@ -51,7 +53,7 @@ export function validateLayer(type,v,project='binari'){
  if(splitSlots(v?.depthGroup)&&type!==layerCreateType||!layerTypes.includes(type)||!exact(v,expected)||grouped&&!validGroup(v)||ratio&&(!layerAspectRatios.includes(v.aspectRatio)||!grouped&&(type!==layerImageType||v.index===0))||
     v.projectId!==project||project!=='binari'||v.schemaVersion!==layerSchemas[type]||!text(v.title,105))throw Error(layerInvalid);
  if(type===layerImageType){
-  if(!layerOfficial(v.parentId)||!setId(v.bundleId)||v.masterConceptId!==layerMasterConceptId||!layerHash(v.masterSha256)||
+  if(!layerOfficial(v.parentId)||!setId(v.bundleId)||![layerMasterConceptId,visionLayerMasterConceptId].includes(v.masterConceptId)||!layerHash(v.masterSha256)||
      !Number.isSafeInteger(v.index)||v.index<0||v.index>7||
      (v.index===0?v.id!=='original'||v.role!=='original'||v.originalSha256!==null||v.previousSha256!==null:
       !id(v.id)||!layerRoles.includes(v.role)||!layerHash(v.originalSha256)||!layerHash(v.previousSha256)||
@@ -59,7 +61,7 @@ export function validateLayer(type,v,project='binari'){
   return v;
  }
  if(type===layerUpdateType&&(!setId(v.targetId)||!Number.isSafeInteger(v.expectedRevision)||v.expectedRevision<1))throw Error(layerInvalid);
- if(!text(v.scene,1400)||!Array.isArray(v.layers)||v.layers.length<(grouped?1:2)||v.layers.length>(v.depthGroup==='split-seven'?7:6))throw Error(layerInvalid);
+ if(!text(v.scene,1400)||!Array.isArray(v.layers)||v.layers.length<(grouped?1:2)||v.layers.length>(['split-seven','vision-seven'].includes(v.depthGroup)?7:6))throw Error(layerInvalid);
  let previous=-1;
  const seen=new Set();
  for(const row of v.layers){
@@ -73,7 +75,7 @@ export function validateLayer(type,v,project='binari'){
 
 export function validateLayerChildAgainstParent(parentType,parent,child,clientKey){
  validateLayer(parentType,parent);validateLayer(layerImageType,child);
- if(!layerPublicTypes.includes(parentType)||clientKey!==layerChildKey(child.parentId,child.index)||
+ if(visionLayerGroup(parent?.depthGroup)||child.masterConceptId!==layerMasterConceptId||!layerPublicTypes.includes(parentType)||clientKey!==layerChildKey(child.parentId,child.index)||
     child.bundleId!==(parentType===layerUpdateType?parent.targetId:layerSetId(child.parentId))||child.title!==parent.title)
   throw Error(layerChildUnauthorized);
  const slot=child.index===0?{id:'original',role:'original',direction:parent.scene}:parent.layers[child.index-1];
@@ -85,7 +87,7 @@ const literal=constValue=>({const:constValue});
 const object=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false});
 const string=(maxLength)=>({type:'string',minLength:1,maxLength});
 const digestSchema={type:'string',pattern:'^[a-f0-9]{64}$'};
-const groupFields={depthGroup:{enum:['far','near','split-six','split-seven']},reference:object({
+const groupFields={depthGroup:{enum:['far','near','split-six','split-seven','vision-six','vision-seven']},reference:object({
  bundleId:{type:'string',pattern:'^background[.]layers[.][a-f0-9]{64}$'},
  officialRequestId:{type:'string',pattern:'^request[.]official[.][a-f0-9]{64}$'},sha256:digestSchema})};
 const publicSchema=fields=>({anyOf:[object(fields),...([false,true].map(ratio=>object({...fields,...groupFields,layers:{...fields.layers,minItems:1},...(ratio?{aspectRatio:{enum:layerAspectRatios}}:{})}))) ]});
@@ -96,7 +98,7 @@ export const layerJsonSchemas=Object.freeze({
  [layerUpdateType]:publicSchema({schemaVersion:literal(layerUpdateSchema),...sourceFields,targetId:{type:'string',pattern:'^background\\.layers\\.[a-f0-9]{64}$'},expectedRevision:{type:'integer',minimum:1}}),
  [layerImageType]:object({schemaVersion:literal(layerImageSchema),projectId:literal('binari'),
   parentId:{type:'string',pattern:'^request\\.official\\.[a-f0-9]{64}$'},bundleId:{type:'string',pattern:'^background\\.layers\\.[a-f0-9]{64}$'},
-  masterConceptId:literal(layerMasterConceptId),masterSha256:digestSchema,index:{type:'integer',minimum:0,maximum:7},id:string(36),
+  masterConceptId:{enum:[layerMasterConceptId,visionLayerMasterConceptId]},masterSha256:digestSchema,index:{type:'integer',minimum:0,maximum:7},id:string(36),
   role:{enum:['original',...layerRoles]},title:string(105),direction:string(1400),
   originalSha256:{anyOf:[digestSchema,literal(null)]},previousSha256:{anyOf:[digestSchema,literal(null)]}}),
 });
