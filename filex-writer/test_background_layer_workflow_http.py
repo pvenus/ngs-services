@@ -24,13 +24,14 @@ MAIN="""
 import {PlannerStore,pollOnce} from './workflow-planner/planner.mjs';
 import {backgroundLayerPlannerPorts} from './workflow-planner/background-layer-pds.mjs';
 import {openOfficialInbox} from './request-service/official-inbox.mjs';
-import {layerCreateType,layerUpdateType,splitSixRoles,splitSevenRoles,freshLayerSlots,visionLayerMasterConceptId} from './workflow-planner/background-layer-envelope.mjs';
+import {layerCreateType,layerUpdateType,splitSixRoles,splitSevenRoles,freshLayerSlots,freshPropsFirstSlots,visionLayerMasterConceptId} from './workflow-planner/background-layer-envelope.mjs';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 const [dbPath,inboxPath,origin,workerPath,fixtureDir,mode]=process.argv.slice(1);
 const splitOnly=mode==='split-only';
 const fresh=mode==='fresh';
+const propsFirst=process.argv[7]==='props-first';
 const farNotes=Object.freeze({sky:'푸른 달빛과 구름','distant-scenery':'멀리 이어지는 산 능선','near-backdrop':'중경 뒤 소나무 수목대'});
 const farPreview='하늘: '+farNotes.sky+' / 먼 풍경: '+farNotes['distant-scenery']+' / 가까운 배경: '+farNotes['near-backdrop'];
 const sharedFar=process.argv[7]==='shared-far';
@@ -136,6 +137,7 @@ async function drive(requestType,payload) {
      assert.equal(data.depthStage===true,fresh&&[1,2,3].includes(index));
      assert.equal(data.farPanorama===true,fresh&&[4,5,6].includes(index));
      if(fresh&&index===1)assert.equal(data.prompt,farPreview);
+     if(fresh&&propsFirst&&[7,8].includes(index))assert.equal(data.splitRole,index===7?'middle-props':'middle-path');
      if(fresh&&data.farPanorama){
       const slot=payload.layers[index-1].id;
       assert.equal(data.splitRole,slot);
@@ -166,7 +168,7 @@ try{
  const source={schemaVersion:'ngs.background-layer-workflow.v1',projectId:'binari',title:'폐가 진입',
   scene:'높은 산과 어두운 초저녁',layers:[{id:'far',role:'far',direction:'원경 산'},{id:'middle',role:'middle',direction:'솔숲'}, {id:'near',role:'near',direction:'가장자리 돌'}]};
  if(fresh){
-  const out=await drive(layerCreateType,{...source,layers:freshLayerSlots.map(([id,role])=>({id,role,direction:id==='far'?farPreview:farNotes[id]??'새 원본 분리'}))});
+  const out=await drive(layerCreateType,{...source,layers:(propsFirst?freshPropsFirstSlots:freshLayerSlots).map(([id,role])=>({id,role,direction:id==='far'?farPreview:farNotes[id]??'새 원본 분리'}))});
   assert.equal(out.count,11);assert.equal(seen.length,0);
   console.log(JSON.stringify({target:out.bundleId}));
  }else{
@@ -229,7 +231,10 @@ class BackgroundLayerFixture(UnifiedFixture):
     def test_fresh_once_with_three_preview_and_seven_final_stages(self):
         self.run_workflow_fixture(False,fresh=True)
 
-    def run_workflow_fixture(self,split_only,seven=False,vision=False,shared_far=False,fresh=False):
+    def test_fresh_props_first_execution_keeps_path_below_props_in_publication(self):
+        self.run_workflow_fixture(False,fresh=True,props_first=True)
+
+    def run_workflow_fixture(self,split_only,seven=False,vision=False,shared_far=False,fresh=False,props_first=False):
         workers=Path(os.environ.get('NGS_LAYER_E2E_WORKERS',str(WORKERS)))
         if not (workers/'workflow-production/image/background-layer-worker.mjs').is_file():
             self.skipTest('matching worker checkout needed')
@@ -278,7 +283,7 @@ class BackgroundLayerFixture(UnifiedFixture):
             for i in range(11):
                 (self.root/f'{32+i}.png').write_bytes(png(32+i,i not in (0,1,4),(1536,1024) if i in (4,5,6) else (2560,1440)))
         result=subprocess.run([*NODE,MAIN,str(db),str(self.root/'inbox'),origin,
-            (workers/'workflow-production/image/background-layer-worker.mjs').as_uri(),str(self.root),'fresh' if fresh else 'split-only' if split_only else 'legacy','shared-far' if shared_far else 'vision-seven' if vision else 'split-seven' if seven else ''],
+            (workers/'workflow-production/image/background-layer-worker.mjs').as_uri(),str(self.root),'fresh' if fresh else 'split-only' if split_only else 'legacy','props-first' if props_first else 'shared-far' if shared_far else 'vision-seven' if vision else 'split-seven' if seven else ''],
             cwd=REPO,capture_output=True,timeout=180,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
         self.assertEqual(len(live_writer_checks),11 if fresh else (20 if vision else 12 if seven else 11) if split_only else 15)
@@ -299,6 +304,8 @@ class BackgroundLayerFixture(UnifiedFixture):
                 src=(self.root/f'{i}.png').read_bytes()
                 self.assertEqual(a['sha256'],hashlib.sha256(src).hexdigest())
                 self.assertEqual((root/target/(a['sha256']+'.png')).read_bytes(),src)
+            for slot,a in zip((39,40) if not props_first else (40,39),row['assets'][4:6]):
+                self.assertEqual(a['sha256'],hashlib.sha256((self.root/f'{slot}.png').read_bytes()).hexdigest())
             self.assertTrue(all((x['width'],x['height'])==(2560,1440) and 'placement' not in x
                                 for x in [row['assets'][0],*row['assets'][4:],*row['previewAssets']]))
             return
@@ -310,6 +317,8 @@ class BackgroundLayerFixture(UnifiedFixture):
                              ['original','sky','distant-scenery',*(['near-backdrop'] if seven else []),'middle-path','middle-props','near-path','near-props'])
             self.assertEqual(split['sourceDepthSha256'],{role:hashlib.sha256((self.root/f'{i}.png').read_bytes()).hexdigest()
                              for role,i in zip(('far','middle','near'),(1,2,3))})
+            for slot,a in zip((39,40) if not props_first else (40,39),row['assets'][4:6]):
+                self.assertEqual(a['sha256'],hashlib.sha256((self.root/f'{slot}.png').read_bytes()).hexdigest())
             self.assertTrue(all((x['width'],x['height'])==(2560,1440) for x in split['assets']))
             if shared_far:
                 ref=split['farSourceAsset']

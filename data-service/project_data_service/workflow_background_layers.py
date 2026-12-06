@@ -29,9 +29,10 @@ FRESH_SLOTS=(('far','far'),('middle','middle'),('near','near'),('sky','far'),
              ('distant-scenery','middle'),('near-backdrop','middle'),('middle-path','middle'),
              ('middle-props','middle'),('near-path','near'),('near-props','near'))
 FRESH_SOURCE=(None,0,0,0,1,1,1,2,2,3,3)
+FRESH_PROPS_FIRST=(*FRESH_SLOTS[:6],FRESH_SLOTS[7],FRESH_SLOTS[6],*FRESH_SLOTS[8:])
 NATIVE_FAR_INDICES=(4,5,6)
 def is_fresh(p):
-    return not any(k in p for k in ('depthGroup','reference')) and tuple((r['id'],r['role']) for r in p['layers'])==FRESH_SLOTS
+    return not any(k in p for k in ('depthGroup','reference')) and tuple((r['id'],r['role']) for r in p['layers']) in (FRESH_SLOTS,FRESH_PROPS_FIRST)
 
 SPLIT_GROUPS=('split-six','split-seven','split-seven-far',*VISION_GROUPS)
 def split_source_index(group,index):
@@ -300,9 +301,13 @@ class WorkflowBackgroundLayers:
             grouped={k:parent[k] for k in ('depthGroup','reference','aspectRatio') if k in parent}
             proof=self.store('set',{**grouped,'parentId':request_id,'bundleId':bundle,'expectedRevision':prior,
                 'title':parent['title'],'scene':parent['scene'],'layers':parent['layers'],'publishedAt':max(1,row['registered_at'])})
+            expected_hashes=[r['sha256'] for r in receipts]
+            if tuple((l['id'],l['role']) for l in parent['layers'])==FRESH_PROPS_FIRST:
+                # Publication stays in drawing order (ground, then props), not execution order.
+                expected_hashes[7],expected_hashes[8]=expected_hashes[8],expected_hashes[7]
             need(proof['id']==bundle and proof['officialRequestId']==request_id and proof['revision']==prior+1 and
                  ([proof['assets'][0]['sha256'],*[a['sha256'] for a in proof.get('previewAssets',[])],*[a['sha256'] for a in proof['assets'][1:]]]
-                  ==[r['sha256'] for r in receipts]))
+                  ==expected_hashes))
             return {'ok':True,'bundleId':bundle,'revision':prior+1,'originalSha256':receipts[0]['sha256'],'count':count}
         if op=='recover':
             need(exact(p,('claim',)))

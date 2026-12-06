@@ -153,6 +153,7 @@ SPLIT_SLOTS={'split-six':SPLIT_SIX_SLOTS,'split-seven':SPLIT_SEVEN_SLOTS,'split-
 VISION_GROUPS=('vision-six','vision-seven')
 FRESH_SLOTS=(('far','far'),('middle','middle'),('near','near'),*SPLIT_SEVEN_SLOTS)
 FRESH_INPUT=(None,0,0,0,1,1,1,2,2,3,3)
+FRESH_PROPS_FIRST=(*FRESH_SLOTS[:6],FRESH_SLOTS[7],FRESH_SLOTS[6],*FRESH_SLOTS[8:])
 # QHD composition coordinates, not source image dimensions. Historical padded files omit this.
 FRESH_FAR_PLACEMENT={
     'sky':(0,'top'),
@@ -219,7 +220,7 @@ def publish_image(store, packet):
         elif source_slot is not None:
             i=slot['index']
             need(not split and ratio is None and 4<=i<=10 and type(source_slot)is int and source_slot==FRESH_INPUT[i] and
-                 (slot['id'],slot['role'])==FRESH_SLOTS[i-1] and pin['categoryId']==MASTER)
+                 (slot['id'],slot['role']) in (FRESH_SLOTS[i-1],FRESH_PROPS_FIRST[i-1]) and pin['categoryId']==MASTER)
             source, _=read_image(store,{'bundleId':slot['bundleId'],'parentId':slot['parentId'],
                                        'index':source_slot,'id':FRESH_SLOTS[source_slot-1][0]})
             need(source['receipt']['sha256']==slot['originalSha256'])
@@ -268,7 +269,7 @@ def publish_set(store,packet):
                  [l['role'] for l in layers]==(
                   ['far']+['middle']*(len(layers)-1) if group=='far' else ['near']*len(layers)) and
                  [l['id'] for l in layers]==[f'{group}-{i:02d}' for i in range(1,len(layers)+1)])
-    fresh=not grouped and tuple((l['id'],l['role']) for l in layers)==FRESH_SLOTS
+    fresh=not grouped and tuple((l['id'],l['role']) for l in layers) in (FRESH_SLOTS,FRESH_PROPS_FIRST)
     need(len(layers)<=6 or grouped or fresh)
     names=[v['id'] for v in layers]
     indices=[ROLES.index(v['role']) for v in layers]
@@ -292,8 +293,10 @@ def publish_set(store,packet):
          'officialRequestId':packet['parentId']}
     if fresh:
         row['previewAssets']=assets[1:4]
-        row['layers']=layers[3:]
-        row['assets']=[assets[0],*assets[4:]]
+        by_layer={l['id']:l for l in layers[3:]}
+        by_asset={a['id']:a for a in assets[4:]}
+        row['layers']=[by_layer[layer_id_] for layer_id_,_ in SPLIT_SEVEN_SLOTS]
+        row['assets']=[assets[0],*(by_asset[layer_id_] for layer_id_,_ in SPLIT_SEVEN_SLOTS)]
     if grouped:
         need(original==reference['sha256'])
         row.update(depthGroup=group,reference=reference)

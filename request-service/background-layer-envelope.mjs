@@ -44,8 +44,10 @@ function validGroup(v){
    v.layers.every((row,i)=>row?.role===depthLayerRole(v.depthGroup,i)&&row.id===v.depthGroup+'-0'+(i+1)));
 }
 export const freshLayerSlots=Object.freeze([...['far','middle','near'].map(x=>Object.freeze([x,x])),...splitSevenRoles]);
+// New official requests send props before ground. Already admitted payloads remain exact.
+export const freshPropsFirstSlots=Object.freeze([...freshLayerSlots.slice(0,6),freshLayerSlots[7],freshLayerSlots[6],...freshLayerSlots.slice(8)]);
 export const isFreshLayerPipeline=v=>Boolean(v&&!Object.hasOwn(v,'depthGroup')&&!Object.hasOwn(v,'reference')&&
- Array.isArray(v.layers)&&v.layers.length===freshLayerSlots.length&&freshLayerSlots.every(([id,role],i)=>v.layers[i]?.id===id&&v.layers[i]?.role===role));
+ Array.isArray(v.layers)&&v.layers.length===freshLayerSlots.length&&[freshLayerSlots,freshPropsFirstSlots].some(slots=>slots.every(([id,role],i)=>v.layers[i]?.id===id&&v.layers[i]?.role===role)));
 const imageKeys=['schemaVersion','projectId','parentId','bundleId','masterConceptId','masterSha256','index','id','role','title','direction','originalSha256','previousSha256'];
 
 export function validateLayer(type,v,project='binari'){
@@ -98,12 +100,12 @@ const groupFields={depthGroup:{enum:['far','near','split-six','split-seven','spl
  bundleId:{type:'string',pattern:'^background[.]layers[.][a-f0-9]{64}$'},
  officialRequestId:{type:'string',pattern:'^request[.]official[.][a-f0-9]{64}$'},sha256:digestSchema})};
 const publicSchema=fields=>({anyOf:[object(fields),...([false,true].map(ratio=>object({...fields,...groupFields,layers:{...fields.layers,minItems:1},...(ratio?{aspectRatio:{enum:layerAspectRatios}}:{})}))) ]});
-const freshSchema=fields=>object({...fields,layers:{type:'array',minItems:10,maxItems:10,
- prefixItems:freshLayerSlots.map(([id,role])=>object({id:literal(id),role:literal(role),direction:string(650)}))}});
+const freshSchema=(fields,slots)=>object({...fields,layers:{type:'array',minItems:10,maxItems:10,
+ prefixItems:slots.map(([id,role])=>object({id:literal(id),role:literal(role),direction:string(650)}))}});
 const sourceFields={projectId:literal('binari'),title:string(105),scene:string(1400),layers:{type:'array',minItems:2,maxItems:7,
  items:object({id:string(36),role:{enum:layerRoles},direction:string(650)})}};
 export const layerJsonSchemas=Object.freeze({
- [layerCreateType]:{anyOf:[...publicSchema({schemaVersion:literal(layerCreateSchema),...sourceFields}).anyOf,freshSchema({schemaVersion:literal(layerCreateSchema),...sourceFields})]},
+ [layerCreateType]:{anyOf:[...publicSchema({schemaVersion:literal(layerCreateSchema),...sourceFields}).anyOf,...[freshLayerSlots,freshPropsFirstSlots].map(slots=>freshSchema({schemaVersion:literal(layerCreateSchema),...sourceFields},slots))]},
  [layerUpdateType]:publicSchema({schemaVersion:literal(layerUpdateSchema),...sourceFields,targetId:{type:'string',pattern:'^background\\.layers\\.[a-f0-9]{64}$'},expectedRevision:{type:'integer',minimum:1}}),
  [layerImageType]:object({schemaVersion:literal(layerImageSchema),projectId:literal('binari'),
   parentId:{type:'string',pattern:'^request\\.official\\.[a-f0-9]{64}$'},bundleId:{type:'string',pattern:'^background\\.layers\\.[a-f0-9]{64}$'},
