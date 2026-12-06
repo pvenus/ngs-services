@@ -59,3 +59,5 @@ Use the original project proof camera and its actual limits, not an assumed pixe
 `depthGroup: "split-seven"`은 기존 `split-six`를 보존하는 별도 정식 계약이다.
 원본(유지) 뒤에 `sky → distant-scenery → near-backdrop → middle-path → middle-props → near-path → near-props`가 순차 실행된다.
 하늘만 불투명하고 나머지는 진짜 알파를 가진 QHD 레이어다. 가까운 배경은 원경 그룹의 앞쪽에서 중경 프랍 뒤를 이어 주며, 중경 원본 해시에 고정한다. 하늘과 먼 풍경은 원경 원본, 중경 길·프랍은 중경 원본, 근경 길·프랍은 근경 원본을 각자 사용한다. 결과는 하나의 공식 세트로만 게시한다.
+
+배포 순서: Filex 저장 계약이 바뀐 릴리스는 OPS의 Filex 대상에서 PDS와 함께 먼저 적용한다. 동일 SHA의 Backend Stack을 독립적으로 앞서 적용하면 Filex 후보가 서로 다른 선행/후속 릴리스 경로를 요구하는 검증에서 거절될 수 있다. 파일 저장 계약과 이미지 워커가 함께 확인되기 전에는 신규 7장 요청을 접수하지 않는다.
