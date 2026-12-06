@@ -129,7 +129,7 @@ async function drive(requestType,payload) {
        createHash('sha256').update(readFileSync(fixtureDir+'/'+(payload.depthGroup==='split-seven-far'?[0,1,1,1,2,2,3,3][index]:
         payload.depthGroup==='split-seven'?[0,1,1,2,2,2,3,3][index]:Math.ceil(index/2))+'.png')).digest('hex'):original;
      assert.equal(data.reference.sha256,expected);
-     assert.equal(data.sharedFar===true,payload.depthGroup==='split-seven-far'&&[2,3].includes(index));
+     assert.equal(data.sharedFar===true,payload.depthGroup==='split-seven-far'&&[1,2,3].includes(index));
     }else assert.equal(data.reference,undefined);
     return image;
    }});
