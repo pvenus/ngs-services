@@ -4,11 +4,12 @@ from background_layer_store import (BASE,CATALOG,CATALOG_SCHEMA,MAX_BYTES,assert
     bundle,digest,dump,exact,hash_parts,layer_id,load,need,oid,read_asset,sha,valid_pin,wire)
 from media_validation import _png
 from server import Conflict
+from adaptive_background_pixels import verify_pixels as verify_exact_pixels
 
 RANGE=('far','middle','near')
 DECOMP='ngs.background-layer-decomposition.v1'
 
-def publish_adaptive_set(store, packet, asset_reader, verify_pixels):
+def publish_adaptive_set(store, packet, asset_reader, verify_pixels=verify_exact_pixels):
     """Called only by a trusted workflow owner, never directly by a UI client.
 
     verify_pixels checks ownership against the pinned source. It receives exactly
