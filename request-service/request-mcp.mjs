@@ -446,7 +446,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
  try{
   const args=site?await verifiedSpaceRequest(params.arguments,readSpaceRequest):params.arguments;
   if(assemblyPropTypes.includes(args?.requestType)&&(site||params.name!==submitTool||await assemblyPropReadiness?.(args.payload)!==true))throw Error(assemblyPropUnavailable);
-  if(args?.requestType===adaptiveLayerType&&(site||params.name!==submitTool||!await layerReady(adaptiveLayerType)))throw Error(layerUnavailable);
+  if(args?.requestType===adaptiveLayerType&&(site||params.name!==submitTool||args.payload?.source!==null||!await layerReady(adaptiveLayerType)))throw Error(layerUnavailable);
   if(params.name===layerPlannerSubmitTool&&!await layerReady(layerImageType))throw Error(layerUnavailable);
   if((site||params.name===submitTool)&&layerTypes.includes(args?.requestType)&&
    (site||!layerPublicTypes.includes(args.requestType)||!await layerReady(args.requestType)))throw Error(layerUnavailable);

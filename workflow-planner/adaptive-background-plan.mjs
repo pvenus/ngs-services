@@ -2,7 +2,7 @@ import {createHash} from 'node:crypto';
 export const requestType='background.layer.decompose';
 export const schemaVersion='ngs.background-layer-decompose.v1';
 export const stageDefinitions=Object.freeze([
- ['source','image'],['plan','image'],['separate','image'],['publish','file']
+ ['source','image'],['plan','image'],['separate','image'],['publish','image']
 ]);
 const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 const re=(v,p)=>typeof v==='string'&&p.test(v);

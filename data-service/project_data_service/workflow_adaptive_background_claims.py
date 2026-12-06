@@ -6,7 +6,7 @@ from .workflow_framework import strict_json
 
 TYPE='background.layer.decompose'
 SCHEMA='ngs.background-layer-decompose.v1'
-STAGES=(('source','image'),('plan','image'),('separate','image'),('publish','file'))
+STAGES=(('source','image'),('plan','image'),('separate','image'),('publish','image'))
 def require(ok):
     if not ok:raise ValueError('BACKGROUND_ADAPTIVE_CLAIM_INVALID')
 def oid(v):
