@@ -27,7 +27,11 @@ try{
  try{const s=fstatSync(fd);if(!s.isFile()||s.uid!==process.getuid()||s.nlink!==1||(s.mode&0o777)!==0o600)throw Error();}
  finally{closeSync(fd);}
  // Request Service admits prop work only when the canonical PDS capability is ready.
- store=new PlannerStore(file,{propImageEnabled:true,propGenerateEnabled:true,propAnimationEnabled:true,propMutationsEnabled:true,readPropPublication,cinematicEnabled:true,readCinematicPublication,assemblyPropPublish:publishAssemblyProp,backgroundLayerPorts:process.env.NGS_BACKGROUND_LAYER_WORKFLOW!=='0'?backgroundLayerPlannerPorts():undefined,multiDependencies:process.env.WORKFLOW_MULTI_DEPENDENCIES==='1'});
+ store=new PlannerStore(file,{propImageEnabled:true,propGenerateEnabled:true,propAnimationEnabled:true,propMutationsEnabled:true,readPropPublication,cinematicEnabled:true,readCinematicPublication,assemblyPropPublish:publishAssemblyProp,adaptiveBackgroundResult:async body=>{
+  const v=await fetch('http://127.0.0.1:8030/v1/background-layers/adaptive-workflow/result',{method:'POST',
+   headers:{'Content-Type':'application/json'},body:JSON.stringify(body),redirect:'error',signal:AbortSignal.timeout(5000)});
+  return v.ok?await v.json():null;
+ },backgroundLayerPorts:process.env.NGS_BACKGROUND_LAYER_WORKFLOW!=='0'?backgroundLayerPlannerPorts():undefined,multiDependencies:process.env.WORKFLOW_MULTI_DEPENDENCIES==='1'});
 }catch{
  console.error('WORKFLOW_PLANNER_DATABASE_INVALID');process.exit(1);
 }

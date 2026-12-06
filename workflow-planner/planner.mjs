@@ -551,6 +551,7 @@ function hasExhaustedPortraitGraph(run,readTasks){
 const failurePolicies=new Map([
  ...assemblyPropTypes.map(type=>[type,hasExhaustedPortraitGraph]),
  [layerImageType,hasExhaustedSingleTask],
+ [adaptiveLayerType,hasExhaustedPortraitGraph],
  ...layerPublicTypes.map(type=>[type,hasExhaustedPortraitGraph]),
  [npcI2vType,hasExhaustedSingleTask],
  [redrawType,hasExhaustedSingleTask],
@@ -603,8 +604,9 @@ export class PlannerStore{
  #readCinematicPublication;
  #multiDependencies;
  #backgroundLayerPorts;
+ #adaptiveBackgroundResult;
  #assemblyPropPublish;
- constructor(path,{propImageEnabled=false,propGenerateEnabled=false,propGenerateMotionEnabled=false,propAnimationEnabled=propGenerateMotionEnabled,propMutationsEnabled=false,readPropPublication,cinematicEnabled=false,readCinematicPublication,multiDependencies=false,backgroundLayerPorts,assemblyPropPublish}={}){
+ constructor(path,{propImageEnabled=false,propGenerateEnabled=false,propGenerateMotionEnabled=false,propAnimationEnabled=propGenerateMotionEnabled,propMutationsEnabled=false,readPropPublication,cinematicEnabled=false,readCinematicPublication,multiDependencies=false,backgroundLayerPorts,assemblyPropPublish,adaptiveBackgroundResult}={}){
   if(propGenerateEnabled===true&&typeof readPropPublication!=='function')throw Error(propGenerateUnavailable);
   this.#propGenerateEnabled=propGenerateEnabled===true;
   this.#propGenerateMotionEnabled=propGenerateMotionEnabled===true;
@@ -616,6 +618,7 @@ export class PlannerStore{
   this.#readCinematicPublication=readCinematicPublication;
   this.#multiDependencies=multiDependencies===true;
   this.#assemblyPropPublish=assemblyPropPublish;
+  this.#adaptiveBackgroundResult=typeof adaptiveBackgroundResult==='function'?adaptiveBackgroundResult:null;
   this.#backgroundLayerPorts=backgroundLayerPorts&&['pinParent','readPublication','publishSet'].every(k=>typeof backgroundLayerPorts[k]==='function')?backgroundLayerPorts:null;
   this.db=new DatabaseSync(path);
   const names=this.db.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'").all();
@@ -657,7 +660,7 @@ export class PlannerStore{
  stage(row){
   const payload=checkRow(row);
   if(assemblyPropTypes.includes(row.requestType)&&!this.#assemblyPropPublish)throw Error(assemblyPropUnavailable);
-  if(row.requestType===adaptiveLayerType)throw Error('BACKGROUND_ADAPTIVE_RUNTIME_UNAVAILABLE');
+  if(row.requestType===adaptiveLayerType&&!this.#adaptiveBackgroundResult)throw Error(layerUnavailable);
   if(layerTypes.includes(row.requestType)&&!this.#backgroundLayerPorts)throw Error(layerUnavailable);
   if(propTypes.includes(row.requestType)){
    if(!this.#propGenerateEnabled)throw Error(propGenerateUnavailable);
@@ -742,6 +745,17 @@ export class PlannerStore{
      if(!plan||rows.length!==2||!plan.tasks.every(t=>exactStoredTask(byId.get(t.id),t)&&
        byId.get(t.id).result_ref===assemblyPropResultRef(bundle,row.official_request_id,t.input.index,t.input.id)))continue;
      result.push({official_request_id:row.official_request_id,publication:{family:'assembly-prop',officialRequestId:row.official_request_id,bundleId:bundle,revision:(p.expectedRevision??0)+1}});
+     continue;
+    }
+    if(row.request_type===adaptiveLayerType){
+     if(!this.#adaptiveBackgroundResult)continue;
+     const plan=restoreStoredPlan(row),payload=JSON.parse(row.payload),graph=buildAdaptivePlan(payload,row.official_request_id);
+     const rows=evidence.all(row.official_request_id,5),byId=new Map(rows.map(t=>[t.task_id,t]));
+     if(!plan||rows.length!==graph.tasks.length||!graph.tasks.every(t=>{
+        const saved=byId.get(t.id),stage=t.input.stage==='publish'?'published':t.input.stage;
+        return exactStoredTask(saved,t)&&saved?.result_ref==='ngs-private:background-layer-decompose/'+graph.bundleId+'/'+stage;
+      }))continue;
+     result.push({official_request_id:row.official_request_id,publication:{family:adaptiveLayerType,officialRequestId:row.official_request_id,bundleId:graph.bundleId}});
      continue;
     }
     if(layerPublicTypes.includes(row.request_type)){
@@ -965,6 +979,15 @@ export class PlannerStore{
   if(publication.family==='assembly-prop'){
    try{const proof=await this.#assemblyPropPublish?.({officialRequestId:publication.officialRequestId});
     return proof?.ok===true&&proof.bundleId===publication.bundleId&&proof.count===2&&proof.revision===publication.revision;
+   }catch{return false;}
+  }
+  if(publication.family===adaptiveLayerType){
+   try{
+    const p=await this.#adaptiveBackgroundResult?.({officialRequestId:publication.officialRequestId});
+    return p?.schemaVersion==='ngs.background-layer-decomposition-publication.v1'&&p.status==='published'&&
+     p.officialRequestId===publication.officialRequestId&&p.bundleId===publication.bundleId&&
+     layerHash(p.sourceSha256)&&layerHash(p.manifestSha256)&&Number.isSafeInteger(p.layerCount)&&
+     p.layerCount>=3&&p.layerCount<=26&&p.mismatchedPixels===0;
    }catch{return false;}
   }
   if(publication.family==='background-layer-set'){

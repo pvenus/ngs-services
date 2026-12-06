@@ -7,7 +7,7 @@ import re
 import stat
 import tempfile
 
-from .workflow_adaptive_background_claims import bind_adaptive_claim, checkpoint, digest, exact, hex64, require
+from .workflow_adaptive_background_claims import bind_adaptive_claim, checkpoint, digest, exact, hex64, oid, require, TYPE
 from .workflow_framework import Artifact, Route, strict_json, require_workflow_entry
 
 SERVICE='workflow_adaptive_backgrounds'
@@ -125,6 +125,14 @@ class WorkflowAdaptiveBackgrounds:
             require(plan is not None and plan['sourceSha256']==sh)
             c['plan']=plan
         return c
+    def result(self,packet):
+        require_workflow_entry(SERVICE)
+        require(exact(packet,('officialRequestId',)) and oid(packet['officialRequestId']))
+        rid=packet['officialRequestId'];b='background.layers.'+digest([TYPE,rid])
+        row=self.checkpoints.saved(b,'publish')
+        if row is None:raise FileNotFoundError('BACKGROUND_ADAPTIVE_NOT_PUBLISHED')
+        require(row.get('requestId')==rid and row.get('bundleId')==b)
+        return self.receipt(row)
     def reconcile(self,packet):
         require(exact(packet,('claim',)))
         c=self.binding(packet['claim']);b,s=c['bundleId'],c['stage']
@@ -198,6 +206,7 @@ WRITER='/v1/workflow/background-decomposition/publish'
 WORKFLOW_ROUTES=(
     ((PATH+'/readiness',),Route(SERVICE,'GET','BACKGROUND_ADAPTIVE',ready_response=lambda r:{'capability':'workflow.background-layer-decompose.v1','enabled':r})),
     ((PATH+'/read',),Route(SERVICE,'POST','BACKGROUND_ADAPTIVE',limit=16*1024,action=WorkflowAdaptiveBackgrounds.read)),
+    ((PATH+'/result',),Route(SERVICE,'POST','BACKGROUND_ADAPTIVE',limit=16*1024,action=WorkflowAdaptiveBackgrounds.result)),
     ((PATH+'/reconcile',),Route(SERVICE,'POST','BACKGROUND_ADAPTIVE',limit=16*1024,action=WorkflowAdaptiveBackgrounds.reconcile)),
     ((PATH+'/publish',),Route(SERVICE,'POST','BACKGROUND_ADAPTIVE',limit=4*((MAX_PACKAGE+2)//3)+256*1024,
         artifact=Artifact(WRITER,WorkflowAdaptiveBackgrounds.claim,WorkflowAdaptiveBackgrounds.prepare,
