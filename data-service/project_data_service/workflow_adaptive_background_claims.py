@@ -58,7 +58,7 @@ def bind_adaptive_claim(db,claim):
             for (prev,_role) in STAGES[:i]:
                 a=parsed[stage_key(prev)]
                 require(a['status']=='completed' and a['result_ref']==checkpoint(bundle,prev))
-            found=dict(requestId=request,bundleId=bundle,stage=stage,brief=p['scene'],title=p['title'],pinned=p['source'])
+            found=dict(requestId=request,bundleId=bundle,stage=stage,brief=p['scene'],title=p['title'],pinned=p['source'],publishedAt=r['registered_at'])
         prior=tid
     require(found is not None)
     return found

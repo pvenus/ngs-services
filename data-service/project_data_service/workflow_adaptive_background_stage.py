@@ -8,7 +8,7 @@ import stat
 import tempfile
 
 from .workflow_adaptive_background_claims import bind_adaptive_claim, checkpoint, digest, exact, hex64, require
-from .workflow_framework import strict_json, require_workflow_entry
+from .workflow_framework import Artifact, Route, strict_json, require_workflow_entry
 
 SERVICE='workflow_adaptive_backgrounds'
 MAX_PNG=16*1024*1024
@@ -181,7 +181,8 @@ class WorkflowAdaptiveBackgrounds:
         b,s=c['bundleId'],c['stage']
         for k,raw in files.items():self.checkpoints.put(b,k,raw)
         if s=='publish':
-            row['proof']=self.publish_package(c,row,lambda key:self.checkpoints.png(b,key))
+            design=strict_json(_bytes(self.checkpoints.dir(b)/'design.json',64*1024))
+            row['proof']=self.publish_package(c,row,design,lambda key:self.checkpoints.png(b,key))
             expected=row['proof']
             require(expected.get('bundleId')==b and expected.get('officialRequestId')==c['requestId'] and
                     expected.get('sourceSha256')==row['sourceSha256'] and expected.get('status')=='published')
@@ -189,4 +190,27 @@ class WorkflowAdaptiveBackgrounds:
         return self.receipt(row)
     def verify(self,prepared,receipt):
         c,_,_=prepared
-        return receipt if self.receipt(self.checkpoints.saved(c['bundleId'],c['stage']))==receipt else None
+        require(self.receipt(self.checkpoints.saved(c['bundleId'],c['stage']))==receipt)
+        return receipt
+
+PATH='/v1/background-layers/adaptive-workflow'
+WRITER='/v1/workflow/background-decomposition/publish'
+WORKFLOW_ROUTES=(
+    ((PATH+'/readiness',),Route(SERVICE,'GET','BACKGROUND_ADAPTIVE',ready_response=lambda r:{'capability':'workflow.background-layer-decompose.v1','enabled':r})),
+    ((PATH+'/read',),Route(SERVICE,'POST','BACKGROUND_ADAPTIVE',limit=16*1024,action=WorkflowAdaptiveBackgrounds.read)),
+    ((PATH+'/reconcile',),Route(SERVICE,'POST','BACKGROUND_ADAPTIVE',limit=16*1024,action=WorkflowAdaptiveBackgrounds.reconcile)),
+    ((PATH+'/publish',),Route(SERVICE,'POST','BACKGROUND_ADAPTIVE',limit=4*((MAX_PACKAGE+2)//3)+256*1024,
+        artifact=Artifact(WRITER,WorkflowAdaptiveBackgrounds.claim,WorkflowAdaptiveBackgrounds.prepare,
+                          WorkflowAdaptiveBackgrounds.persist,WorkflowAdaptiveBackgrounds.verify))),
+)
+def publish_with_filex(open_writer,c,row,design,read):
+    manifest=row['manifest']
+    keys={a['sha256'] for a in manifest['assets']}
+    files={k:read(k) for k in keys}
+    require(sum(map(len,files.values()))<=MAX_PACKAGE)
+    packet=dict(parentId=c['requestId'],title=c['title'],scene=c['brief'],source=c['pinned'],
+                layers=manifest['layers'],assets=manifest['assets'],decomposition=manifest['decomposition'],
+                masterSha256=row['masterSha256'],publishedAt=c['publishedAt'])
+    with open_writer() as t:
+        return t.call('POST',WRITER,{'packet':packet,'master':design,
+                                    'files':{k:_encoded(raw) for k,raw in files.items()}})

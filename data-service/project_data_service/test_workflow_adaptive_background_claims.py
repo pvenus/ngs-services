@@ -10,8 +10,8 @@ class Claims(unittest.TestCase):
         self.req='request.official.'+'a'*64
         p=dict(schemaVersion=SCHEMA,projectId='binari',title='새 원본',scene='대숲 산문',source=None)
         self.h=digest(p); self.b='background.layers.'+digest([TYPE,self.req])
-        self.db.execute('create table workflow_runs(official_request_id,state,reason,project_id,request_type,schema_version,payload,payload_sha256)')
-        self.db.execute('insert into workflow_runs values (?,?,?,?,?,?,?,?)',(self.req,'planned',None,'binari',TYPE,SCHEMA,json.dumps(p,ensure_ascii=False,sort_keys=True,separators=(',',':')),self.h))
+        self.db.execute('create table workflow_runs(official_request_id,state,reason,project_id,request_type,schema_version,payload,payload_sha256,registered_at)')
+        self.db.execute('insert into workflow_runs values (?,?,?,?,?,?,?,?,?)',(self.req,'planned',None,'binari',TYPE,SCHEMA,json.dumps(p,ensure_ascii=False,sort_keys=True,separators=(',',':')),self.h,100))
         self.db.execute('create table workflow_tasks(official_request_id,task_key,task_id,worker_type,task_type,depends_on_task_id,task_input,status,result_ref,updated_at)')
         prior=None
         for i,(s,w) in enumerate(STAGES):

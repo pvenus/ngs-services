@@ -86,3 +86,19 @@ def publish_adaptive_set(store, packet, asset_reader, verify_pixels=verify_exact
     return dict(schemaVersion='ngs.background-layer-decomposition-publication.v1',officialRequestId=parent,
         bundleId=bid,sourceSha256=spec['sourceSha256'],manifestSha256=entry['sha256'],status='published',
         layerCount=len(parts),mismatchedPixels=0)
+
+ADAPTIVE_ROUTE='/v1/workflow/background-decomposition/publish'
+MAX_PACKAGE=48*1024*1024
+ADAPTIVE_BODY_MAX=4*((MAX_PACKAGE+2)//3)+256*1024
+
+def adaptive_http_publish(store,body):
+    from background_layer_store import decode_png,call
+    need(exact(body,('packet','master','files')) and type(body['packet']) is dict and type(body['files']) is dict)
+    p=body['packet'];master=body['master']
+    need(oid(p.get('parentId')) and valid_pin(master) and p.get('masterSha256')==master['sha256'] and len(body['files'])<=27)
+    imgs={k:decode_png(v) for k,v in body['files'].items()}
+    need(sum(map(len,imgs.values()))<=MAX_PACKAGE and all(digest(k) and sha(v)==k for k,v in imgs.items()))
+    need(type(p.get('assets')) is list and set(imgs)=={a['sha256'] for a in p['assets']})
+    proof=call(store,'pin',{'officialRequestId':p['parentId'],'design':master})
+    need(proof==master)
+    return publish_adaptive_set(store,p,lambda sha256,size:imgs[sha256])
