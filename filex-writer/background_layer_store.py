@@ -116,7 +116,7 @@ def decode_png(b64):
 
 def slot_valid(p):
     return (type(p) is dict and bundle(p.get('bundleId')) and oid(p.get('parentId')) and
-            type(p.get('index')) is int and 0 <= p['index'] <= 10 and layer_id(p.get('id')))
+            type(p.get('index')) is int and 0 <= p['index'] <= 11 and layer_id(p.get('id')))
 
 
 def receipt_for(slot, png, proof):
@@ -152,8 +152,14 @@ SPLIT_SEVEN_SLOTS=(*SPLIT_SIX_SLOTS[:2],('near-backdrop','middle'),*SPLIT_SIX_SL
 SPLIT_SLOTS={'split-six':SPLIT_SIX_SLOTS,'split-seven':SPLIT_SEVEN_SLOTS,'split-seven-far':SPLIT_SEVEN_SLOTS,'vision-six':SPLIT_SIX_SLOTS,'vision-seven':SPLIT_SEVEN_SLOTS}
 VISION_GROUPS=('vision-six','vision-seven')
 FRESH_SLOTS=(('far','far'),('middle','middle'),('near','near'),*SPLIT_SEVEN_SLOTS)
-FRESH_INPUT=(None,0,0,0,1,1,1,2,2,3,3)
 FRESH_PROPS_FIRST=(*FRESH_SLOTS[:6],FRESH_SLOTS[7],FRESH_SLOTS[6],*FRESH_SLOTS[8:])
+FRESH_WITH_BACKDROP=(*FRESH_PROPS_FIRST[:6],('middle-background','middle'),*FRESH_PROPS_FIRST[6:])
+FRESH_DRAW=(*SPLIT_SEVEN_SLOTS[:3],('middle-background','middle'),*SPLIT_SEVEN_SLOTS[3:])
+FRESH_SEQUENCE=(FRESH_SLOTS,FRESH_PROPS_FIRST,FRESH_WITH_BACKDROP)
+def fresh_input(layer_id):
+    if layer_id in ('far','middle','near'):return 0
+    if layer_id in ('sky','distant-scenery','near-backdrop'):return 1
+    return 2 if layer_id.startswith('middle-') else 3
 # QHD composition coordinates, not source image dimensions. Historical padded files omit this.
 FRESH_FAR_PLACEMENT={
     'sky':(0,'top'),
@@ -221,8 +227,8 @@ def publish_image(store, packet):
             need(parent['receipt']['sha256']==pins[0] and slot['originalSha256']==pins[split_source_index(group,slot['index'])])
         elif source_slot is not None:
             i=slot['index']
-            need(not split and ratio is None and 4<=i<=10 and type(source_slot)is int and source_slot==FRESH_INPUT[i] and
-                 (slot['id'],slot['role']) in (FRESH_SLOTS[i-1],FRESH_PROPS_FIRST[i-1]) and pin['categoryId']==MASTER)
+            need(not split and ratio is None and 4<=i<=11 and type(source_slot)is int and source_slot==fresh_input(slot['id']) and
+                 any(len(seq)>=i and seq[i-1]==(slot['id'],slot['role']) for seq in FRESH_SEQUENCE) and pin['categoryId']==MASTER)
             source, _=read_image(store,{'bundleId':slot['bundleId'],'parentId':slot['parentId'],
                                        'index':source_slot,'id':FRESH_SLOTS[source_slot-1][0]})
             need(source['receipt']['sha256']==slot['originalSha256'])
@@ -254,7 +260,7 @@ def publish_set(store,packet):
          type(packet['expectedRevision']) is int and packet['expectedRevision']>=0 and type(packet['publishedAt'])is int and
          packet['publishedAt']>0 and type(packet['title'])is str and 0<len(packet['title'])<=105 and
          type(packet['scene'])is str and 0<len(packet['scene'])<=1400 and type(packet['layers'])is list and
-         (1 if grouped else 2)<=len(packet['layers'])<=(7 if packet.get('depthGroup') in ('split-seven','split-seven-far','vision-seven') else 6 if grouped else 10))
+         (1 if grouped else 2)<=len(packet['layers'])<=(7 if packet.get('depthGroup') in ('split-seven','split-seven-far','vision-seven') else 6 if grouped else 11))
     layers=packet['layers'];assets=[];original=None;master=None;split_pins=None
     need(all(exact(layer,('id','role','direction')) and layer_id(layer['id']) and layer['id']!='original' and
              layer['role'] in ROLES[1:] and type(layer['direction'])is str and 0<len(layer['direction'])<=650 for layer in layers))
@@ -271,7 +277,7 @@ def publish_set(store,packet):
                  [l['role'] for l in layers]==(
                   ['far']+['middle']*(len(layers)-1) if group=='far' else ['near']*len(layers)) and
                  [l['id'] for l in layers]==[f'{group}-{i:02d}' for i in range(1,len(layers)+1)])
-    fresh=not grouped and tuple((l['id'],l['role']) for l in layers) in (FRESH_SLOTS,FRESH_PROPS_FIRST)
+    fresh=not grouped and tuple((l['id'],l['role']) for l in layers) in FRESH_SEQUENCE
     need(len(layers)<=6 or grouped or fresh)
     names=[v['id'] for v in layers]
     indices=[ROLES.index(v['role']) for v in layers]
@@ -279,7 +285,7 @@ def publish_set(store,packet):
     for index,layer in enumerate([{'id':'original','role':'original'},*layers]):
         slot={**{k:packet[k] for k in ('parentId','bundleId')},'index':index,'id':layer['id']}
         saved, raw = read_image(store,slot);receipt=saved['receipt']
-        want=assets[FRESH_INPUT[index]]['sha256'] if fresh and index else split_pins[split_source_index(group,index)] if split_pins and index else original
+        want=assets[fresh_input(layer['id'])]['sha256'] if fresh and index else split_pins[split_source_index(group,index)] if split_pins and index else original
         need(saved['role']==layer['role'] and receipt['originalSha256']==want and saved.get('aspectRatio')==(ratio if index else None) and
              (index==0 or receipt['masterSha256']==master))
         if index==0:original,master=receipt['sha256'],receipt['masterSha256']
@@ -297,8 +303,8 @@ def publish_set(store,packet):
         row['previewAssets']=assets[1:4]
         by_layer={l['id']:l for l in layers[3:]}
         by_asset={a['id']:a for a in assets[4:]}
-        row['layers']=[by_layer[layer_id_] for layer_id_,_ in SPLIT_SEVEN_SLOTS]
-        row['assets']=[assets[0],*(by_asset[layer_id_] for layer_id_,_ in SPLIT_SEVEN_SLOTS)]
+        row['layers']=[by_layer[layer_id_] for layer_id_,_ in FRESH_DRAW if layer_id_ in by_layer]
+        row['assets']=[assets[0],*(by_asset[layer_id_] for layer_id_,_ in FRESH_DRAW if layer_id_ in by_asset)]
     if grouped:
         need(original==reference['sha256'])
         row.update(depthGroup=group,reference=reference)

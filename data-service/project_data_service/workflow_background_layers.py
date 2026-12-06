@@ -28,11 +28,17 @@ MAX_BODY=4*((MAX_BYTES+2)//3)+16*1024
 FRESH_SLOTS=(('far','far'),('middle','middle'),('near','near'),('sky','far'),
              ('distant-scenery','middle'),('near-backdrop','middle'),('middle-path','middle'),
              ('middle-props','middle'),('near-path','near'),('near-props','near'))
-FRESH_SOURCE=(None,0,0,0,1,1,1,2,2,3,3)
 FRESH_PROPS_FIRST=(*FRESH_SLOTS[:6],FRESH_SLOTS[7],FRESH_SLOTS[6],*FRESH_SLOTS[8:])
+FRESH_DRAW=(*FRESH_SLOTS[:6],('middle-background','middle'),*FRESH_SLOTS[6:])
+FRESH_WITH_BACKDROP=(*FRESH_PROPS_FIRST[:6],('middle-background','middle'),*FRESH_PROPS_FIRST[6:])
+FRESH_SEQUENCE=(FRESH_SLOTS,FRESH_PROPS_FIRST,FRESH_WITH_BACKDROP)
+def fresh_source(layer_id):
+    if layer_id in ('far','middle','near'):return 0
+    if layer_id in ('sky','distant-scenery','near-backdrop'):return 1
+    return 2 if layer_id.startswith('middle-') else 3
 NATIVE_FAR_INDICES=(4,5,6)
 def is_fresh(p):
-    return not any(k in p for k in ('depthGroup','reference')) and tuple((r['id'],r['role']) for r in p['layers']) in (FRESH_SLOTS,FRESH_PROPS_FIRST)
+    return not any(k in p for k in ('depthGroup','reference')) and tuple((r['id'],r['role']) for r in p['layers']) in FRESH_SEQUENCE
 
 SPLIT_GROUPS=('split-six','split-seven','split-seven-far',*VISION_GROUPS)
 def split_source_index(group,index):
@@ -92,7 +98,7 @@ def checked_image(db,request_id):
 
 def single_graph(db,request_id):
     run,parent=planned(db,request_id,(CREATE,UPDATE))
-    rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 12',(request_id,)).fetchall()
+    rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 13',(request_id,)).fetchall()
     desired=[{'id':'original','role':'original','direction':parent['scene']},*parent['layers']]
     need(len(rows)==len(desired))
     by_id={r['task_id']:r for r in rows}
@@ -184,7 +190,7 @@ class WorkflowBackgroundLayers:
         known=[];fresh=is_fresh(parent)
         for task,slot in graph[:index+1]:
             i=slot['index']
-            pinned_hash=known[FRESH_SOURCE[i]] if fresh and i else subset[split_source_index(parent['depthGroup'],i)][1]['sha256'] if subset and i else original
+            pinned_hash=known[fresh_source(slot["id"])] if fresh and i else subset[split_source_index(parent['depthGroup'],i)][1]['sha256'] if subset and i else original
             prior_hash=pinned_hash if subset and i==1 else previous
             inp={**slot,'masterSha256':master,'originalSha256':pinned_hash,'previousSha256':prior_hash,
                  **({'nativeFar':True} if fresh and i in NATIVE_FAR_INDICES else {})}
@@ -309,9 +315,10 @@ class WorkflowBackgroundLayers:
             proof=self.store('set',{**grouped,'parentId':request_id,'bundleId':bundle,'expectedRevision':prior,
                 'title':parent['title'],'scene':parent['scene'],'layers':parent['layers'],'publishedAt':max(1,row['registered_at'])})
             expected_hashes=[r['sha256'] for r in receipts]
-            if tuple((l['id'],l['role']) for l in parent['layers'])==FRESH_PROPS_FIRST:
-                # Publication stays in drawing order (ground, then props), not execution order.
-                expected_hashes[7],expected_hashes[8]=expected_hashes[8],expected_hashes[7]
+            if is_fresh(parent):
+                # Composition order is independent of the exact sequential execution graph.
+                by_id={layer['id']:receipt['sha256'] for layer,receipt in zip(parent['layers'],receipts[1:])}
+                expected_hashes=[receipts[0]['sha256'],*(by_id[id_] for id_,_ in FRESH_DRAW if id_ in by_id)]
             need(proof['id']==bundle and proof['officialRequestId']==request_id and proof['revision']==prior+1 and
                  ([proof['assets'][0]['sha256'],*[a['sha256'] for a in proof.get('previewAssets',[])],*[a['sha256'] for a in proof['assets'][1:]]]
                   ==expected_hashes))
@@ -336,7 +343,7 @@ class WorkflowBackgroundLayers:
                     if owner.get('depthGroup') in SPLIT_GROUPS:
                         slot,proof=self.split_source_proofs(owner)[split_source_index(owner['depthGroup'],inp['index'])]
                     else:
-                        slot,proof=self.prior(inp['parentId'],FRESH_SOURCE[inp['index']] if is_fresh(owner) else 0)
+                        slot,proof=self.prior(inp['parentId'],fresh_source(inp["id"]) if is_fresh(owner) else 0)
                     need(proof['sha256']==inp['originalSha256'])
                     out['reference']=self.reference_bytes(slot,proof)
                     if is_fresh(owner) and inp['index'] in (2,3):
@@ -389,7 +396,7 @@ class WorkflowBackgroundLayers:
         if inp['index']:
             _,parent=self.parent(inp['parentId'])
             if is_fresh(parent) and inp['index']>=4:
-                slot['sourceSlot']=FRESH_SOURCE[inp['index']]
+                slot['sourceSlot']=fresh_source(inp['id'])
             if inp.get('nativeFar') is True:
                 slot['nativeFar']=True
             if parent.get('depthGroup') in SPLIT_GROUPS:
