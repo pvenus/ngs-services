@@ -143,17 +143,36 @@ class WorkflowBackgroundLayers:
     def single_inputs(self,request_id,index):
         with self.planner.snapshot() as db:
             _,graph=single_graph(db,request_id)
+            _,parent=planned(db,request_id,(CREATE,UPDATE))
+        subset=self.split_source_proofs(parent) if parent.get('depthGroup')=='split-six' else None
         master=self.pin(request_id)['sha256']
         original=previous=None
         for task,slot in graph[:index+1]:
             i=slot['index']
-            inp={**slot,'masterSha256':master,'originalSha256':original,'previousSha256':previous}
+            pinned_hash=subset[(i+1)//2][1]['sha256'] if subset and i else original
+            prior_hash=pinned_hash if subset and i==1 else previous
+            inp={**slot,'masterSha256':master,'originalSha256':pinned_hash,'previousSha256':prior_hash}
             if i==index:return inp
             need(task['status']=='completed' and task['result_ref']==result_ref(inp))
             proof=self.image_proof(inp)
             if i==0:original=proof['sha256']
             previous=proof['sha256']
         raise ValueError('BACKGROUND_LAYER_INDEX_INVALID')
+
+    def split_source_proofs(self,parent):
+        pin=parent['reference']
+        run,source=self.parent(pin['officialRequestId'])
+        need(run['reason']=='RS_COMPLETED' and not source.get('depthGroup') and not source.get('reference') and
+             [(layer['id'],layer['role']) for layer in source['layers']]==[(r,r) for r in ('far','middle','near')])
+        proofs=[self.prior(pin['officialRequestId'],index) for index in range(4)]
+        need(all(slot['bundleId']==pin['bundleId'] for slot,_ in proofs) and proofs[0][1]['sha256']==pin['sha256'])
+        return proofs
+
+    def reference_bytes(self,source,proof):
+        raw=self.store('source',{k:source[k] for k in SLOT_KEYS})
+        digest_value=proof['sha256']
+        need(raw['receipt']==proof and sha256(base64.b64decode(raw['base64'],validate=True)).hexdigest()==digest_value)
+        return {'sha256':digest_value,'assetId':digest_value+'.png','base64':raw['base64']}
 
     def shared_reference(self,parent):
         pin=parent.get('reference')
@@ -163,9 +182,7 @@ class WorkflowBackgroundLayers:
         need(run['reason']=='RS_COMPLETED')
         source,proof=self.prior(pin['officialRequestId'],0)
         need(source['bundleId']==pin['bundleId'] and proof['sha256']==pin['sha256'])
-        raw=self.store('source',{k:source[k] for k in SLOT_KEYS})
-        need(raw['receipt']==proof and sha256(base64.b64decode(raw['base64'],validate=True)).hexdigest()==pin['sha256'])
-        return {'sha256':pin['sha256'],'assetId':pin['sha256']+'.png','base64':raw['base64']}
+        return self.reference_bytes(source,proof)
 
     def image_proof(self,p):
         saved=self.store('result',{k:p[k] for k in SLOT_KEYS},missing=True)
@@ -259,12 +276,13 @@ class WorkflowBackgroundLayers:
             if op=='read':
                 out={'input':inp,'design':self.current_pin(inp['parentId'])}
                 if inp['index']:
-                    parent,_=self.prior(inp['parentId'],0)
-                    raw=self.store('source',{k:parent[k] for k in SLOT_KEYS})
-                    digest_value=inp['originalSha256']
-                    need(raw['receipt']['sha256']==digest_value and
-                         sha256(base64.b64decode(raw['base64'],validate=True)).hexdigest()==digest_value)
-                    out['reference']={'sha256':digest_value,'assetId':digest_value+'.png','base64':raw['base64']}
+                    _,owner=self.parent(inp['parentId'])
+                    if owner.get('depthGroup')=='split-six':
+                        slot,proof=self.split_source_proofs(owner)[(inp['index']+1)//2]
+                    else:
+                        slot,proof=self.prior(inp['parentId'],0)
+                    need(proof['sha256']==inp['originalSha256'])
+                    out['reference']=self.reference_bytes(slot,proof)
                 elif reuse:out['reference']=self.shared_reference(reuse)
                 return out
             if op=='reconcile':return self.image_proof(inp)
@@ -306,6 +324,10 @@ class WorkflowBackgroundLayers:
         if inspect_background_layer_png(raw,inp.get('aspectRatio'))['alpha']!=expected:
             raise ValueError('BACKGROUND_LAYER_ALPHA_MISMATCH')
         slot={k:inp[k] for k in (*SLOT_KEYS,'role','masterSha256','originalSha256','aspectRatio') if k in inp}
+        if inp['index']:
+            _,parent=self.parent(inp['parentId'])
+            if parent.get('depthGroup')=='split-six':
+                slot['splitReference']=parent['reference']
         return slot,inp,data
 
     def persist_publication(self,prepared):

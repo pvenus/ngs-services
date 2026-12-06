@@ -27,12 +27,17 @@ const publicKeys=['schemaVersion','projectId','title','scene','layers'];
 const updateKeys=[...publicKeys,'targetId','expectedRevision'];
 const groupedKeys=['depthGroup','reference'];
 export const layerAspectRatios=Object.freeze(['2:1','3:1','4:1']);
-export const backgroundDepthGroups=Object.freeze(['far','near']);
+export const splitSixRoles=Object.freeze([
+ ['sky','far'],['distant-scenery','middle'],['middle-path','middle'],['middle-props','middle'],['near-path','near'],['near-props','near'],
+].map(Object.freeze));
+export const backgroundDepthGroups=Object.freeze(['far','near','split-six']);
 export const depthLayerRole=(group,index)=>group==='far'?(index===0?'far':'middle'):'near';
 function validGroup(v){
  const ref=v.reference;
  return backgroundDepthGroups.includes(v.depthGroup)&&exact(ref,['bundleId','officialRequestId','sha256'])&&setId(ref.bundleId)&&layerOfficial(ref.officialRequestId)&&layerHash(ref.sha256)&&
-  Array.isArray(v.layers)&&v.layers.length>=1&&v.layers.length<=6&&v.layers.every((row,i)=>row?.role===depthLayerRole(v.depthGroup,i)&&row.id===v.depthGroup+'-0'+(i+1));
+  Array.isArray(v.layers)&&v.layers.length>=1&&v.layers.length<=6&&(v.depthGroup==='split-six'?!Object.hasOwn(v,'aspectRatio')&&v.layers.length===6&&
+   v.layers.every((row,i)=>row?.id===splitSixRoles[i][0]&&row?.role===splitSixRoles[i][1]):
+   v.layers.every((row,i)=>row?.role===depthLayerRole(v.depthGroup,i)&&row.id===v.depthGroup+'-0'+(i+1)));
 }
 const imageKeys=['schemaVersion','projectId','parentId','bundleId','masterConceptId','masterSha256','index','id','role','title','direction','originalSha256','previousSha256'];
 
@@ -41,7 +46,7 @@ export function validateLayer(type,v,project='binari'){
  const base=type===layerCreateType?publicKeys:type===layerUpdateType?updateKeys:imageKeys;
  const ratio=Object.hasOwn(v??{},'aspectRatio');
  const expected=[...base,...(grouped?groupedKeys:[]),...(ratio?['aspectRatio']:[])];
- if(!layerTypes.includes(type)||!exact(v,expected)||grouped&&!validGroup(v)||ratio&&(!layerAspectRatios.includes(v.aspectRatio)||!grouped&&(type!==layerImageType||v.index===0))||
+ if(v?.depthGroup==='split-six'&&type!==layerCreateType||!layerTypes.includes(type)||!exact(v,expected)||grouped&&!validGroup(v)||ratio&&(!layerAspectRatios.includes(v.aspectRatio)||!grouped&&(type!==layerImageType||v.index===0))||
     v.projectId!==project||project!=='binari'||v.schemaVersion!==layerSchemas[type]||!text(v.title,105))throw Error(layerInvalid);
  if(type===layerImageType){
   if(!layerOfficial(v.parentId)||!setId(v.bundleId)||v.masterConceptId!==layerMasterConceptId||!layerHash(v.masterSha256)||
@@ -78,7 +83,7 @@ const literal=constValue=>({const:constValue});
 const object=properties=>({type:'object',properties,required:Object.keys(properties),additionalProperties:false});
 const string=(maxLength)=>({type:'string',minLength:1,maxLength});
 const digestSchema={type:'string',pattern:'^[a-f0-9]{64}$'};
-const groupFields={depthGroup:{enum:['far','near']},reference:object({
+const groupFields={depthGroup:{enum:['far','near','split-six']},reference:object({
  bundleId:{type:'string',pattern:'^background[.]layers[.][a-f0-9]{64}$'},
  officialRequestId:{type:'string',pattern:'^request[.]official[.][a-f0-9]{64}$'},sha256:digestSchema})};
 const publicSchema=fields=>({anyOf:[object(fields),...([false,true].map(ratio=>object({...fields,...groupFields,layers:{...fields.layers,minItems:1},...(ratio?{aspectRatio:{enum:layerAspectRatios}}:{})}))) ]});
