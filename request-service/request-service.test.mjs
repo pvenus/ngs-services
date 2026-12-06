@@ -1389,3 +1389,20 @@ test('OPS lists the layer set title and labels each already-registered child wit
   const row=byId.get(idByRole.get(role));assert.equal(row.targetName,title+' · '+label);assert.equal(row.targetNpcId,bundleId);
  }
 });
+
+test('OPS lists the stored title for adaptive background decomposition after planning',async t=>{
+ const {requestType,schemaVersion}=await import('../workflow-planner/adaptive-background-plan.mjs');
+ const {directory}=folder(t);
+ const inbox=openOfficialInbox(directory,{backgroundLayerEnabled:true,verifyBackgroundLayerChild:async()=>true});
+ t.after(()=>inbox.close());
+ const payload={schemaVersion,projectId:'binari',title:'대숲 너머 묵은 산문 · 원본 분리 검증',scene:'산길 끝의 오래된 문',source:null};
+ const {officialRequestId}=inbox.register({sourceId:'local',requestType,idempotencyKey:'adaptive-layer-ops-title',payload});
+ for(const status of ['registered','planned']){
+  if(status==='planned')inbox.updateStatus({officialRequestId,status});
+  const row=inbox.list({}).requests.find(r=>r.officialRequestId===officialRequestId);
+  assert.equal(row.targetName,payload.title);
+  assert.equal(row.targetNpcId,officialRequestId);
+  assert.equal(row.status,status);
+  assert.equal(Object.hasOwn(row,'payload'),false);
+ }
+});
