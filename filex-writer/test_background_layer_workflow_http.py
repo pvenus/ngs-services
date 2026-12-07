@@ -71,7 +71,8 @@ const continuation=process.argv[7]==='scene-continuation'||twoPlate;
 const staged=continuation||['staged-depth','depth-tabs','depth-mid-three','depth-skip-test'].includes(process.argv[7]);
 const depthTabs=process.argv[7]==='depth-tabs'||stagedMiddleThree;
 async function drive(requestType,payload) {
- const whole=payload.layers[1]?.id==='whole-ground';
+ const variant=payload.depthGroup==='regenerate-three'&&payload.layers[1]?.id==='whole-ground';
+ const whole=!variant&&payload.layers[1]?.id==='whole-ground';
  const sheet=payload.depthGroup==='detail-prop-sheet';
  const stagedParent=staged&&!payload.reference&&!whole;
  const parent=inbox.register({sourceId:'local',requestType,idempotencyKey:'layer-fixture-'+count,payload});
@@ -93,7 +94,7 @@ async function drive(requestType,payload) {
     taskId:tasks[index+1].task_id,pds,renderBackgroundLayer:async()=>assert.fail('early dispatch')});
    assert.equal(early.state,'not_claimable');
   }
-  const image=readFileSync(sheet?fixtureDir+'/'+[0,17,21,22][index]+'.png':fixtureDir+'/'+((fresh?32:payload.depthGroup==='vision-seven'?24:payload.depthGroup?.startsWith('split-')?16:count*4)+index)+'.png');
+  const image=readFileSync(sheet?fixtureDir+'/'+[0,17,21,47][index]+'.png':variant?fixtureDir+'/'+(48+index)+'.png':fixtureDir+'/'+((fresh?32:payload.depthGroup==='vision-seven'?24:payload.depthGroup?.startsWith('split-')?16:count*4)+index)+'.png');
   if(!index&&!payload.reference)original=(await import('node:crypto')).createHash('sha256').update(image).digest('hex');
   const elapseRetry=()=>assert.equal(store.db.prepare(
    "UPDATE workflow_tasks SET updated_at=updated_at-601000 WHERE task_id=? AND status='failed'"
@@ -142,8 +143,8 @@ async function drive(requestType,payload) {
       assert.equal(data.design.categoryId,visionLayerMasterConceptId);
       assert.match(data.prompt,/같은 장소/);
      }
-     const expected=sheet?createHash('sha256').update(readFileSync(fixtureDir+'/'+[0,5,5,7][index]+'.png')).digest('hex'):payload.depthGroup==='regenerate-three'?
-      createHash('sha256').update(readFileSync(fixtureDir+'/'+[0,1,3,2][index]+'.png')).digest('hex'):fresh?createHash('sha256').update(readFileSync(fixtureDir+'/'+(32+(withMid?[0,0,0,0,1,1,1,2,2,2,3,3]:[0,0,0,0,1,1,1,2,2,3,3])[index])+'.png')).digest('hex'):
+     const expected=sheet?createHash('sha256').update(readFileSync(fixtureDir+'/'+[0,49,49,51][index]+'.png')).digest('hex'):payload.depthGroup==='regenerate-three'?
+      createHash('sha256').update(readFileSync(fixtureDir+'/'+(variant?[0,5,6,7]:[0,1,3,2])[index]+'.png')).digest('hex'):fresh?createHash('sha256').update(readFileSync(fixtureDir+'/'+(32+(withMid?[0,0,0,0,1,1,1,2,2,2,3,3]:[0,0,0,0,1,1,1,2,2,3,3])[index])+'.png')).digest('hex'):
        payload.depthGroup==='vision-seven'?
        createHash('sha256').update(readFileSync(fixtureDir+'/'+(16+index)+'.png')).digest('hex'):
        payload.depthGroup?.startsWith('split-')?
@@ -216,11 +217,15 @@ try{
    sceneReference:{bundleId:target,officialRequestId:base.officialRequestId,sha256:base.originalSha256,viewpoint:'대문 안에서 집을 바라봄'}});
   assert.notEqual(follow.originalSha256,base.originalSha256);
   assert.notEqual(follow.bundleId,target);
+  const pin=value=>({bundleId:value.bundleId,officialRequestId:value.officialRequestId,sha256:value.originalSha256});
+  const variation=propSheet?await drive(layerCreateType,{...source,title:'폐가 앞마당 영안',scene:'같은 구도의 별도 세트',
+   depthGroup:'regenerate-three',reference:pin(follow),layers:groundPropSlots.map(([id,role])=>({id,role,direction:'요청별 미세 변형'}))}):null;
+  assert.ok(!variation||variation.bundleId!==follow.bundleId&&variation.originalSha256===follow.originalSha256);
   const detail=propSheet?await drive(layerCreateType,{...source,title:'프랍 시트',scene:'통프랍 시트만',
-   depthGroup:'detail-prop-sheet',reference:{bundleId:follow.bundleId,officialRequestId:follow.officialRequestId,sha256:follow.originalSha256},
+   depthGroup:'detail-prop-sheet',reference:pin(variation),
    layers:[{id:'sky',role:'far',direction:'하늘'}, {id:'distant-scenery',role:'middle',direction:'나머지 원경'}, {id:'prop-sheet',role:'near',direction:'원본 채도 고정'}]}):null;
   assert.ok(!detail||detail.count===4);
-  console.log(JSON.stringify({target,continuation:follow.bundleId,detail:detail?.bundleId}));
+  console.log(JSON.stringify({target,continuation:follow.bundleId,detail:detail?.bundleId,variation:variation?.bundleId}));
  }else if(depthTabs){
   const regenerate=await drive(layerCreateType,{...source,title:'3단 재생성',depthGroup:'regenerate-three',
    reference:{bundleId:target,officialRequestId:base.officialRequestId,sha256:base.originalSha256},
@@ -441,6 +446,23 @@ class BackgroundLayerFixture(UnifiedFixture):
         for i in range(24):
             shape=(640,320) if 9<=i<=11 else (900,300) if 13<=i<=14 else (2560,1440)
             (self.root/f'{i}.png').write_bytes(png(i,(i%4>=2 or i>=13) if i<16 else i>=18,shape))
+        if prop_sheet:
+            for i in range(48,52):
+                (self.root/f'{i}.png').write_bytes(png(i,i>=50))
+            from background_prop_sheet import struct, zlib
+            def chunk(tag, data):
+                return struct.pack('>I',len(data))+tag+data+struct.pack('>I',zlib.crc32(tag+data))
+            w,h=2560,1440
+            rows=[]
+            for y in range(h):
+                line=bytearray(w*4)
+                if 30<=y<550:line[160*4:2400*4]=b'\x80\x40\x20\xff'*(2400-160)
+                if 700<=y<1280:
+                    for x1,x2 in ((80,1000),(1500,2400)):
+                        line[x1*4:x2*4]=b'\x40\x50\x30\xff'*(x2-x1)
+                rows.append(b'\0'+line)
+            atlas=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(b''.join(rows)))+chunk(b'IEND',b'')
+            (self.root/'47.png').write_bytes(atlas)
         if detail_mid:
             (self.root/'24.png').write_bytes(png(24,True))
         if vision:
@@ -453,13 +475,13 @@ class BackgroundLayerFixture(UnifiedFixture):
             (workers/'workflow-production/image/background-layer-worker.mjs').as_uri(),str(self.root),'fresh' if fresh else 'split-only' if split_only else 'legacy','whole-plates-sheet' if prop_sheet else 'whole-plates-empty' if no_props else 'whole-plates' if two_plate else 'scene-continuation' if continuation else 'depth-skip-test' if skip_absent else 'depth-mid-three' if detail_mid else 'depth-tabs' if depth_tabs else 'staged-depth' if staged else 'middle-background' if with_mid else 'props-first' if props_first else 'shared-far' if shared_far else 'vision-seven' if vision else 'split-seven' if seven else ''],
             cwd=REPO,capture_output=True,timeout=180,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
-        self.assertEqual(len(live_writer_checks),12 if prop_sheet else 8 if continuation else (17 if detail_mid else 15) if depth_tabs else (12 if with_mid else 11) if fresh else (20 if vision else 12 if seven else 11) if split_only else 15)
+        self.assertEqual(len(live_writer_checks),16 if prop_sheet else 8 if continuation else (17 if detail_mid else 15) if depth_tabs else (12 if with_mid else 11) if fresh else (20 if vision else 12 if seven else 11) if split_only else 15)
         summary=json.loads(result.stdout)
         target=summary['target'];root=self.data/'cinematics'/'background-layer-sets'
         catalog=json.loads((root/'meta'/'content.json').read_bytes())
         self.assertEqual(catalog['schemaVersion'],'ngs.background-layer-folder-catalog.v1')
         if continuation:
-            self.assertEqual(set(catalog['itemIds']),{target,summary['continuation'],*([summary['detail']] if prop_sheet else [])})
+            self.assertEqual(set(catalog['itemIds']),{target,summary['continuation'],*([summary['detail'],summary['variation']] if prop_sheet else [])})
             first=json.loads((root/target/'source.json').read_bytes())
             later=json.loads((root/summary['continuation']/'source.json').read_bytes())
             self.assertNotEqual(first['assets'][0]['sha256'],later['assets'][0]['sha256'])
@@ -469,7 +491,14 @@ class BackgroundLayerFixture(UnifiedFixture):
             if prop_sheet:
                 detail=json.loads((root/summary['detail']/'source.json').read_bytes())
                 self.assertEqual(detail['depthGroup'],'detail-prop-sheet')
-                self.assertEqual(detail['reference']['bundleId'],summary['continuation'])
+                self.assertEqual(detail['reference']['bundleId'],summary['variation'])
+                variant=json.loads((root/summary['variation']/'source.json').read_bytes())
+                self.assertEqual([x['id'] for x in variant['assets']], ['original','far','whole-ground','whole-props'])
+                self.assertEqual(detail['placementAssets'][0]['sha256'],variant['assets'][2]['sha256'])
+                self.assertEqual([x['id'] for x in detail['placementAssets']], ['whole-ground','scene-props','left-foreground-props','right-foreground-props'])
+                for layer in detail['placementAssets']:
+                    raw=(root/summary['detail']/(layer['sha256']+'.png')).read_bytes()
+                    self.assertEqual(hashlib.sha256(raw).hexdigest(),layer['sha256'])
                 self.assertEqual([x['id'] for x in detail['assets']],['original','sky','distant-scenery','prop-sheet'])
                 self.assertEqual(detail['assets'][0]['sha256'],later['assets'][0]['sha256'])
             return

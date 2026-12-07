@@ -37,12 +37,13 @@ class BackgroundPlacementStore(unittest.TestCase):
             data = b'\x89PNG\r\n\x1a\n' + struct.pack('>I4sII', 13, b'IHDR', 300, 200) + key.encode()
             checksum = sha(data)
             self.store.write(self.store.layout_path(asset_path(bid, checksum)), data)
-            return {'id': key, 'sha256': checksum}
+            return {'id': key, 'sha256': checksum, 'bytes':len(data)}
         ground_assets = [art(self.ground_id, k) for k in ('original', 'whole-ground')]
         detail_assets = [art(self.detail_id, k) for k in ('sky', 'distant-scenery', 'prop-sheet')]
         source = {'id': self.ground_id, 'revision': 3, 'officialRequestId': self.ground_oid, 'assets': ground_assets}
         detail = {'id': self.detail_id, 'revision': 1, 'officialRequestId': self.detail_oid, 'assets': detail_assets,
                   'depthGroup': 'detail-prop-sheet',
+                  'placementAssets':[art(self.detail_id, k) for k in ('whole-ground','scene-props','left-foreground-props','right-foreground-props')],
                   'reference': {'bundleId': self.ground_id, 'officialRequestId': self.ground_oid,
                                 'sha256': ground_assets[0]['sha256']}}
         self.detail = detail
@@ -56,10 +57,9 @@ class BackgroundPlacementStore(unittest.TestCase):
         self.content = {'canvas': {'width': 2560, 'height': 1440}, 'assets': []}
         for i, (key, raw) in enumerate(zip(('sky', 'distant-scenery', 'whole-ground', 'scene-props',
                             'left-foreground-props', 'right-foreground-props'),
-                            [*detail_assets[:2], ground_assets[1], *([detail_assets[2]]*3)])):
-            self.content['assets'].append({'id': key, 'sourceBundleId': self.ground_id if key == 'whole-ground' else self.detail_id,
-                                'sha256': raw['sha256'], 'crop': {'x': (i-3)*45, 'y': 40, 'width': 45, 'height': 60}
-                                if key.endswith('-props') else None, 'x': i-3, 'y': i*50, 'scale': 100, 'visible': i != 1})
+                            [*detail_assets[:2], *detail['placementAssets']])):
+            self.content['assets'].append({'id': key, 'sourceBundleId': self.detail_id,
+                                'sha256': raw['sha256'], 'x': i-3, 'y': i*50, 'scale': 100, 'visible': i != 1})
 
     def save(self, salt='e', expected=None, content=None):
         return call(self.store, 'metadata-update', {'bundleId': self.detail_id, 'expected': expected or self.pin,
@@ -88,7 +88,7 @@ class BackgroundPlacementStore(unittest.TestCase):
 
     def test_partial_layout_forged_hash_bad_crop_and_unpublished_members_never_create_head(self):
         for edit in [lambda a: a.pop(), lambda a: a[0].update(sha256='f'*64),
-                     lambda a: a[3]['crop'].update(width=400), lambda a: a[2].update(sourceBundleId=self.detail_id)]:
+                     lambda a: a[3].update(crop={'width':400}), lambda a: a[2].update(sourceBundleId=self.ground_id)]:
             changed = deepcopy(self.content)
             edit(changed['assets'])
             with self.assertRaisesRegex(ValueError, 'BACKGROUND_PLACEMENT_INVALID'):

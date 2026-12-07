@@ -1,5 +1,4 @@
 """Durable QHD background layout receipts; generated images remain untouched."""
-import struct
 import time
 from background_layer_store import (
     BASE, CATALOG, CATALOG_SCHEMA, assert_bundle_live, bundle, digest, dump,
@@ -34,19 +33,13 @@ def valid_content(content, bid):
     need(type(assets) is list and len(assets) == len(IDS))
     seen = set()
     for asset in assets:
-        need(exact(asset, ('id', 'sourceBundleId', 'sha256', 'crop', 'x', 'y', 'scale', 'visible')))
+        need(exact(asset, ('id', 'sourceBundleId', 'sha256', 'x', 'y', 'scale', 'visible')))
         key = asset['id']
         need(type(key) is str and key in IDS and key not in seen and bundle(asset['sourceBundleId']) and
-             (asset['sourceBundleId'] != bid if key == 'whole-ground' else asset['sourceBundleId'] == bid) and
+             asset['sourceBundleId'] == bid and
              digest(asset['sha256']) and coord(asset['x']) and coord(asset['y']) and
              coord(asset['scale'], 1, 400) and type(asset['visible']) is bool)
         seen.add(key)
-        crop = asset['crop']
-        if key.endswith('-props'):
-            need(exact(crop, ('x', 'y', 'width', 'height')) and
-                 all(coord(crop[k], 0 if k in ('x', 'y') else 1, 16384) for k in crop))
-        else:
-            need(crop is None)
     return content
 
 
@@ -68,31 +61,16 @@ def published(store, bid):
 
 
 def verify_assets(store, row, assets):
-    ref = row.get('reference')
-    need(row.get('depthGroup') == 'detail-prop-sheet' and type(ref) is dict and
-         bundle(ref.get('bundleId')) and oid(ref.get('officialRequestId')) and digest(ref.get('sha256')))
-    ground, ground_pin = published(store, ref['bundleId'])
-    need(ground_pin['officialRequestId'] == ref['officialRequestId'] and
-         any(a.get('id') == 'original' and a.get('sha256') == ref['sha256'] for a in ground['assets']))
-    available = {a['id']: a for a in row['assets']}
-    ground_members = {a['id']: a for a in ground['assets']}
-    checked = {}
+    need(row.get('depthGroup') == 'detail-prop-sheet')
+    available = {a['id']: a for a in [*row['assets'], *row.get('placementAssets', ())]}
     for asset in assets:
-        key, bid, md = asset['id'], asset['sourceBundleId'], asset['sha256']
-        is_ground = key == 'whole-ground'
-        member = (ground_members if is_ground else available).get('prop-sheet' if key.endswith('-props') else key)
-        need(member is not None and member.get('sha256') == md and bid == (ground['id'] if is_ground else row['id']))
-        if (bid, md) not in checked:
-            try:
-                raw = read_asset(store, bid, md)
-            except FileNotFoundError:
-                raise Conflict('BACKGROUND_PLACEMENT_ASSET_MISSING') from None
-            need(len(raw) >= 24 and raw[:8] == b'\x89PNG\r\n\x1a\n' and raw[12:16] == b'IHDR')
-            checked[bid, md] = struct.unpack('>II', raw[16:24])
-        crop = asset['crop']
-        if crop:
-            width, height = checked[bid, md]
-            need(crop['x'] + crop['width'] <= width and crop['y'] + crop['height'] <= height)
+        member = available.get(asset['id'])
+        need(member is not None and member['sha256'] == asset['sha256'])
+        try:
+            raw = read_asset(store, row['id'], member['sha256'])
+        except FileNotFoundError:
+            raise Conflict('BACKGROUND_PLACEMENT_ASSET_MISSING') from None
+        need(len(raw) == member['bytes'])
 
 
 def call(store, op, packet):

@@ -25,14 +25,12 @@ export const backgroundPlacementRoot='canonical-files/binari/cinematics/backgrou
 const placementIds=['sky','distant-scenery','whole-ground','scene-props','left-foreground-props','right-foreground-props'];
 const placementBundle=v=>typeof v==='string'&&v.length===82&&/^background\.layers\.[a-f0-9]{64}$/u.test(v);
 const placementCoordinate=v=>Number.isInteger(v)&&Math.abs(v)<=16384;
-const placementCrop=v=>mapFields(v,['x','y','width','height'])&&[v.x,v.y,v.width,v.height].every(n=>Number.isInteger(n)&&n>=0&&n<=16384)&&v.width>0&&v.height>0;
 export const validBackgroundPlacement=(p,id)=>mapFields(p,['canvas','assets'])&&mapFields(p.canvas,['width','height'])&&
  p.canvas.width===2560&&p.canvas.height===1440&&Array.isArray(p.assets)&&p.assets.length===placementIds.length&&
  new Set(Array.from(p.assets,a=>a?.id)).size===placementIds.length&&Array.from(p.assets).every(a=>
-  mapFields(a,['id','sourceBundleId','sha256','crop','x','y','scale','visible'])&&placementIds.includes(a.id)&&
-  placementBundle(a.sourceBundleId)&&(a.id==='whole-ground'?a.sourceBundleId!==id:a.sourceBundleId===id)&&
+  mapFields(a,['id','sourceBundleId','sha256','x','y','scale','visible'])&&placementIds.includes(a.id)&&
+  placementBundle(a.sourceBundleId)&&a.sourceBundleId===id&&
   typeof a.sha256==='string'&&a.sha256.length===64&&/^[a-f0-9]{64}$/u.test(a.sha256)&&
-  (a.id.endsWith('-props')?placementCrop(a.crop):a.crop===null)&&
   placementCoordinate(a.x)&&placementCoordinate(a.y)&&Number.isInteger(a.scale)&&a.scale>=1&&a.scale<=400&&typeof a.visible==='boolean');
 export const backgroundPlacementRef=(id,revision)=>'binari/cinematics/background-layer-sets/'+id+'/placements/'+revision+'.json';
 

@@ -248,15 +248,21 @@ class WorkflowBackgroundLayers:
         pin=parent['reference']
         run,source=self.parent(pin['officialRequestId'])
         need(run['reason']=='RS_COMPLETED')
-        if parent['depthGroup']=='detail-prop-sheet':
-            need(is_ground_prop(source))
+        source_whole=is_ground_prop(source) or (source.get('depthGroup')=='regenerate-three' and
+            tuple((x['id'],x['role']) for x in source['layers'])==GROUND_PROP_SLOTS)
+        if parent['depthGroup']=='regenerate-three' and source_whole:
+            need(tuple((x['id'],x['role']) for x in parent['layers'])==GROUND_PROP_SLOTS)
+            count=4
+        elif parent['depthGroup']=='detail-prop-sheet':
+            need(source_whole)
             count=4
         elif parent['depthGroup'] in VISION_GROUPS:
             need(source.get('depthGroup') in (('split-seven','split-seven-far') if parent['depthGroup']=='vision-seven' else ('split-six',)) and
                  [(x['id'],x['role']) for x in source['layers']]==[(x['id'],x['role']) for x in parent['layers']])
             count=len(source['layers'])+1
         else:
-            need(source.get('depthGroup') in (None,'regenerate-three') and
+            need((parent['depthGroup']!='regenerate-three' or tuple((x['id'],x['role']) for x in parent['layers'])==DRAW_DEPTHS) and
+                 source.get('depthGroup') in (None,'regenerate-three') and
                  (tuple((x['id'],x['role']) for x in source['layers']) in (DRAW_DEPTHS,STAGED_DEPTHS) or is_fresh(source)))
             count=4
         indices=(0,1,3,2) if is_staged(source) else range(count)

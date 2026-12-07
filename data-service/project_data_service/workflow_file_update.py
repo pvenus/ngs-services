@@ -263,17 +263,12 @@ class BackgroundPlacement:
         need(type(assets) is list and len(assets)==len(self.ids))
         seen=set()
         for a in assets:
-            need(keys(a,('id','sourceBundleId','sha256','crop','x','y','scale','visible')) and
+            need(keys(a,('id','sourceBundleId','sha256','x','y','scale','visible')) and
                  type(a['id']) is str and a['id'] in self.ids and a['id'] not in seen and
                  self.accepts_id(a['sourceBundleId']) and match(a['sha256'],r'[a-f0-9]{64}') and
                  self.coordinate(a['x']) and self.coordinate(a['y']) and self.coordinate(a['scale'],1,400) and
                  type(a['visible']) is bool)
             seen.add(a['id'])
-            crop=a['crop']
-            if a['id'].endswith('-props'):
-                need(keys(crop,('x','y','width','height')) and
-                     all(self.coordinate(v,0 if k in ('x','y') else 1,16384) for k,v in crop.items()))
-            else:need(crop is None)
     def result_ref(self,bid,rev):
         return f'binari/cinematics/background-layer-sets/{bid}/placements/{rev}.json'
     def read(self,provider,bid,rev):
@@ -282,7 +277,7 @@ class BackgroundPlacement:
             return provider.storage(path,{'bundleId':bid,'revision':rev})
     def write(self,provider,oid,p):
         bid=p['target']['path']
-        need(all((a['sourceBundleId']!=bid)==(a['id']=='whole-ground') for a in p['content']['assets']))
+        need(all(a['sourceBundleId']==bid for a in p['content']['assets']))
         path=PLACEMENT_WRITER+'/metadata-update'
         with background_placement_writer(path):
             return provider.storage(path,{'bundleId':bid,'expected':p['expected'],

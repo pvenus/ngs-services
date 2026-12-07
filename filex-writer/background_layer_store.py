@@ -8,6 +8,7 @@ import re
 import struct
 from media_validation import _png
 from background_layer_png import inspect_background_layer_png, MAX_BYTES, RATIO_WIDTH, verify_adaptive_pixels
+from background_prop_sheet import split_background_prop_sheet
 from server import Conflict
 
 ROUTE = '/v1/workflow/background-layers'
@@ -192,10 +193,13 @@ def split_source_index(group,index):
     return (index+1)//2 if group in ('split-six','detail-three') else (0,1,1,2,2,2,3,3)[index]
 
 
-def split_source_digests(store,reference,destination,group):
+WHOLE_SPLIT_SLOTS=(('far','far'),('whole-ground','middle'),('whole-props','near'))
+
+def split_source_digests(store,reference,destination,group,*,slot=None,sequence=None):
     vision=group in VISION_GROUPS
     slots=(('original','original'),*SPLIT_SLOTS[group]) if vision else tuple((k,k) for k in ('original','far','middle','near'))
-    if group=='detail-prop-sheet':slots=(('original','original'),('far','far'),('whole-ground','middle'),('whole-props','near'))
+    whole_slots=(('original','original'),*WHOLE_SPLIT_SLOTS)
+    if group=='detail-prop-sheet':slots=whole_slots
     need(exact(reference,('bundleId','officialRequestId','sha256')) and bundle(reference['bundleId']) and
          oid(reference['officialRequestId']) and digest(reference['sha256']) and reference['bundleId']!=destination)
     assert_bundle_live(store,reference['bundleId'])
@@ -205,6 +209,13 @@ def split_source_digests(store,reference,destination,group):
     assets=source.get('assets',[]) if isinstance(source,dict) else []
     if assets and not vision and source.get('previewAssets'):
         assets=[assets[0],*source['previewAssets']]
+    if group=='regenerate-three':
+        if tuple((a['id'],a['role']) for a in assets)==whole_slots:
+            slots=whole_slots
+        if slot is not None:
+            need((slot['id'],slot['role'])==slots[slot['index']])
+        if sequence is not None:
+            need(sequence==slots[1:])
     need(type(source) is dict and type(head) is dict and sha(wire(source))==head.get('sha256') and
          source.get('officialRequestId')==reference['officialRequestId']==head.get('officialRequestId') and
          (source.get('depthGroup') in (('split-seven','split-seven-far') if group=='vision-seven' else ('split-six',) if vision else (None,'regenerate-three'))) and
@@ -238,8 +249,8 @@ def publish_image(store, packet):
     if slot['index']:
         parent, _ = read_image(store, {'bundleId':slot['bundleId'],'parentId':slot['parentId'],'id':'original','index':0})
         if split:
-            need(group in SPLIT_SLOTS and pin['categoryId']==(VISION_MASTER if group in VISION_GROUPS else MASTER) and ratio is None and 1<=slot['index']<=len(SPLIT_SLOTS[group]) and (slot['id'],slot['role'])==SPLIT_SLOTS[group][slot['index']-1])
-            pins=split_source_digests(store,slot['splitReference'],slot['bundleId'],group)
+            need(group in SPLIT_SLOTS and pin['categoryId']==(VISION_MASTER if group in VISION_GROUPS else MASTER) and ratio is None and 1<=slot['index']<=len(SPLIT_SLOTS[group]) and (group=='regenerate-three' or (slot['id'],slot['role'])==SPLIT_SLOTS[group][slot['index']-1]))
+            pins=split_source_digests(store,slot['splitReference'],slot['bundleId'],group,slot=slot)
             need(parent['receipt']['sha256']==pins[0] and slot['originalSha256']==pins[split_source_index(group,slot['index'])])
         elif source_slot is not None:
             i=slot['index']
@@ -302,8 +313,8 @@ def publish_set(store,packet):
              oid(reference['officialRequestId']) and digest(reference['sha256']))
         if group in SPLIT_SLOTS:
             need(ratio is None and packet['expectedRevision']==0 and
-                 tuple((l['id'],l['role']) for l in layers)==SPLIT_SLOTS[group])
-            split_pins=split_source_digests(store,reference,packet['bundleId'],group)
+                 (group=='regenerate-three' or tuple((l['id'],l['role']) for l in layers)==SPLIT_SLOTS[group]))
+            split_pins=split_source_digests(store,reference,packet['bundleId'],group,sequence=tuple((l['id'],l['role']) for l in layers))
         else:
             need(group in ('far','near') and
                  [l['role'] for l in layers]==(
@@ -355,6 +366,19 @@ def publish_set(store,packet):
         if group in VISION_GROUPS:
             row['sourceLayerSha256']=dict(zip(names,split_pins[1:]))
         elif split_pins and group!='detail-prop-sheet':row['sourceDepthSha256']=dict(zip(('far','middle','near'),split_pins[1:]))
+        if group=='detail-prop-sheet':
+            ground = read_asset(store, reference['bundleId'], split_pins[2])
+            atlas = read_asset(store, row['id'], assets[-1]['sha256'])
+            gw, gh = struct.unpack_from('>II', ground, 16)
+            pieces = [('whole-ground', ground, gw, gh), *split_background_prop_sheet(atlas)]
+            row['placementAssets'] = []
+            for name, image, width, height in pieces:
+                md = sha(image)
+                try:
+                    need(read_asset(store, row['id'], md) == image)
+                except FileNotFoundError:
+                    store.write(store.layout_path(asset_path(row['id'], md)), image)
+                row['placementAssets'].append({'id':name,'sha256':md,'bytes':len(image),'width':width,'height':height})
         if group=='split-seven-far':
             # Archive the common far source in this bundle but never make it a renderable slot.
             # This stays available even if the upstream set is subsequently archived.

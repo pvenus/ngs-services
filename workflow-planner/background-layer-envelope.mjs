@@ -40,9 +40,10 @@ export const backgroundDepthGroups=Object.freeze(['far','near','split-six','spli
 export const depthLayerRole=(group,index)=>group==='far'?(index===0?'far':'middle'):'near';
 function validGroup(v){
  const ref=v.reference;
+ const slots=v.depthGroup==='regenerate-three'&&v.layers?.[1]?.id==='whole-ground'?groundPropSlots:splitSlots(v.depthGroup);
  return backgroundDepthGroups.includes(v.depthGroup)&&exact(ref,['bundleId','officialRequestId','sha256'])&&setId(ref.bundleId)&&layerOfficial(ref.officialRequestId)&&layerHash(ref.sha256)&&
-  Array.isArray(v.layers)&&v.layers.length>=1&&v.layers.length<=(['split-seven','split-seven-far','vision-seven','detail-middle-three'].includes(v.depthGroup)?7:6)&&(splitSlots(v.depthGroup)?!Object.hasOwn(v,'aspectRatio')&&v.layers.length===splitSlots(v.depthGroup).length&&
-   v.layers.every((row,i)=>row?.id===splitSlots(v.depthGroup)[i][0]&&row?.role===splitSlots(v.depthGroup)[i][1]):
+  Array.isArray(v.layers)&&v.layers.length>=1&&v.layers.length<=(['split-seven','split-seven-far','vision-seven','detail-middle-three'].includes(v.depthGroup)?7:6)&&(slots?!Object.hasOwn(v,'aspectRatio')&&v.layers.length===slots.length&&
+   v.layers.every((row,i)=>row?.id===slots[i][0]&&row?.role===slots[i][1]):
    v.layers.every((row,i)=>row?.role===depthLayerRole(v.depthGroup,i)&&row.id===v.depthGroup+'-0'+(i+1)));
 }
 export const freshLayerSlots=Object.freeze([...['far','middle','near'].map(x=>Object.freeze([x,x])),...splitSevenRoles]);
