@@ -1,6 +1,7 @@
 """Owner-local authorization for the single OPS deployment cycle."""
 import datetime
 import hmac
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -17,6 +18,7 @@ DECIMAL = re.compile(r'[1-9][0-9]{0,19}\Z')
 STAMP = re.compile(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z')
 COOKIE = 'ngs_ops_deploy'
 TTL = 900
+BOOTSTRAP_TTL = 30
 
 
 class Rejected(Exception):
@@ -68,6 +70,8 @@ class DeployControl:
         self.cycle, self.clock = cycle, clock
         self.lock = threading.Lock()
         self.sessions = {}
+        self.bootstraps = {}
+        self.bootstrap_challenges = {}
         self.viewer = viewer
 
     def _proof(self):
@@ -77,21 +81,68 @@ class DeployControl:
             raise ValueError('INVALID_OWNER_KEY')
         return key
 
-    def begin(self, proof):
+    def _owner_proof(self, proof):
         try:
             key=self._proof()
         except (OSError,ValueError):
             reject(503,'OPS_DEPLOY_NOT_CONFIGURED')
         if type(proof) is not str or not KEY.fullmatch(proof) or not hmac.compare_digest(key,proof):
             reject(403,'OPS_DEPLOY_OWNER_REQUIRED')
+        return key
+
+    def _new_session(self, key, now):
+        self.sessions={k:v for k,v in self.sessions.items() if v[1]>now}
+        if len(self.sessions)>=16:
+            self.sessions.pop(next(iter(self.sessions)))
+        sid,csrf=secrets.token_hex(32),secrets.token_hex(32)
+        self.sessions[sid]=(csrf,now+TTL,key)
+        return sid
+
+    def begin(self, proof):
         with self.lock:
+            return self._new_session(self._owner_proof(proof),self.clock())
+
+    def begin_browser_bootstrap(self):
+        with self.lock:
+            self._proof()
             now=self.clock()
-            self.sessions={k:v for k,v in self.sessions.items() if v[1]>now}
-            if len(self.sessions)>=16:
-                self.sessions.pop(next(iter(self.sessions)))
-            sid,csrf=secrets.token_hex(32),secrets.token_hex(32)
-            self.sessions[sid]=(csrf,now+TTL,key)
-            return sid
+            self.bootstrap_challenges={k:v for k,v in self.bootstrap_challenges.items() if v>now}
+            if len(self.bootstrap_challenges)>=64:
+                self.bootstrap_challenges.pop(next(iter(self.bootstrap_challenges)))
+            challenge=secrets.token_hex(32)
+            self.bootstrap_challenges[challenge]=now+BOOTSTRAP_TTL
+            return challenge
+
+    def mint_browser_bootstrap(self, challenge, proof):
+        if any(type(x) is not str or not KEY.fullmatch(x) for x in (challenge,proof)):
+            reject(403,'OPS_DEPLOY_BOOTSTRAP_INVALID')
+        with self.lock:
+            key=self._proof()
+            expected=hmac.new(key.encode('ascii'),b'ops-owner-launcher.v1:'+challenge.encode('ascii'),hashlib.sha256).hexdigest()
+            now=self.clock()
+            if self.bootstrap_challenges.get(challenge,0)<=now or not hmac.compare_digest(expected,proof):
+                reject(403,'OPS_DEPLOY_BOOTSTRAP_INVALID')
+            del self.bootstrap_challenges[challenge]
+            self.bootstraps={k:v for k,v in self.bootstraps.items() if v>now}
+            if len(self.bootstraps)>=16:
+                self.bootstraps.pop(next(iter(self.bootstraps)))
+            ticket=secrets.token_hex(32)
+            # Keep only a key-bound digest so rotation invalidates issuances.
+            pin=hmac.new(key.encode('ascii'),ticket.encode('ascii'),hashlib.sha256).digest()
+            self.bootstraps[pin]=now+BOOTSTRAP_TTL
+            return ticket
+
+    def redeem_browser_bootstrap(self, ticket):
+        if type(ticket) is not str or not KEY.fullmatch(ticket):
+            reject(403,'OPS_DEPLOY_BOOTSTRAP_INVALID')
+        with self.lock:
+            key=self._proof()
+            pin=hmac.new(key.encode('ascii'),ticket.encode('ascii'),hashlib.sha256).digest()
+            now=self.clock()
+            expiry=self.bootstraps.pop(pin,None)
+            if expiry is None or expiry<=now:
+                reject(403,'OPS_DEPLOY_BOOTSTRAP_INVALID')
+            return self._new_session(key,now)
 
     def _session(self, sid, csrf=None):
         key=self._proof()

@@ -1,4 +1,6 @@
 import http.client
+import hashlib
+import hmac
 import json
 from pathlib import Path
 import tempfile
@@ -46,6 +48,37 @@ class DeployTests(unittest.TestCase):
     def wake(self,p,auth,target='ngs-local'):
         return self.req(p,'/api/deployments',{'action':'wake','target':target},auth)
 
+    def test_launcher_challenge_and_ticket_single_use_expire_and_require_same_origin(self):
+        clock=[0.0]
+        controller=D.DeployControl(self.root,clock=lambda:clock[0])
+        path='/api/deployments/session'
+        with started(S.server(0,deploy_control=controller)) as port:
+            self.assertEqual(self.req(port,'/api/deployments')[0],401)
+            def mint():
+                status,cookie,body=self.req(port,path,{'action':'begin-browser-bootstrap'})
+                self.assertEqual((status,cookie),(200,None))
+                challenge=json.loads(body)['challenge']
+                data={'action':'mint-browser-bootstrap','challenge':challenge,
+                      'proof':hmac.new(KEY.encode(),b'ops-owner-launcher.v1:'+challenge.encode(),hashlib.sha256).hexdigest()}
+                self.assertEqual(self.req(port,path,{**data,'proof':'f'*64})[0],403)
+                status,cookie,body=self.req(port,path,data)
+                self.assertEqual((status,cookie),(200,None))
+                self.assertEqual(self.req(port,path,data)[0],403)
+                return json.loads(body)
+            data=mint()
+            self.assertEqual(self.req(port,path,data,{'Origin':'http://lan.example.invalid'})[0],403)
+            status,cookie,body=self.req(port,path,data)
+            self.assertEqual((status,json.loads(body)),(200,{'ok':True}))
+            self.assertIn('HttpOnly; SameSite=Strict; Path=/api/deployments',cookie)
+            sid={'Cookie':cookie.split(';')[0]}
+            self.assertEqual(self.req(port,'/api/deployments',headers=sid)[0],200)
+            self.assertEqual(self.req(port,path,data)[0],403)
+            old=mint()
+            clock[0]+=D.BOOTSTRAP_TTL
+            self.assertEqual(self.req(port,path,old)[0],403)
+            old=mint()
+            private(self.root/'owner-key',b'e'*64+b'\n')
+            self.assertEqual(self.req(port,path,old)[0],403)
     def test_default_off_and_not_discoverable_through_heartbeat(self):
         self.assertIsNone(D.from_environment({},root=self.root))
         with started(S.server(0)) as port:

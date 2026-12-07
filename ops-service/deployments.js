@@ -325,4 +325,19 @@ unlock.addEventListener('click',login);
 key.addEventListener('keydown',event=>{if(event.key==='Enter')void login();});
 $('deploy-refresh').addEventListener('click',reload);
 all.addEventListener('click',()=>void deploy('all',all));
-void reload();
+async function openOwnerBrowserSession(){
+ const page=globalThis.location,fragment=page?.hash??'';
+ if(fragment.startsWith('#owner-bootstrap=')){
+  const ticket=fragment.slice('#owner-bootstrap='.length);
+  // The bootstrap is carried in the fragment and never sent on a GET.
+  globalThis.history.replaceState(null,'',page.pathname+page.search);
+  if(keyPattern.test(ticket)&&ticket.length===64){
+   try{
+    await fetch(api+'/session',{method:'POST',credentials:'same-origin',cache:'no-store',
+     headers:{'Content-Type':'application/json'},body:JSON.stringify({browserBootstrap:ticket})});
+   }catch{/* Existing manual owner verification remains available. */}
+  }
+ }
+ await reload();
+}
+void openOwnerBrowserSession();

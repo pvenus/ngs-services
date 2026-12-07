@@ -325,8 +325,15 @@ class Handler(BaseHTTPRequestHandler):
             if len(raw)!=int(sizes[0]):raise ValueError('INCOMPLETE_BODY')
             value=json.loads(raw.decode('utf-8'),object_pairs_hook=unique)
             if not isinstance(value,dict):raise ValueError('INVALID_BODY')
-            if action=='session' and set(value)=={'ownerKey'}:
-                session=control.begin(value['ownerKey'])
+            if action=='session' and value=={'action':'begin-browser-bootstrap'}:
+                return self.send(200,{'challenge':control.begin_browser_bootstrap()})
+            if (action=='session' and set(value)=={'challenge','proof','action'} and
+                    value['action']=='mint-browser-bootstrap'):
+                ticket=control.mint_browser_bootstrap(value['challenge'],value['proof'])
+                return self.send(200,{'browserBootstrap':ticket})
+            if action=='session' and set(value) in ({'ownerKey'},{'browserBootstrap'}):
+                session=(control.begin(value['ownerKey']) if 'ownerKey' in value else
+                         control.redeem_browser_bootstrap(value['browserBootstrap']))
                 return self.send(200,{'ok':True},cookie=f'{COOKIE}={session}; HttpOnly; SameSite=Strict; Path=/api/deployments; Max-Age={TTL}')
             if action=='wake' and set(value)=={'action','officialRequestId'} and value['action']=='cancel-archive-background-layer':
                 token=self.headers.get_all('X-OPS-Deploy-CSRF',[])

@@ -369,3 +369,23 @@ test('lost POST response automatically reloads without issuing a second mutation
  assert.equal(requests,1);
  assert.equal(app.hits.length,3);
 });
+
+test('launcher fragment is erased before the single-use exchange, then cookie-backed status loads',async()=>{
+ const ticket='b'.repeat(64),operations=[];
+ const page={hash:'#owner-bootstrap='+ticket,pathname:'/deployments',search:''};
+ const ui=fixtures(async(path,opts)=>{
+  operations.push(path);
+  assert.equal(page.hash,'');
+  if(opts.method==='POST'){
+   assert.equal(path,'/api/deployments/session');
+   assert.deepEqual(JSON.parse(opts.body),{browserBootstrap:ticket});
+   return Response.json({ok:true});
+  }
+  return Response.json(data());
+ },{location:page,history:{replaceState(_state,_title,path){
+  operations.push(path);page.hash='';
+ }}});
+ await flush();
+ assert.deepEqual(operations,['/deployments','/api/deployments/session','/api/deployments']);
+ assert.equal(ui.of('deploy-details').hidden,false);
+});

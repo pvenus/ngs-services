@@ -59,6 +59,19 @@ loopback OPS deployment screen. No key is prefilled, passed in a URL, or
 logged. The browser receives a short-lived HttpOnly same-origin cookie and
 session-bound CSRF token. Heartbeats do not grant deployment access.
 
+For code-free opening on this Mac, run
+`python3 /<verified-release>/ops-service/open-owner-deployments.py` as the
+installed OPS owner (or bind that command to a private macOS Shortcut).
+The launcher answers a single-use loopback HMAC challenge using the owner-only
+file, then opens the system browser with a separate 30-second, one-use token.
+The browser clears the token fragment before exchanging it for the same
+HttpOnly session and CSRF. The long-lived owner key is not sent by the launcher
+or exposed in a URL, argument list or logs. On Linux/macOS fixtures the original
+typed login remains available. Opening a plain 127.0.0.1 bookmark uses an
+existing session or the fallback; the address alone never grants owner access.
+The verified OPS-only archive ships the launcher source. Any Shortcut needs to
+be set up separately on this Mac; no team or LAN routes are changed.
+
 The cycle consumes per-target trusted readiness and a fixed `run-once`
 adapter under the private path `targets/<id>/`. No candidate is generated
 on button press. CI source proof is not deployment readiness; a trusted
