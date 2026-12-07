@@ -1,6 +1,6 @@
 import {requestType as adaptiveLayerType, schemaVersion as adaptiveLayerSchema, validateAdaptiveRequest,adaptiveRequestJsonSchema} from '../workflow-planner/adaptive-background-plan.mjs';
 import {assemblyPropTypes,assemblyPropJsonSchemas,assemblyPropInvalid,assemblyPropUnavailable} from './prop-assembly-envelope.mjs';
-import {layerPublicTypes,layerTypes,layerImageType,layerJsonSchemas,layerPlannerSubmitTool,layerPlannerToolSchema,layerInvalid,layerUnavailable,layerChildUnauthorized} from './background-layer-envelope.mjs';
+import {layerPublicTypes,layerTypes,layerUpdateType,layerImageType,layerJsonSchemas,layerPlannerSubmitTool,layerPlannerToolSchema,layerInvalid,layerUnavailable,layerChildUnauthorized} from './background-layer-envelope.mjs';
 import {redrawType,redrawPayloadSchema} from "./npc-spritesheet-redraw.mjs";
 import {spriteType,spritePayloadSchema} from './npc-spritesheet-contract.mjs';
 import {npcI2vType,npcI2vPayloadSchema} from './npc-i2v-contract.mjs';
@@ -462,7 +462,8 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
   if(args?.requestType===adaptiveLayerType&&(site||params.name!==submitTool||args.payload?.source!==null||!await layerReady(adaptiveLayerType)))throw Error(layerUnavailable);
   if(params.name===layerPlannerSubmitTool&&!await layerReady(layerImageType))throw Error(layerUnavailable);
   if((site||params.name===submitTool)&&layerTypes.includes(args?.requestType)&&
-   (site||!layerPublicTypes.includes(args.requestType)||!await layerReady(args.requestType)))throw Error(layerUnavailable);
+   (!layerPublicTypes.includes(args.requestType)||!await layerReady(args.requestType)||
+    site&&!(args.requestType===layerUpdateType&&['far','props'].includes(args.payload?.replaceSection))))throw Error(layerUnavailable);
   if(args?.requestType===redrawType&&(site||params.name===submitTool)&&await npcSpriteRedrawReadiness?.()!==true)throw Error('NGS_NPC_SPRITESHEET_FRAME_REDRAW_UNAVAILABLE');
   if(args?.requestType===spriteType&&(site||params.name===submitTool)&&await npcSpriteReadiness?.()!==true)throw Error('NGS_NPC_SPRITESHEET_UNAVAILABLE');
   if((site||params.name===submitTool)&&args?.requestType===npcI2vType&&await npcI2vReadiness?.()!==true)throw Error('NGS_NPC_I2V_UNAVAILABLE');

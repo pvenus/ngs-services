@@ -40,3 +40,23 @@ test('each later task waits for actual predecessor publication but always refere
  receipts.set(middle,tampered);
  assert.throws(()=>bindLayerTaskClaim(plan,near,receipts),/PUBLISH_BINDING_INVALID/);
 });
+
+test('detail replacements only plan and claim their semantic slots',async()=>{
+ const {backgroundDetailJobs}=await import('./background-layer-single-workflow-plan.mjs');
+ const {validateLayer,layerUpdateType,layerUpdateSchema,layerCreateType}=await import('./background-layer-envelope.mjs');
+ const base={schemaVersion:layerUpdateSchema,projectId:'binari',title:'폐가',scene:'대상만 교체',
+  depthGroup:'detail-prop-sheet',expectedRevision:2,targetId:'background.layers.'+'c'.repeat(64),
+  reference:{bundleId:'background.layers.'+'d'.repeat(64),officialRequestId:'request.official.'+'e'.repeat(64),sha256:'f'.repeat(64)},
+  layers:[{id:'sky',role:'far',direction:'하늘만'},{id:'distant-scenery',role:'middle',direction:'산만'},{id:'prop-sheet',role:'near',direction:'프랍 시트'}]};
+ for(const [replaceSection,indices] of [['far',[1,2]],['props',[3]]]){
+  const payload={...base,replaceSection};
+  assert.equal(validateLayer(layerUpdateType,payload),payload);
+  const images=buildSingleLayerWorkflow(payload,official,'a'.repeat(64)).tasks;
+  const jobs=backgroundDetailJobs(payload,official,images);
+  assert.deepEqual(jobs.map(x=>x.input.index),indices);
+  assert.ok(jobs.every(j=>j.dependsOn===null&&j.resultPath.includes(payload.targetId)));
+ }
+ for(const payload of [base,{...base,replaceSection:'ground'},{...base,replaceSection:'far',targetId:base.reference.bundleId}])
+  assert.throws(()=>validateLayer(layerUpdateType,payload),/BACKGROUND_LAYER_REQUEST_INVALID/);
+ assert.throws(()=>validateLayer(layerCreateType,{...base,replaceSection:'far'}),/BACKGROUND_LAYER_REQUEST_INVALID/);
+});

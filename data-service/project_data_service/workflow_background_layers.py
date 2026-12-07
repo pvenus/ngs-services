@@ -51,6 +51,14 @@ def is_fresh(p):
     return not any(k in p for k in ('depthGroup','reference')) and tuple((r['id'],r['role']) for r in p['layers']) in FRESH_SEQUENCE
 
 SPLIT_GROUPS=('detail-prop-sheet','regenerate-three','split-six','detail-three','detail-middle-three','split-seven','split-seven-far',*VISION_GROUPS)
+def replacement_indices(p):
+    section=p.get('replaceSection')
+    if section is None:return ()
+    need(p.get('depthGroup')=='detail-prop-sheet' and section in ('far','props') and
+         bid(p.get('targetId')) and p['targetId']!=p.get('reference',{}).get('bundleId') and
+         type(p.get('expectedRevision')) is int and p['expectedRevision']>=1)
+    return (1,2) if section=='far' else (3,)
+
 def split_source_index(group,index):
     if group=='detail-prop-sheet':return (0,1,1,3)[index]
     if group=='detail-eight':return (0,1,1,2,2,2,3,3,3)[index]
@@ -114,6 +122,7 @@ def single_graph(db,request_id):
     rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 13',(request_id,)).fetchall()
     desired=[{'id':'original','role':'original','direction':parent['scene']},*parent['layers']]
     group=parent.get('depthGroup')
+    replacement=replacement_indices(parent)
     independent=group=='detail-middle-three' and len(rows)==len(desired)+1
     if independent:
         child=next((r for r in rows if r['task_key']==TASK+'_6'),None)
@@ -125,10 +134,11 @@ def single_graph(db,request_id):
     jobs=(('far','far',2),('middle','middle',4),('near','near',6)) if group=='detail-three' else (
           ('far','far',2),('middle-path','middle',3),('middle-background','middle',4),('middle-props','middle',5),('near','near',7)
           ) if group=='detail-middle-three' and not independent else ()
-    need(len(rows)==(len(jobs) if jobs else len(desired)))
+    need(len(rows)==(len(replacement) if replacement else len(jobs) if jobs else len(desired)))
     by_id={r['task_id']:r for r in rows}
     graph=[]
     for i,layer in enumerate(desired):
+        if replacement and i not in replacement:continue
         job=next(j for j,(_,_,last) in enumerate(jobs) if i<=last) if jobs else i
         if jobs:
             depth,role,_=jobs[job]
@@ -139,7 +149,7 @@ def single_graph(db,request_id):
         else:
             tid='workflow.task.'+digest([request_id,'background.layer.render-image',i,layer['id']])
             input_={'index':i,'id':layer['id'],'role':layer['role'],**({'direction':layer['direction']} if independent and i==6 else {})}
-            predecessor=graph[0 if independent or group=='detail-prop-sheet' or is_ground_prop(parent) else -1][0]['task_id'] if i else None
+            predecessor=graph[0 if independent or group=='detail-prop-sheet' or is_ground_prop(parent) else -1][0]['task_id'] if i and not replacement else None
         t=by_id.get(tid)
         need(t is not None and t['task_key']==TASK+'_'+str(job) and t['task_type']==IMAGE and t['worker_type']=='image' and
              t['task_input']==wire(input_).decode() and
@@ -222,7 +232,8 @@ class WorkflowBackgroundLayers:
         subset=self.split_source_proofs(parent) if parent.get('depthGroup') in SPLIT_GROUPS else None
         master=self.pin(request_id)['sha256']
         if parent.get('depthGroup') in ('detail-prop-sheet','detail-three','detail-middle-three'):
-            slot=graph[index][1]
+            slot=next((x for _,x in graph if x['index']==index),None)
+            need(slot is not None)
             pinned=subset[split_source_index('detail-eight' if len(graph)==9 else parent['depthGroup'],index)][1]['sha256'] if index else None
             return {**slot,'masterSha256':master,'originalSha256':pinned,'previousSha256':pinned,**({'splitGroupInternal':'detail-eight'} if len(graph)==9 else {})}
         if is_ground_prop(parent) and index:
@@ -316,7 +327,9 @@ class WorkflowBackgroundLayers:
             single=db.execute('SELECT 1 FROM workflow_tasks WHERE official_request_id=?',(parent_id,)).fetchone()
             if single:
                 _,graph=single_graph(db,parent_id)
-                task,_=graph[index]
+                match_slot=next(((t,x) for t,x in graph if x['index']==index),None)
+                need(match_slot is not None)
+                task,_=match_slot
             else:
                 _,task,inp=checked_image(db,child_id(parent_id,index))
         if single:inp=self.single_inputs(parent_id,index)
@@ -372,14 +385,21 @@ class WorkflowBackgroundLayers:
             row,parent=self.parent(request_id)
             with self.planner.snapshot() as db:
                 _,graph=single_graph(db,request_id)
-            layers=[{k:x[k] for k in ('id','role','direction')} for _,x in graph[1:]]
+            layers=[{k:x[k] for k in ('id','role','direction')} for _,x in graph if x['index']]
             count=len(graph)
-            receipts=[self.prior(request_id,i)[1] for i in range(count)]
+            receipts=[self.prior(request_id,x['index'])[1] for _,x in graph]
             bundle=parent.get('targetId',bundle_id(request_id));prior=parent.get('expectedRevision',0)
-            grouped={k:parent[k] for k in ('depthGroup','reference','aspectRatio') if k in parent}
+            grouped={k:parent[k] for k in ('depthGroup','reference','aspectRatio','replaceSection') if k in parent}
             if parent.get('depthGroup')=='detail-middle-three' and count==9:grouped['depthGroup']='detail-eight'
             proof=self.store('set',{**grouped,'parentId':request_id,'bundleId':bundle,'expectedRevision':prior,
                 'title':parent['title'],'scene':parent['scene'],'layers':layers,'publishedAt':max(1,row['registered_at'])})
+            if replacement_indices(parent):
+                actual={asset['id']:asset['sha256'] for asset in proof['assets']}
+                original=parent['reference']['sha256']
+                need(proof['id']==bundle and proof['officialRequestId']==request_id and proof['revision']==prior+1 and
+                     actual.get('original')==original and all(r['status']=='published' and
+                     actual.get(x['id'])==r['sha256'] for (_,x),r in zip(graph,receipts)))
+                return {'ok':True,'bundleId':bundle,'revision':prior+1,'originalSha256':original,'count':count}
             expected_hashes=[r['sha256'] for r in receipts if r['status']!='skipped']
             expected_skips={x['id']:r['reason'] for (_,x),r in zip(graph,receipts) if r['status']=='skipped'}
             need(proof.get('skippedLayers',{})==expected_skips)
@@ -524,6 +544,7 @@ class WorkflowBackgroundLayers:
             if parent.get('depthGroup') in SPLIT_GROUPS:
                 slot['splitReference']=parent['reference']
                 if parent['depthGroup']!='split-six':slot['splitGroup']=inp.get('splitGroupInternal',parent['depthGroup'])
+                if replacement_indices(parent):slot['replaceSection']=parent['replaceSection']
         return slot,inp,data
 
     def optional_image_proof(self,slot):

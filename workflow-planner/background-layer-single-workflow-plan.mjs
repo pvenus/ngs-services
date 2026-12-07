@@ -1,6 +1,6 @@
 /** One official request, multiple ordered one-PNG tasks. Not an intake adapter. */
 import {createHash} from 'node:crypto';
-import {isGroundPropPipeline} from './background-layer-envelope.mjs';
+import {isGroundPropPipeline,replacementIndices} from './background-layer-envelope.mjs';
 import {buildLayerImagePlan, verifyLayerPublication} from './background-layer-chain.mjs';
 
 export const layerSingleImageTaskType='background.layer.render-image';
@@ -42,6 +42,11 @@ export function bindLayerTaskClaim(workflow,taskId,receiptByTask){
 }
 
 export function backgroundDetailJobs(payload,requestId,images,{legacyBatch=false}={}){
+ const replacement=replacementIndices(payload.replaceSection);
+ if(replacement)return images.filter(({image})=>replacement.includes(image.index)).map(({id,image,workerType})=>({
+  id,key:'background_layer_render_'+image.index,workerType,dependsOn:null,
+  input:{index:image.index,id:image.id,role:image.role},resultPath:image.outputPath,
+ }));
  // The original is copied from the pinned source (zero model calls). It is
  // the common storage prerequisite, not the input of any render. All layers
  // have their own pinned depth input and therefore no inter-image edges.

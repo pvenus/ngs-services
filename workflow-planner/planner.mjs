@@ -756,7 +756,7 @@ export class PlannerStore{
      if(!plan.tasks.every(t=>exactStoredTask(byId.get(t.id),t))||
        !(jobs?jobs.every(t=>byId.get(t.id)?.result_ref===t.resultPath):images.every(t=>byId.get(t.id)?.result_ref===t.image.outputPath)))continue;
      result.push({official_request_id:row.official_request_id,
-      publication:{family:'background-layer-set',officialRequestId:row.official_request_id,bundleId:images[0].image.bundleId,count:images.length,revision:(payload.expectedRevision??0)+1}});
+      publication:{family:'background-layer-set',officialRequestId:row.official_request_id,bundleId:images[0].image.bundleId,count:payload.replaceSection?jobs.length:images.length,revision:(payload.expectedRevision??0)+1}});
      continue;
     }
     if(row.request_type===layerImageType){

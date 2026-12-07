@@ -64,8 +64,9 @@ const pds={
  publishBackgroundLayer:(claim,artifact)=>call(parentPath+'/publish',{claim,artifact}),
  reconcileBackgroundLayer:claim=>call(parentPath+'/reconcile',{claim}),
 };
-const twoPlate=['whole-plates','whole-plates-empty','whole-plates-sheet'].includes(process.argv[7]);
-const propSheet=process.argv[7]==='whole-plates-sheet';
+const replaceSheet=process.argv[7]==='detail-section-replace';
+const twoPlate=replaceSheet||['whole-plates','whole-plates-empty','whole-plates-sheet'].includes(process.argv[7]);
+const propSheet=replaceSheet||process.argv[7]==='whole-plates-sheet';
 const noProps=process.argv[7]==='whole-plates-empty';
 const continuation=process.argv[7]==='scene-continuation'||twoPlate;
 const staged=continuation||['staged-depth','depth-tabs','depth-mid-three','depth-skip-test'].includes(process.argv[7]);
@@ -225,7 +226,38 @@ try{
    depthGroup:'detail-prop-sheet',reference:pin(variation),
    layers:[{id:'sky',role:'far',direction:'하늘'}, {id:'distant-scenery',role:'middle',direction:'나머지 원경'}, {id:'prop-sheet',role:'near',direction:'원본 채도 고정'}]}):null;
   assert.ok(!detail||detail.count===4);
-  console.log(JSON.stringify({target,continuation:follow.bundleId,detail:detail?.bundleId,variation:variation?.bundleId}));
+
+  const replaceReceipts=[];
+  if(replaceSheet)for(const [section,expectedRevision,indices,files] of [['far',1,[1,2],[52,53]],['props',2,[3],[54]]]){
+   const replace= {...source,schemaVersion:'ngs.background-layer-update.v1',targetId:detail.bundleId,expectedRevision,replaceSection:section,
+    title:'프랍 시트',scene:'교체 구간만 다시 생성',depthGroup:'detail-prop-sheet',reference:pin(variation),
+    layers:[{id:'sky',role:'far',direction:'하늘 편집'}, {id:'distant-scenery',role:'middle',direction:'산 편집'}, {id:'prop-sheet',role:'near',direction:'프랍 편집'}]};
+   const parent=inbox.register({sourceId:'local',requestType:layerUpdateType,idempotencyKey:'fixture-replace-'+section,payload:replace});
+   assert.equal(parent.status,'registered');
+   assert.equal((await pollOnce(store,rs)).pollError,false);
+   const tasks=store.db.prepare('SELECT task_id,task_input,depends_on_task_id FROM workflow_tasks WHERE official_request_id=? ORDER BY task_key').all(parent.officialRequestId);
+   assert.deepEqual(tasks.map(x=>JSON.parse(x.task_input).index),indices);
+   assert.ok(tasks.every(x=>x.depends_on_task_id===null));
+   for(const [i,task] of tasks.entries()){
+    const output=await runBackgroundLayerImage({dbPath,officialRequestId:parent.officialRequestId,taskId:task.task_id,pds,
+     renderBackgroundLayer:async data=>{
+      const index=indices[i];
+      assert.equal(data.reference.sha256,createHash('sha256').update(readFileSync(fixtureDir+'/'+(index===3?51:49)+'.png')).digest('hex'));
+      assert.equal(data.propSheet===true,index===3);
+      assert.equal(data.splitRole,index===3?undefined:replace.layers[index-1].id);
+      return readFileSync(fixtureDir+'/'+files[i]+'.png');
+     }});
+    assert.equal(output.state,'completed',JSON.stringify(output));
+   }
+   assert.equal((await pollOnce(store,rs)).pollError,false);
+   assert.ok(inbox.list({status:'completed'}).requests.some(x=>x.officialRequestId===parent.officialRequestId));
+   const receipt=await ports.publishSet({officialRequestId:parent.officialRequestId});
+   assert.equal(receipt.revision,expectedRevision+1);
+   assert.equal(receipt.count,indices.length);
+   assert.equal(receipt.bundleId,detail.bundleId);
+   replaceReceipts.push(receipt);
+  }
+  console.log(JSON.stringify({target,continuation:follow.bundleId,detail:detail?.bundleId,variation:variation?.bundleId,replaceReceipts}));
  }else if(depthTabs){
   const regenerate=await drive(layerCreateType,{...source,title:'3단 재생성',depthGroup:'regenerate-three',
    reference:{bundleId:target,officialRequestId:base.officialRequestId,sha256:base.originalSha256},
@@ -401,7 +433,10 @@ class BackgroundLayerFixture(UnifiedFixture):
     def test_whole_props_sprite_sheet_and_two_far_renders_without_ground(self):
         self.run_workflow_fixture(True,staged=True,continuation=True,two_plate=True,prop_sheet=True)
 
-    def run_workflow_fixture(self,split_only,seven=False,vision=False,shared_far=False,fresh=False,props_first=False,with_mid=False,staged=False,depth_tabs=False,detail_mid=False,skip_absent=False,continuation=False,two_plate=False,no_props=False,prop_sheet=False):
+    def test_targeted_detail_replacement_runs_only_selected_images(self):
+        self.run_workflow_fixture(True,staged=True,continuation=True,two_plate=True,prop_sheet=True,replace_sheet=True)
+
+    def run_workflow_fixture(self,split_only,seven=False,vision=False,shared_far=False,fresh=False,props_first=False,with_mid=False,staged=False,depth_tabs=False,detail_mid=False,skip_absent=False,continuation=False,two_plate=False,no_props=False,prop_sheet=False,replace_sheet=False):
         workers=Path(os.environ.get('NGS_LAYER_E2E_WORKERS',str(WORKERS)))
         if not (workers/'workflow-production/image/background-layer-worker.mjs').is_file():
             self.skipTest('matching worker checkout needed')
@@ -463,6 +498,11 @@ class BackgroundLayerFixture(UnifiedFixture):
                 rows.append(b'\0'+line)
             atlas=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(b''.join(rows)))+chunk(b'IEND',b'')
             (self.root/'47.png').write_bytes(atlas)
+            if replace_sheet:
+                (self.root/'52.png').write_bytes(png(52,False))
+                (self.root/'53.png').write_bytes(png(53,True))
+                recolor=b''.join(rows).replace(b'\x80\x40\x20\xff',b'\x81\x41\x21\xff').replace(b'\x40\x50\x30\xff',b'\x41\x51\x31\xff')
+                (self.root/'54.png').write_bytes(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(recolor))+chunk(b'IEND',b''))
         if detail_mid:
             (self.root/'24.png').write_bytes(png(24,True))
         if vision:
@@ -472,10 +512,10 @@ class BackgroundLayerFixture(UnifiedFixture):
             for i in range(12 if with_mid else 11):
                 (self.root/f'{32+i}.png').write_bytes(png(32+i,i not in ((0,1,4,8) if with_mid else (0,1,4,7) if props_first else (0,1,4)),(1536,1024) if i in (4,5,6) else (2560,1440)))
         result=subprocess.run([*NODE,MAIN,str(db),str(self.root/'inbox'),origin,
-            (workers/'workflow-production/image/background-layer-worker.mjs').as_uri(),str(self.root),'fresh' if fresh else 'split-only' if split_only else 'legacy','whole-plates-sheet' if prop_sheet else 'whole-plates-empty' if no_props else 'whole-plates' if two_plate else 'scene-continuation' if continuation else 'depth-skip-test' if skip_absent else 'depth-mid-three' if detail_mid else 'depth-tabs' if depth_tabs else 'staged-depth' if staged else 'middle-background' if with_mid else 'props-first' if props_first else 'shared-far' if shared_far else 'vision-seven' if vision else 'split-seven' if seven else ''],
+            (workers/'workflow-production/image/background-layer-worker.mjs').as_uri(),str(self.root),'fresh' if fresh else 'split-only' if split_only else 'legacy','detail-section-replace' if replace_sheet else 'whole-plates-sheet' if prop_sheet else 'whole-plates-empty' if no_props else 'whole-plates' if two_plate else 'scene-continuation' if continuation else 'depth-skip-test' if skip_absent else 'depth-mid-three' if detail_mid else 'depth-tabs' if depth_tabs else 'staged-depth' if staged else 'middle-background' if with_mid else 'props-first' if props_first else 'shared-far' if shared_far else 'vision-seven' if vision else 'split-seven' if seven else ''],
             cwd=REPO,capture_output=True,timeout=180,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
-        self.assertEqual(len(live_writer_checks),16 if prop_sheet else 8 if continuation else (17 if detail_mid else 15) if depth_tabs else (12 if with_mid else 11) if fresh else (20 if vision else 12 if seven else 11) if split_only else 15)
+        self.assertEqual(len(live_writer_checks),19 if replace_sheet else 16 if prop_sheet else 8 if continuation else (17 if detail_mid else 15) if depth_tabs else (12 if with_mid else 11) if fresh else (20 if vision else 12 if seven else 11) if split_only else 15)
         summary=json.loads(result.stdout)
         target=summary['target'];root=self.data/'cinematics'/'background-layer-sets'
         catalog=json.loads((root/'meta'/'content.json').read_bytes())
@@ -501,6 +541,14 @@ class BackgroundLayerFixture(UnifiedFixture):
                     self.assertEqual(hashlib.sha256(raw).hexdigest(),layer['sha256'])
                 self.assertEqual([x['id'] for x in detail['assets']],['original','sky','distant-scenery','prop-sheet'])
                 self.assertEqual(detail['assets'][0]['sha256'],later['assets'][0]['sha256'])
+                if replace_sheet:
+                    self.assertEqual(detail['revision'],3)
+                    self.assertEqual([r['count'] for r in summary['replaceReceipts']],[2,1])
+                    for asset,fixture in zip(detail['assets'][1:],(52,53,54)):
+                        self.assertEqual(asset['sha256'],hashlib.sha256((self.root/f'{fixture}.png').read_bytes()).hexdigest())
+                    for fixture in (17,21,47):
+                        retired=hashlib.sha256((self.root/f'{fixture}.png').read_bytes()).hexdigest()
+                        self.assertFalse((root/summary['detail']/(retired+'.png')).exists())
             return
         if depth_tabs:
             self.assertEqual(set(catalog['itemIds']),{target,summary['regenerated'],summary['split']})
