@@ -1,6 +1,5 @@
 """Authorize just one new standalone NPC planning Markdown document."""
 import json
-from .workflow_named_portrait import TYPE as NAMED,SCHEMA as NAMED_SCHEMA,PROD_SCHEMA,category as named_category,valid_text
 import re
 
 from .workflow_save_reservation import optionally_save
@@ -43,18 +42,9 @@ class PlanningAdd(PlanningUpdate):
             WHERE t.task_id=? AND t.official_request_id=? AND t.task_key='planning_add' AND t.task_type='npc.planning.add'
             AND t.worker_type='document' AND t.status='running' AND t.depends_on_task_id IS NULL AND t.result_ref IS NULL
             AND r.state='planned'""",(tid,oid)).fetchone()
-        require(row and row['project_id']=='binari' and (row['request_type'],row['schema_version']) in ((TYPE,SCHEMA),(NAMED,NAMED_SCHEMA),(NAMED,PROD_SCHEMA))
+        require(row and row['project_id']=='binari' and (row['request_type'],row['schema_version'])==(TYPE,SCHEMA)
                 and row['stamp']==c['claimStamp'] and row['registered_at']<=row['stamp'] and row['reason'] is None)
         p=json.loads(row['payload'])
-        if row['request_type']==NAMED:
-            require(type(p)is dict and set(p)=={'schemaVersion','projectId','npcId','key','name','requirements'}
-                    and p['schemaVersion']==row['schema_version'] and p['projectId']=='binari'
-                    and matches(p['key'],r'[a-z0-9][a-z0-9_-]{0,47}') and valid_text(p['name'],100,True)
-                    and valid_text(p['requirements'],3500) and p['npcId']==c['npcId']
-                    and row['payload']==canonical(p).decode() and digest(p)==c['payloadSha256']==row['payload_sha256'])
-            cid=named_category(oid); title=p['name']+' 포트레이트 기획'
-            require(row['task_input']==canonical({'npcId':p['npcId'],'categoryId':cid}).decode())
-            return {**{k:c[k] for k in IDENTITY},'categoryId':cid,'title':title}
         require(verify_payload(p) and p['npcId']==c['npcId'] and row['payload']==canonical(p).decode()
                 and digest(p)==c['payloadSha256']==row['payload_sha256']
                 and row['task_input']==canonical({k:p[k] for k in ('npcId','categoryId')}).decode())
