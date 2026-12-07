@@ -78,7 +78,8 @@ class BackgroundLayerReplacement(unittest.TestCase):
         assets[3]['heightBand']={'start':9,'end':55,'left':30,'right':90}
         return layers.placement_call(self.store,'metadata-update',{'bundleId':self.detail,'expected':
            {'revision':1,'officialRequestId':self.initial}, 'officialRequestId':'request.official.'+'d'*64,
-           'content':{'canvas':{'width':2560,'height':1440},'assets':assets,'collisionOverrides':{
+           'content':{'canvas':{'width':2560,'height':1440},'assets':assets,
+               'actorPerspective':{'start':{'height':100,'scale':100},'end':{'height':900,'scale':55}},'collisionOverrides':{
                'clearances':[{'x':64,'y':128,'width':60,'height':70,'angle':35}],
                'extra':[{'x':45,'y':90,'width':100,'height':160}]}}})
 
@@ -119,6 +120,7 @@ class BackgroundLayerReplacement(unittest.TestCase):
         self.assertEqual(head['source']['sha256'],layers.sha(layers.wire(result)))
         self.assertEqual(head['revision'],3)
         self.assertEqual(head['content']['collisionOverrides'], self.old_head['content']['collisionOverrides'])
+        self.assertEqual(head['content']['actorPerspective'], self.old_head['content']['actorPerspective'])
         for old,new in zip(self.old_head['content']['assets'],head['content']['assets']):
             self.assertEqual({k:v for k,v in old.items() if k!='sha256'},{k:v for k,v in new.items() if k!='sha256'})
             self.assertTrue(self.exists(new['sha256']))

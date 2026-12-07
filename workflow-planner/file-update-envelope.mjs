@@ -35,8 +35,12 @@ const placementCollisionOverrides=v=>mapFields(v,['clearances','extra'])&&[v.cle
  Array.from(list).every(r=>(mapFields(r,['x','y','width','height'])||
  mapFields(r,['x','y','width','height','angle'])&&r.angle>=-180&&r.angle<=180)&&Object.values(r).every(Number.isSafeInteger)&&
  r.x>=0&&r.y>=0&&r.width>0&&r.height>0&&r.x+r.width<=2560&&r.y+r.height<=1440));
-export const validBackgroundPlacement=(p,id)=>(mapFields(p,['canvas','assets'])||
- mapFields(p,['canvas','assets','collisionOverrides'])&&placementCollisionOverrides(p.collisionOverrides))&&mapFields(p.canvas,['width','height'])&&
+const placementPerspective=v=>mapFields(v,['start','end'])&&['start','end'].every(k=>mapFields(v[k],['height','scale'])&&
+ Number.isInteger(v[k].height)&&v[k].height>=0&&v[k].height<=1440&&
+ Number.isInteger(v[k].scale)&&v[k].scale>=1&&v[k].scale<=400)&&v.start.height!==v.end.height;
+export const validBackgroundPlacement=(p,id)=>mapFields(p,['canvas','assets',...(p?.collisionOverrides!==undefined?['collisionOverrides']:[]),...(p?.actorPerspective!==undefined?['actorPerspective']:[])])&&
+ (p.collisionOverrides===undefined||placementCollisionOverrides(p.collisionOverrides))&&
+ (p.actorPerspective===undefined||placementPerspective(p.actorPerspective))&&mapFields(p.canvas,['width','height'])&&
  p.canvas.width===2560&&p.canvas.height===1440&&Array.isArray(p.assets)&&p.assets.length===placementIds.length&&
  new Set(Array.from(p.assets,a=>a?.id)).size===placementIds.length&&Array.from(p.assets).every(a=>
   placementAsset(a)&&placementIds.includes(a.id)&&

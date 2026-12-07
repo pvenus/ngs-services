@@ -257,9 +257,15 @@ class BackgroundPlacement:
     def coordinate(v,low=-16384,high=16384):
         return type(v) is int and low<=v<=high
     def validate(self,content):
-        need((keys(content,('assets','canvas')) or keys(content,('assets','canvas','collisionOverrides'))) and
+        need(type(content) is dict and {'assets','canvas'} <= set(content) <= {'assets','canvas','collisionOverrides','actorPerspective'} and
              keys(content['canvas'],('width','height')) and
              all(type(n) is int for n in content['canvas'].values()) and content['canvas']=={'width':2560,'height':1440})
+        if 'actorPerspective' in content:
+            profile=content['actorPerspective']
+            need(keys(profile,('start','end')) and all(
+                keys(endpoint,('height','scale')) and type(endpoint['height']) is int and 0<=endpoint['height']<=1440 and
+                type(endpoint['scale']) is int and 1<=endpoint['scale']<=400 for endpoint in profile.values()) and
+                profile['start']['height']!=profile['end']['height'])
         if 'collisionOverrides' in content:
             regions=content['collisionOverrides']
             need(keys(regions,('clearances','extra')))

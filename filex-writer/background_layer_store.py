@@ -720,9 +720,15 @@ def _placement_pin(value):
 
 
 def _placement_valid_content(content, bid):
-    _placement_need((exact(content, ('assets', 'canvas')) or exact(content, ('assets', 'canvas', 'collisionOverrides'))) and
+    _placement_need(type(content) is dict and {'assets','canvas'} <= set(content) <= {'assets','canvas','collisionOverrides','actorPerspective'} and
          exact(content['canvas'], ('width', 'height')) and
          all(type(n) is int for n in content['canvas'].values()) and content['canvas'] == {'width': 2560, 'height': 1440})
+    if 'actorPerspective' in content:
+        profile=content['actorPerspective']
+        _placement_need(exact(profile,('start','end')) and all(
+            exact(endpoint,('height','scale')) and type(endpoint['height']) is int and 0<=endpoint['height']<=1440 and
+            type(endpoint['scale']) is int and 1<=endpoint['scale']<=400 for endpoint in profile.values()) and
+            profile['start']['height']!=profile['end']['height'])
     if 'collisionOverrides' in content:
         regions = content['collisionOverrides']
         _placement_need(exact(regions, ('clearances', 'extra')))
