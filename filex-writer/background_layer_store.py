@@ -224,6 +224,27 @@ def split_source_digests(store,reference,destination,group,*,slot=None,sequence=
     return [a['sha256'] for a in assets]
 
 
+REPLACEMENT_SLOTS = {
+    'far': ((1,'sky','far'),(2,'distant-scenery','middle')),
+    'props': ((3,'prop-sheet','near'),),
+}
+REPLACEMENT_PROPS = ('scene-props','left-foreground-props','right-foreground-props')
+
+
+def replacement_pending_path(bid):
+    return f'{BASE}/.replacement-pending/{bid}.json'
+
+
+def replacement_entry(row):
+    return {'revision':row['revision'],'officialRequestId':row['officialRequestId'],'sha256':sha(wire(row))}
+
+
+def published_replacement_target(store,bid,reference):
+    row,entry=_placement_published(store,bid)
+    need(row.get('depthGroup')=='detail-prop-sheet' and row.get('reference')==reference)
+    return row,entry
+
+
 def publish_image(store, packet):
     slot = packet.get('slot')
     ratio=slot.get('aspectRatio') if type(slot) is dict else None
@@ -231,6 +252,9 @@ def publish_image(store, packet):
     group=slot.get('splitGroup','split-six') if split else None
     source_slot=slot.get('sourceSlot') if type(slot) is dict else None
     keys=('bundleId','parentId','index','id','role','originalSha256','masterSha256',*(('splitReference',) if split else ()),*(('splitGroup',) if group!='split-six' and split else ()))
+    replacement='replaceSection' in slot if type(slot) is dict else False
+    section=slot.get('replaceSection') if replacement else None
+    if replacement:keys=(*keys,'replaceSection')
     if source_slot is not None:keys=(*keys,'sourceSlot')
     native_far=type(slot) is dict and 'nativeFar' in slot
     if native_far:keys=(*keys,'nativeFar')
@@ -247,8 +271,21 @@ def publish_image(store, packet):
     pin = load(store, f'{BASE}/.pins/{slot["parentId"]}.json')
     need(valid_pin(pin) and pin['sha256']==slot['masterSha256'])
     if slot['index']:
-        parent, _ = read_image(store, {'bundleId':slot['bundleId'],'parentId':slot['parentId'],'id':'original','index':0})
-        if split:
+        if replacement:
+            target,_=published_replacement_target(store,slot['bundleId'],slot.get('splitReference'))
+            need(type(section) is str and (slot['index'],slot['id'],slot['role']) in REPLACEMENT_SLOTS.get(section,())
+                 and split and group=='detail-prop-sheet' and ratio is None and source_slot is None and not skipped and not native_far
+                 and pin['categoryId']==MASTER and target['officialRequestId']!=slot['parentId'])
+            pending=load(store,replacement_pending_path(slot['bundleId']))
+            if pending is not None and pending.get('parentId')!=slot['parentId']:
+                raise Conflict('BACKGROUND_LAYER_PUBLICATION_IN_FLIGHT')
+            pins=split_source_digests(store,slot['splitReference'],slot['bundleId'],group,slot=slot)
+            need(slot['originalSha256']==pins[split_source_index(group,slot['index'])])
+        else:
+            parent, _ = read_image(store, {'bundleId':slot['bundleId'],'parentId':slot['parentId'],'id':'original','index':0})
+        if replacement:
+            pass
+        elif split:
             need(group in SPLIT_SLOTS and pin['categoryId']==(VISION_MASTER if group in VISION_GROUPS else MASTER) and ratio is None and 1<=slot['index']<=len(SPLIT_SLOTS[group]) and (group=='regenerate-three' or (slot['id'],slot['role'])==SPLIT_SLOTS[group][slot['index']-1]))
             pins=split_source_digests(store,slot['splitReference'],slot['bundleId'],group,slot=slot)
             need(parent['receipt']['sha256']==pins[0] and slot['originalSha256']==pins[split_source_index(group,slot['index'])])
@@ -262,7 +299,7 @@ def publish_image(store, packet):
         else:
             need(slot['index']<=7 and parent['receipt']['sha256']==slot['originalSha256'])
     else:
-        need(not split and source_slot is None)
+        need(not replacement and not split and source_slot is None)
     if skipped:
         need((group=='detail-eight' or not split and slot['id']=='whole-props' and slot['index']==3 and slot['role']=='near') and SKIP_ROLES.get(slot['id'])==packet['skipped'])
         receipt=dict(schemaVersion=RECEIPT,status='skipped',reason=packet['skipped'],
@@ -280,7 +317,7 @@ def publish_image(store, packet):
     receipt = receipt_for(slot, raw, info)
     need(receipt['sha256'] != slot['originalSha256'])
     saved = {'receipt':receipt,'bytes':len(raw),'role':slot['role'],**({'aspectRatio':ratio} if ratio is not None else {}),
-             **({'nativeFar':True} if native_far else {})}
+             **({'nativeFar':True} if native_far else {}), **({'replaceSection':section} if replacement else {})}
     path = asset_path(slot['bundleId'], receipt['sha256'])
     prior = load(store, slot_path(slot), 4096)
     if prior is not None and prior != saved:
@@ -294,6 +331,10 @@ def publish_image(store, packet):
 
 
 def publish_set(store,packet):
+    if 'replaceSection' in packet:
+        return publish_detail_replacement(store,packet)
+    if type(packet) is dict and bundle(packet.get('bundleId')) and load(store,replacement_pending_path(packet['bundleId'])):
+        raise Conflict('BACKGROUND_LAYER_PUBLICATION_IN_FLIGHT')
     base=('parentId','bundleId','expectedRevision','title','scene','layers','publishedAt')
     grouped='depthGroup' in packet or 'reference' in packet
     ratio=packet.get('aspectRatio')
@@ -469,6 +510,7 @@ def remove_background_layer_folder(store,command):
     bid=target['path'];marker=f'{BASE}/.deleted/{bid}.json'
     with store.lock():
         try:
+            need(not load(store,replacement_pending_path(bid)))
             frozen=load(store,marker,4096)
             need(frozen is None or frozen==command)
             catalog=load(store,CATALOG)
@@ -739,6 +781,8 @@ def placement_call(store, op, packet):
     _placement_need(op in ('revision', 'metadata-update') and exact(packet, fields) and bundle(packet['bundleId']))
     bid = packet['bundleId']
     with store.lock():
+        if load(store,replacement_pending_path(bid)):
+            raise Conflict('BACKGROUND_LAYER_PUBLICATION_IN_FLIGHT')
         head = load(store, placement_receipt_path(bid))
         if op == 'revision':
             rev = packet['revision']
@@ -771,3 +815,198 @@ def placement_call(store, op, packet):
             dump(store, next_path, state)
         dump(store, placement_receipt_path(bid), state)
         return state
+
+
+def _replacement_digests(row):
+    return {a['sha256'] for a in [*row.get('assets',()),*row.get('placementAssets',())]}
+
+
+def _unlink_durable(store, paths):
+    parents=set()
+    for relative in paths:
+        path=store.layout_path(relative)
+        try:
+            path.unlink()
+        except FileNotFoundError:
+            continue
+        parents.add(path.parent)
+    for parent in parents:
+        fd=os.open(parent,os.O_RDONLY)
+        try:os.fsync(fd)
+        finally:os.close(fd)
+
+
+def _retire_replaced_files(store,bid,parent,section,retired,previous_parent):
+    base=f'{BASE}/{bid}'
+    selected={f'{i:02d}-{name}.json' for i,name,_ in REPLACEMENT_SLOTS[section]}
+    remove=[]
+    versions=store.layout_path(base+'/versions')
+    if versions.exists():
+        for folder in versions.iterdir():
+            if not oid(folder.name) or folder.name==parent:
+                continue
+            prefix=base+'/versions/'+folder.name
+            version=prefix+'/source.json'
+            row=load(store,version)
+            if row is not None and _replacement_digests(row)&retired:
+                remove.append(version)
+            historical=folder.name==previous_parent or row is not None or load(
+                store,f'{BASE}/.replacements/{folder.name}.json') is not None or load(
+                store,prefix+'/00-original.json',4096) is not None
+            for leaf in selected:
+                path=prefix+'/'+leaf
+                saved=load(store,path,4096)
+                if not saved:
+                    continue
+                h=saved['receipt'].get('sha256')
+                if historical and (folder.name==previous_parent or h in retired):
+                    remove.append(path)
+                elif not historical:
+                    # A competing in-flight generation may have identical bytes.
+                    retired.discard(h)
+            # A prior transaction might have a different slot with identical bytes.
+            # Keep its digest if that receipt is outside the replaced section.
+            for path in store.layout_path(prefix).glob('*.json'):
+                if path.name in selected or not match(path.name,r'[0-9]{2}-[a-z][a-z0-9-]{0,35}\.json'):
+                    continue
+                saved=load(store,prefix+'/'+path.name,4096)
+                if saved:
+                    retired.discard(saved.get('receipt',{}).get('sha256'))
+
+    placements=store.layout_path(base+'/placements')
+    if placements.exists():
+        for path in placements.glob('*.json'):
+            if not match(path.name,r'[0-9]{1,16}\.json'):
+                continue
+            relative=base+'/placements/'+path.name
+            old=load(store,relative)
+            if old and any(a['sha256'] in retired for a in old.get('content',{}).get('assets',())):
+                remove.append(relative)
+    remove.extend(asset_path(bid,d) for d in retired)
+    _unlink_durable(store,remove)
+
+
+def _replacement_layout(store,bid,row,entry,head):
+    if not head:
+        return None
+    available={a['id']:a for a in [*row['assets'],*row['placementAssets']]}
+    assets=[]
+    for a in head['content']['assets']:
+        next_asset={**a,'sha256':available[a['id']]['sha256']}
+        # Earlier collider settings are defined in the source PNG pixels. Preserve
+        # them only if they fit the replacement sprite; never silently clamp them.
+        b=next_asset.get('heightBand')
+        image=available[a['id']]
+        if b and (b['end']>image['height'] or b.get('right',0)>image['width']):
+            del next_asset['heightBand']
+        assets.append(next_asset)
+    content=_placement_valid_content({**head['content'],'assets':assets},bid)
+    _placement_verify_assets(store,row,content['assets'])
+    rev=max(head['revision'],entry['revision'])+1
+    _placement_need(_placement_coord(rev,2,PLACEMENT_MAX_REV))
+    return {**head,'source':{'bundleId':bid,**entry},'content':content,'revision':rev,
+            'officialRequestId':row['officialRequestId'],'updatedAt':row['publishedAt']}
+
+
+def publish_detail_replacement(store,packet):
+    fields=('parentId','bundleId','expectedRevision','title','scene','layers','publishedAt','depthGroup','reference','replaceSection')
+    need(exact(packet,fields) and oid(packet['parentId']) and bundle(packet['bundleId'])
+         and type(packet['expectedRevision']) is int and 1<=packet['expectedRevision']<PLACEMENT_MAX_REV
+         and packet['depthGroup']=='detail-prop-sheet' and type(packet['replaceSection']) is str
+         and packet['replaceSection'] in REPLACEMENT_SLOTS and type(packet['publishedAt']) is int and packet['publishedAt']>0
+         and type(packet['title']) is str and 0<len(packet['title'])<=105 and type(packet['scene']) is str and 0<len(packet['scene'])<=1400)
+    bid,parent,section=packet['bundleId'],packet['parentId'],packet['replaceSection']
+    required=REPLACEMENT_SLOTS[section]
+    layers=packet['layers']
+    need(type(layers) is list and len(layers)==len(required) and
+         all(exact(layer,('id','role','direction')) and (layer['id'],layer['role'])==(name,role)
+             and type(layer['direction']) is str and 0<len(layer['direction'])<=650
+             for layer,(_,name,role) in zip(layers,required)))
+    pin=sha(wire(packet))
+    pending=replacement_pending_path(bid)
+    done=f'{BASE}/.replacements/{parent}.json'
+    completed=load(store,done)
+    if completed is not None:
+        need(completed=={'packetSha256':pin,'bundleId':bid,'parentId':parent})
+        cat=load(store,CATALOG)
+        row=load(store,f'{BASE}/{bid}/source.json')
+        need(row and cat and row['officialRequestId']==parent and cat['entries'].get(bid)==replacement_entry(row))
+        stale=load(store,pending)
+        if stale is not None and stale.get('packetSha256')==pin:
+            _unlink_durable(store,[pending])
+        return row
+    tx=load(store,pending)
+    if tx is not None and tx['packetSha256']!=pin:
+        raise Conflict('BACKGROUND_LAYER_PUBLICATION_IN_FLIGHT')
+    if tx is None:
+        current,prior=published_replacement_target(store,bid,packet['reference'])
+        if prior['revision']!=packet['expectedRevision'] or prior['officialRequestId']==parent:
+            raise Conflict('BACKGROUND_LAYER_REVISION_CONFLICT')
+        # Validate the same pinned upstream far/prop planes as normal detail generation.
+        pins=split_source_digests(store,packet['reference'],bid,'detail-prop-sheet')
+        pinned=load(store,f'{BASE}/.pins/{parent}.json')
+        need(valid_pin(pinned) and pinned['categoryId']==MASTER)
+        need(current['assets'][0]['sha256']==pins[0])
+        replacements={}
+        previous_assets={a['id']:a for a in current['assets']}
+        previous_placement={a['id']:a for a in current['placementAssets']}
+        need(set(previous_placement)=={'whole-ground',*REPLACEMENT_PROPS})
+        for i,name,role in required:
+            saved,raw=read_image(store,{'parentId':parent,'bundleId':bid,'index':i,'id':name})
+            receipt=saved['receipt']
+            need(saved.get('replaceSection')==section and saved['role']==role and raw is not None and
+                 receipt['status']=='published' and receipt['masterSha256']==pinned['sha256']
+                 and receipt['originalSha256']==pins[split_source_index('detail-prop-sheet',i)])
+            replacements[name]={'id':name,'role':role,'sha256':receipt['sha256'],'bytes':len(raw),
+                                'width':receipt['width'],'height':receipt['height']}
+        old={previous_assets[a]['sha256'] for a in replacements}
+        placement=current['placementAssets']
+        if section=='props':
+            raw=read_asset(store,bid,replacements['prop-sheet']['sha256'])
+            pieces=list(split_background_prop_sheet(raw))
+            need({k for k,_,_,_ in pieces}==set(REPLACEMENT_PROPS) and len(pieces)==len(REPLACEMENT_PROPS))
+            updated={}
+            for name,image,width,height in pieces:
+                md=sha(image)
+                try:
+                    need(read_asset(store,bid,md)==image)
+                except FileNotFoundError:
+                    store.write(store.layout_path(asset_path(bid,md)),image)
+                updated[name]={'id':name,'sha256':md,'bytes':len(image),'width':width,'height':height}
+            old.update(previous_placement[k]['sha256'] for k in REPLACEMENT_PROPS)
+            placement=[updated.get(a['id'],a) for a in current['placementAssets']]
+        by_direction={a['id']:a for a in layers}
+        row={**current,'assets':[replacements.get(a['id'],a) for a in current['assets']],
+             'layers':[by_direction.get(a['id'],a) for a in current['layers']],
+             'placementAssets':placement,'publishedAt':packet['publishedAt'],
+             'revision':prior['revision']+1,'officialRequestId':parent}
+        entry=replacement_entry(row)
+        head=load(store,placement_receipt_path(bid))
+        need(not head or head.get('source')==prior)
+        rebase=_replacement_layout(store,bid,row,entry,head)
+        tx={'packetSha256':pin,'parentId':parent,'prior':{k:prior[k] for k in ('revision','officialRequestId','sha256')},
+            'row':row,'placement':rebase,'retired':sorted(old-_replacement_digests(row))}
+        # Durable intent makes each interruption retryable without a second retirement.
+        save_immutable(store,pending,tx)
+    row=tx['row']
+    cat=load(store,CATALOG)
+    entry=replacement_entry(row)
+    need(cat['entries'].get(bid) in (tx['prior'],entry))
+    current_path=f'{BASE}/{bid}/source.json'
+    active=load(store,current_path)
+    need(active is not None and replacement_entry(active) in (tx['prior'],entry))
+    save_immutable(store,f'{BASE}/{bid}/versions/{parent}/source.json',row)
+    if tx['placement']:
+        save_immutable(store,placement_receipt_path(bid,tx['placement']['revision']),tx['placement'])
+    # Switch only to a fully verified next snapshot, then retire unreachable bytes
+    # before acknowledging success. Other mutations cannot pass the pending fence.
+    if active!=row:
+        dump(store,current_path,row)
+    if cat['entries'][bid]!=entry:
+        dump(store,CATALOG,{**cat,'entries':{**cat['entries'],bid:entry}})
+    if tx['placement']:
+        dump(store,placement_receipt_path(bid),tx['placement'])
+    _retire_replaced_files(store,bid,parent,section,set(tx['retired']),tx['prior']['officialRequestId'])
+    save_immutable(store,done,{'packetSha256':pin,'bundleId':bid,'parentId':parent})
+    _unlink_durable(store,[pending])
+    return row
