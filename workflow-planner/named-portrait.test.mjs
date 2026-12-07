@@ -175,3 +175,29 @@ test('six-way expansion never schedules east or west at any stage',async()=>{
   assert.ok(siblings.every(t=>t.workerType==='postprocess'&&t.dependsOn===originals.get(t.input.direction)));
  }
 });
+
+test('keyless named portrait uses the same official contract and a distinct claimed result for each request',async t=>{
+ const {namedPortraitWorkerKey}=await import('./named-portrait-contract.mjs');
+ const payload={projectId:'binari',schemaVersion:'ngs.npc-portrait-add.v4',npcId:'npc.fixture',name:'같은 이름',requirements:'시선만 옆으로'};
+ const requestType='npc.portrait.add',command={sourceId:'local',requestType,idempotencyKey:'same-label',payload};
+ assert.equal(validateOfficialSubmit(command).payload,canonical(payload));
+ assert.equal(validateVerifiedSpaceSubmit({...command,sourceId:'space'}).payload,canonical(payload));
+ assert.throws(()=>validateOfficialSubmit({...command,payload:{...payload,key:'user-supplied'}}));
+ const folder=mkdtempSync(join(tmpdir(),'named-keyless-'));
+ const store=new PlannerStore(join(folder,'plan.db'));t.after(()=>{store.db.close();rmSync(folder,{recursive:true,force:true});});
+ const ids=[];
+ for (const char of ['a','b']){
+  const row={officialRequestId:'request.official.'+char.repeat(64),projectId:'binari',
+   schemaVersion:payload.schemaVersion,payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:10,requestType};
+  const {tasks:[task,...rest]}=buildPlan(row);assert.deepEqual(rest,[]);
+  assert.deepEqual(task.input,{npcId:payload.npcId,name:payload.name,requirements:payload.requirements});
+  assert.equal(task.dependsOn,null);
+  store.stage(row);store.acknowledge(row.officialRequestId);
+  const key=namedPortraitWorkerKey(task.id),ref=namedPortraitRef({...task.input,key});
+  assert.match(key,/^np-[a-f0-9]{40}$/);
+  store.db.prepare("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE task_id=?").run(char==='a'?ref:'invalid',task.id);
+  ids.push({oid:row.officialRequestId,key});
+ }
+ assert.notEqual(ids[0].key,ids[1].key);
+ assert.deepEqual(store.terminalReady().map(r=>r.official_request_id),[ids[0].oid]);
+});

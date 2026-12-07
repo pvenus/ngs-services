@@ -13,7 +13,7 @@ import {npcScaleTypes,npcScaleDirections,canonicalNpcScale} from './npc-animatio
 import {productionSchema,productionType,productionGraph,productionRef} from './portrait-production-contract.mjs';
 import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,eightExpansionSchema,sixExpansionSchema,expansionGraph,directionRepairType,validateDirectionRepair,directionRepairGraph} from './portrait-eight-contract.mjs';
 import {namedPortraitCategory} from './named-portrait-plan.mjs';
-import {namedPortraitType,namedPortraitSchema,namedPortraitDirectSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
+import {namedPortraitType,namedPortraitSchema,namedPortraitAutoSchema,namedPortraitIsDirect,namedPortraitTask,namedPortraitFieldsFor,namedPortraitWorkerKey,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
 import {titleType,titleTask,titleRef,validateTitleGenerate} from './title-contract.mjs';
 import {fileUpdateType,fileUpdateTaskKey,fileUpdateRef,spriteUpdateRoot,spriteBatchTargetId,validateFileUpdate} from './file-update-envelope.mjs';
 import {assemblyTypes,assemblyStage,assemblyRef,validateAssembly} from './assembly-contract.mjs';
@@ -186,11 +186,11 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
   const doc={id:id('planning_add'),key:'planning_add',type:'npc.planning.add',workerType:'document',dependsOn:null,
    input:{npcId:row.payload.npcId,categoryId:namedPortraitCategory(official)}};
   const img={id:id(namedPortraitTask),key:namedPortraitTask,type:namedPortraitType,workerType:'image',dependsOn:doc.id,
-   input:Object.fromEntries(namedPortraitFields.map(key=>[key,row.payload[key]]))};
+   input:Object.fromEntries(namedPortraitFieldsFor(row.schemaVersion).map(key=>[key,row.payload[key]]))};
   const extra=row.schemaVersion===productionSchema?productionGraph(row.payload).map(stage=>({
    id:id(stage.key),key:stage.key,type:productionType,workerType:stage.workerType,dependsOn:id(stage.depends),input:stage.input
   })):[];
-  return {payload,tasks:row.schemaVersion===namedPortraitDirectSchema?[{...img,dependsOn:null}]:[doc,img,...extra]};
+  return {payload,tasks:namedPortraitIsDirect(row.schemaVersion)?[{...img,dependsOn:null}]:[doc,img,...extra]};
  }
  if(storyTypes.includes(row.requestType))return {payload,tasks:[{
   id:'workflow.task.'+sha(canonical([row.officialRequestId,storyTask])),key:storyTask,type:row.requestType,
@@ -829,7 +829,7 @@ export class PlannerStore{
      const rows=evidence.all(row.official_request_id,plan.tasks.length+1),byId=new Map(rows.map(q=>[q.task_id,q]));
      if(rows.length===plan.tasks.length&&plan.tasks.every(t=>exactStoredTask(byId.get(t.id),t)&&
         (t.type===productionType?byId.get(t.id).result_ref===productionRef(t.input):
-          t.type===namedPortraitType?byId.get(t.id).result_ref===namedPortraitRef(t.input):byId.get(t.id).result_ref===null)))
+          t.type===namedPortraitType?byId.get(t.id).result_ref===namedPortraitRef(row.schema_version===namedPortraitAutoSchema?{...t.input,key:namedPortraitWorkerKey(t.id)}:t.input):byId.get(t.id).result_ref===null)))
       result.push({official_request_id:row.official_request_id});
      continue;
     }

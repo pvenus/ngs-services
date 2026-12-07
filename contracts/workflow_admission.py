@@ -166,10 +166,12 @@ def validate_aggregate(request,request_type):
    raise ValueError('NPC_REPRESENTATIVE_ONLY_REQUEST_INVALID')
   return
  if request_type=='npc.portrait.add':
-  if (schema not in ('ngs.npc-portrait-add.v1','ngs.npc-portrait-add.v2','ngs.npc-portrait-add.v3') or set(request)!={'schemaVersion','projectId','npcId','key','name','requirements'} or
+  auto=schema=='ngs.npc-portrait-add.v4'
+  fields={'schemaVersion','projectId','npcId','name','requirements'}|(set() if auto else {'key'})
+  if (schema not in ('ngs.npc-portrait-add.v1','ngs.npc-portrait-add.v2','ngs.npc-portrait-add.v3','ngs.npc-portrait-add.v4') or set(request)!=fields or
       request.get('projectId')!='binari' or not isinstance(request.get('npcId'),str) or not re.fullmatch(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}',request['npcId']) or
-      not isinstance(request.get('key'),str) or not re.fullmatch('[a-z0-9][a-z0-9_-]{0,47}',request['key']) or
-      re.fullmatch('con|prn|aux|nul|com[1-9]|lpt[1-9]',request['key']) or
+      (not auto and (not isinstance(request.get('key'),str) or not re.fullmatch('[a-z0-9][a-z0-9_-]{0,47}',request['key']) or
+       re.fullmatch('con|prn|aux|nul|com[1-9]|lpt[1-9]',request['key']))) or
       any(not isinstance(request.get(k),str) or not 1<=len(request[k])<=limit or request[k]!=request[k].strip()
           for k,limit in (('name',100),('requirements',3500)))):
    raise ValueError('NPC_NAMED_PORTRAIT_REQUEST_INVALID')

@@ -8,7 +8,7 @@ import {ttsVoiceType,ttsDialogueType,ttsPayload} from './audio-tts-envelope.mjs'
 import {npcScaleTypes} from './npc-animation-scale-envelope.mjs';
 import {productionSchema,productionType,productionGraph,productionRef} from './portrait-production-contract.mjs';
 import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,sixExpansionSchema,directionRepairType,directionRepairSchema,eightDirections} from './portrait-eight-contract.mjs';
-import {namedPortraitType,namedPortraitSchema,namedPortraitDirectSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
+import {namedPortraitType,namedPortraitSchema,namedPortraitDirectSchema,namedPortraitAutoSchema,namedPortraitAutoFields,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
 import {storyTypes,storyPayloadSchemas} from './story-contract.mjs';
 import {actorTypes,actorPayloadSchemas} from './actor-contract.mjs';
 import {titleType,titleUpdateRoot,titleMetaPayloadSchema,titleGeneratePayloadSchema} from './title-contract.mjs';
@@ -238,6 +238,9 @@ const tool={
     required:['schemaVersion','projectId',...namedPortraitFields],properties:{schemaVersion:{enum:[namedPortraitSchema,productionSchema,namedPortraitDirectSchema]},projectId:{const:'binari'},
       npcId:{type:'string',pattern:namedPortraitNpcPattern},key:{type:'string',pattern:namedPortraitKeyPattern},
       name:{type:'string',minLength:1,maxLength:100},requirements:{type:'string',minLength:1,maxLength:3500}}}}},
+  {properties:{requestType:{const:namedPortraitType},payload:{type:'object',additionalProperties:false,
+    required:['schemaVersion','projectId',...namedPortraitAutoFields],properties:{schemaVersion:{const:namedPortraitAutoSchema},projectId:{const:'binari'},
+      npcId:{type:'string',pattern:namedPortraitNpcPattern},name:{type:'string',minLength:1,maxLength:100},requirements:{type:'string',minLength:1,maxLength:3500}}}}},
   {properties:{requestType:{const:npcPlanningAddType},payload:npcPlanningAddPayload}},
   {properties:{requestType:{const:audioRequestType},payload:audioPayload}},
   {properties:{requestType:{const:audioEffectType},payload:audioEffectPayload}},

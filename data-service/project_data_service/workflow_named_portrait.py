@@ -15,6 +15,7 @@ TYPE='npc.portrait.add'
 SCHEMA='ngs.npc-portrait-add.v1'
 PROD_SCHEMA='ngs.npc-portrait-add.v2'
 DIRECT_SCHEMA='ngs.npc-portrait-add.v3'
+AUTO_SCHEMA='ngs.npc-portrait-add.v4'
 TASK='npc_portrait_add'
 PLAN='planning_add'
 def category(oid):return 'category.add.'+digest([oid,'named-portrait-plan'])[:32]
@@ -46,17 +47,19 @@ class WorkflowNamedPortrait(WorkflowCinematic):
 
     def graph(self,db,oid):
         r=db.execute('SELECT * FROM workflow_runs WHERE official_request_id=?',(oid,)).fetchone()
-        need(r is not None and r['request_type']==TYPE and r['schema_version'] in (SCHEMA,PROD_SCHEMA,DIRECT_SCHEMA) and r['project_id']=='binari'
+        need(r is not None and r['request_type']==TYPE and r['schema_version'] in (SCHEMA,PROD_SCHEMA,DIRECT_SCHEMA,AUTO_SCHEMA) and r['project_id']=='binari'
              and r['state']=='planned' and r['reason'] is None)
         raw=r['payload'].encode();p=strict_json(raw)
-        need(keys(p,('schemaVersion','projectId',*FIELDS)) and p['schemaVersion']==r['schema_version'] and p['projectId']=='binari'
+        auto=r['schema_version']==AUTO_SCHEMA
+        fields=tuple(k for k in FIELDS if not auto or k!='key')
+        need(keys(p,('schemaVersion','projectId',*fields)) and p['schemaVersion']==r['schema_version'] and p['projectId']=='binari'
              and hashlib.sha256(raw).hexdigest()==r['payload_sha256'] and canonical(p)==raw
              and match(p['npcId'],r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}')
-             and match(p['key'],r'[a-z0-9][a-z0-9_-]{0,47}') and not match(p['key'],r'con|prn|aux|nul|com[1-9]|lpt[1-9]')
+             and (auto or (match(p['key'],r'[a-z0-9][a-z0-9_-]{0,47}') and not match(p['key'],r'con|prn|aux|nul|com[1-9]|lpt[1-9]')))
              and valid_text(p['name'],100,True) and valid_text(p['requirements'],3500))
-        inp={k:p[k] for k in FIELDS}
+        inp={k:p[k] for k in fields}
         tasks=db.execute("SELECT * FROM workflow_tasks WHERE official_request_id=? AND task_key IN ('planning_add','npc_portrait_add') LIMIT 2",(oid,)).fetchall()
-        direct=r['schema_version']==DIRECT_SCHEMA
+        direct=r['schema_version'] in (DIRECT_SCHEMA,AUTO_SCHEMA)
         need(len(tasks)==(1 if direct else 2))
         if direct:
             need(db.execute('SELECT count(*) FROM workflow_tasks WHERE official_request_id=?',(oid,)).fetchone()[0]==1)
@@ -73,12 +76,20 @@ class WorkflowNamedPortrait(WorkflowCinematic):
 
     def _bound_graph(self,db,oid):
         r,t,inp=self.graph(db,oid)
-        return r,t,(inp,r['schema_version']==DIRECT_SCHEMA)
+        return r,t,(inp,r['schema_version'])
 
     def operate(self,op,p):
-        need(op in ('read','publish') and keys(p,('claim','artifact') if op=='publish' else ('claim',)))
+        need(op in ('read','publish') and type(p) is dict and 'claim' in p)
         with exact_claim(self.planner,p['claim'],self._bound_graph) as (oid,verified):
-            inp,direct=verified
+            inp,schema=verified
+            auto=schema==AUTO_SCHEMA
+            fields=('claim','artifact') if op=='publish' else ('claim',)
+            need(keys(p,(*fields,'folderKey') if auto else fields))
+            if auto:
+                # Validate the worker's opaque key against this exact claimed task.
+                need(p['folderKey']=='np-'+digest([oid,TASK])[:40])
+                inp={**inp,'key':p['folderKey']}
+            direct=schema in (DIRECT_SCHEMA,AUTO_SCHEMA)
             binding={**{k:inp[k] for k in ('npcId','key','name')},'officialRequestId':oid,
                      **({'requirements':inp['requirements']} if direct else {'categoryId':category(oid)})}
             if op=='read':

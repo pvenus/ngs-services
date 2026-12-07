@@ -177,8 +177,9 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
     raise ValueError('LAYA_PORTRAIT_PRODUCTION_ADAPTER_CONTRACT')
   elif action['id']=='npc.portrait.direct-center':
    if (worker!='image' or action.get('modelCalls')!=1 or action['dependsOn']!=[] or
-       registry['requestTypes'].get('npc.portrait.add',{}).get('stageSchemas',{}).get('ngs.npc-portrait-add.v3')!=[action['id']] or
-       action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','const':'ngs.npc-portrait-add.v3'} or
+       any(registry['requestTypes'].get('npc.portrait.add',{}).get('stageSchemas',{}).get(s)!=[action['id']]
+           for s in ('ngs.npc-portrait-add.v3','ngs.npc-portrait-add.v4')) or
+       action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','enum':['ngs.npc-portrait-add.v3','ngs.npc-portrait-add.v4']} or
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_DIRECT_PORTRAIT_ADAPTER_CONTRACT')

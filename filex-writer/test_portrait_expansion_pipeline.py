@@ -212,7 +212,8 @@ class Expansion(UnifiedFixture):
     def test_direct_portrait_uses_request_text_and_creates_no_planning_document(self):
         from test_npc_portrait_group_delete import PortraitDelete
         from npc_planning_markdown import planning_write_bytes
-        from project_data_service.workflow_named_portrait import WorkflowNamedPortrait, DIRECT_SCHEMA
+        from project_data_service.workflow_cinematic import Denied
+        from project_data_service.workflow_named_portrait import WorkflowNamedPortrait, DIRECT_SCHEMA, AUTO_SCHEMA
         s,owner,_=PortraitDelete.setup_npc(self);prefix=owner+'/'
         meta=s.documents_unlocked(owner)[prefix+'metadata.json']
         reference='category.art'
@@ -253,3 +254,38 @@ class Expansion(UnifiedFixture):
         self.assertEqual(s.safe(prefix+'assets/portraits/focused/image.png').read_bytes(),img)
         self.assertEqual(before,{p:x for p,x in s.owner_files(owner).items() if '/planning/' in p})
         self.assertEqual(db.execute('SELECT task_key,status FROM workflow_tasks').fetchall(),[('npc_portrait_add','completed')])
+
+        old_rows=s.documents_unlocked(owner)[prefix+'metadata.json']['namedPortraits'].copy()
+        # Two new requests can have exactly the same visible name as the
+        # existing portrait but each claims its own independent directory.
+        v4={k:v for k,v in inp.items() if k!='key'}
+        new_plates={}
+        for n,char in enumerate('ef',130):
+            request='request.official.'+char*64
+            ticket='workflow.task.'+digest([request,'npc_portrait_add'])
+            key='np-'+ticket.rsplit('.',1)[1][:40]
+            body={'schemaVersion':AUTO_SCHEMA,'projectId':'binari',**v4};ph=digest(body)
+            db.execute('INSERT INTO workflow_runs VALUES(?,?,?,?,?,?,?,?,?)',
+                       (request,'binari','npc.portrait.add',AUTO_SCHEMA,'planned',None,encoded(body).decode(),ph,1))
+            db.execute('INSERT INTO workflow_tasks VALUES(?,?,?,?,?,?,?,?,?,?,NULL)',
+                       (request,ticket,'npc_portrait_add','npc.portrait.add','image',None,encoded(v4).decode(),'running',None,n));db.commit()
+            claim={'officialRequestId':request,'taskId':ticket,'projectId':'binari','payloadSha256':ph,'claimStamp':n}
+            with self.assertRaises(Denied):svc.operate('read',{'claim':claim})
+            with self.assertRaises(Denied):svc.operate('read',{'claim':claim,'folderKey':'focused'})
+            packet={'claim':claim,'folderKey':key}
+            data=svc.operate('read',packet)
+            self.assertEqual(data['key'],key)
+            new_img=png(12,8,n)
+            artifact={'basis':data['basis'],'base64':b64encode(new_img).decode(),'sha256':sha256(new_img).hexdigest()}
+            with self.assertRaises(Denied):svc.operate('publish',{**packet,'folderKey':'focused','artifact':artifact})
+            result=svc.operate('publish',{**packet,'artifact':artifact})
+            self.assertEqual(result['resultRef'],f'binari/npcs/{owner}/assets/portraits/{key}/image.png')
+            new_plates[key]=new_img
+        self.assertEqual(len(new_plates),2)
+        for key,new_img in new_plates.items():
+            self.assertEqual(s.safe(prefix+'assets/portraits/'+key+'/image.png').read_bytes(),new_img)
+        rows=s.documents_unlocked(owner)[prefix+'metadata.json']['namedPortraits']
+        self.assertEqual({k:v for k,v in rows.items() if k not in new_plates},old_rows)
+        self.assertEqual({k:rows[k]['name'] for k in new_plates},{k:inp['name'] for k in new_plates})
+        self.assertEqual(s.safe(prefix+'assets/portraits/focused/image.png').read_bytes(),img)
+        self.assertEqual(db.execute("SELECT count(*) FROM workflow_tasks WHERE status='completed'").fetchone()[0],3)
