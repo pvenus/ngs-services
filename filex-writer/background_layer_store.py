@@ -720,8 +720,18 @@ def _placement_pin(value):
 
 
 def _placement_valid_content(content, bid):
-    _placement_need(exact(content, ('assets', 'canvas')) and exact(content['canvas'], ('width', 'height')) and
+    _placement_need((exact(content, ('assets', 'canvas')) or exact(content, ('assets', 'canvas', 'collisionOverrides'))) and
+         exact(content['canvas'], ('width', 'height')) and
          all(type(n) is int for n in content['canvas'].values()) and content['canvas'] == {'width': 2560, 'height': 1440})
+    if 'collisionOverrides' in content:
+        regions = content['collisionOverrides']
+        _placement_need(exact(regions, ('clearances', 'extra')))
+        for group in regions.values():
+            _placement_need(type(group) is list and len(group) <= 16)
+            for r in group:
+                _placement_need(exact(r, ('x', 'y', 'width', 'height')) and all(type(v) is int for v in r.values()) and
+                    0 <= r['x'] and 0 <= r['y'] and 0 < r['width'] and 0 < r['height'] and
+                    r['x'] + r['width'] <= 2560 and r['y'] + r['height'] <= 1440)
     assets = content['assets']
     _placement_need(type(assets) is list and len(assets) == len(PLACEMENT_IDS))
     seen = set()

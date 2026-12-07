@@ -257,8 +257,18 @@ class BackgroundPlacement:
     def coordinate(v,low=-16384,high=16384):
         return type(v) is int and low<=v<=high
     def validate(self,content):
-        need(keys(content,('assets','canvas')) and keys(content['canvas'],('width','height')) and
+        need((keys(content,('assets','canvas')) or keys(content,('assets','canvas','collisionOverrides'))) and
+             keys(content['canvas'],('width','height')) and
              all(type(n) is int for n in content['canvas'].values()) and content['canvas']=={'width':2560,'height':1440})
+        if 'collisionOverrides' in content:
+            regions=content['collisionOverrides']
+            need(keys(regions,('clearances','extra')))
+            for group in regions.values():
+                need(type(group) is list and len(group)<=16)
+                for r in group:
+                    need(keys(r,('x','y','width','height')) and all(type(v) is int for v in r.values()) and
+                         0<=r['x'] and 0<=r['y'] and 0<r['width'] and 0<r['height'] and
+                         r['x']+r['width']<=2560 and r['y']+r['height']<=1440)
         assets=content['assets']
         need(type(assets) is list and len(assets)==len(self.ids))
         seen=set()

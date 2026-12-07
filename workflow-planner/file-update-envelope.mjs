@@ -31,7 +31,11 @@ const placementAsset=a=>mapFields(a,placementAssetFields)||
  Number.isSafeInteger(a.heightBand.left)&&Number.isSafeInteger(a.heightBand.right)&&0<=a.heightBand.left&&a.heightBand.left<a.heightBand.right&&a.heightBand.right<=4096)&&
  Number.isSafeInteger(a.heightBand.start)&&Number.isSafeInteger(a.heightBand.end)&&a.heightBand.start>=0&&
  a.heightBand.start<a.heightBand.end&&a.heightBand.end<=4096;
-export const validBackgroundPlacement=(p,id)=>mapFields(p,['canvas','assets'])&&mapFields(p.canvas,['width','height'])&&
+const placementCollisionOverrides=v=>mapFields(v,['clearances','extra'])&&[v.clearances,v.extra].every(list=>Array.isArray(list)&&list.length<=16&&
+ Array.from(list).every(r=>mapFields(r,['x','y','width','height'])&&Object.values(r).every(Number.isSafeInteger)&&
+ r.x>=0&&r.y>=0&&r.width>0&&r.height>0&&r.x+r.width<=2560&&r.y+r.height<=1440));
+export const validBackgroundPlacement=(p,id)=>(mapFields(p,['canvas','assets'])||
+ mapFields(p,['canvas','assets','collisionOverrides'])&&placementCollisionOverrides(p.collisionOverrides))&&mapFields(p.canvas,['width','height'])&&
  p.canvas.width===2560&&p.canvas.height===1440&&Array.isArray(p.assets)&&p.assets.length===placementIds.length&&
  new Set(Array.from(p.assets,a=>a?.id)).size===placementIds.length&&Array.from(p.assets).every(a=>
   placementAsset(a)&&placementIds.includes(a.id)&&
