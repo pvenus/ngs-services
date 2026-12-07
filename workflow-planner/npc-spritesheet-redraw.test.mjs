@@ -19,7 +19,7 @@ test('redraw only admits one exact published target and an adjacent frame pin',(
  ])assert.throws(()=>validateOfficialSubmit(submit(p)),/REDRAW_PAYLOAD_INVALID/);
  const first={...initial,target:{...initial.target,path:initial.target.path.replace('pixel-4','pixel-0')},content:{...initial.content,previousSha256:null}};
  assert.doesNotThrow(()=>validateOfficialSubmit(submit(first)));
- assert.throws(()=>validateVerifiedSpaceSubmit({...submit(),sourceId:'space'}));
+ assert.equal(validateVerifiedSpaceSubmit({...submit(),sourceId:'space'}).payload,validateOfficialSubmit(submit()).payload);
 });
 
 test('redraw plans one image stage, and completion needs the exact PDS proof',async()=>{

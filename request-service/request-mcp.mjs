@@ -450,8 +450,8 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
   if(params.name===layerPlannerSubmitTool&&!await layerReady(layerImageType))throw Error(layerUnavailable);
   if((site||params.name===submitTool)&&layerTypes.includes(args?.requestType)&&
    (site||!layerPublicTypes.includes(args.requestType)||!await layerReady(args.requestType)))throw Error(layerUnavailable);
-  if(args?.requestType===redrawType&&(site||params.name===submitTool&&await npcSpriteRedrawReadiness?.()!==true))throw Error('NGS_NPC_SPRITESHEET_FRAME_REDRAW_UNAVAILABLE');
-  if(args?.requestType===spriteType&&(site||params.name===submitTool&&await npcSpriteReadiness?.()!==true))throw Error('NGS_NPC_SPRITESHEET_UNAVAILABLE');
+  if(args?.requestType===redrawType&&(site||params.name===submitTool)&&await npcSpriteRedrawReadiness?.()!==true)throw Error('NGS_NPC_SPRITESHEET_FRAME_REDRAW_UNAVAILABLE');
+  if(args?.requestType===spriteType&&(site||params.name===submitTool)&&await npcSpriteReadiness?.()!==true)throw Error('NGS_NPC_SPRITESHEET_UNAVAILABLE');
   if((site||params.name===submitTool)&&args?.requestType===npcI2vType&&await npcI2vReadiness?.()!==true)throw Error('NGS_NPC_I2V_UNAVAILABLE');
   if((site||params.name===submitTool)&&(args?.requestType===ttsVoiceType&&!await voiceReady()||args?.requestType===ttsDialogueType&&!await dialogueReady()))throw Error('NGS_AUDIO_TTS_UNAVAILABLE');
   if((site||params.name===submitTool)&&args?.requestType===propRegenerateType)throw Error(propRegenerateRetired);

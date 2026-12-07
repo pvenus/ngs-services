@@ -8,13 +8,14 @@ const payload={schemaVersion:spriteSchema,projectId:'binari',npcId:'npc.fixture'
 const cmd={sourceId:'local',requestType:spriteType,idempotencyKey:'sprite-fixture',payload};
 const officialRequestId='request.official.'+'a'.repeat(64);
 const row={officialRequestId,projectId:'binari',requestType:spriteType,schemaVersion:spriteSchema,payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:1};
-test('SpriteSheet accepts selected local editions and plans 16 independent image tasks and 8 pixel tasks and 16 split tasks',()=>{
+test('SpriteSheet accepts selected editions from Local and verified Space and plans 16 independent image tasks and 8 pixel tasks and 16 split tasks',()=>{
  assert.equal(validateOfficialSubmit(cmd).payload,canonical(payload));
  assert.equal(validateOfficialSubmit({...cmd,payload:{...payload,variants:['pixel']}}).projectId,'binari');
- assert.throws(()=>validateVerifiedSpaceSubmit({...cmd,sourceId:'space'}),/INVALID/);
+ assert.equal(validateVerifiedSpaceSubmit({...cmd,sourceId:'space'}).payload,canonical(payload));
  const sourceKey='sprite-fixture';
  const site={...row,sourceId:'space',sourceKey,officialRequestId:'request.official.'+sha(canonical(['request.official.v1','space','binari',sourceKey]))};
- assert.throws(()=>buildPlan(site),/INVALID/);
+ assert.deepEqual(buildPlan(site).tasks.map(t=>t.key),buildPlan(row).tasks.map(t=>t.key));
+ assert.throws(()=>buildPlan({...site,officialRequestId:row.officialRequestId}),/INVALID/);
  const jobs=buildPlan(row).tasks;
  assert.equal(jobs.length,40);
  for(const d of spriteDirections)for(const v of payload.variants){
@@ -65,7 +66,7 @@ test('one SpriteSheet batch can translate, reorder and delete only via three exa
  assert.equal(validateOfficialSubmit(command).payload,canonical(submitted));
  for(const frames of [[],[submitted.content.frames[0],submitted.content.frames[0]],[{index:3,x:0,y:0}],[{index:1,x:1025,y:0}]])
   assert.throws(()=>validateOfficialSubmit({...command,payload:{...submitted,content:{...submitted.content,frames}}}),/INVALID/);
- assert.throws(()=>validateVerifiedSpaceSubmit({...command,sourceId:'space'}),/INVALID/);
+ assert.equal(validateVerifiedSpaceSubmit({...command,sourceId:'space'}).payload,canonical(submitted));
  const tasks=buildPlan(row).tasks;
  assert.deepEqual(tasks.map(t=>t.key),['sprite_frames_position','sprite_frames_reorder','sprite_frames_delete_renumber']);
  assert.deepEqual(tasks.map(t=>t.dependsOn),[null,tasks[0].id,tasks[1].id]);

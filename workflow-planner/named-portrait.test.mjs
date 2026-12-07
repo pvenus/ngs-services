@@ -14,7 +14,7 @@ test('named portrait orders one document then one image and upgrades the unpubli
  const row={officialRequestId:'request.official.'+'a'.repeat(64),projectId:'binari',schemaVersion:payload.schemaVersion,
   payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:1,requestType};
  assert.equal(validateOfficialSubmit({sourceId:'local',requestType,idempotencyKey,payload}).payload,canonical(payload));
- assert.throws(()=>validateVerifiedSpaceSubmit({sourceId:'space',requestType,idempotencyKey,payload}));
+ assert.equal(validateVerifiedSpaceSubmit({sourceId:'space',requestType,idempotencyKey,payload}).payload,canonical(payload));
  const {tasks}=buildPlan(row);
  assert.equal(tasks.length,2);assert.equal(tasks[0].workerType,'document');assert.equal(tasks[1].workerType,'image');
  assert.equal(tasks[1].dependsOn,tasks[0].id);
@@ -134,14 +134,16 @@ test('direct named portrait stages one image, and restarting does not add the re
  assert.deepEqual(s.db.prepare('SELECT task_key,depends_on_task_id FROM workflow_tasks').all().map(x=>[x.task_key,x.depends_on_task_id]),[['npc_portrait_add',null]]);
 });
 
-test('one direction repair is local-only, demand driven and a four-task chain for exactly the requested direction',async()=>{
+test('one direction repair is demand driven, rejects retired directions from Space, and keeps four exact tasks',async()=>{
  const {directionRepairType:requestType,directionRepairSchema:schemaVersion}=await import('./portrait-eight-contract.mjs');
  const payload={schemaVersion,projectId:'binari',npcId:'npc.fixture',
   portrait:{sourceId:'standard-idle',sourceSha256:'b'.repeat(64),officialRequestId:'request.official.'+'a'.repeat(64)},
   target:{direction:'e',sha256:'c'.repeat(64)},reference:{direction:'w',sha256:'d'.repeat(64)},requirements:'두 다리를 분리합니다.'};
  const command={sourceId:'local',requestType,idempotencyKey:'fixture-repair',payload};
  assert.equal(validateOfficialSubmit(command).payload,canonical(payload));
- assert.throws(()=>validateVerifiedSpaceSubmit({...command,sourceId:'space'}));
+ assert.throws(()=>validateVerifiedSpaceSubmit({...command,sourceId:'space'}),/NGS_NPC_PORTRAIT_SIX_WAY_REQUIRED/);
+ const current={...payload,target:{...payload.target,direction:'ne'},reference:{...payload.reference,direction:'sw'}};
+ assert.equal(validateVerifiedSpaceSubmit({...command,sourceId:'space',payload:current}).payload,canonical(current));
  for(const invalid of [{requirements:' '},{reference:payload.target},{target:{...payload.target,direction:'center'}},{preset:'ignored'}])
    assert.throws(()=>validateOfficialSubmit({...command,payload:{...payload,...invalid}}));
  const plan=buildPlan({officialRequestId:'request.official.'+'f'.repeat(64),projectId:'binari',schemaVersion,
@@ -156,7 +158,10 @@ test('six-way expansion never schedules east or west at any stage',async()=>{
  const {eightType,sixExpansionSchema}=await import('./portrait-eight-contract.mjs');
  const payload={schemaVersion:sixExpansionSchema,projectId:'binari',npcId:'npc.fixture',
   portraits:[{id:'standard-idle',sha256:'a'.repeat(64)}]};
- const {tasks}=buildPlan({officialRequestId:'request.official.'+'b'.repeat(64),projectId:'binari',requestType:eightType,
+ const sourceKey='ngs.space.12345678-1234-4234-8234-123456789abc';
+ const sourceId='space';
+ assert.equal(validateVerifiedSpaceSubmit({sourceId,requestType:eightType,idempotencyKey:sourceKey,payload}).payload,canonical(payload));
+ const {tasks}=buildPlan({officialRequestId:'request.official.'+sha(canonical(['request.official.v1',sourceId,'binari',sourceKey])),sourceId,sourceKey,projectId:'binari',requestType:eightType,
   schemaVersion:sixExpansionSchema,payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:1});
  assert.equal(tasks.length,39);
  for(const stage of ['quarter','pixel-source','pixel'])
