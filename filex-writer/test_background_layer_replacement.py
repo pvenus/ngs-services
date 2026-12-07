@@ -74,7 +74,7 @@ class BackgroundLayerReplacement(unittest.TestCase):
     def save_layout(self,row):
         by_id={a['id']:a for a in [*row['assets'],*row['placementAssets']]}
         assets=[dict(id=name,sourceBundleId=self.detail,sha256=by_id[name]['sha256'],x=i+4,y=i+5,scale=110,visible=i!=2)
-                for i,name in enumerate(layers.PLACEMENT_IDS)]
+                for i,name in enumerate(('sky','distant-scenery','whole-ground',*layers.REPLACEMENT_PROPS))]
         assets[3]['heightBand']={'start':9,'end':55,'left':30,'right':90}
         return layers.placement_call(self.store,'metadata-update',{'bundleId':self.detail,'expected':
            {'revision':1,'officialRequestId':self.initial}, 'officialRequestId':'request.official.'+'d'*64,
@@ -150,3 +150,16 @@ class BackgroundLayerReplacement(unittest.TestCase):
         row=layers.call(self.store,'set',packet)
         self.assertFalse(self.exists(self.first['assets'][1]['sha256']))
         self.check_layout(row)
+
+    def test_successive_sections_retire_their_original_receipts(self):
+        first=layers.call(self.store,'set',self.prepare('far'))
+        self.replacement='request.official.'+'e'*64
+        layers.call(self.store,'pin',{'officialRequestId':self.replacement,'design':self.pin})
+        packet={**self.prepare('props'),'expectedRevision':2}
+        row=layers.call(self.store,'set',packet)
+        self.assertEqual(row['assets'][1:3],first['assets'][1:3])
+        self.assertIsNone(layers.load(self.store,layers.slot_path({
+            'bundleId':self.detail,'parentId':self.initial,'index':3,'id':'prop-sheet'})))
+        self.assertIsNotNone(layers.load(self.store,layers.slot_path({
+            'bundleId':self.detail,'parentId':self.initial,'index':0,'id':'original'})))
+        self.assertEqual(layers.load(self.store,layers.placement_receipt_path(self.detail))['revision'],4)
