@@ -55,12 +55,14 @@ class PublicationApi(unittest.TestCase):
                 item=next(x for x in doc['cycle']['targets'] if x['id']=='ngs-space')
                 self.assertEqual(item['publication']['candidateSha'],A)
                 self.assertTrue(item['publication']['canRequest'])
-                msg={'action':'queue-space','target':'ngs-space','sha':A}
+                msg={'action':'deploy','target':'ngs-space','sha':A}
                 self.assertEqual(self.req(port,'/api/deployments',msg,session)[0],403)
                 authorized={**session,'X-OPS-Deploy-CSRF':doc['csrf']}
                 self.assertEqual(self.req(port,'/api/deployments',{**msg,'sha':B},authorized)[0],409)
                 status,_,raw=self.req(port,'/api/deployments',msg,authorized);self.assertEqual(status,202)
                 ticket=json.loads(raw)['request']; self.assertEqual(ticket['state'],'pending')
+                status,_,raw=self.req(port,'/api/deployments',msg,authorized)
+                self.assertEqual((status,json.loads(raw)['request']),(202,ticket))
                 self.assertIn('error',mcp('ops_space_publish_peek',{},'0'*64)[1])
                 self.assertEqual(mcp('ops_space_publish_peek',{},browser=True)[0],403)
                 self.assertEqual(mcp('ops_space_publish_peek',{})[1]['result']['structuredContent']['request']['commitSha'],A)

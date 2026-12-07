@@ -140,6 +140,46 @@ class DeployControl:
             except (OSError,ValueError):
                 reject(503,'OPS_DEPLOY_NOT_CONFIGURED')
 
+    def deploy_selected(self, sid, csrf, target, sha, *, space_publisher=None):
+        """Authorize the one operator action and route its current exact target."""
+        if (type(target) is not str or not re.fullmatch(r'[a-z][a-z0-9-]{0,40}',target)
+                or sha is not None and not is_sha(sha) or target=='all' and sha is not None):
+            reject(400,'OPS_DEPLOY_SELECTION_INVALID')
+        if target=='ngs-space':
+            self.authorize_owner(sid,csrf)
+            if not is_sha(sha) or space_publisher is None:
+                reject(409,'SPACE_PUBLICATION_CANDIDATE_CHANGED')
+            return {'request':space_publisher().submit(sid,csrf,sha,retry_failed=True)}
+        try:
+            with self.lock:
+                self._session(sid,csrf)
+                snapshot=self.cycle.status()
+                if target=='all':
+                    return self.cycle.trigger('all')
+                if target=='ngs-viewer':
+                    if self.viewer is None:reject(503,'VIEWER_NOT_CONFIGURED')
+                    row=self.viewer.status()
+                    if not is_sha(sha) or row.get('candidateSha')!=sha:
+                        reject(409,'OPS_DEPLOY_CANDIDATE_CHANGED')
+                    if row['state'] in ('current','running'):return {'state':row['state']}
+                    return self.viewer.trigger(sha)
+                row=next((r for r in snapshot['targets'] if r['id']==target),None)
+                if row is None:reject(400,'OPS_DEPLOY_SELECTION_INVALID')
+                if not is_sha(sha) or row.get('candidateSha')!=sha:
+                    reject(409,'OPS_DEPLOY_CANDIDATE_CHANGED')
+                if row['state'] in ('current','running'):return snapshot
+                if row['state']=='failed':
+                    if retry:=row.get('retry'):
+                        return self.cycle.retry_local(sha,retry['previousAttemptId'])
+                    if retry:=row.get('workerRetry'):
+                        return self.cycle.retry_worker(target,sha,retry['offerSha256'])
+                    if retry:=row.get('targetRetry'):
+                        return self.cycle.retry_target(target,sha,retry['failureSha256'])
+                    reject(409,'OPS_DEPLOY_RETRY_NOT_READY')
+                return self.cycle.trigger(target,expected_sha=sha)
+        except (OSError,ValueError):
+            reject(503,'OPS_DEPLOY_NOT_CONFIGURED')
+
     def wake(self, sid, csrf, selection):
         with self.lock:
             try:

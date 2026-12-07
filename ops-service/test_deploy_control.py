@@ -89,6 +89,48 @@ class DeployTests(unittest.TestCase):
             self.assertEqual((code,json.loads(body)),(202,{'active':{'selection':'worker-file'}}))
             self.assertEqual(hits,['worker-file'])
 
+    def test_one_deploy_endpoint_routes_by_latest_exact_target(self):
+        hits=[]
+        class Cycle:
+            rows=[
+                {'id':'ngs-local','state':'failed','candidateSha':SHA,
+                 'retry':{'sha':SHA,'previousAttemptId':'a'*32}},
+                {'id':'workflow-planner','state':'failed','candidateSha':SHA,
+                 'targetRetry':{'sha':SHA,'failureSha256':'f'*64}},
+                {'id':'worker-image','state':'failed','candidateSha':SHA,
+                 'workerRetry':{'sha':SHA,'offerSha256':'e'*64}},
+                {'id':'worker-file','state':'ready','candidateSha':SHA},
+                {'id':'worker-document','state':'failed','candidateSha':SHA},
+                {'id':'worker-audio','state':'running','candidateSha':SHA},
+            ]
+            def status(self):return {'groups':[],'targets':self.rows}
+            def record(self,*value):hits.append(value);return {}
+            def retry_local(self,*args):return self.record('local-retry',*args)
+            def retry_worker(self,*args):return self.record('worker-retry',*args)
+            def retry_target(self,*args):return self.record('target-retry',*args)
+            def trigger(self,target,*,expected_sha=None):return self.record('ordinary',target,expected_sha)
+        class Viewer:
+            def status(self):return {'id':'ngs-viewer','state':'failed','candidateSha':SHA}
+            def trigger(self,value):hits.append(('viewer',value));return {}
+        control=D.DeployControl(self.root,cycle=Cycle(),viewer=Viewer())
+        with started(S.server(0,deploy_control=control)) as port:
+            sid,data=self.auth(port)
+            verified={**sid,'X-OPS-Deploy-CSRF':data['csrf']}
+            def send(target,sha=SHA,headers=verified):
+                code,_,body=self.req(port,'/api/deployments',{'action':'deploy','target':target,'sha':sha},headers)
+                return code,json.loads(body)
+            self.assertEqual(send('workflow-planner',headers=sid)[0],403)
+            self.assertEqual(send('workflow-planner',OTHER),(409,{'error':'OPS_DEPLOY_CANDIDATE_CHANGED'}))
+            self.assertEqual(send('worker-document'),(409,{'error':'OPS_DEPLOY_RETRY_NOT_READY'}))
+            self.assertEqual(send('ops')[0],400)
+            self.assertEqual(send('worker-audio')[0],202)
+            self.assertEqual(hits,[])
+            for name in ('ngs-local','workflow-planner','worker-image','worker-file','ngs-viewer'):
+                self.assertEqual(send(name)[0],202,name)
+            self.assertEqual(send('all',None)[0],202)
+            self.assertEqual(hits,[('local-retry',SHA,'a'*32),('target-retry','workflow-planner',SHA,'f'*64),
+                ('worker-retry','worker-image',SHA,'e'*64),('ordinary','worker-file',SHA),('viewer',SHA),('ordinary','all',None)])
+
     def test_private_permissions_stale_session(self):
         clock=[1]
         class Cycle:

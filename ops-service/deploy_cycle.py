@@ -555,7 +555,7 @@ class DeploymentCycle:
                 return (record,initial,'current')
             try:decision=self._worker_decision(path,target,record,initial)
             except (OSError,ValueError,KeyError,TypeError):
-                if failed and target==IMAGE_RETRY:
+                if failed:
                     return (record,initial,'failed')
                 raise
             if decision=='equivalent':
@@ -676,6 +676,25 @@ class DeploymentCycle:
         except (OSError,ValueError,KeyError,AttributeError,TypeError,OverflowError,RecursionError):
             return None
 
+    def _fresh_retry_baseline(self,target,path,record,initial):
+        """Do not let a historical outcome substitute for today's verified plan."""
+        if not initial or initial['sha']==record['sha']:
+            return False
+        status=preparation_status(self.root)
+        if (not status or status['targets'].get(target)!={'state':'ready','sha':record['sha']}
+                or not 0<=(stamp(now())-stamp(status['checkedAt'])).total_seconds()<=900):
+            return False
+        if target in WORKER_IDS:
+            # Source decision already binds the prior selector. Probe its actual
+            # process once the operator requests execution, not on each poll.
+            return self._worker_decision(path,target,record,initial)=='changed'
+        if target not in SUPERVISED_SERVICE_PREP:
+            return False
+        candidate=retry_read(path/'candidate.json')
+        return (candidate['target']==target and candidate['sha']==record['sha']
+                and candidate['archiveSha256']==record['artifactSha256']
+                and candidate['expectedPriorPlistSha256']==actual_selector_sha(target,home=self.home))
+
     def _target_retry(self,target,record,initial):
         if target not in TARGET_RETRY_IDS or not record:return None
         try:
@@ -685,19 +704,19 @@ class DeploymentCycle:
             if last.get('state')!='failed' or last.get('attemptedSha')!=record['sha']:
                 return None
             if 'failure' in last:
-                # Known failed preflight or proved rollback.
                 failure=safe_failure(last['failure'],target)
-                if failure['rollback']!='restored' and not (failure['rollback']=='not_attempted' and failure['phase']=='preflight'):
-                    return None
-            elif (target!=IMAGE_RETRY or not exact(last,'schemaVersion','target','attemptedSha',
-                    'state','finishedAt','observed') or last.get('observed')!=initial or
-                    not initial or initial['sha']==record['sha']):
+                known=failure['rollback']=='restored' or (failure['rollback']=='not_attempted' and failure['phase']=='preflight')
+            else:
+                known=(target==IMAGE_RETRY and exact(last,'schemaVersion','target','attemptedSha',
+                    'state','finishedAt','observed') and last.get('observed')==initial and
+                    initial and initial['sha']!=record['sha'])
+            if not known and not self._fresh_retry_baseline(target,path,record,initial):
                 return None
             # Older image 1 receipts lost the runner's typed diagnostic. Only
             # the authenticated retry path can re-prove its exact old runtime.
             image_slots={'worker-image','worker-image-2','worker-image-3','worker-image-4'}
-            legacy='failure' not in last
-            drain=(not legacy and target in image_slots and failure==
+            legacy='failure' not in last and target==IMAGE_RETRY and known
+            drain=('failure' in last and target in image_slots and failure==
                 {'phase':'preflight','code':'TARGET_IMAGE_DRAIN_PENDING','rollback':'not_attempted'})
             # The still-installed preparer refuses failed attempts. A matching,
             # unexpired candidate and unchanged selector remain independently
@@ -820,7 +839,7 @@ class DeploymentCycle:
             check(self.worker_probe(self.home,target,pin) is True,'OPS_WORKER_LIVE_BASELINE_UNPROVEN')
             if retry is not None and target==IMAGE_RETRY:
                 last=json.loads(manual[1],object_pairs_hook=unique_pairs)
-                if 'failure' not in last:
+                if 'failure' not in last and not self._fresh_retry_baseline(target,self.root/'targets'/target,current,observed):
                     check(self.retry_probe(self.home,target,pin,observed['sha'],
                                            last['finishedAt']) is True,'OPS_WORKER_RETRY_UNVERIFIED')
 
@@ -860,13 +879,20 @@ class DeploymentCycle:
                     self.active=None
                     os.close(fd)
 
-    def trigger(self,selection,*,automatic=False):
+    def trigger(self,selection,*,automatic=False,expected_sha=None):
         if type(selection) is not str:reject(400,'OPS_DEPLOY_SELECTION_INVALID')
         targets=self._selection(selection)
         with self.guard:
             status,plans,blocked=self._snapshot()
             if blocked:
+                if expected_sha is not None and self.active and selection in self.active['targets'] and any(
+                    row['id']==selection and row['state']=='running' and row['candidateSha']==expected_sha
+                    for row in status['targets']):
+                    return status
                 reject(409,'OPS_DEPLOY_CYCLE_BUSY_OR_UNVERIFIED')
+            if expected_sha is not None and (
+                    selection not in plans or plans[selection][0] is None or plans[selection][0]['sha']!=expected_sha):
+                reject(409,'OPS_DEPLOY_CANDIDATE_CHANGED')
             if selection=='all':
                 targets=[key for key in targets if key!='ngs-space' and key in plans]
             elif not all(key in plans for key in targets):

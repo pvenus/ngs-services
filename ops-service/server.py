@@ -336,6 +336,12 @@ class Handler(BaseHTTPRequestHandler):
                 try:return self.send(200,background_layer_cleanup(value['officialRequestId']))
                 except RetryConflict as exc:return self.send(409,{'error':str(exc)})
                 except (ProgressUnavailable,sqlite3.Error):return self.send(503,{'error':'BACKGROUND_LAYER_CLEANUP_UNAVAILABLE'})
+            if action=='wake' and set(value)=={'action','target','sha'} and value['action']=='deploy':
+                token=self.headers.get_all('X-OPS-Deploy-CSRF',[])
+                if len(token)!=1 or not KEY.fullmatch(token[0]):
+                    return self.send(403,{'error':'OPS_DEPLOY_CSRF_DENIED'})
+                return self.send(202,control.deploy_selected(sid,token[0],value['target'],value['sha'],
+                    space_publisher=lambda:self.space_publisher(control)))
             if action=='wake' and set(value)=={'action','target','sha'} and value['action']=='deploy-viewer' and value['target']=='ngs-viewer':
                 token=self.headers.get_all('X-OPS-Deploy-CSRF',[])
                 if len(token)!=1 or not KEY.fullmatch(token[0]):

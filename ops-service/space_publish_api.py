@@ -54,7 +54,7 @@ class SpacePublisher:
         if ticket is not None and ticket['state'] in ('pending','claimed','uncertain'):
             return {'request':self.public(ticket),'candidateSha':ticket['commitSha'],'canRequest':False}
         head=self.candidate.current()
-        blocked=ticket is not None and ticket['commitSha']==head
+        blocked=ticket is not None and ticket['commitSha']==head and ticket['state']!='failed'
         return {'request':self.public(ticket),'candidateSha':head,'canRequest':is_sha(head) and not blocked}
 
     def native_observation(self,commit_sha):
@@ -66,7 +66,7 @@ class SpacePublisher:
                     'providerSha':receipt['providerSha'],'deploymentId':receipt['deploymentId']}
         return None
 
-    def submit(self,sid,csrf,sha):
+    def submit(self,sid,csrf,sha,*,retry_failed=False):
         with self.control.lock:
             self.control._session(sid,csrf)
         self.key()
@@ -77,7 +77,7 @@ class SpacePublisher:
             reject(409,'SPACE_PUBLICATION_CANDIDATE_CHANGED')
         with self.control.lock:
             self.control._session(sid,csrf)
-        return self.public(self.queue.enqueue(sha,verified_sha=verified))
+        return self.public(self.queue.enqueue(sha,verified_sha=verified,retry_failed=retry_failed))
 
     def authenticated(self,token):
         try:

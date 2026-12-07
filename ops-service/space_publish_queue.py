@@ -150,7 +150,8 @@ class SpacePublishQueue:
                        "threadId") and fixed(REQUEST_ID, t["requestId"])
                  and is_sha(t["commitSha"]) and type(t["state"]) is str and t["state"] in PUB_STATES
                  and fixed(THREAD_ID, t["threadId"])
-                 and t["requestId"] not in ids and t["commitSha"] not in commits
+                 and t["requestId"] not in ids
+                 and (t["commitSha"] not in commits or t["state"]=="failed")
                  and (i == 0 or t["state"] not in EXCLUSIVE_STATES), 503, "OPS_SPACE_QUEUE_INVALID")
             ids.add(t["requestId"]); commits.add(t["commitSha"])
             queued = stamp(t["queuedAt"])
@@ -199,7 +200,7 @@ class SpacePublishQueue:
         # A read, even for a previously claimed ticket, grants no permission.
         return self._authorized(items[0])
 
-    def enqueue(self, commit_sha, *, verified_sha):
+    def enqueue(self, commit_sha, *, verified_sha, retry_failed=False):
         # verified_sha comes from the caller's forced canonical GitHub check,
         # never from the owner HTTP payload or local NGS preparation.
         need(is_sha(commit_sha), 400, "OPS_SPACE_COMMIT_INVALID")
@@ -210,7 +211,9 @@ class SpacePublishQueue:
             items = v["items"]
             for t in items:
                 if t["commitSha"] == commit_sha:
-                    return self._public(t)
+                    if not retry_failed or t["state"] != "failed":
+                        return self._public(t)
+                    break
             need(not items or items[0]["state"] not in EXCLUSIVE_STATES, 409, "OPS_SPACE_QUEUE_BUSY")
             queued = self.clock()
             stamp(queued)

@@ -139,23 +139,6 @@ function localFailureStatus(cell,failure){
  }else if(failure.rollback==='not_attempted')cell.append(node('small','복구 실행 안 함'));
  else cell.append(node('small','복구 결과 미기록'));
 }
-function localRetry(item){
- const result=item?.retry;
- if(item?.state!=='failed'||!isSha(result?.sha)||result.sha!==item.candidateSha)return null;
- const previous=result.previousAttemptId;
- if(previous!=='initial'&&!(typeof previous==='string'&&/^(?!0{32}$)[a-f0-9]{32}$/u.test(previous)&&previous.length===32))return null;
- return result;
-}
-function imageRetry(target,item){
- const offer=item?.workerRetry;
- return target==='worker-image'&&item?.state==='failed'&&item.canDeploy===true&&offer?.sha===item.candidateSha&&
-   isSha(offer.sha)&&typeof offer.offerSha256==='string'&&offer.offerSha256.length===64&&keyPattern.test(offer.offerSha256)?offer:null;
-}
-function targetRetry(item){
- const r=item?.targetRetry;
- return item?.state==='failed'&&item.canDeploy===true&&r?.sha===item.candidateSha&&isSha(r.sha)&&
-   typeof r.failureSha256==='string'&&keyPattern.test(r.failureSha256)?r:null;
-}
 function groupSection(id,layout,value,targets){
  const section=node('section',undefined,'deploy-group');
  section.dataset.group=id;section.setAttribute('aria-labelledby','deploy-heading-'+id);
@@ -224,23 +207,20 @@ function groupSection(id,layout,value,targets){
   publicationStatus(stateCell,publication);
   const queue=spaceUnlinked&&Boolean(publication?.configured||publication?.latest);
   const handoff=spaceUnlinked&&!queue?spaceHandoff(item):null;
-  const retry=target==='ngs-local'?localRetry(item):null;
-  const retryImage=imageRetry(target,item),retryTarget=targetRetry(item);
-  const action=node('td'),button=node('button',retry||retryImage||retryTarget?'같은 버전 다시 배포':queue?'스페이스 게시 요청':handoff?(handoff.url?'배포 스레드에 전달':'배포 요청 복사'):target==='ngs-viewer'?'Viewer 업데이트':'배포','deploy-row-action');button.type='button';
-  button.setAttribute('aria-label',retry?'로컬 같은 버전 다시 배포':queue?'스페이스 게시 요청':handoff?'배포 스레드에 전달 (직접 전송)':label+' 배포');
-  button.disabled=active||(!retry&&(queue?(!publication.canRequest||!publication.candidate||publication.busy||publication.blocked):(!handoff&&(item?.canDeploy!==true||state==='running'||spaceUnlinked))));
+  const failed=state==='failed'||publication?.latest?.state==='failed';
+  const action=node('td'),button=node('button',failed?'다시 배포':'배포','deploy-row-action');button.type='button';
+  button.setAttribute('aria-label',label+' 배포');
+  button.disabled=active||state==='running'||state==='queued'||(queue?
+   Boolean(publication.busy||publication.blocked||(!failed&&(!publication.canRequest||!publication.candidate))):
+   (!failed&&!handoff&&(item?.canDeploy!==true||spaceUnlinked)));
   rowButtons.set(target,button);action.append(button);
-  if(retry)button.addEventListener('click',()=>void retryLocal(button,retry));
-  else if(retryTarget)button.addEventListener('click',()=>void retryFailedTarget(target,button,retryTarget));
-  else if(retryImage)button.addEventListener('click',()=>void retryWorker(target,button,retryImage));
-  else if(queue)button.addEventListener('click',()=>void queueSpace(button));
-  else if(handoff){
+  let fallback=null;
+  if(handoff){
    if(!handoff.url)action.append(node('small','전송 대상: '+handoff.title));
-   const fallback=node('textarea');fallback.readOnly=true;fallback.hidden=true;
+   fallback=node('textarea');fallback.readOnly=true;fallback.hidden=true;
    fallback.setAttribute('aria-label','복사할 배포 요청 문구');action.append(fallback);
-   button.addEventListener('click',()=>{if(!button.disabled)void openSpaceHandoff(handoff,fallback)});
-  }else if(target==='ngs-viewer')button.addEventListener('click',()=>void deployViewer(button));
-  else button.addEventListener('click',()=>void deploy(target,button));
+  }
+  button.addEventListener('click',()=>void deploy(target,button,{handoff,fallback}));
   row.append(name,stateCell,evidenceCell(item?.observed),action);body.append(row);
  }
  return section;
@@ -275,7 +255,7 @@ function render(response){
  if(focusTarget&&!rowButtons.get(focusTarget)?.disabled)rowButtons.get(focusTarget)?.focus();
  return [...targets.values()].some(item=>['running','queued'].includes(item.state))||spacePublication(targets.get('ngs-space'))?.busy===true;
 }
-async function reload(){
+async function reload(feedback){
  clearTimeout(timer);
  const sequence=++readSequence;
  try{
@@ -286,7 +266,7 @@ async function reload(){
   if(!r.ok)throw Error('UNAVAILABLE');
   const data=await r.json();if(sequence!==readSequence)return;
   const running=render(data);
-  status(running?'대기 또는 배포 중인 대상의 상태를 자동으로 확인합니다.':'');
+  status(typeof feedback==='string'&&feedback?feedback:running?'대기 또는 배포 중인 대상의 상태를 자동으로 확인합니다.':'');
   timer=setTimeout(reload,running?2500:30000);
  }catch{
   if(sequence!==readSequence)return;
@@ -294,60 +274,39 @@ async function reload(){
   timer=setTimeout(reload,5000);
  }
 }
-async function queueSpace(button){
+async function deploy(target,button,{handoff,fallback}={}){
  if(active||!current||button.disabled)return;
- const item=current.targets.get('ngs-space'),publication=spacePublication(item);
- if(!spacePublicationUnlinked(item)||!publication?.canRequest||!publication.candidate||publication.busy||publication.blocked)return;
- await submitDeployment({action:'queue-space',target:'ngs-space',sha:publication.candidate},
-  '스페이스 게시 요청을 접수하는 중입니다.');
+ if(handoff){await openSpaceHandoff(handoff,fallback);return;}
+ const item=current.targets.get(target);
+ const publication=target==='ngs-space'?spacePublication(item):null;
+ const requested=publication?.candidate??item?.candidateSha;
+ await submitDeployment({action:'deploy',target,sha:isSha(requested)?requested:null});
 }
-async function retryLocal(button,shown){
- if(active||!current||button.disabled)return;
- const retry=localRetry(current.targets.get('ngs-local'));
- if(!retry||retry.sha!==shown.sha||retry.previousAttemptId!==shown.previousAttemptId)return;
- await submitDeployment({action:'retry-local',target:'ngs-local',sha:retry.sha,expectedPreviousAttemptId:retry.previousAttemptId},
-  '확인된 같은 로컬 버전의 재배포를 요청하는 중입니다.');
-}
-async function retryFailedTarget(target,button,shown){
- if(active||!current||button.disabled)return;
- const exact=targetRetry(current.targets.get(target));
- if(!exact||exact.sha!==shown.sha||exact.failureSha256!==shown.failureSha256)return;
- await submitDeployment({action:'retry-target',target,sha:exact.sha,failureSha256:exact.failureSha256},
-  '선택한 대상의 같은 버전을 다시 배포하는 중입니다.');
-}
-async function retryWorker(target,button,shown){
- if(active||!current||button.disabled)return;
- const exact=imageRetry(target,current.targets.get(target));
- if(!exact||exact.sha!==shown.sha||exact.offerSha256!==shown.offerSha256)return;
- await submitDeployment({action:'retry-worker',target,sha:exact.sha,offerSha256:exact.offerSha256},
-  '이미지 워커의 같은 버전 재배포를 요청하는 중입니다.');
-}
-async function deployViewer(button){
- if(active||!current||button.disabled)return;
- const item=current.targets.get('ngs-viewer');
- if(!item?.canDeploy||!isSha(item.candidateSha))return;
- await submitDeployment({action:'deploy-viewer',target:'ngs-viewer',sha:item.candidateSha},
-  '이 Mac의 Viewer를 업데이트하는 중입니다.');
-}
-async function deploy(target,button){
- if(active||!current||button.disabled)return;
- const {value,targets}=current;
- if(target==='all'?value.canDeployAll!==true:targets.get(target)?.canDeploy!==true)return;
- await submitDeployment({action:'wake',target},
-  target==='all'?'배포 가능한 대상만 요청하는 중입니다.':'선택한 대상의 배포를 요청하는 중입니다.');
-}
-async function submitDeployment(payload,message){
+const deployErrors={
+ OPS_DEPLOY_RETRY_NOT_READY:'이전 실패 기록은 남아 있습니다. 아직 같은 후보를 실행할 수 있는지 확인하지 못했습니다.',
+ OPS_DEPLOY_CANDIDATE_CHANGED:'후보 버전이 변경됐거나 아직 준비되지 않았습니다.',
+ SPACE_PUBLICATION_CANDIDATE_CHANGED:'게시 후보가 변경됐거나 아직 준비되지 않았습니다.',
+ OPS_DEPLOY_CYCLE_BUSY_OR_UNVERIFIED:'다른 배포가 진행 중이거나 이전 실행 결과를 확인해야 합니다.',
+ OPS_DEPLOY_CYCLE_PLAN_CHANGED:'배포 준비 상태가 변경됐습니다.',
+ OPS_SPACE_QUEUE_BUSY:'이전 게시 요청이 아직 끝나지 않았습니다.',
+};
+async function submitDeployment(payload){
  const csrf=current.value.csrf;
- clearTimeout(timer);readSequence++;active=true;disableActions();status(message);
+ clearTimeout(timer);readSequence++;active=true;disableActions();status('배포를 요청하는 중입니다.');
+ let feedback='';
  try{
   const r=await fetch(api,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{
    'Content-Type':'application/json','X-OPS-Deploy-CSRF':csrf},
    body:JSON.stringify(payload)});
-  if(r.status===401){active=false;await reload();return;}
-  if(r.status!==202){status('배포를 접수하지 못했습니다. 새로고침한 뒤 상태를 확인해 주세요.');return;}
-  active=false;await reload();
- }catch{status('배포 응답을 확인하지 못했습니다. 다시 실행하기 전에 새로고침해서 상태를 확인해 주세요.');}
- finally{active=false;}
+  if(r.status!==202&&r.status!==401){
+   const response=await r.json().catch(()=>null);
+   feedback='배포를 접수하지 못했습니다. '+(Object.hasOwn(deployErrors,response?.error)?deployErrors[response.error]:'최신 상태를 다시 확인했습니다.');
+  }
+ }catch{feedback='배포 응답을 확인하지 못했습니다. 중복 실행을 피하려고 현재 상태를 다시 확인했습니다.';}
+ finally{
+  active=false;
+  await reload(feedback);
+ }
 }
 async function login(){
  if(unlock.disabled)return;

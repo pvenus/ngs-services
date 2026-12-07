@@ -96,6 +96,19 @@ class SpacePublicationQueueTests(unittest.TestCase):
         self.assertEqual(self.add(), done)
         self.assertEqual(self.add(B)["state"], "pending")
 
+    def test_explicit_retry_of_known_failure_preserves_history_and_deduplicates_pending(self):
+        first=self.add()
+        req=first['requestId']
+        self.queue.claim(req,thread_id=T)
+        failed=self.queue.finish(req,{"state":"failed","code":"NATIVE_PUBLISH_FAILED"},thread_id=T)
+        self.assertEqual(self.add(),failed)
+        retry=self.queue.enqueue(A,verified_sha=A,retry_failed=True)
+        self.assertEqual(retry["state"],"pending")
+        self.assertNotEqual(retry["requestId"],req)
+        self.assertEqual(self.queue.enqueue(A,verified_sha=A,retry_failed=True),retry)
+        self.assertEqual(self.queue.finish(req,{"state":"failed","code":"NATIVE_PUBLISH_FAILED"},thread_id=T),failed)
+        self.assertEqual(len(q.read(self.queue.file)["items"]),2)
+
     def test_uncertain_blocks_all_later_intent_and_never_auto_retries(self):
         req = self.add()["requestId"]
         self.queue.claim(req, thread_id=T)

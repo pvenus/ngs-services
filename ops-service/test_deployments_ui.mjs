@@ -57,7 +57,7 @@ test('grouped page shows 17 known deploy targets and verified evidence only; OPS
  assert.match(app.find(app.of('deploy-groups'),n=>n.className.includes('deploy-comparison')).textContent,/로컬 코드 차이/);
  assert.equal(app.of('deploy-all').disabled,false);
 });
-test('manual row and all issue only wake for selected scope; disabled state cannot send',async()=>{
+test('individual and bulk actions use the same wire contract and exact candidate',async()=>{
  const app=fixtures(async(_url,{method})=>method==='POST'?Response.json({}, {status:202}):Response.json(data()));
  await flush();
  const disabled=app.find(app.row('worker-file'),n=>n.tag==='button');
@@ -68,7 +68,7 @@ test('manual row and all issue only wake for selected scope; disabled state cann
  assert.equal(actions.length,2);
  for(const [expected,[url,opts]] of [['worker-document',actions[0]],['all',actions[1]]]){
   assert.equal(url,'/api/deployments');assert.equal(opts.headers['X-OPS-Deploy-CSRF'],csrf);
-  assert.deepEqual(JSON.parse(opts.body),{action:'wake',target:expected});
+  assert.deepEqual(JSON.parse(opts.body),{action:'deploy',target:expected,sha:expected==='all'?null:a});
  }
 });
 test('running status polls but never claims unmatched last-known deployment during active NGS rollout',async()=>{
@@ -122,7 +122,7 @@ test('verified Space thread handoff stays separate without blocking ready bulk d
  await flush();
  const button=app.find(app.row('ngs-space'),n=>n.tag==='button');
  assert.equal(button.disabled,false);
- assert.equal(button.textContent,'배포 스레드에 전달');
+ assert.equal(button.textContent,'배포');
  assert.equal(app.of('deploy-all').disabled,false);
  button.fire('click');await flush();
  assert.deepEqual(opens,[[url,'_blank','noopener,noreferrer']]);
@@ -164,7 +164,7 @@ test('verified Dot thread ID without a provider URL copies without pretending to
   navigator:{clipboard:{async writeText(text){copies.push(text)}}}});
  await flush();
  const row=app.row('ngs-space'),button=app.find(row,n=>n.tag==='button');
- assert.equal(button.textContent,'배포 요청 복사');
+ assert.equal(button.textContent,'배포');
  assert.ok(app.find(row,n=>n.textContent==='NGS-MCP: 응답 확인 · 현재 커밋 미확인'));
  button.fire('click');await flush();
  assert.deepEqual(copies,['비나리 스페이스 최신 검증 버전을 배포해줘.']);
@@ -183,13 +183,13 @@ test('Space queue submits only the verified candidate and presents publication l
  });
  await flush();
  const row=()=>app.row('ngs-space'),button=()=>app.find(row(),n=>n.tag==='button');
- assert.equal(button().textContent,'스페이스 게시 요청');assert.equal(button().disabled,false);
+ assert.equal(button().textContent,'배포');assert.equal(button().disabled,false);
  assert.ok(app.find(row(),n=>n.textContent==='게시 후보: '+b));
  assert.equal(app.of('deploy-all').disabled,false);
  button().fire('click');await flush();
  const [[url,opts]]=app.hits.filter(([,o])=>o.method==='POST');
  assert.equal(url,'/api/deployments');assert.equal(opts.headers['X-OPS-Deploy-CSRF'],csrf);
- assert.deepEqual(JSON.parse(opts.body),{action:'queue-space',target:'ngs-space',sha:b});
+ assert.deepEqual(JSON.parse(opts.body),{action:'deploy',target:'ngs-space',sha:b});
  for(const [state,label,disabled] of [['pending','게시 요청 대기',true],['claimed','게시 작업 중',true],
   ['uncertain','게시 결과 확인 필요',true],['succeeded','게시 완료',false],['failed','게시 실패',false]]){
   request.state=state;app.of('deploy-refresh').fire('click');await flush();
@@ -197,6 +197,7 @@ test('Space queue submits only the verified candidate and presents publication l
   assert.ok(app.find(row(),n=>n.textContent==='요청 ID: '+request.requestId));
   assert.equal(button().disabled,disabled);
  }
+ request.state='succeeded';
  for(const [sha,canRequest] of [['bad',true],[b,false]]){
   space.publication.candidateSha=sha;space.publication.canRequest=canRequest;
   app.of('deploy-refresh').fire('click');await flush();
@@ -214,7 +215,7 @@ test('Space-only differences in GitHub commit do not color an equal Local source
  assert.doesNotMatch(note.className,/deploy-mismatch/);
 });
 
-test('Local NGS row distinguishes failure stage, recovery and old unrecorded cause without enabling replay',async()=>{
+test('Local NGS failure remains visible and its button can ask the server to retry',async()=>{
  const cases=[
   [{phase:'check_candidate',code:'NATIVE_RELEASE_SHA_DRIFT',rollback:'failed',
     rollbackFailure:{stage:'rollback_check',code:'ROLLBACK_STORAGE_IDENTITY_DRIFT'}},
@@ -228,12 +229,12 @@ test('Local NGS row distinguishes failure stage, recovery and old unrecorded cau
   const app=fixtures(async()=>Response.json(model));await flush();
   const view=app.row('ngs-local');
   for(const text of expected)assert.ok(app.find(view,n=>n.textContent===text),text);
-  assert.equal(app.find(view,n=>n.tag==='button').disabled,true);
+  assert.equal(app.find(view,n=>n.tag==='button').disabled,false);
   assert.doesNotMatch(JSON.stringify(view),/private\/path|private\/auth/);
  }
 });
 
-test('only the exact failed Local candidate offers a distinct retry action and double click sends once',async()=>{
+test('one failed Local action pins the target only; double-click and 409 recovery are handled',async()=>{
  const model=data({all:false}),local=model.cycle.targets.find(r=>r.id==='ngs-local');
  const space=model.cycle.targets.find(r=>r.id==='ngs-space');
  Object.assign(local,{state:'failed',canDeploy:false,retry:{sha:a,previousAttemptId:'initial'}});
@@ -244,19 +245,18 @@ test('only the exact failed Local candidate offers a distinct retry action and d
   Response.json(model));
  await flush();
  const button=app.find(app.row('ngs-local'),n=>n.tag==='button');
- assert.equal(button.textContent,'같은 버전 다시 배포');
+ assert.equal(button.textContent,'다시 배포');
  assert.equal(button.disabled,false);
- assert.equal(app.find(app.row('ngs-space'),n=>n.tag==='button').disabled,true);
+ assert.equal(app.find(app.row('ngs-space'),n=>n.tag==='button').disabled,false);
  button.fire('click');button.fire('click');app.of('deploy-all').fire('click');
  const issued=app.hits.filter(([,opts])=>opts.method==='POST');
  assert.equal(issued.length,1);
- assert.deepEqual(JSON.parse(issued[0][1].body),{action:'retry-local',target:'ngs-local',sha:a,expectedPreviousAttemptId:'initial'});
+ assert.deepEqual(JSON.parse(issued[0][1].body),{action:'deploy',target:'ngs-local',sha:a});
  assert.equal(issued[0][1].headers['X-OPS-Deploy-CSRF'],csrf);
  finish();await flush();
  assert.match(app.of('deploy-status').textContent,/접수하지 못했습니다/);
- local.retry={sha:b,previousAttemptId:'initial'};
- app.of('deploy-refresh').fire('click');await flush();
- assert.equal(app.find(app.row('ngs-local'),n=>n.tag==='button').disabled,true);
+ assert.equal(app.hits.at(-1)[1].method,undefined);
+ assert.equal(app.find(app.row('ngs-local'),n=>n.tag==='button').disabled,false);
 });
 
 test('bulk stays disabled when there are no ordinary ready targets',async()=>{
@@ -285,7 +285,7 @@ test('re-proven failed image keeps its failure badge and submits exact single-ro
  button.fire('click');button.fire('click');app.of('deploy-all').fire('click');await flush();
  const requests=app.hits.filter(([,o])=>o.method==='POST');
  assert.equal(requests.length,1);
- assert.deepEqual(JSON.parse(requests[0][1].body),{action:'retry-worker',target:'worker-image',sha:a,offerSha256:'c'.repeat(64)});
+ assert.deepEqual(JSON.parse(requests[0][1].body),{action:'deploy',target:'worker-image',sha:a});
 });
 
 test('Viewer shows live and verified commits and enables one exact Mac update, separate from bulk',async()=>{
@@ -300,11 +300,11 @@ test('Viewer shows live and verified commits and enables one exact Mac update, s
  assert.ok(app.find(row,n=>n.textContent==='검증된 버전: '+b.slice(0,12)));
  assert.equal(app.of('deploy-all').disabled,true);
  const button=app.find(row,n=>n.tag==='button');
- assert.equal(button.textContent,'Viewer 업데이트');
+ assert.equal(button.textContent,'배포');
  button.fire('click');await flush();
  assert.equal(app.hits.filter(([,o])=>o.method==='POST').length,1);
  assert.deepEqual(JSON.parse(app.hits.find(([,o])=>o.method==='POST')[1].body),
-  {action:'deploy-viewer',target:'ngs-viewer',sha:b});
+  {action:'deploy',target:'ngs-viewer',sha:b});
 });
 
 test('failed Viewer update explains the recovery requirement without displaying raw logs',async()=>{
@@ -328,11 +328,11 @@ test('failed backend or worker gets an exact manual retry without enabling bulk 
   await flush();
   const row=app.row(target),button=app.find(row,n=>n.tag==='button');
   assert.equal(row.dataset.deployState,'failed');assert.equal(button.disabled,false);
-  assert.equal(button.textContent,'같은 버전 다시 배포');assert.equal(app.of('deploy-all').disabled,true);
+  assert.equal(button.textContent,'다시 배포');assert.equal(app.of('deploy-all').disabled,true);
   button.fire('click');button.fire('click');await flush();
   const sent=app.hits.filter(([,o])=>o.method==='POST');
   assert.equal(sent.length,1);
-  assert.deepEqual(JSON.parse(sent[0][1].body),{action:'retry-target',target,sha:a,failureSha256:pin});
+  assert.deepEqual(JSON.parse(sent[0][1].body),{action:'deploy',target,sha:a});
  }
 });
 
@@ -351,4 +351,21 @@ test('the open page reconciles a past failed backend after a transient read fail
  assert.equal(app.row('backend-stack').dataset.deployState,'current');
  assert.ok(app.find(app.row('backend-stack'),n=>n.textContent==='최신 상태'));
  assert.equal(app.hits.filter(([,opts])=>opts.method==='POST').length,0);
+});
+
+
+test('lost POST response automatically reloads without issuing a second mutation',async()=>{
+ const model=data();
+ let requests=0;
+ const app=fixtures(async(_url,{method})=>{
+  if(method==='POST'){requests++;throw Error('connection lost after send');}
+  return Response.json(model);
+ });
+ await flush();
+ const button=()=>app.find(app.row('worker-document'),n=>n.tag==='button');
+ button().fire('click');await flush();
+ assert.equal(button().disabled,false);
+ assert.match(app.of('deploy-status').textContent,/배포 응답을 확인하지 못했습니다/);
+ assert.equal(requests,1);
+ assert.equal(app.hits.length,3);
 });

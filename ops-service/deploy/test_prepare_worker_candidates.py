@@ -252,19 +252,22 @@ class WorkerCandidates(unittest.TestCase):
         self.assertEqual({p:p.stat().st_ino for p in snapshots},snapshots)
         self.assertEqual({p:p.read_bytes() for p in original},original)
 
-    def test_active_failed_runner_absent_and_scope_deny_independently(self):
+    def test_historical_failure_is_not_a_gate_but_current_checks_still_apply(self):
         self.blocked.add('worker-animation')
-        image=self.targets/'worker-image'
-        atomic_write(image/'last-result.json',json_bytes({'schemaVersion':workers.TERMINAL,
-                        'attemptedSha':self.head,'state':'failed','target':'worker-image'}))
+        for target in ('worker-image','worker-file'):
+            last=self.targets/target/'last-result.json'
+            atomic_write(last,json_bytes({'schemaVersion':workers.TERMINAL,
+                         'attemptedSha':self.head,'state':'failed','target':target}))
         (self.targets/'worker-audio/audio_cutover.py').unlink()
         rows=self.prepare()['targets']
         self.assertEqual(rows['worker-animation']['code'],'WORKER_IDLE_UNPROVEN')
-        self.assertEqual(rows['worker-image']['code'],'WORKER_ATTEMPT_FAILED')
         self.assertEqual(rows['worker-audio']['state'],'blocked')
-        for key in ('worker-image','worker-animation','worker-audio'):
+        for key in ('worker-animation','worker-audio'):
             self.assertFalse((self.targets/key/'ready.json').exists())
-        self.assertEqual(rows['worker-file']['state'],'ready')
+        for target in ('worker-image','worker-file'):
+            self.assertEqual(rows[target],{'state':'ready'})
+            self.assertTrue((self.targets/target/'ready.json').is_file())
+            self.assertEqual(json_load((self.targets/target/'last-result.json').read_bytes())['state'],'failed')
 
     def test_digest_main_deploy_journal_and_existing_release_drift_never_register(self):
         with self.assertRaisesRegex(ValueError,'TARGET_ARTIFACT_MISMATCH'):

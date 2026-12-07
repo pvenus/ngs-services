@@ -318,7 +318,6 @@ def _plan(verified, repo, home, control, release, full_tree, target, trusted_dep
     private_directory(directory)
     head = verified['proof']['headSha']
     failed=_prior_attempt(directory,target,head)
-    need(not failed or target==RETRY_TARGET and retry_probe is not None,'WORKER_ATTEMPT_FAILED')
     prior, selector, old, proposed = _selector(target, home, release)
     prior_hash = digest(prior)
     need(loaded(target,prior_hash) is True,'WORKER_LOADED_UNPROVEN')
@@ -326,18 +325,28 @@ def _plan(verified, repo, home, control, release, full_tree, target, trusted_dep
     try:
         comparison=_comparison(prior_repo,target,selector,old,tracked[source_target(target)],directory,head,prior_hash)
     except (OSError,ValueError,KeyError,IndexError,TypeError,subprocess.SubprocessError) as error:
-        if not failed:
+        if not failed or target!=RETRY_TARGET or retry_probe is None:
             code='WORKER_ACTIVE_TREE_DRIFT' if getattr(error,'args',())==('WORKER_ACTIVE_TREE_DRIFT',) else 'WORKER_ACTIVE_PROOF_UNAVAILABLE'
             raise Refused(code) from None
         comparison=None # Existing exact Image recovery still requires its separate authority.
+    # Existing Image 1 selector rebinding has an independent native authority.
+    # A normal retry may use the freshly verified, unchanged prepared selector,
+    # but do not use an ordinary candidate to repin an existing release.
+    if failed and target==RETRY_TARGET:
+        registered=_optional(directory/'candidate.json')
+        if registered and registered.get('sha')==head and registered.get('expectedPriorPlistSha256')!=prior_hash:
+            need(retry_probe is not None,'WORKER_RETRY_BASELINE_UNPROVEN')
+            comparison=None
     if proposed is None or (comparison and comparison[1]==head):
-        need(not failed and comparison and comparison[0]=='equivalent','WORKER_ACTIVE_PROOF_UNAVAILABLE')
+        need(comparison and comparison[0]=='equivalent','WORKER_ACTIVE_PROOF_UNAVAILABLE')
         return 'current',None
     if comparison and comparison[0]=='equivalent':
         verification=_runner(target,directory,trusted_deploy)
         return 'verified', ({'target':target,'sha':head,'archiveSha256':verified['artifactSha256'],
                             'expectedPriorPlistSha256':prior_hash},verification,prior,failed,comparison)
-    if failed:
+    # A fresh verified comparison already proves the loaded prior version.
+    # Keep the separate legacy recovery proof only when comparison is unavailable.
+    if failed and not comparison:
         last, _ = failed
         previous=last.get('observed')
         need(type(last.get('failure')) is dict and type(previous) is dict and set(previous)=={'sha','deployedAt'} and
@@ -535,7 +544,7 @@ def prepare_worker_candidates(evidence, *, repo, home, control, read_main, idle,
                             need(idle(target,pin) is True,'WORKER_IDLE_UNPROVEN')
                         if comparison and comparison[0]=='equivalent':
                             state=_publish_equivalent(directory,candidate,runner,stamp,_decision(candidate,runner,comparison))
-                        elif failed:
+                        elif failed and not comparison:
                             state=_publish_retry(directory,candidate,runner,failed)
                         else:
                             state=_publish(directory,candidate,runner,stamp,_decision(candidate,runner,comparison))

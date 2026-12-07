@@ -72,6 +72,26 @@ class Cycle(unittest.TestCase):
         self.fail('worker did not finish')
     def target(self,cycle,id):
         return next(r for r in cycle.status()['targets'] if r['id']==id)
+    def test_selected_sha_is_pinned_and_a_live_repeat_does_not_start_another_runner(self):
+        target='worker-image-3'
+        self.stage(target)
+        started,release=threading.Event(),threading.Event()
+        def runner(directory,record):
+            started.set()
+            release.wait(2)
+            return self.receipt(directory,record)
+        c=self.cycle(runner=runner)
+        try:
+            with self.assertRaises(Rejected) as stale:c.trigger(target,expected_sha=B)
+            self.assertEqual(stale.exception.code,'OPS_DEPLOY_CANDIDATE_CHANGED')
+            c.trigger(target,expected_sha=A)
+            self.assertTrue(started.wait(1))
+            self.assertEqual(c.trigger(target,expected_sha=A)['active']['targets'],[target])
+        finally:
+            release.set()
+        self.drain(c)
+        self.assertEqual(self.hits,[(target,A)])
+
     def test_image_drain_runner_receipt_keeps_reason_and_allows_retry(self):
         target='worker-image-2'
         runner=("#!/bin/sh\ncat <<'EOF'\n"+json.dumps({
@@ -362,6 +382,23 @@ class Cycle(unittest.TestCase):
         C.persist(s,{'selector':'changed again'})
         self.assertEqual(self.target(c,target)['state'],'failed')
         self.assertEqual(self.hits,[])
+
+    def test_real_worker_plan_rechecked_after_old_rollback_failure(self):
+        target='worker-image-2'
+        folder=self.stage(target)
+        c=self.cycle(runner=self.receipt)
+        prior=self.target(c,target)['observed']
+        c._terminal(target,{'sha':A},'failed',prior,
+          {'phase':'start','code':'TARGET_BOOTSTRAP_FAILED','rollback':'failed'})
+        row=self.target(c,target)
+        self.assertEqual(row['state'],'failed')
+        offer=row['targetRetry']
+        before=(folder/'last-result.json').read_bytes()
+        c.retry_target(target,A,offer['failureSha256'])
+        self.drain(c)
+        self.assertEqual(self.hits,[(target,A)])
+        archived=list((folder/'manual-retries').glob('*.previous.json'))
+        self.assertEqual([p.read_bytes() for p in archived],[before])
 
     def test_unverified_rollback_does_not_run_a_second_deploy(self):
         target='backend-stack'
