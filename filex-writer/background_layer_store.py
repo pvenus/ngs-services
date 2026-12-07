@@ -684,12 +684,17 @@ def _placement_valid_content(content, bid):
     _placement_need(type(assets) is list and len(assets) == len(PLACEMENT_IDS))
     seen = set()
     for asset in assets:
-        _placement_need(exact(asset, ('id', 'sourceBundleId', 'sha256', 'x', 'y', 'scale', 'visible')))
+        fields = ('id', 'sourceBundleId', 'sha256', 'x', 'y', 'scale', 'visible')
+        _placement_need(exact(asset, fields) or exact(asset, (*fields, 'heightBand')))
         key = asset['id']
         _placement_need(type(key) is str and key in PLACEMENT_IDS and key not in seen and bundle(asset['sourceBundleId']) and
              asset['sourceBundleId'] == bid and
              digest(asset['sha256']) and _placement_coord(asset['x']) and _placement_coord(asset['y']) and
              _placement_coord(asset['scale'], 1, 400) and type(asset['visible']) is bool)
+        if 'heightBand' in asset:
+            b=asset['heightBand']
+            _placement_need(key.endswith('-props') and exact(b, ('start','end')) and
+                            all(type(n) is int for n in b.values()) and 0<=b['start']<b['end']<=4096)
         seen.add(key)
     return content
 
@@ -722,6 +727,9 @@ def _placement_verify_assets(store, row, assets):
         except FileNotFoundError:
             raise Conflict('BACKGROUND_PLACEMENT_ASSET_MISSING') from None
         _placement_need(len(raw) == member['bytes'])
+        if 'heightBand' in asset:
+            _placement_need(asset['heightBand']['end']<=struct.unpack_from('>I',raw,20)[0])
+
 
 
 def placement_call(store, op, packet):

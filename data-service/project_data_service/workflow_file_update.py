@@ -263,11 +263,16 @@ class BackgroundPlacement:
         need(type(assets) is list and len(assets)==len(self.ids))
         seen=set()
         for a in assets:
-            need(keys(a,('id','sourceBundleId','sha256','x','y','scale','visible')) and
+            fields=('id','sourceBundleId','sha256','x','y','scale','visible')
+            need((keys(a,fields) or keys(a,(*fields,'heightBand'))) and
                  type(a['id']) is str and a['id'] in self.ids and a['id'] not in seen and
                  self.accepts_id(a['sourceBundleId']) and match(a['sha256'],r'[a-f0-9]{64}') and
                  self.coordinate(a['x']) and self.coordinate(a['y']) and self.coordinate(a['scale'],1,400) and
                  type(a['visible']) is bool)
+            if 'heightBand' in a:
+                b=a['heightBand']
+                need(a['id'].endswith('-props') and keys(b,('start','end')) and
+                     all(type(n) is int for n in b.values()) and 0<=b['start']<b['end']<=4096)
             seen.add(a['id'])
     def result_ref(self,bid,rev):
         return f'binari/cinematics/background-layer-sets/{bid}/placements/{rev}.json'
