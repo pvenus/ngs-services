@@ -4,11 +4,11 @@ import hashlib
 import json
 import os
 import re
+import time
 
 import struct
 from media_validation import _png
-from background_layer_png import inspect_background_layer_png, MAX_BYTES, RATIO_WIDTH, verify_adaptive_pixels
-from background_prop_sheet import split_background_prop_sheet
+from background_layer_png import inspect_background_layer_png, MAX_BYTES, RATIO_WIDTH, verify_adaptive_pixels, split_background_prop_sheet
 from server import Conflict
 
 ROUTE = '/v1/workflow/background-layers'
@@ -654,3 +654,110 @@ def adaptive_http_publish(store,body):
     proof=call(store,'pin',{'officialRequestId':p['parentId'],'design':master})
     need(proof==master)
     return publish_adaptive_set(store,p,lambda sha256,size:imgs[sha256])
+
+
+# Revisioned placement metadata for published individual PNGs.
+PLACEMENT_ROUTE = '/v1/workflow/background-placements'
+PLACEMENT_SCHEMA = 'ngs.background-layer-placement.v1'
+PLACEMENT_IDS = frozenset(('sky', 'distant-scenery', 'whole-ground', 'scene-props',
+                 'left-foreground-props', 'right-foreground-props'))
+PLACEMENT_MAX_REV = 2**53 - 1
+
+
+def _placement_need(ok):
+    if not ok:
+        raise ValueError('BACKGROUND_PLACEMENT_INVALID')
+
+
+def _placement_coord(v, low=-16384, high=16384):
+    return type(v) is int and low <= v <= high
+
+
+def _placement_pin(value):
+    return exact(value, ('revision', 'officialRequestId')) and _placement_coord(value['revision'], 1, PLACEMENT_MAX_REV) and oid(value['officialRequestId'])
+
+
+def _placement_valid_content(content, bid):
+    _placement_need(exact(content, ('assets', 'canvas')) and exact(content['canvas'], ('width', 'height')) and
+         all(type(n) is int for n in content['canvas'].values()) and content['canvas'] == {'width': 2560, 'height': 1440})
+    assets = content['assets']
+    _placement_need(type(assets) is list and len(assets) == len(PLACEMENT_IDS))
+    seen = set()
+    for asset in assets:
+        _placement_need(exact(asset, ('id', 'sourceBundleId', 'sha256', 'x', 'y', 'scale', 'visible')))
+        key = asset['id']
+        _placement_need(type(key) is str and key in PLACEMENT_IDS and key not in seen and bundle(asset['sourceBundleId']) and
+             asset['sourceBundleId'] == bid and
+             digest(asset['sha256']) and _placement_coord(asset['x']) and _placement_coord(asset['y']) and
+             _placement_coord(asset['scale'], 1, 400) and type(asset['visible']) is bool)
+        seen.add(key)
+    return content
+
+
+def placement_receipt_path(bid, revision=None):
+    return f'{BASE}/{bid}/' + ('placement.json' if revision is None else f'placements/{revision}.json')
+
+
+def _placement_published(store, bid):
+    assert_bundle_live(store, bid)
+    catalog = load(store, CATALOG)
+    row = load(store, f'{BASE}/{bid}/source.json')
+    entry = (catalog or {}).get('entries', {}).get(bid)
+    if not row or not entry:
+        raise FileNotFoundError('BACKGROUND_PLACEMENT_SOURCE_NOT_FOUND')
+    _placement_need(catalog.get('schemaVersion') == CATALOG_SCHEMA and bid in catalog.get('itemIds', ()) and row.get('id') == bid and
+         entry == {'revision': row.get('revision'), 'officialRequestId': row.get('officialRequestId'), 'sha256': sha(wire(row))} and
+         _placement_pin({k: entry[k] for k in ('revision', 'officialRequestId')}))
+    return row, {'bundleId': bid, **entry}
+
+
+def _placement_verify_assets(store, row, assets):
+    _placement_need(row.get('depthGroup') == 'detail-prop-sheet')
+    available = {a['id']: a for a in [*row['assets'], *row.get('placementAssets', ())]}
+    for asset in assets:
+        member = available.get(asset['id'])
+        _placement_need(member is not None and member['sha256'] == asset['sha256'])
+        try:
+            raw = read_asset(store, row['id'], member['sha256'])
+        except FileNotFoundError:
+            raise Conflict('BACKGROUND_PLACEMENT_ASSET_MISSING') from None
+        _placement_need(len(raw) == member['bytes'])
+
+
+def placement_call(store, op, packet):
+    fields = ('bundleId', 'revision') if op == 'revision' else ('bundleId', 'expected', 'officialRequestId', 'content')
+    _placement_need(op in ('revision', 'metadata-update') and exact(packet, fields) and bundle(packet['bundleId']))
+    bid = packet['bundleId']
+    with store.lock():
+        head = load(store, placement_receipt_path(bid))
+        if op == 'revision':
+            rev = packet['revision']
+            _placement_need(_placement_coord(rev, 1, PLACEMENT_MAX_REV))
+            current = load(store, placement_receipt_path(bid, rev)) if head and head['revision'] >= rev else None
+            if current is None:
+                raise FileNotFoundError('BACKGROUND_PLACEMENT_REVISION_NOT_FOUND')
+            return current
+        expected, official = packet['expected'], packet['officialRequestId']
+        _placement_need(_placement_pin(expected) and expected['revision'] < PLACEMENT_MAX_REV and oid(official) and official != expected['officialRequestId'])
+        content = _placement_valid_content(packet['content'], bid)
+        row, source = _placement_published(store, bid)
+        rev = expected['revision'] + 1
+        current_pin = head or source
+        next_path = placement_receipt_path(bid, rev)
+        prior_candidate = load(store, next_path)
+        if head and head['source'] != source:
+            raise Conflict('BACKGROUND_PLACEMENT_SOURCE_CHANGED')
+        replay = prior_candidate is not None and all(prior_candidate.get(k) == v for k, v in
+                   {'officialRequestId': official, 'content': content, 'source': source, 'revision': rev}.items())
+        if replay and head and head['revision'] >= rev:
+            return prior_candidate
+        if any(current_pin[k] != expected[k] for k in ('revision', 'officialRequestId')) or prior_candidate and not replay:
+            raise Conflict('FILE_UPDATE_REVISION_CONFLICT')
+        _placement_verify_assets(store, row, content['assets'])
+        state = prior_candidate or {'schemaVersion': PLACEMENT_SCHEMA, 'projectId': 'binari', 'bundleId': bid,
+                                    'revision': rev, 'officialRequestId': official, 'updatedAt': time.time_ns() // 1_000_000,
+                                    'source': source, 'content': content}
+        if not prior_candidate:
+            dump(store, next_path, state)
+        dump(store, placement_receipt_path(bid), state)
+        return state

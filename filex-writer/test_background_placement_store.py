@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from background_layer_store import BASE, CATALOG, CATALOG_SCHEMA, asset_path, dump, load, sha, wire
-from background_placement_store import call, receipt_path
+from background_layer_store import placement_call as call, placement_receipt_path as receipt_path
 from media_store import CinematicProjectStore
 from server import Conflict
 from project_data_service.filex_cas_transport import FilexCASTransport

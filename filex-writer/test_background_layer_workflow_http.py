@@ -449,7 +449,7 @@ class BackgroundLayerFixture(UnifiedFixture):
         if prop_sheet:
             for i in range(48,52):
                 (self.root/f'{i}.png').write_bytes(png(i,i>=50))
-            from background_prop_sheet import struct, zlib
+            import struct, zlib
             def chunk(tag, data):
                 return struct.pack('>I',len(data))+tag+data+struct.pack('>I',zlib.crc32(tag+data))
             w,h=2560,1440

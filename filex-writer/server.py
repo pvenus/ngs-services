@@ -624,7 +624,7 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                         from background_layer_store import call as layer_call
                         routes.update({LAYERS+'/'+op:(lambda p,op=op:layer_call(store,op,p))
                                        for op in ('pin','pinned','publish','result','source','set','archive')})
-                    from background_placement_store import ROUTE as PLACEMENTS,call as placement_call
+                    from background_layer_store import PLACEMENT_ROUTE as PLACEMENTS,placement_call
                     if url.path.startswith(PLACEMENTS+'/') and hasattr(store,'cinematic_source_generate'):
                         routes.update({PLACEMENTS+'/'+op:(lambda p,op=op:placement_call(store,op,p))
                                        for op in ('revision','metadata-update')})
