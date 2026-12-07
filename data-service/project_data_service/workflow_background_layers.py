@@ -52,7 +52,7 @@ def is_fresh(p):
 
 SPLIT_GROUPS=('detail-prop-sheet','regenerate-three','split-six','detail-three','detail-middle-three','split-seven','split-seven-far',*VISION_GROUPS)
 def split_source_index(group,index):
-    if group=='detail-prop-sheet':return (0,3)[index]
+    if group=='detail-prop-sheet':return (0,1,1,3)[index]
     if group=='detail-eight':return (0,1,1,2,2,2,3,3,3)[index]
     if group in (*VISION_GROUPS,'regenerate-three'):return index
     if group=='detail-middle-three':return (0,1,1,2,2,2,3,3)[index]
@@ -139,7 +139,7 @@ def single_graph(db,request_id):
         else:
             tid='workflow.task.'+digest([request_id,'background.layer.render-image',i,layer['id']])
             input_={'index':i,'id':layer['id'],'role':layer['role'],**({'direction':layer['direction']} if independent and i==6 else {})}
-            predecessor=graph[0 if independent or is_ground_prop(parent) else -1][0]['task_id'] if i else None
+            predecessor=graph[0 if independent or group=='detail-prop-sheet' or is_ground_prop(parent) else -1][0]['task_id'] if i else None
         t=by_id.get(tid)
         need(t is not None and t['task_key']==TASK+'_'+str(job) and t['task_type']==IMAGE and t['worker_type']=='image' and
              t['task_input']==wire(input_).decode() and
@@ -221,7 +221,7 @@ class WorkflowBackgroundLayers:
             _,parent=planned(db,request_id,(CREATE,UPDATE))
         subset=self.split_source_proofs(parent) if parent.get('depthGroup') in SPLIT_GROUPS else None
         master=self.pin(request_id)['sha256']
-        if parent.get('depthGroup') in ('detail-three','detail-middle-three'):
+        if parent.get('depthGroup') in ('detail-prop-sheet','detail-three','detail-middle-three'):
             slot=graph[index][1]
             pinned=subset[split_source_index('detail-eight' if len(graph)==9 else parent['depthGroup'],index)][1]['sha256'] if index else None
             return {**slot,'masterSha256':master,'originalSha256':pinned,'previousSha256':pinned,**({'splitGroupInternal':'detail-eight'} if len(graph)==9 else {})}

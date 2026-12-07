@@ -131,7 +131,8 @@ implicit queueing, or detail-layer reference changes.
 ### 통프랍 스프라이트 시트 상세 분리
 
 게시된 `far / whole-ground / whole-props` 세트를 참조하는 정식 생성 옵션 `detail-prop-sheet`입니다.
-Request/Planner는 참조 원본 연결과 `prop-sheet` 이미지 작업 하나만 등록합니다.
-모델 입력은 PDS가 해시를 검증한 `whole-props` PNG 한 장입니다. 땅 작업은 없고 기존 산·하늘은 수정하지 않습니다.
+Request/Planner는 참조 원본 연결 후 서로 독립적인 `sky:far`, `distant-scenery:middle`, `prop-sheet:near` 작업을 등록합니다.
+PDS가 해시를 검증한 같은 `far` PNG를 하늘판과 나머지 원경판에 각각 전달하고, 시트 작업에는 `whole-props` PNG만 전달합니다. 땅 작업은 없으며 기존 자산을 변경하지 않습니다.
+하늘판은 채워진 배경, 나머지 원경판은 하늘을 뺀 투명 PNG입니다. 기존 시트 전용 게시본은 목록에서 그대로 읽을 수 있지만 새 요청은 세 작업을 모두 등록합니다.
 워커는 투명 시트를 한 장만 요청하고, 투명 여백으로 위쪽의 집·언덕과 아래 양쪽의 돌 구역을 나눌 수 있는지 확인합니다.
 시트는 Filex로 게시하고, NGS 결과의 개별 PNG 준비는 시트를 무손실로 잘라 내려받기만 합니다. 자동 배치·좌표 내보내기·후속 생성은 없습니다.

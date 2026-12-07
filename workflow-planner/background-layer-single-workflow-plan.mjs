@@ -45,7 +45,7 @@ export function backgroundDetailJobs(payload,requestId,images,{legacyBatch=false
  // The original is copied from the pinned source (zero model calls). It is
  // the common storage prerequisite, not the input of any render. All layers
  // have their own pinned depth input and therefore no inter-image edges.
- if(payload.depthGroup==='detail-middle-three'&&!legacyBatch)return images.map(({id,image,workerType},index)=>({
+ if(payload.depthGroup==='detail-prop-sheet'||payload.depthGroup==='detail-middle-three'&&!legacyBatch)return images.map(({id,image,workerType},index)=>({
   id,key:'background_layer_render_'+index,workerType,dependsOn:index?images[0].id:null,
   input:{index,id:image.id,role:image.role,...(image.id==='near-background'?{direction:image.direction}:{})},resultPath:image.outputPath,
  }));

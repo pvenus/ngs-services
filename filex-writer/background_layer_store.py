@@ -162,7 +162,7 @@ SPLIT_SIX_SLOTS=(('sky','far'),('distant-scenery','middle'),('middle-path','midd
 
 SPLIT_SEVEN_SLOTS=(*SPLIT_SIX_SLOTS[:2],('near-backdrop','middle'),*SPLIT_SIX_SLOTS[2:])
 SPLIT_SLOTS={'regenerate-three':tuple((k,k) for k in ('far','middle','near')),'split-six':SPLIT_SIX_SLOTS,'detail-three':SPLIT_SIX_SLOTS,'detail-middle-three':(*SPLIT_SIX_SLOTS[:3],('middle-background','middle'),*SPLIT_SIX_SLOTS[3:]),'split-seven':SPLIT_SEVEN_SLOTS,'split-seven-far':SPLIT_SEVEN_SLOTS,'vision-six':SPLIT_SIX_SLOTS,'vision-seven':SPLIT_SEVEN_SLOTS}
-SPLIT_SLOTS['detail-prop-sheet']=(('prop-sheet','near'),)
+SPLIT_SLOTS['detail-prop-sheet']=(*SPLIT_SIX_SLOTS[:2],('prop-sheet','near'))
 SPLIT_SLOTS['detail-eight']=(*SPLIT_SLOTS['detail-middle-three'][:5],('near-background','near'),*SPLIT_SLOTS['detail-middle-three'][5:])
 VISION_GROUPS=('vision-six','vision-seven')
 FRESH_SLOTS=(('far','far'),('middle','middle'),('near','near'),*SPLIT_SEVEN_SLOTS)
@@ -184,7 +184,7 @@ FRESH_FAR_PLACEMENT={
 
 
 def split_source_index(group,index):
-    if group=='detail-prop-sheet':return (0,3)[index]
+    if group=='detail-prop-sheet':return (0,1,1,3)[index]
     if group=='detail-eight':return (0,1,1,2,2,2,3,3,3)[index]
     if group in (*VISION_GROUPS,'regenerate-three'):return index
     if group=='detail-middle-three':return (0,1,1,2,2,2,3,3)[index]

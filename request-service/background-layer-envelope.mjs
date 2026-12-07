@@ -35,7 +35,7 @@ export const splitSixRoles=Object.freeze([
 export const splitSevenRoles=Object.freeze([...splitSixRoles.slice(0,2),Object.freeze(['near-backdrop','middle']),...splitSixRoles.slice(2)]);
 const detailMiddleSlots=Object.freeze([...splitSixRoles.slice(0,3),Object.freeze(['middle-background','middle']),...splitSixRoles.slice(3)]);
 const regenerateRoles=Object.freeze(['far','middle','near'].map(role=>Object.freeze([role,role])));
-const splitSlots=group=>group==='detail-prop-sheet'?[['prop-sheet','near']]:group==='detail-middle-three'?detailMiddleSlots:group==='regenerate-three'?regenerateRoles:['split-six','detail-three','vision-six'].includes(group)?splitSixRoles:['split-seven','split-seven-far','vision-seven'].includes(group)?splitSevenRoles:null;
+const splitSlots=group=>group==='detail-prop-sheet'?[['sky','far'],['distant-scenery','middle'],['prop-sheet','near']]:group==='detail-middle-three'?detailMiddleSlots:group==='regenerate-three'?regenerateRoles:['split-six','detail-three','vision-six'].includes(group)?splitSixRoles:['split-seven','split-seven-far','vision-seven'].includes(group)?splitSevenRoles:null;
 export const backgroundDepthGroups=Object.freeze(['far','near','split-six','split-seven','split-seven-far','vision-six','vision-seven','regenerate-three','detail-three','detail-middle-three','detail-prop-sheet']);
 export const depthLayerRole=(group,index)=>group==='far'?(index===0?'far':'middle'):'near';
 function validGroup(v){
