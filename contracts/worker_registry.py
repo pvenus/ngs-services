@@ -165,32 +165,13 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_NPC_BASIC_ADAPTER_CONTRACT')
-  elif action['id'].startswith('npc.portrait.production.'):
-   profiles={'original':('image',8,'npc.portrait.add'),'quarter':('postprocess',0,'npc.portrait.production.original'),
-       'pixel-source':('image',9,'npc.portrait.production.quarter'),'pixel':('postprocess',0,'npc.portrait.production.pixel-source')}
-   part=action['id'].removeprefix('npc.portrait.production.')
-   if part not in profiles:raise ValueError('LAYA_PORTRAIT_PRODUCTION_UNREGISTERED')
-   lane,count,parent=profiles[part]
-   if (worker!=lane or action.get('modelCalls')!=count or action['dependsOn']!=[parent] or
-       policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
-       policy.get('apply')!='authorized-mutation'):
-    raise ValueError('LAYA_PORTRAIT_PRODUCTION_ADAPTER_CONTRACT')
   elif action['id']=='npc.portrait.direct-center':
    if (worker!='image' or action.get('modelCalls')!=1 or action['dependsOn']!=[] or
-       any(registry['requestTypes'].get('npc.portrait.add',{}).get('stageSchemas',{}).get(s)!=[action['id']]
-           for s in ('ngs.npc-portrait-add.v3','ngs.npc-portrait-add.v4')) or
-       action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','enum':['ngs.npc-portrait-add.v3','ngs.npc-portrait-add.v4']} or
+       registry['requestTypes'].get('npc.portrait.add',{}).get('stageSchemas',{}).get('ngs.npc-portrait-add')!=[action['id']] or
+       action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','const':'ngs.npc-portrait-add'} or
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_DIRECT_PORTRAIT_ADAPTER_CONTRACT')
-  elif action['id'] in ('npc.portrait.plan','npc.portrait.add'):
-   stages=['npc.portrait.plan','npc.portrait.add'];is_doc=action['id']==stages[0]
-   if (worker!=('document' if is_doc else 'image') or action.get('modelCalls')!=1 or action['dependsOn']!=([] if is_doc else stages[:1]) or
-       registry['requestTypes'].get(stages[1],{}).get('stageIds')!=stages or
-       action.get('requestRequirements',{}).get('schemaVersion',{}).get('enum')!=['ngs.npc-portrait-add.v1','ngs.npc-portrait-add.v2'] or
-       policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
-       policy.get('apply')!='authorized-mutation'):
-    raise ValueError('LAYA_NAMED_PORTRAIT_ADAPTER_CONTRACT')
   elif action['id'] in ('background.vision-original','background.vision-spiritual'):
    vision=['background.vision-original','background.vision-spiritual']
    if (worker!='image' or action.get('modelCalls')!=1 or action['dependsOn']!=(vision[:1] if action['id']==vision[1] else []) or

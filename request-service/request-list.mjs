@@ -6,7 +6,7 @@ import {npcI2vType} from './npc-i2v-contract.mjs';
 import {ttsVoiceType,ttsDialogueType} from './audio-tts-envelope.mjs';
 import {npcScaleTypes} from './npc-animation-scale-envelope.mjs';
 import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight} from './portrait-eight-contract.mjs';
-import {namedPortraitType,namedPortraitSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
+import {namedPortraitType} from './named-portrait-contract.mjs';
 import {storyTypes} from './story-contract.mjs';
 import {actorTypes} from './actor-contract.mjs';
 import {titleType} from './title-contract.mjs';

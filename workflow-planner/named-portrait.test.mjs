@@ -8,30 +8,41 @@ import {PlannerStore,buildPlan} from './planner.mjs';
 import {namedPortraitRef,validateNamedPortrait} from './named-portrait-contract.mjs';
 import {validateOfficialSubmit,validateVerifiedSpaceSubmit} from '../request-service/request-envelope.mjs';
 
-test('named portrait orders one document then one image and upgrades the unpublished first release',t=>{
- const payload={projectId:'binari',schemaVersion:'ngs.npc-portrait-add.v1',npcId:'npc.fixture',key:'combat',name:'전투',requirements:'검을 들고 방어 자세를 취합니다.'};
- const requestType='npc.portrait.add',idempotencyKey='fixture';
- const row={officialRequestId:'request.official.'+'a'.repeat(64),projectId:'binari',schemaVersion:payload.schemaVersion,
-  payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:1,requestType};
- assert.equal(validateOfficialSubmit({sourceId:'local',requestType,idempotencyKey,payload}).payload,canonical(payload));
- assert.equal(validateVerifiedSpaceSubmit({sourceId:'space',requestType,idempotencyKey,payload}).payload,canonical(payload));
- const {tasks}=buildPlan(row);
- assert.equal(tasks.length,2);assert.equal(tasks[0].workerType,'document');assert.equal(tasks[1].workerType,'image');
- assert.equal(tasks[1].dependsOn,tasks[0].id);
- assert.equal(namedPortraitRef(tasks[1].input),'binari/npcs/npc.fixture/assets/portraits/combat/image.png');
- for(const key of ['../combat','Combat','LPT1','con','','a/b'])assert.throws(()=>validateNamedPortrait({...payload,key}));
- assert.throws(()=>validateNamedPortrait({...payload,requirements:''}));
- assert.throws(()=>validateNamedPortrait({...payload,overridePrompt:'value'}));
- const folder=mkdtempSync(join(tmpdir(),'portrait-plan-upgrade-')),db=join(folder,'plan.db');
- t.after(()=>rmSync(folder,{recursive:true,force:true}));
- let store=new PlannerStore(db);
- store.stage(row);store.acknowledge(row.officialRequestId);
- store.db.prepare("UPDATE workflow_tasks SET depends_on_task_id=NULL,status='failed',retry_count=3 WHERE task_id=?").run(tasks[1].id);
- store.db.prepare('DELETE FROM workflow_tasks WHERE task_id=?').run(tasks[0].id);
- store.db.close();store=new PlannerStore(db);t.after(()=>store.db.close());
- const migrated=store.db.prepare('SELECT * FROM workflow_tasks ORDER BY task_key').all();
- assert.equal(migrated.length,2);assert.equal(migrated[0].depends_on_task_id,tasks[0].id);
- assert.equal(migrated[0].retry_count,3);assert.equal(migrated[0].status,'pending');
+test('the planner retires v1–v4 without rewriting historical jobs or touching running claims',async t=>{
+ const {pollOnce}=await import('./planner.mjs');
+ const root=mkdtempSync(join(tmpdir(),'retired-named-portrait-'));
+ const store=new PlannerStore(join(root,'plan.db'));
+ t.after(()=>{store.close();rmSync(root,{recursive:true,force:true});});
+ const legacy=(v,char)=>{
+  const schemaVersion='ngs.npc-portrait-add.v'+v;
+  const payload={projectId:'binari',schemaVersion,npcId:'npc.fixture',...(v===4?{}:{key:'quiet'}),name:'차분',requirements:'같은 요청'};
+  return {officialRequestId:'request.official.'+char.repeat(64),projectId:'binari',requestType:'npc.portrait.add',schemaVersion,
+   payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:1};
+ };
+ const staged=[];
+ for(let v=1;v<=4;v++){
+  const row=legacy(v,String(v));
+  assert.throws(()=>validateOfficialSubmit({sourceId:'local',requestType:row.requestType,idempotencyKey:'old',payload:row.payload}));
+  assert.throws(()=>validateVerifiedSpaceSubmit({sourceId:'space',requestType:row.requestType,idempotencyKey:'old',payload:row.payload}));
+  assert.throws(()=>store.stage(row),/SCHEMA_RETIRED/);
+  const {tasks,payload}=buildPlan(row,{historical:true});
+  store.db.prepare("INSERT INTO workflow_runs VALUES(?,?,?,?,?,?,?,?,?,NULL)")
+   .run(row.officialRequestId,row.projectId,row.requestType,row.schemaVersion,payload,row.payloadSha256,1,v===2?'awaiting_rs':'planned',1);
+  for(const task of tasks)store.db.prepare("INSERT INTO workflow_tasks(task_id,official_request_id,task_key,task_type,worker_type,task_input,depends_on_task_id,updated_at,status) VALUES(?,?,?,?,?,?,?,?,?)")
+   .run(task.id,row.officialRequestId,task.key,task.type,task.workerType,canonical(task.input),task.dependsOn,1,v===4?'running':'pending');
+  if(v!==4)staged.push(row.officialRequestId);
+ }
+ const notYetStaged=legacy(3,'a');
+ const affected=[];
+ await pollOnce(store,{call:async(operation,args)=>{
+  if(operation==='request_workflow_list')return {requests:[notYetStaged],nextCursor:null};
+  assert.equal(operation,'request_update_status');
+  assert.equal(args.status,'failed');affected.push(args.officialRequestId);return args;
+ }});
+ assert.deepEqual(affected.sort(),[...staged,notYetStaged.officialRequestId].sort());
+ assert.deepEqual(store.db.prepare("SELECT reason FROM workflow_runs WHERE state='failed'").all().map(r=>r.reason),
+  staged.map(()=> 'WORKFLOW_NAMED_PORTRAIT_SCHEMA_RETIRED'));
+ assert.equal(store.db.prepare("SELECT COUNT(*) AS n FROM workflow_tasks WHERE status='running'").get().n,1);
 });
 
 test('8-way intake plans only raw image operations for each distinct checked, hash-pinned portrait',async()=>{
@@ -52,11 +63,11 @@ test('8-way intake plans only raw image operations for each distinct checked, ha
  assert.throws(()=>validateEight({...payload,portraits:[{id:'../portrait',sha256:'a'.repeat(64)}]}));
 });
 
-test('production portrait holds exact predecessor for each of nine images, with no legacy resize profile',async()=>{
+test('historical production proof keeps exact predecessor for each of nine images, with no legacy resize profile',async()=>{
  const {productionSchema,productionType,productionDirections,productionKey,productionRef}=await import('./portrait-production-contract.mjs');
  const payload={projectId:'binari',schemaVersion:productionSchema,npcId:'npc.fixture',key:'combat-quarter',name:'전투 시험',requirements:'기존 인물의 낮은 검술 자세'};
  const officialRequestId='request.official.'+'b'.repeat(64),payloadSha256=sha(canonical(payload));
- const {tasks}=buildPlan({officialRequestId,projectId:'binari',requestType:'npc.portrait.add',schemaVersion:productionSchema,payload,payloadSha256,status:'registered',registeredAt:1});
+ const {tasks}=buildPlan({officialRequestId,projectId:'binari',requestType:'npc.portrait.add',schemaVersion:productionSchema,payload,payloadSha256,status:'registered',registeredAt:1},{historical:true});
  const stage=tasks.filter(t=>t.type===productionType);
  assert.equal(tasks.length,37);assert.equal(stage.length,35);
  const byKey=new Map(tasks.map(x=>[x.key,x]));
@@ -119,7 +130,7 @@ test('8-way v2 accepts exact terminal proof and fails a chain with multiple bloc
 });
 
 test('direct named portrait stages one image, and restarting does not add the retired planning step',t=>{
- const payload={projectId:'binari',schemaVersion:'ngs.npc-portrait-add.v3',npcId:'npc.fixture',key:'quiet',name:'차분',requirements:'기준 이미지에서 시선과 어깨만 조정합니다.'};
+ const payload={projectId:'binari',schemaVersion:'ngs.npc-portrait-add',npcId:'npc.fixture',name:'차분',requirements:'기준 이미지에서 시선과 어깨만 조정합니다.'};
  const requestType='npc.portrait.add',row={officialRequestId:'request.official.'+'f'.repeat(64),projectId:'binari',
   schemaVersion:payload.schemaVersion,payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:10,requestType};
  assert.equal(validateOfficialSubmit({sourceId:'local',requestType,idempotencyKey:'direct-fixture',payload}).payload,canonical(payload));
@@ -178,7 +189,7 @@ test('six-way expansion never schedules east or west at any stage',async()=>{
 
 test('keyless named portrait uses the same official contract and a distinct claimed result for each request',async t=>{
  const {namedPortraitWorkerKey}=await import('./named-portrait-contract.mjs');
- const payload={projectId:'binari',schemaVersion:'ngs.npc-portrait-add.v4',npcId:'npc.fixture',name:'같은 이름',requirements:'시선만 옆으로'};
+ const payload={projectId:'binari',schemaVersion:'ngs.npc-portrait-add',npcId:'npc.fixture',name:'같은 이름',requirements:'시선만 옆으로'};
  const requestType='npc.portrait.add',command={sourceId:'local',requestType,idempotencyKey:'same-label',payload};
  assert.equal(validateOfficialSubmit(command).payload,canonical(payload));
  assert.equal(validateVerifiedSpaceSubmit({...command,sourceId:'space'}).payload,canonical(payload));

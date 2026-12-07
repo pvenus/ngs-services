@@ -213,7 +213,7 @@ class Expansion(UnifiedFixture):
         from test_npc_portrait_group_delete import PortraitDelete
         from npc_planning_markdown import planning_write_bytes
         from project_data_service.workflow_cinematic import Denied
-        from project_data_service.workflow_named_portrait import WorkflowNamedPortrait, DIRECT_SCHEMA, AUTO_SCHEMA
+        from project_data_service.workflow_named_portrait import WorkflowNamedPortrait, ADD_SCHEMA
         s,owner,_=PortraitDelete.setup_npc(self);prefix=owner+'/'
         meta=s.documents_unlocked(owner)[prefix+'metadata.json']
         reference='category.art'
@@ -236,24 +236,17 @@ class Expansion(UnifiedFixture):
                 'endpoint':self.origin,'tokenFile':str(self.secret/'npc'/'writer_token'),'writerScope':'npc'})
         svc=WorkflowNamedPortrait(planner,SimpleNamespace(store=SimpleNamespace(factory=factory)))
         inp={'npcId':owner,'key':'focused','name':'집중','requirements':'턱을 당기고 오른쪽을 바라봅니다.\n기존 의복은 그대로 둡니다.'}
-        oid='request.official.'+'d'*64;body={'schemaVersion':DIRECT_SCHEMA,'projectId':'binari',**inp}
+        oid='request.official.'+'d'*64;body={'schemaVersion':'ngs.npc-portrait-add.v3','projectId':'binari',**inp}
         tid='workflow.task.'+digest([oid,'npc_portrait_add']);ph=digest(body)
         db.execute('INSERT INTO workflow_runs VALUES(?,?,?,?,?,?,?,?,?)',
-                   (oid,'binari','npc.portrait.add',DIRECT_SCHEMA,'planned',None,encoded(body).decode(),ph,1))
+                   (oid,'binari','npc.portrait.add','ngs.npc-portrait-add.v3','planned',None,encoded(body).decode(),ph,1))
         db.execute('INSERT INTO workflow_tasks VALUES(?,?,?,?,?,?,?,?,?,?,NULL)',
                    (oid,tid,'npc_portrait_add','npc.portrait.add','image',None,encoded(inp).decode(),'running',None,2));db.commit()
         claim={'officialRequestId':oid,'taskId':tid,'projectId':'binari','payloadSha256':ph,'claimStamp':2}
         before={p:x for p,x in s.owner_files(owner).items() if '/planning/' in p}
-        bound=svc.operate('read',{'claim':claim})
-        self.assertEqual(bound['poseDirection'],inp['requirements'])
-        self.assertEqual(bound['artDirection'],art['content'])
-        img=png(12,8,122)
-        a={'basis':bound['basis'],'base64':b64encode(img).decode(),'sha256':sha256(img).hexdigest()}
-        self.assertEqual(svc.operate('publish',{'claim':claim,'artifact':a})['resultRef'],
-                         f'binari/npcs/{owner}/assets/portraits/focused/image.png')
-        self.assertEqual(s.safe(prefix+'assets/portraits/focused/image.png').read_bytes(),img)
+        from project_data_service.workflow_delete_claim import ClaimDenied
+        with self.assertRaises((Denied,ClaimDenied)):svc.operate('read',{'claim':claim,'folderKey':'np-'+tid.rsplit('.',1)[1][:40]})
         self.assertEqual(before,{p:x for p,x in s.owner_files(owner).items() if '/planning/' in p})
-        self.assertEqual(db.execute('SELECT task_key,status FROM workflow_tasks').fetchall(),[('npc_portrait_add','completed')])
 
         old_rows=s.documents_unlocked(owner)[prefix+'metadata.json']['namedPortraits'].copy()
         # Two new requests can have exactly the same visible name as the
@@ -264,9 +257,9 @@ class Expansion(UnifiedFixture):
             request='request.official.'+char*64
             ticket='workflow.task.'+digest([request,'npc_portrait_add'])
             key='np-'+ticket.rsplit('.',1)[1][:40]
-            body={'schemaVersion':AUTO_SCHEMA,'projectId':'binari',**v4};ph=digest(body)
+            body={'schemaVersion':ADD_SCHEMA,'projectId':'binari',**v4};ph=digest(body)
             db.execute('INSERT INTO workflow_runs VALUES(?,?,?,?,?,?,?,?,?)',
-                       (request,'binari','npc.portrait.add',AUTO_SCHEMA,'planned',None,encoded(body).decode(),ph,1))
+                       (request,'binari','npc.portrait.add',ADD_SCHEMA,'planned',None,encoded(body).decode(),ph,1))
             db.execute('INSERT INTO workflow_tasks VALUES(?,?,?,?,?,?,?,?,?,?,NULL)',
                        (request,ticket,'npc_portrait_add','npc.portrait.add','image',None,encoded(v4).decode(),'running',None,n));db.commit()
             claim={'officialRequestId':request,'taskId':ticket,'projectId':'binari','payloadSha256':ph,'claimStamp':n}
@@ -275,6 +268,8 @@ class Expansion(UnifiedFixture):
             packet={'claim':claim,'folderKey':key}
             data=svc.operate('read',packet)
             self.assertEqual(data['key'],key)
+            self.assertEqual(data['poseDirection'],inp['requirements'])
+            self.assertEqual(data['artDirection'],art['content'])
             new_img=png(12,8,n)
             artifact={'basis':data['basis'],'base64':b64encode(new_img).decode(),'sha256':sha256(new_img).hexdigest()}
             with self.assertRaises(Denied):svc.operate('publish',{**packet,'folderKey':'focused','artifact':artifact})
@@ -287,5 +282,5 @@ class Expansion(UnifiedFixture):
         rows=s.documents_unlocked(owner)[prefix+'metadata.json']['namedPortraits']
         self.assertEqual({k:v for k,v in rows.items() if k not in new_plates},old_rows)
         self.assertEqual({k:rows[k]['name'] for k in new_plates},{k:inp['name'] for k in new_plates})
-        self.assertEqual(s.safe(prefix+'assets/portraits/focused/image.png').read_bytes(),img)
-        self.assertEqual(db.execute("SELECT count(*) FROM workflow_tasks WHERE status='completed'").fetchone()[0],3)
+        self.assertFalse(s.safe(prefix+'assets/portraits/focused/image.png').exists())
+        self.assertEqual(db.execute("SELECT count(*) FROM workflow_tasks WHERE status='completed'").fetchone()[0],2)

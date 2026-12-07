@@ -10,7 +10,7 @@ import {ttsTypes,ttsSchema,validateTts} from './audio-tts-envelope.mjs';
 import {npcScaleTypes,npcScaleSchema,canonicalNpcScale} from './npc-animation-scale-envelope.mjs';
 import {productionSchema,productionType,productionGraph,productionRef} from './portrait-production-contract.mjs';
 import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,eightExpansionSchema,sixExpansionSchema,directionRepairType,directionRepairSchema,validateDirectionRepair} from './portrait-eight-contract.mjs';
-import {namedPortraitType,namedPortraitSchema,namedPortraitDirectSchema,namedPortraitAutoSchema,namedPortraitTask,namedPortraitFields,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
+import {namedPortraitType,namedPortraitAddSchema,namedPortraitAddFields,validateNamedPortrait,namedPortraitNpcPattern} from './named-portrait-contract.mjs';
 import {titleType,titleGenerateSchema,validateTitleGenerate} from './title-contract.mjs';
 import {fileUpdateType,fileUpdateSchema,validateFileUpdate} from './file-update-envelope.mjs';
 import {assemblyTypes,assemblySchemas,validateAssembly} from './assembly-contract.mjs';
@@ -51,7 +51,7 @@ const workflowFamilies=new Map([
  ...npcScaleTypes.map(type=>[type,{schemas:[npcScaleSchema],validate:(body,project)=>canonicalNpcScale(body,project,type)}]),
  [directionRepairType,{schemas:[directionRepairSchema],validate:validateDirectionRepair}],
  [eightType,{schemas:[eightSchema,eightExpansionSchema,sixExpansionSchema],validate:validateEight}],
- [namedPortraitType,{schemas:[namedPortraitSchema,productionSchema,namedPortraitDirectSchema,namedPortraitAutoSchema],validate:validateNamedPortrait}],
+ [namedPortraitType,{schemas:[namedPortraitAddSchema],validate:validateNamedPortrait}],
  [titleType,{schemas:[titleGenerateSchema],validate:validateTitleGenerate}],
  ...assemblyTypes.map((type,i)=>[type,{schemas:i===0?[assemblySchemas[0],...assemblySchemas.slice(2)]:[assemblySchemas[1]],validate:v=>validateAssembly(v,type)}]),
  [fileUpdateType,{schemas:[fileUpdateSchema],validate:validateFileUpdate}],

@@ -81,6 +81,14 @@ export function openOfficialInbox(directory,{now=Date.now,readSpaceRequest,propI
   AND ${propImageEnabled===true?'1=1':`request_type<>'${propImageType}'`}
   AND ${cinematicEnabled===true?'1=1':cinematicScopeSql}
   AND ${workflowScopeSql}`);
+ // Historical named portrait rows are not execution input. Only permit an
+ // explicit Planner terminal acknowledgement during retirement. A completed
+ // acknowledgement represents an output already saved under the old contract.
+ const retiredNamedWhere=`official_request_id=? AND ${allowedWorkflowSourceSql} AND project_id='binari'
+   AND request_type='npc.portrait.add' AND schema_version IN
+   ('ngs.npc-portrait-add.v1','ngs.npc-portrait-add.v2','ngs.npc-portrait-add.v3','ngs.npc-portrait-add.v4')`;
+ const retiredNamedStatus=db.prepare(`SELECT state FROM official_requests WHERE ${retiredNamedWhere}`);
+ const retireNamedStatus=db.prepare(`UPDATE official_requests SET state=? WHERE ${retiredNamedWhere} AND state='planned'`);
  const localOwnedStatus=db.prepare(`SELECT state FROM official_requests
   WHERE official_request_id=? AND source_id='local' AND project_id='binari' AND ${workflowScopeSql}`);
  const cancelRow=db.prepare(`UPDATE official_requests SET state='cancelled'
@@ -200,7 +208,12 @@ export function openOfficialInbox(directory,{now=Date.now,readSpaceRequest,propI
    db.exec('BEGIN IMMEDIATE');
    try{
     const row=ownedStatus.get(officialRequestId);
-    if(!row)throw Error('OFFICIAL_REQUEST_NOT_FOUND');
+    if(!row){
+     const retired=['failed','completed'].includes(status)?retiredNamedStatus.get(officialRequestId):null;
+     if(!retired||!(retired.state===status||retired.state==='planned'&&retireNamedStatus.run(status,officialRequestId).changes===1))
+      throw Error('OFFICIAL_REQUEST_NOT_FOUND');
+     db.exec('COMMIT');return {officialRequestId,status};
+    }
     if(row.state!==status){
      const allowed=status==='planned'?row.state==='registered':row.state==='planned'||
       status==='failed'&&row.state==='registered'&&row.request_type===propRegenerateType;

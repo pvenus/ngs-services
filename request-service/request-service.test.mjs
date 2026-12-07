@@ -1406,3 +1406,30 @@ test('OPS lists the stored title for adaptive background decomposition after pla
   assert.equal(Object.hasOwn(row,'payload'),false);
  }
 });
+
+test('historical named portrait registrations are retired by the bounded planner feed without rewriting payload',async t=>{
+ const {directory,path}=folder(t);
+ const inbox=openOfficialInbox(directory);t.after(()=>inbox.close());
+ const task={npcId:'npc.fixture',name:'같은 제목',requirements:'테스트'};
+ const current=inbox.register({sourceId:'local',requestType:'npc.portrait.add',idempotencyKey:'current-named',
+  payload:{schemaVersion:'ngs.npc-portrait-add',projectId:'binari',...task}});
+ assert.throws(()=>inbox.updateStatus({officialRequestId:current.officialRequestId,status:'failed'}),/STATUS_CONFLICT/);
+ const oldVersion='ngs.npc-portrait-add.v3',old={schemaVersion:oldVersion,projectId:'binari',...task,key:'existing-name'};
+ const body=canonical(old),key='prior-named';
+ const id='request.official.'+sha(canonical(['request.official.v1','local','binari',key]));
+ const fixtureDb=new DatabaseSync(path);
+ try{fixtureDb.prepare('INSERT INTO official_requests(official_request_id,source_id,project_id,idempotency_key,request_type,schema_version,payload_json,payload_sha256,state,registered_at) VALUES(?,?,?,?,?,?,?,?,?,?)').run(id,'local','binari',key,'npc.portrait.add',oldVersion,body,sha(body),'registered',1);}
+ finally{fixtureDb.close();}
+ assert.ok(!inbox.workflowList({}).requests.some(row=>row.officialRequestId===id));
+ const retired=inbox.list({status:'failed'}).requests.find(row=>row.officialRequestId===id);
+ assert.equal(retired.failureReason,'REQUEST_UNSUPPORTED_RECREATE');
+ assert.deepEqual(inbox.updateStatus({officialRequestId:id,status:'failed'}),{officialRequestId:id,status:'failed'});
+ const pendingId='request.official.'+sha(canonical(['request.official.v1','local','binari','prior-planned']));
+ const planDb=new DatabaseSync(path);
+ try{planDb.prepare('INSERT INTO official_requests(official_request_id,source_id,project_id,idempotency_key,request_type,schema_version,payload_json,payload_sha256,state,registered_at) VALUES(?,?,?,?,?,?,?,?,?,?)').run(pendingId,'local','binari','prior-planned','npc.portrait.add',oldVersion,body,sha(body),'planned',1);}
+ finally{planDb.close();}
+ assert.throws(()=>inbox.updateStatus({officialRequestId:pendingId,status:'planned'}),/OFFICIAL_REQUEST_NOT_FOUND/);
+ assert.deepEqual(inbox.updateStatus({officialRequestId:pendingId,status:'failed'}),{officialRequestId:pendingId,status:'failed'});
+ assert.equal(read(path).find(r=>r.official_request_id===id).payload_json,body);
+ assert.ok(!inbox.workflowList({}).requests.some(row=>row.officialRequestId===id));
+});

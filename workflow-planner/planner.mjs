@@ -13,7 +13,7 @@ import {npcScaleTypes,npcScaleDirections,canonicalNpcScale} from './npc-animatio
 import {productionSchema,productionType,productionGraph,productionRef} from './portrait-production-contract.mjs';
 import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,eightExpansionSchema,sixExpansionSchema,expansionGraph,directionRepairType,validateDirectionRepair,directionRepairGraph} from './portrait-eight-contract.mjs';
 import {namedPortraitCategory} from './named-portrait-plan.mjs';
-import {namedPortraitType,namedPortraitSchema,namedPortraitAutoSchema,namedPortraitIsDirect,namedPortraitTask,namedPortraitFieldsFor,namedPortraitWorkerKey,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
+import {namedPortraitType,namedPortraitSchema,namedPortraitAddSchema,namedPortraitIsDirect,namedPortraitHasWorkerKey,namedPortraitTask,namedPortraitFieldsFor,namedPortraitWorkerKey,namedPortraitRef,validateNamedPortrait,namedPortraitNpcPattern,namedPortraitKeyPattern} from './named-portrait-contract.mjs';
 import {titleType,titleTask,titleRef,validateTitleGenerate} from './title-contract.mjs';
 import {fileUpdateType,fileUpdateTaskKey,fileUpdateRef,spriteUpdateRoot,spriteBatchTargetId,validateFileUpdate} from './file-update-envelope.mjs';
 import {assemblyTypes,assemblyStage,assemblyRef,validateAssembly} from './assembly-contract.mjs';
@@ -131,7 +131,11 @@ export function checkRow(row){
  return payload;
 }
 
-export function buildPlan(row,{pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true,legacyBackgroundBatch=false}={}){
+const retiredNamedSchema=schema=>[namedPortraitSchema,productionSchema,'ngs.npc-portrait-add.v3','ngs.npc-portrait-add.v4'].includes(schema);
+const retiredNamedReason='WORKFLOW_NAMED_PORTRAIT_SCHEMA_RETIRED';
+
+export function buildPlan(row,{pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true,legacyBackgroundBatch=false,historical=false}={}){
+ if(!historical&&row.requestType===namedPortraitType&&retiredNamedSchema(row.schemaVersion))throw Error(retiredNamedReason);
  return materializePlan(row,checkRow(row),pixelPortraits,multiDependencies,splitPropScales,replacePropScales,trimEffect,legacyBackgroundBatch);
 }
 
@@ -448,7 +452,7 @@ function restoreStoredPlan(run,{multiDependencies=false,splitPropScales=true,rep
  try{
   const plan=buildPlan({officialRequestId:run.official_request_id,projectId:run.project_id,
    requestType:run.request_type,schemaVersion:run.schema_version,payload:JSON.parse(run.payload),
-   payloadSha256:run.payload_sha256,status:'registered',registeredAt:run.registered_at},{multiDependencies,splitPropScales,replacePropScales,trimEffect,legacyBackgroundBatch});
+   payloadSha256:run.payload_sha256,status:'registered',registeredAt:run.registered_at},{multiDependencies,splitPropScales,replacePropScales,trimEffect,legacyBackgroundBatch,historical:true});
   return plan.payload===run.payload?plan:null;
  }catch{return null;}
 }
@@ -636,30 +640,7 @@ export class PlannerStore{
     updated_at INTEGER NOT NULL, reason TEXT
   ) STRICT;
   ${createWorkflowTasksSql};`);
-  try{migrateWorkflowRetryCount(this.db);migrateWorkflowAudioTask(this.db);migrateNpcPortraitReadOwner(this.db);migrateWorkflowRetryPolicy(this.db);migrateWorkflowDependencies(this.db);migrateWorkflowSaveStage(this.db);this.upgradeNamedPortraitPlans();}catch(e){this.db.close();throw e;}
- }
- // The original local release could not access the Filex input endpoint.
- // Upgrade only unpublished, unclaimed, exact one-task requests. Keep the official
- // ID, input, image task identity, and failure history; never touch running/saved work.
- upgradeNamedPortraitPlans(){
-  this.db.exec('BEGIN IMMEDIATE');
-  try{
-   const runs=this.db.prepare(`SELECT * FROM workflow_runs WHERE request_type=? AND schema_version=? AND state IN ('planned','awaiting_rs') AND reason IS NULL`).all(namedPortraitType,namedPortraitSchema);
-   const list=this.db.prepare('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 3');
-   for(const r of runs){
-    const pp=restoreStoredPlan(r),rows=list.all(r.official_request_id);
-    if(!pp||rows.length!==1||r.schema_version===productionSchema)continue;
-    const [doc,image]=pp.tasks,[old]=rows;
-    if(!exactStoredTask(old,{...image,dependsOn:null})||!['failed','pending'].includes(old.status)||
-     old.result_ref!==null||old.save_started_at!==null||old.portrait_read_owner_pid!==null)continue;
-    const when=Date.now();
-    this.db.prepare("INSERT INTO workflow_tasks(task_id,official_request_id,task_key,task_type,worker_type,task_input,depends_on_task_id,updated_at,retry_limit) VALUES(?,?,?,?,?,?,NULL,?,?)")
-     .run(doc.id,r.official_request_id,doc.key,doc.type,doc.workerType,canonical(doc.input),when,FAST_RETRY_LIMIT);
-    ensure(this.db.prepare("UPDATE workflow_tasks SET depends_on_task_id=?,status='pending' WHERE task_id=? AND official_request_id=? AND updated_at=? AND status IN ('failed','pending') AND depends_on_task_id IS NULL AND result_ref IS NULL AND save_started_at IS NULL")
-     .run(doc.id,image.id,r.official_request_id,old.updated_at).changes===1,'WORKFLOW_NAMED_PORTRAIT_MIGRATION_CHANGED');
-   }
-   this.db.exec('COMMIT');
-  }catch(e){this.db.exec('ROLLBACK');throw e;}
+  try{migrateWorkflowRetryCount(this.db);migrateWorkflowAudioTask(this.db);migrateNpcPortraitReadOwner(this.db);migrateWorkflowRetryPolicy(this.db);migrateWorkflowDependencies(this.db);migrateWorkflowSaveStage(this.db);}catch(e){this.db.close();throw e;}
  }
  stage(row){
   const payload=checkRow(row);
@@ -681,6 +662,7 @@ export class PlannerStore{
     ensure(prior.project_id===row.projectId&&prior.request_type===row.requestType&&prior.schema_version===row.schemaVersion&&
       prior.payload===payload&&prior.payload_sha256===row.payloadSha256&&prior.registered_at===row.registeredAt,'WORKFLOW_REPLAY_CHANGED');
    }else{
+    if(row.requestType===namedPortraitType&&retiredNamedSchema(row.schemaVersion))throw Error(retiredNamedReason);
     if(row.requestType===propRegenerateType)throw Error(propRegenerateRetired);
     if(row.requestType===conceptCategoryRequestType&&row.payload.operation==='replace')throw Error('NGS_CONCEPT_CATEGORY_PAYLOAD_INVALID');
     const plan=materializePlan(row,payload,true,this.#multiDependencies);
@@ -703,7 +685,7 @@ export class PlannerStore{
    Number(this.#propMutationsEnabled)+"=1 OR "+type+"='"+propGenerateType+"') AND ("+
    motion+")))";
  }
- pending(){return this.db.prepare( `SELECT official_request_id FROM workflow_runs WHERE state='awaiting_rs' AND request_type<>'${propRegenerateType}' AND (?=1 OR request_type<>?) AND (?=1 OR request_type NOT IN (${allCinematicTypes.map(()=>'?').join(',')})) AND
+ pending(){return this.db.prepare( `SELECT official_request_id FROM workflow_runs WHERE state='awaiting_rs' AND request_type<>'${propRegenerateType}' AND NOT (request_type='npc.portrait.add' AND schema_version<>'ngs.npc-portrait-add') AND (?=1 OR request_type<>?) AND (?=1 OR request_type NOT IN (${allCinematicTypes.map(()=>'?').join(',')})) AND
    ${this.#propSql('request_type','payload')} ORDER BY registered_at,official_request_id`)
   .all(Number(this.#propImageEnabled),propImageType,Number(this.#cinematicEnabled),...allCinematicTypes);}
  acknowledge(id){return this.db.prepare("UPDATE workflow_runs SET state='planned',updated_at=? WHERE official_request_id=? AND state='awaiting_rs'").run(Date.now(),id).changes;}
@@ -829,7 +811,7 @@ export class PlannerStore{
      const rows=evidence.all(row.official_request_id,plan.tasks.length+1),byId=new Map(rows.map(q=>[q.task_id,q]));
      if(rows.length===plan.tasks.length&&plan.tasks.every(t=>exactStoredTask(byId.get(t.id),t)&&
         (t.type===productionType?byId.get(t.id).result_ref===productionRef(t.input):
-          t.type===namedPortraitType?byId.get(t.id).result_ref===namedPortraitRef(row.schema_version===namedPortraitAutoSchema?{...t.input,key:namedPortraitWorkerKey(t.id)}:t.input):byId.get(t.id).result_ref===null)))
+          t.type===namedPortraitType?byId.get(t.id).result_ref===namedPortraitRef(namedPortraitHasWorkerKey(row.schema_version)?{...t.input,key:namedPortraitWorkerKey(t.id)}:t.input):byId.get(t.id).result_ref===null)))
       result.push({official_request_id:row.official_request_id});
      continue;
     }
@@ -1041,7 +1023,7 @@ export class PlannerStore{
   this.db.exec('BEGIN');
   try{
    const candidates=this.db.prepare(`SELECT r.* FROM workflow_runs r
-    WHERE r.state='planned' AND r.reason IS NULL AND r.request_type IN (${[...failurePolicies.keys()].map(()=>'?').join(',')})
+    WHERE r.state='planned' AND r.reason IS NULL AND NOT (r.request_type='npc.portrait.add' AND r.schema_version<>'ngs.npc-portrait-add') AND r.request_type IN (${[...failurePolicies.keys()].map(()=>'?').join(',')})
       AND (?=1 OR r.request_type<>?) AND (?=1 OR r.request_type NOT IN (${allCinematicTypes.map(()=>'?').join(',')}))
       AND ${this.#propSql('r.request_type','r.payload')}
       AND EXISTS (SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=r.official_request_id
@@ -1053,14 +1035,23 @@ export class PlannerStore{
    // Do not start retired jobs. A running/saving legacy claim is not
    // guessed failed, and fully completed rows still use immutable proof.
    const retired=this.db.prepare(`SELECT r.official_request_id,r.request_type FROM workflow_runs r
-    WHERE r.request_type=? AND r.state IN ('awaiting_rs','planned') AND r.reason IS NULL
+    WHERE (r.request_type=? OR (r.request_type=? AND r.schema_version IN (?,?,?,?))) AND r.state IN ('awaiting_rs','planned') AND r.reason IS NULL
       AND EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=r.official_request_id AND t.status<>'completed')
       AND NOT EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=r.official_request_id AND t.status='running')
-    ORDER BY r.registered_at,r.official_request_id`).all(propRegenerateType);
-   this.db.exec('COMMIT');return [...ready.filter(r=>r.request_type!==propRegenerateType),...retired];
+    ORDER BY r.registered_at,r.official_request_id`).all(propRegenerateType,namedPortraitType,namedPortraitSchema,productionSchema,'ngs.npc-portrait-add.v3','ngs.npc-portrait-add.v4');
+   this.db.exec('COMMIT');const ids=new Set(retired.map(r=>r.official_request_id));return [...ready.filter(r=>!ids.has(r.official_request_id)),...retired];
   }catch(e){this.db.exec('ROLLBACK');throw e;}
  }
  terminalFailureAcknowledged(id,requestType){
+  if(requestType===namedPortraitType){
+   const retired=this.db.prepare(`UPDATE workflow_runs SET state='failed',reason=?,updated_at=?
+    WHERE official_request_id=? AND request_type=? AND schema_version IN (?,?,?,?) AND state IN ('awaiting_rs','planned')
+      AND reason IS NULL
+      AND EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=workflow_runs.official_request_id AND t.status<>'completed')
+      AND NOT EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=workflow_runs.official_request_id AND t.status='running')`)
+    .run(retiredNamedReason,Date.now(),id,requestType,namedPortraitSchema,productionSchema,'ngs.npc-portrait-add.v3','ngs.npc-portrait-add.v4').changes;
+   if(retired)return retired;
+  }
   if(requestType===propRegenerateType)return this.db.prepare(`UPDATE workflow_runs SET state='failed',reason=?,updated_at=?
     WHERE official_request_id=? AND request_type=? AND state IN ('awaiting_rs','planned') AND reason IS NULL
       AND NOT EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=workflow_runs.official_request_id AND t.status='running')`)
@@ -1084,7 +1075,7 @@ export async function pollOnce(store,rs){
    for(const row of page.requests){
     try{staged+=Number(store.stage(row));}
     catch(e){
-     if(e.message===propRegenerateRetired){
+     if([propRegenerateRetired,retiredNamedReason].includes(e.message)){
       // A legacy RS registration without a persisted run is terminal; do not plan it.
       const id=row.officialRequestId,status='failed';
       try{
