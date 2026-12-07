@@ -454,26 +454,30 @@ def remove_background_layer_folder(store,command):
                 current=json.loads(raw)
                 need(entry.get('sha256')==sha(raw) and current.get('id')==bid and
                      all(current.get(k)==v and entry.get(k)==v for k,v in expected.items()))
-                plates=current.get('previewAssets') or current.get('assets',[])[1:]
-                if tuple((a.get('id'),a.get('role')) for a in plates)==(('far','far'),('middle','middle'),('near','near')):
-                    # Only formal variants with an intact source pin are mutable results.
-                    # Earlier or unknown three-depth sets remain protected.
-                    if current.get('depthGroup')!='regenerate-three' or current.get('previewAssets'):
-                        raise ValueError('BACKGROUND_LAYER_BASE_PROTECTED')
-                    pins=split_source_digests(store,current.get('reference'),bid,'regenerate-three')
-                    need(current['assets'][0]['sha256']==pins[0] and
-                         current.get('sourceDepthSha256')==dict(zip(('far','middle','near'),pins[1:])))
+                # Publication pins are lineage, not delete locks. Keep the ordinary comparison
+                # pixels inside any surviving vision result before archiving its source.
                 for other in catalog['itemIds']:
                     if other==bid:continue
                     need(bundle(other))
                     data=store._read(store.layout_path(f'{BASE}/{other}/source.json'),64*1024)
                     need(sha(data)==catalog['entries'][other].get('sha256'))
-                    ref=json.loads(data).get('reference')
-                    need(ref is None or ref.get('bundleId')!=bid)
+                    downstream=json.loads(data)
+                    ref=downstream.get('reference')
+                    if not ref or ref.get('bundleId')!=bid or downstream.get('depthGroup') not in VISION_GROUPS:
+                        continue
+                    paired=downstream.get('sourceLayerSha256')
+                    need(type(paired) is dict and 1<=len(paired)<=8 and all(digest(v) for v in paired.values()))
+                    own_digests={a['sha256'] for a in current.get('assets',[])}
+                    need(ref.get('officialRequestId')==current['officialRequestId'] and
+                         ref.get('sha256')==current['assets'][0]['sha256'] and set(paired.values())<=own_digests)
+                    for value in set(paired.values()):
+                        try:read_asset(store,other,value)
+                        except FileNotFoundError:
+                            store.write(store.layout_path(asset_path(other,value)),read_asset(store,bid,value))
             else:
                 need(frozen is not None)
         except (FileNotFoundError,NotADirectoryError,ValueError,TypeError,KeyError,Conflict) as exc:
-            raise PinnedDeleteRejected('stale or referenced layer set before moving') from exc
+            raise PinnedDeleteRejected('stale layer set or unverified comparison assets before moving') from exc
         if frozen is None:dump(store,marker,command)
         # Publish the catalog change first: no canonical index points at the move.
         # The durable fence makes a retry after either step deterministic.

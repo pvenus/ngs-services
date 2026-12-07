@@ -31,7 +31,7 @@ class ArchiveTest(unittest.TestCase):
             dump(store,CATALOG,{'schemaVersion':CATALOG_SCHEMA,'itemIds':[bundle],'entries':{bundle:{}}})
             with self.assertRaisesRegex(Conflict,'ALREADY_PUBLISHED'):call(store,'archive',{'parentId':oid,'bundleId':bundle})
 
-    def test_published_layer_deletion_checks_pin_dependency_and_replay(self):
+    def test_published_layer_deletion_checks_exact_pin_and_replay(self):
         from single_target_delete import PinnedDeleteRejected
         with tempfile.TemporaryDirectory() as tmp:
             store=CinematicProjectStore(tmp)
@@ -47,15 +47,8 @@ class ArchiveTest(unittest.TestCase):
                 dump(store,f'background-layer-sets/{id}/source.json',row)
                 entries[id]={'sha256':sha(wire(row)),'revision':2,'officialRequestId':oid}
                 dump(store,CATALOG,{'schemaVersion':CATALOG_SCHEMA,'entries':entries,'itemIds':sorted(entries)})
-            add(bid);add(other,reference={'bundleId':bid})
-            with self.assertRaises(PinnedDeleteRejected):
-                remove_background_layer_folder(store,command)
-            add(other)
             add(bid,assets=[{'id':x,'role':x} for x in ('original','far','middle','near')])
-            with self.assertRaises(PinnedDeleteRejected):
-                remove_background_layer_folder(store,command)
-            self.assertTrue(store.layout_path(f'background-layer-sets/{bid}/source.json').exists())
-            add(bid)
+            add(other,reference={'bundleId':bid})
             with self.assertRaises(PinnedDeleteRejected):
                 remove_background_layer_folder(store,{**command,'expected':{**command['expected'],'revision':1}})
             result=remove_background_layer_folder(store,command)
@@ -68,7 +61,7 @@ class ArchiveTest(unittest.TestCase):
                 call(store,'set',{'parentId':oid,'bundleId':bid})
 
 
-    def test_only_unreferenced_formal_three_depth_variation_is_deletable(self):
+    def test_reference_chain_survives_archiving_base_and_intermediate(self):
         from single_target_delete import PinnedDeleteRejected
         with tempfile.TemporaryDirectory() as tmp:
             store=CinematicProjectStore(tmp)
@@ -91,12 +84,37 @@ class ArchiveTest(unittest.TestCase):
                     'target':{'root':LAYER_DELETE_ROOT,'path':ids[k],'kind':'directory'},
                     'expected':{'officialRequestId':requests[k],'revision':1}})
             add('a',assets=assets)
-            add('b',assets=assets,depthGroup='regenerate-three',reference=ref('a'),sourceDepthSha256={})
-            with self.assertRaises(PinnedDeleteRejected):delete('b')
             add('b',assets=assets,depthGroup='regenerate-three',reference=ref('a'),sourceDepthSha256=source_depth)
-            add('c',reference=ref('b'))
-            with self.assertRaises(PinnedDeleteRejected):delete('a')
-            with self.assertRaises(PinnedDeleteRejected):delete('b')
-            self.assertTrue(delete('c')['targetAbsent'])
+            add('c',assets=assets,depthGroup='regenerate-three',reference=ref('b'),sourceDepthSha256=source_depth)
             self.assertTrue(delete('b')['targetAbsent'])
-            self.assertTrue(store.layout_path(f'background-layer-sets/{ids["a"]}/source.json').exists())
+            self.assertTrue(delete('a')['targetAbsent'])
+            kept=store.layout_path(f'background-layer-sets/{ids["c"]}/source.json')
+            self.assertTrue(kept.exists())
+            self.assertIn(ids["b"],kept.read_text())
+            self.assertTrue(delete('c')['targetAbsent'])
+
+    def test_archiving_ordinary_set_retains_normal_comparison_in_vision_set(self):
+        import json
+        with tempfile.TemporaryDirectory() as tmp:
+            store=CinematicProjectStore(tmp)
+            source='background.layers.'+'a'*64
+            vision='background.layers.'+'b'*64
+            oid='request.official.'+'c'*64
+            original=sha(b'original'); normal=b'ordinary-png'; normal_sha=sha(normal)
+            source_row={'id':source,'revision':1,'officialRequestId':oid,
+                        'assets':[{'sha256':original},{'sha256':normal_sha}]}
+            vision_row={'id':vision,'revision':1,'officialRequestId':'request.official.'+'d'*64,
+                        'depthGroup':'vision-six','sourceLayerSha256':{'far':normal_sha},
+                        'reference':{'bundleId':source,'officialRequestId':oid,'sha256':original}}
+            entries={}
+            for row in [source_row,vision_row]:
+                dump(store,f'background-layer-sets/{row["id"]}/source.json',row)
+                entries[row['id']]={'sha256':sha(wire(row)),'revision':1,'officialRequestId':row['officialRequestId']}
+            dump(store,CATALOG,{'schemaVersion':CATALOG_SCHEMA,'itemIds':list(entries),'entries':entries})
+            store.write(store.layout_path(f'background-layer-sets/{source}/{normal_sha}.png'),normal)
+            command={'operationId':'workflow.task.'+'e'*64,
+                     'target':{'root':LAYER_DELETE_ROOT,'kind':'directory','path':source},
+                     'expected':{'revision':1,'officialRequestId':oid}}
+            self.assertTrue(remove_background_layer_folder(store,command)['targetAbsent'])
+            self.assertEqual(store.layout_path(f'background-layer-sets/{vision}/{normal_sha}.png').read_bytes(),normal)
+            self.assertEqual(json.loads(store.layout_path(f'background-layer-sets/{vision}/source.json').read_text()),vision_row)
