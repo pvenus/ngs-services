@@ -32,7 +32,8 @@ const placementAsset=a=>mapFields(a,placementAssetFields)||
  Number.isSafeInteger(a.heightBand.start)&&Number.isSafeInteger(a.heightBand.end)&&a.heightBand.start>=0&&
  a.heightBand.start<a.heightBand.end&&a.heightBand.end<=4096;
 const placementCollisionOverrides=v=>mapFields(v,['clearances','extra'])&&[v.clearances,v.extra].every(list=>Array.isArray(list)&&list.length<=16&&
- Array.from(list).every(r=>mapFields(r,['x','y','width','height'])&&Object.values(r).every(Number.isSafeInteger)&&
+ Array.from(list).every(r=>(mapFields(r,['x','y','width','height'])||
+ mapFields(r,['x','y','width','height','angle'])&&r.angle>=-180&&r.angle<=180)&&Object.values(r).every(Number.isSafeInteger)&&
  r.x>=0&&r.y>=0&&r.width>0&&r.height>0&&r.x+r.width<=2560&&r.y+r.height<=1440));
 export const validBackgroundPlacement=(p,id)=>(mapFields(p,['canvas','assets'])||
  mapFields(p,['canvas','assets','collisionOverrides'])&&placementCollisionOverrides(p.collisionOverrides))&&mapFields(p.canvas,['width','height'])&&
@@ -42,7 +43,7 @@ export const validBackgroundPlacement=(p,id)=>(mapFields(p,['canvas','assets'])|
   placementBundle(a.sourceBundleId)&&a.sourceBundleId===id&&
   typeof a.sha256==='string'&&a.sha256.length===64&&/^[a-f0-9]{64}$/u.test(a.sha256)&&
   placementCoordinate(a.x)&&placementCoordinate(a.y)&&Number.isInteger(a.scale)&&a.scale>=1&&a.scale<=400&&typeof a.visible==='boolean');
-export const backgroundPlacementRef=(id,revision)=>'binari/cinematics/background-layer-sets/'+id+'/placements/'+revision+'.json';
+export const backgroundPlacementRef=(id,revision)=>'binari/cinematics/background-layer-sets/'+id+'/placement.json';
 
 // Adapters own content validation. Never accept arbitrary filesystem paths or partial patches.
 const targets=Object.freeze({

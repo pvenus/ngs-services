@@ -729,7 +729,8 @@ def _placement_valid_content(content, bid):
         for group in regions.values():
             _placement_need(type(group) is list and len(group) <= 16)
             for r in group:
-                _placement_need(exact(r, ('x', 'y', 'width', 'height')) and all(type(v) is int for v in r.values()) and
+                _placement_need((exact(r, ('x', 'y', 'width', 'height')) or exact(r, ('x', 'y', 'width', 'height', 'angle'))) and
+                    all(type(v) is int for v in r.values()) and -180 <= r.get('angle', 0) <= 180 and
                     0 <= r['x'] and 0 <= r['y'] and 0 < r['width'] and 0 < r['height'] and
                     r['x'] + r['width'] <= 2560 and r['y'] + r['height'] <= 1440)
     assets = content['assets']
@@ -797,7 +798,9 @@ def placement_call(store, op, packet):
         if op == 'revision':
             rev = packet['revision']
             _placement_need(_placement_coord(rev, 1, PLACEMENT_MAX_REV))
-            current = load(store, placement_receipt_path(bid, rev)) if head and head['revision'] >= rev else None
+            current = head if head and head['revision'] == rev else None
+            if current is None and head and head['revision'] > rev:
+                current = load(store, placement_receipt_path(bid, rev))  # Existing published history, never written by new saves.
             if current is None:
                 raise FileNotFoundError('BACKGROUND_PLACEMENT_REVISION_NOT_FOUND')
             return current
@@ -807,22 +810,18 @@ def placement_call(store, op, packet):
         row, source = _placement_published(store, bid)
         rev = expected['revision'] + 1
         current_pin = head or source
-        next_path = placement_receipt_path(bid, rev)
-        prior_candidate = load(store, next_path)
+        current_pin = head or source
         if head and head['source'] != source:
             raise Conflict('BACKGROUND_PLACEMENT_SOURCE_CHANGED')
-        replay = prior_candidate is not None and all(prior_candidate.get(k) == v for k, v in
-                   {'officialRequestId': official, 'content': content, 'source': source, 'revision': rev}.items())
-        if replay and head and head['revision'] >= rev:
-            return prior_candidate
-        if any(current_pin[k] != expected[k] for k in ('revision', 'officialRequestId')) or prior_candidate and not replay:
+        if head and all(head.get(k) == v for k, v in
+                        {'officialRequestId': official, 'content': content, 'source': source, 'revision': rev}.items()):
+            return head
+        if any(current_pin[k] != expected[k] for k in ('revision', 'officialRequestId')):
             raise Conflict('FILE_UPDATE_REVISION_CONFLICT')
         _placement_verify_assets(store, row, content['assets'])
-        state = prior_candidate or {'schemaVersion': PLACEMENT_SCHEMA, 'projectId': 'binari', 'bundleId': bid,
-                                    'revision': rev, 'officialRequestId': official, 'updatedAt': time.time_ns() // 1_000_000,
-                                    'source': source, 'content': content}
-        if not prior_candidate:
-            dump(store, next_path, state)
+        state = {'schemaVersion': PLACEMENT_SCHEMA, 'projectId': 'binari', 'bundleId': bid,
+                 'revision': rev, 'officialRequestId': official, 'updatedAt': time.time_ns() // 1_000_000,
+                 'source': source, 'content': content}
         dump(store, placement_receipt_path(bid), state)
         return state
 
@@ -1006,8 +1005,6 @@ def publish_detail_replacement(store,packet):
     active=load(store,current_path)
     need(active is not None and replacement_entry(active) in (tx['prior'],entry))
     save_immutable(store,f'{BASE}/{bid}/versions/{parent}/source.json',row)
-    if tx['placement']:
-        save_immutable(store,placement_receipt_path(bid,tx['placement']['revision']),tx['placement'])
     # Switch only to a fully verified next snapshot, then retire unreachable bytes
     # before acknowledging success. Other mutations cannot pass the pending fence.
     if active!=row:

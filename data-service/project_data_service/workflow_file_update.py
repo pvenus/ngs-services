@@ -266,7 +266,8 @@ class BackgroundPlacement:
             for group in regions.values():
                 need(type(group) is list and len(group)<=16)
                 for r in group:
-                    need(keys(r,('x','y','width','height')) and all(type(v) is int for v in r.values()) and
+                    need((keys(r,('x','y','width','height')) or keys(r,('x','y','width','height','angle'))) and
+                         all(type(v) is int for v in r.values()) and -180<=r.get('angle',0)<=180 and
                          0<=r['x'] and 0<=r['y'] and 0<r['width'] and 0<r['height'] and
                          r['x']+r['width']<=2560 and r['y']+r['height']<=1440)
         assets=content['assets']
@@ -285,7 +286,7 @@ class BackgroundPlacement:
                      0<=b['start']<b['end']<=4096)
             seen.add(a['id'])
     def result_ref(self,bid,rev):
-        return f'binari/cinematics/background-layer-sets/{bid}/placements/{rev}.json'
+        return f'binari/cinematics/background-layer-sets/{bid}/placement.json'
     def read(self,provider,bid,rev):
         path=PLACEMENT_WRITER+'/revision'
         with background_placement_writer(path):

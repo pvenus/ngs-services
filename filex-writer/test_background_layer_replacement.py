@@ -79,8 +79,25 @@ class BackgroundLayerReplacement(unittest.TestCase):
         return layers.placement_call(self.store,'metadata-update',{'bundleId':self.detail,'expected':
            {'revision':1,'officialRequestId':self.initial}, 'officialRequestId':'request.official.'+'d'*64,
            'content':{'canvas':{'width':2560,'height':1440},'assets':assets,'collisionOverrides':{
-               'clearances':[{'x':64,'y':128,'width':60,'height':70}],
+               'clearances':[{'x':64,'y':128,'width':60,'height':70,'angle':35}],
                'extra':[{'x':45,'y':90,'width':100,'height':160}]}}})
+
+    def test_latest_placement_stays_single_file_and_replayable(self):
+        old=self.old_head
+        hit=layers.placement_call(self.store,'revision',{'bundleId':self.detail,'revision':old['revision']})
+        self.assertEqual(hit,old)
+        self.assertFalse(self.store.layout_path(layers.placement_receipt_path(self.detail,old['revision'])).exists())
+        data={**old['content'],'assets':[dict(a) for a in old['content']['assets']]}
+        data['assets'][0]['x']+=1
+        packet={'bundleId':self.detail,'expected':{'revision':old['revision'],'officialRequestId':old['officialRequestId']},
+            'officialRequestId':'request.official.'+'f'*64,'content':data}
+        latest=layers.placement_call(self.store,'metadata-update',packet)
+        self.assertEqual(latest,layers.placement_call(self.store,'metadata-update',packet))
+        self.assertEqual(latest['revision'],old['revision']+1)
+        self.assertEqual(layers.load(self.store,layers.placement_receipt_path(self.detail)),latest)
+        self.assertFalse(self.store.layout_path(layers.placement_receipt_path(self.detail,latest['revision'])).exists())
+        with self.assertRaises(FileNotFoundError):
+            layers.placement_call(self.store,'revision',{'bundleId':self.detail,'revision':old['revision']})
 
     def prepare(self,section,names=None):
         required=layers.REPLACEMENT_SLOTS[section]
