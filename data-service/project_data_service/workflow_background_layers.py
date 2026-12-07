@@ -50,8 +50,9 @@ NATIVE_FAR_INDICES=(4,5,6)
 def is_fresh(p):
     return not any(k in p for k in ('depthGroup','reference')) and tuple((r['id'],r['role']) for r in p['layers']) in FRESH_SEQUENCE
 
-SPLIT_GROUPS=('regenerate-three','split-six','detail-three','detail-middle-three','split-seven','split-seven-far',*VISION_GROUPS)
+SPLIT_GROUPS=('detail-prop-sheet','regenerate-three','split-six','detail-three','detail-middle-three','split-seven','split-seven-far',*VISION_GROUPS)
 def split_source_index(group,index):
+    if group=='detail-prop-sheet':return (0,3)[index]
     if group=='detail-eight':return (0,1,1,2,2,2,3,3,3)[index]
     if group in (*VISION_GROUPS,'regenerate-three'):return index
     if group=='detail-middle-three':return (0,1,1,2,2,2,3,3)[index]
@@ -247,7 +248,10 @@ class WorkflowBackgroundLayers:
         pin=parent['reference']
         run,source=self.parent(pin['officialRequestId'])
         need(run['reason']=='RS_COMPLETED')
-        if parent['depthGroup'] in VISION_GROUPS:
+        if parent['depthGroup']=='detail-prop-sheet':
+            need(is_ground_prop(source))
+            count=4
+        elif parent['depthGroup'] in VISION_GROUPS:
             need(source.get('depthGroup') in (('split-seven','split-seven-far') if parent['depthGroup']=='vision-seven' else ('split-six',)) and
                  [(x['id'],x['role']) for x in source['layers']]==[(x['id'],x['role']) for x in parent['layers']])
             count=len(source['layers'])+1

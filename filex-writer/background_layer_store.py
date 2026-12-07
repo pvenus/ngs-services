@@ -162,6 +162,7 @@ SPLIT_SIX_SLOTS=(('sky','far'),('distant-scenery','middle'),('middle-path','midd
 
 SPLIT_SEVEN_SLOTS=(*SPLIT_SIX_SLOTS[:2],('near-backdrop','middle'),*SPLIT_SIX_SLOTS[2:])
 SPLIT_SLOTS={'regenerate-three':tuple((k,k) for k in ('far','middle','near')),'split-six':SPLIT_SIX_SLOTS,'detail-three':SPLIT_SIX_SLOTS,'detail-middle-three':(*SPLIT_SIX_SLOTS[:3],('middle-background','middle'),*SPLIT_SIX_SLOTS[3:]),'split-seven':SPLIT_SEVEN_SLOTS,'split-seven-far':SPLIT_SEVEN_SLOTS,'vision-six':SPLIT_SIX_SLOTS,'vision-seven':SPLIT_SEVEN_SLOTS}
+SPLIT_SLOTS['detail-prop-sheet']=(('prop-sheet','near'),)
 SPLIT_SLOTS['detail-eight']=(*SPLIT_SLOTS['detail-middle-three'][:5],('near-background','near'),*SPLIT_SLOTS['detail-middle-three'][5:])
 VISION_GROUPS=('vision-six','vision-seven')
 FRESH_SLOTS=(('far','far'),('middle','middle'),('near','near'),*SPLIT_SEVEN_SLOTS)
@@ -183,6 +184,7 @@ FRESH_FAR_PLACEMENT={
 
 
 def split_source_index(group,index):
+    if group=='detail-prop-sheet':return (0,3)[index]
     if group=='detail-eight':return (0,1,1,2,2,2,3,3,3)[index]
     if group in (*VISION_GROUPS,'regenerate-three'):return index
     if group=='detail-middle-three':return (0,1,1,2,2,2,3,3)[index]
@@ -193,6 +195,7 @@ def split_source_index(group,index):
 def split_source_digests(store,reference,destination,group):
     vision=group in VISION_GROUPS
     slots=(('original','original'),*SPLIT_SLOTS[group]) if vision else tuple((k,k) for k in ('original','far','middle','near'))
+    if group=='detail-prop-sheet':slots=(('original','original'),('far','far'),('whole-ground','middle'),('whole-props','near'))
     need(exact(reference,('bundleId','officialRequestId','sha256')) and bundle(reference['bundleId']) and
          oid(reference['officialRequestId']) and digest(reference['sha256']) and reference['bundleId']!=destination)
     assert_bundle_live(store,reference['bundleId'])
@@ -351,7 +354,7 @@ def publish_set(store,packet):
         row.update(depthGroup=group,reference=reference)
         if group in VISION_GROUPS:
             row['sourceLayerSha256']=dict(zip(names,split_pins[1:]))
-        elif split_pins:row['sourceDepthSha256']=dict(zip(('far','middle','near'),split_pins[1:]))
+        elif split_pins and group!='detail-prop-sheet':row['sourceDepthSha256']=dict(zip(('far','middle','near'),split_pins[1:]))
         if group=='split-seven-far':
             # Archive the common far source in this bundle but never make it a renderable slot.
             # This stays available even if the upstream set is subsequently archived.

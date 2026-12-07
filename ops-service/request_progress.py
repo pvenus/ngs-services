@@ -194,7 +194,7 @@ def read_progress(request_id, path=WORKFLOW_DB):
                             set(stage)=={'id','role','index','batch'} and stage['batch'] is True and stage['id'] in ('far','middle','near','middle-path','middle-background','middle-props')) and
                             type(stage['index']) is int and key==f"background_layer_render_{stage['index']}" and
                             stage['id'] in ('original','far','middle','near','sky','distant-scenery','near-backdrop',
-                                            'middle-background','middle-path','middle-props','near-background','near-path','near-props','whole-ground','whole-props')):
+                                            'middle-background','middle-path','middle-props','near-background','near-path','near-props','whole-ground','whole-props','prop-sheet')):
                             tasks[-1]['backgroundLayerStage']=('detail-' if stage.get('batch') is True or independent_details else '')+stage['id']
                     if task_type=='background.layer.image' and type(blocked_detail) is str:
                         phase_stamp, _, phase = blocked_detail.partition(':')

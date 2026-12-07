@@ -61,7 +61,7 @@ const taskNames={audio_generate:'BGM 생성',audio_effect_generate:'효과음 �
 const directionNames={n:'북',ne:'북동',e:'동',se:'남동',s:'남',sw:'남서',w:'서',nw:'북서'};
 const layerStageNames={'detail-original':'기준 원본 연결 · 생성 없음','detail-sky':'원경 상세 · 하늘','detail-distant-scenery':'원경 상세 · 하늘 외','detail-near-background':'근경 상세 · 자연 배경','detail-near-path':'근경 상세 · 길','detail-near-props':'근경 상세 · 건축물','detail-middle-path':'중경 상세 · 길','detail-middle-background':'중경 상세 · 자연 배경','detail-middle-props':'중경 상세 · 건축물','detail-far':'원경 상세 레이어 분리','detail-middle':'중경 상세 레이어 분리','detail-near':'근경 상세 레이어 분리',original:'메인 원본 생성 또는 연결',far:'원경 레이어 생성',near:'근경 레이어 생성',middle:'중경 레이어 생성',
  sky:'하늘 레이어 생성','distant-scenery':'하늘 외 원경 생성','near-backdrop':'가까운 배경 생성',
- 'whole-ground':'통바닥 분리','whole-props':'전체 프랍 분리','middle-background':'중경 배경 생성','middle-path':'중경 길 생성','middle-props':'길 외 중경 생성','near-background':'근경 자연 배경 생성','near-path':'근경 길 생성','near-props':'길 외 근경 생성'};
+ 'prop-sheet':'프랍 스프라이트 시트 생성','whole-ground':'통바닥 분리','whole-props':'전체 프랍 분리','middle-background':'중경 배경 생성','middle-path':'중경 길 생성','middle-props':'길 외 중경 생성','near-background':'근경 자연 배경 생성','near-path':'근경 길 생성','near-props':'길 외 근경 생성'};
 function taskName(key,stage){
  if(stage&&Object.hasOwn(layerStageNames,stage))return layerStageNames[stage];
  if(!key)return '—';
