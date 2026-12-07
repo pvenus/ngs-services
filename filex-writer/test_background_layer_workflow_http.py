@@ -64,7 +64,8 @@ const pds={
  publishBackgroundLayer:(claim,artifact)=>call(parentPath+'/publish',{claim,artifact}),
  reconcileBackgroundLayer:claim=>call(parentPath+'/reconcile',{claim}),
 };
-const staged=['staged-depth','depth-tabs','depth-mid-three','depth-skip-test'].includes(process.argv[7]);
+const continuation=process.argv[7]==='scene-continuation';
+const staged=continuation||['staged-depth','depth-tabs','depth-mid-three','depth-skip-test'].includes(process.argv[7]);
 const depthTabs=process.argv[7]==='depth-tabs'||stagedMiddleThree;
 async function drive(requestType,payload) {
  const stagedParent=staged&&!payload.reference;
@@ -159,10 +160,15 @@ async function drive(requestType,payload) {
      }
      if((fresh||stagedParent)&&[2,3].includes(index)){
       assert.deepEqual(data.excludedReferences.map(r=>r.sha256),Array.from({length:index-1},(_,j)=>
-        createHash('sha256').update(readFileSync(fixtureDir+'/'+((fresh?33:1)+j)+'.png')).digest('hex')));
+        createHash('sha256').update(readFileSync(fixtureDir+'/'+((fresh?33:count*4+1)+j)+'.png')).digest('hex')));
      }else assert.equal(data.excludedReferences,undefined);
      assert.equal(data.sharedFar===true,(payload.depthGroup==='split-seven-far'&&[1,2,3].includes(index)||fresh&&[4,5,6].includes(index)));
-    }else {assert.equal(data.reference,undefined);assert.equal(data.adaptiveOriginal===true,fresh||stagedParent);}
+    }else {
+     assert.equal(data.reference?.sha256,payload.sceneReference?.sha256);
+     assert.equal(data.sceneReferenceViewpoint,payload.sceneReference?.viewpoint);
+     if(payload.sceneReference)assert.match(data.prompt,/뜰 가운데 굿터/);
+     assert.equal(data.adaptiveOriginal===true,fresh||stagedParent);
+    }
     return image;
    }});
   assert.equal(output.state,'completed',JSON.stringify(output));
@@ -188,7 +194,13 @@ try{
  if(staged)source.layers=[source.layers[0],source.layers[2],source.layers[1]];
  const base=await drive(layerCreateType,source),target=base.bundleId;
  if(staged)assert.equal(base.count,4);
- if(depthTabs){
+ if(continuation){
+  const follow=await drive(layerCreateType,{...source,title:'폐가 앞마당',scene:'뜰 가운데 굿터',
+   sceneReference:{bundleId:target,officialRequestId:base.officialRequestId,sha256:base.originalSha256,viewpoint:'대문 안에서 집을 바라봄'}});
+  assert.notEqual(follow.originalSha256,base.originalSha256);
+  assert.notEqual(follow.bundleId,target);
+  console.log(JSON.stringify({target,continuation:follow.bundleId}));
+ }else if(depthTabs){
   const regenerate=await drive(layerCreateType,{...source,title:'3단 재생성',depthGroup:'regenerate-three',
    reference:{bundleId:target,officialRequestId:base.officialRequestId,sha256:base.originalSha256},
    layers:['far','middle','near'].map(role=>({id:role,role,direction:'요청별 미세 변형'}))});
@@ -351,7 +363,10 @@ class BackgroundLayerFixture(UnifiedFixture):
     def test_absent_targets_complete_and_publish_without_blank_assets(self):
         self.run_workflow_fixture(True,staged=True,depth_tabs=True,detail_mid=True,skip_absent=True)
 
-    def run_workflow_fixture(self,split_only,seven=False,vision=False,shared_far=False,fresh=False,props_first=False,with_mid=False,staged=False,depth_tabs=False,detail_mid=False,skip_absent=False):
+    def test_scene_continuation_generates_new_original_from_previous_then_publishes(self):
+        self.run_workflow_fixture(True,staged=True,continuation=True)
+
+    def run_workflow_fixture(self,split_only,seven=False,vision=False,shared_far=False,fresh=False,props_first=False,with_mid=False,staged=False,depth_tabs=False,detail_mid=False,skip_absent=False,continuation=False):
         workers=Path(os.environ.get('NGS_LAYER_E2E_WORKERS',str(WORKERS)))
         if not (workers/'workflow-production/image/background-layer-worker.mjs').is_file():
             self.skipTest('matching worker checkout needed')
@@ -405,14 +420,21 @@ class BackgroundLayerFixture(UnifiedFixture):
             for i in range(12 if with_mid else 11):
                 (self.root/f'{32+i}.png').write_bytes(png(32+i,i not in ((0,1,4,8) if with_mid else (0,1,4,7) if props_first else (0,1,4)),(1536,1024) if i in (4,5,6) else (2560,1440)))
         result=subprocess.run([*NODE,MAIN,str(db),str(self.root/'inbox'),origin,
-            (workers/'workflow-production/image/background-layer-worker.mjs').as_uri(),str(self.root),'fresh' if fresh else 'split-only' if split_only else 'legacy','depth-skip-test' if skip_absent else 'depth-mid-three' if detail_mid else 'depth-tabs' if depth_tabs else 'staged-depth' if staged else 'middle-background' if with_mid else 'props-first' if props_first else 'shared-far' if shared_far else 'vision-seven' if vision else 'split-seven' if seven else ''],
+            (workers/'workflow-production/image/background-layer-worker.mjs').as_uri(),str(self.root),'fresh' if fresh else 'split-only' if split_only else 'legacy','scene-continuation' if continuation else 'depth-skip-test' if skip_absent else 'depth-mid-three' if detail_mid else 'depth-tabs' if depth_tabs else 'staged-depth' if staged else 'middle-background' if with_mid else 'props-first' if props_first else 'shared-far' if shared_far else 'vision-seven' if vision else 'split-seven' if seven else ''],
             cwd=REPO,capture_output=True,timeout=180,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
-        self.assertEqual(len(live_writer_checks),(17 if detail_mid else 15) if depth_tabs else (12 if with_mid else 11) if fresh else (20 if vision else 12 if seven else 11) if split_only else 15)
+        self.assertEqual(len(live_writer_checks),8 if continuation else (17 if detail_mid else 15) if depth_tabs else (12 if with_mid else 11) if fresh else (20 if vision else 12 if seven else 11) if split_only else 15)
         summary=json.loads(result.stdout)
         target=summary['target'];root=self.data/'cinematics'/'background-layer-sets'
         catalog=json.loads((root/'meta'/'content.json').read_bytes())
         self.assertEqual(catalog['schemaVersion'],'ngs.background-layer-folder-catalog.v1')
+        if continuation:
+            self.assertEqual(set(catalog['itemIds']),{target,summary['continuation']})
+            first=json.loads((root/target/'source.json').read_bytes())
+            later=json.loads((root/summary['continuation']/'source.json').read_bytes())
+            self.assertNotEqual(first['assets'][0]['sha256'],later['assets'][0]['sha256'])
+            self.assertEqual([x['id'] for x in later['assets']],['original','far','middle','near'])
+            return
         if depth_tabs:
             self.assertEqual(set(catalog['itemIds']),{target,summary['regenerated'],summary['split']})
             regenerated=json.loads((root/summary['regenerated']/'source.json').read_bytes())

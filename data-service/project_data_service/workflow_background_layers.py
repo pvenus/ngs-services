@@ -417,6 +417,14 @@ class WorkflowBackgroundLayers:
                              len({proof['sha256'],*(r['sha256'] for _,r in prior)})==len(prior)+1)
                         out['excludedReferences']=[self.reference_bytes(src,receipt) for src,receipt in prior]
                 elif reuse:out['reference']=self.shared_reference(reuse)
+                else:
+                    _,owner=self.parent(inp['parentId'])
+                    if 'sceneReference' in owner:
+                        ref=owner['sceneReference']
+                        need(is_staged(owner) and exact(ref,('bundleId','officialRequestId','sha256','viewpoint')) and
+                             oid(ref['officialRequestId']) and ref['officialRequestId']!=inp['parentId'] and
+                             type(ref['viewpoint']) is str and 0<len(ref['viewpoint'])<=650 and ref['viewpoint']==ref['viewpoint'].strip())
+                        out['reference']=self.shared_reference({'reference':{k:ref[k] for k in ('bundleId','officialRequestId','sha256')}})
                 return out
             if op=='reconcile':return self.image_proof(inp)
 
@@ -480,7 +488,9 @@ class WorkflowBackgroundLayers:
         need(exact(data,('base64','sha256')) and hs(data['sha256']) and
             type(data['base64'])is str and 0<len(data['base64'])<=4*((MAX_BYTES+2)//3))
         raw=base64.b64decode(data['base64'],validate=True)
+        stage_source=self.parent(inp['parentId'])[1].get('sceneReference') if inp['index']==0 and not reuse else None
         need(sha256(raw).hexdigest()==data['sha256'] and data['sha256']!=inp['originalSha256'] and
+             (not stage_source or stage_source['sha256']!=data['sha256']) and
              (not reuse or self.shared_reference(reuse)['sha256']==data['sha256']))
         if inp['index'] in (2,3) and any(f(self.parent(inp['parentId'])[1]) for f in (is_fresh,is_staged)):
             need(all(data['sha256']!=self.prior(inp['parentId'],j)[1]['sha256'] for j in range(1,inp['index'])))

@@ -89,3 +89,16 @@ test('generation establishes the style before shaders, and each plane inherits t
     assert.match(prompt,/must not create the base style or hide visual mismatches/);
   }
 });
+
+test('a route-continuation request still generates a new original then three layers',async()=>{
+ const {validateLayer,layerCreateType}=await import('./background-layer-envelope.mjs');
+ const parent='request.official.'+'d'.repeat(64);
+ const pin={bundleId:'background.layers.'+'a'.repeat(64),officialRequestId:'request.official.'+'b'.repeat(64),sha256:'c'.repeat(64),viewpoint:'대문을 통과해 폐가를 바라봄'};
+ const brief={schemaVersion:'ngs.background-layer-workflow.v1',projectId:'binari',title:'폐가 앞마당',scene:'굿터는 마당 가운데',layers:['far','near','middle'].map(role=>({id:role,role,direction:'기준 유지'})),sceneReference:pin};
+ assert.equal(validateLayer(layerCreateType,brief),brief);
+ const plan=buildLayerImagePlan(brief,parent,'e'.repeat(64));
+ assert.deepEqual(plan.map(x=>x.id),['original','far','near','middle']);
+ assert.equal(plan[0].direction,brief.scene);
+ assert.notEqual(plan[0].bundleId,pin.bundleId);
+ assert.throws(()=>validateLayer(layerCreateType,{...brief,sceneReference:{...pin,viewpoint:''}}));
+});

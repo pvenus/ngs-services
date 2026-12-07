@@ -102,3 +102,16 @@ rendering it. All files in a job use one PDS save reservation and immutable
 Filex slots. On retry, existing verified per-image receipts are reused.
 The detail catalog appears only after all three jobs and all six outputs have
 verified receipts. Catalog order remains far-to-near; old rows still render.
+
+### Sequential scene continuation
+
+The existing background.layer.workflow request can optionally carry
+`sceneReference: {bundleId, officialRequestId, sha256, viewpoint}` for the staged
+original → far → near → middle flow. This is not the split/regeneration `reference`.
+NGS pins a published layer set's original; the viewpoint describes where the
+player stands and looks, while `scene` describes the new composition. Stage zero
+uses the pinned previous original as an Edit reference, reframing to the next
+view. It must render a new opaque original and publish to a new set. The other
+three stages refer to the new original and use their existing exclusions. The
+same existing image worker and request graph are reused; no new worker routing,
+implicit queueing, or detail-layer reference changes.

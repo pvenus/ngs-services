@@ -61,7 +61,13 @@ export function validateLayer(type,v,project='binari'){
  const grouped=layerPublicTypes.includes(type)&&(Object.hasOwn(v??{},'depthGroup')||Object.hasOwn(v??{},'reference'));
  const base=type===layerCreateType?publicKeys:type===layerUpdateType?updateKeys:imageKeys;
  const ratio=Object.hasOwn(v??{},'aspectRatio');
- const expected=[...base,...(grouped?groupedKeys:[]),...(ratio?['aspectRatio']:[])];
+ const sceneReference=Object.hasOwn(v??{},'sceneReference');
+ const expected=[...base,...(grouped?groupedKeys:[]),...(ratio?['aspectRatio']:[]),...(sceneReference?['sceneReference']:[])];
+ if(sceneReference){
+  const x=v.sceneReference;
+  if(type!==layerCreateType||grouped||ratio||!isStagedDepthPipeline(v)||!exact(x,['bundleId','officialRequestId','sha256','viewpoint'])||
+    !setId(x.bundleId)||!layerOfficial(x.officialRequestId)||!layerHash(x.sha256)||!text(x.viewpoint,650))throw Error(layerInvalid);
+ }
  if(splitSlots(v?.depthGroup)&&type!==layerCreateType||!layerTypes.includes(type)||!exact(v,expected)||grouped&&!validGroup(v)||ratio&&(!layerAspectRatios.includes(v.aspectRatio)||!grouped&&(type!==layerImageType||v.index===0))||
     v.projectId!==project||project!=='binari'||v.schemaVersion!==layerSchemas[type]||!text(v.title,105))throw Error(layerInvalid);
  if(type===layerImageType){
@@ -112,7 +118,7 @@ const freshSchema=(fields,slots)=>object({...fields,layers:{type:'array',minItem
 const sourceFields={projectId:literal('binari'),title:string(105),scene:string(1400),layers:{type:'array',minItems:2,maxItems:7,
  items:object({id:string(36),role:{enum:layerRoles},direction:string(650)})}};
 export const layerJsonSchemas=Object.freeze({
- [layerCreateType]:{anyOf:[...publicSchema({schemaVersion:literal(layerCreateSchema),...sourceFields}).anyOf,...[stagedDepthSlots,...freshSequences].map(slots=>freshSchema({schemaVersion:literal(layerCreateSchema),...sourceFields},slots))]},
+ [layerCreateType]:{anyOf:[...publicSchema({schemaVersion:literal(layerCreateSchema),...sourceFields}).anyOf,...[stagedDepthSlots,...freshSequences].map(slots=>freshSchema({schemaVersion:literal(layerCreateSchema),...sourceFields},slots)),freshSchema({schemaVersion:literal(layerCreateSchema),...sourceFields,sceneReference:object({...groupFields.reference.properties,viewpoint:string(650)})},stagedDepthSlots)]},
  [layerUpdateType]:publicSchema({schemaVersion:literal(layerUpdateSchema),...sourceFields,targetId:{type:'string',pattern:'^background\\.layers\\.[a-f0-9]{64}$'},expectedRevision:{type:'integer',minimum:1}}),
  [layerImageType]:object({schemaVersion:literal(layerImageSchema),projectId:literal('binari'),
   parentId:{type:'string',pattern:'^request\\.official\\.[a-f0-9]{64}$'},bundleId:{type:'string',pattern:'^background\\.layers\\.[a-f0-9]{64}$'},
