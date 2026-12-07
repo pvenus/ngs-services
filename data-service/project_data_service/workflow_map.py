@@ -25,10 +25,13 @@ def point(v):
     return keys(v,('x','y')) and all(type(x)is int and 0<=x<=1000 for x in v.values())
 def valid_perspective(v):
     if v is None:return True
-    if not keys(v,('near','far')):return False
+    if not (keys(v,('near','far')) or keys(v,('near','far','actorScalePercent'))):return False
+    if 'actorScalePercent' in v:
+        scale=v['actorScalePercent']
+        if not keys(scale,('near','far')) or not all(type(x) is int and 1<=x<=400 for x in scale.values()):return False
     if not all(keys(a,('point','actorHeight','viewWidth')) and point(a['point']) and
                type(a['actorHeight']) is int and 10<=a['actorHeight']<=650 and
-               type(a['viewWidth']) is int and 200<=a['viewWidth']<=1000 for a in v.values()):return False
+               type(a['viewWidth']) is int and 200<=a['viewWidth']<=1000 for a in (v['near'],v['far'])):return False
     return sum((v['near']['point'][k]-v['far']['point'][k])**2 for k in ('x','y'))>=100
 def preserve_perspective(prior,current):
     previous={r['id']:r for r in prior['regions']}

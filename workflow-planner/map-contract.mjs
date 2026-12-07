@@ -49,7 +49,9 @@ export const validMapBackgroundPlayback=v=>mapFields(v,['framePercent','pixel','
  Number.isInteger(v.framePercent)&&v.framePercent>=1&&v.framePercent<=100&&[v.pixel,v.spiritual].every(pin=>pin===null||officialId(pin))&&
  (v.pixel!==null||v.spiritual!==null)&&(!v.pixel||v.pixel!==v.spiritual);
 const baseRegionFields=['id','name','description','backgroundId','imageSha256'];
-export const validMapPerspective=v=>v===null||(mapFields(v,['near','far'])&&
+export const validMapPerspective=v=>v===null||((mapFields(v,['near','far'])||
+ (mapFields(v,['near','far','actorScalePercent'])&&mapFields(v.actorScalePercent,['near','far'])&&
+ ['near','far'].every(k=>Number.isInteger(v.actorScalePercent[k])&&v.actorScalePercent[k]>=1&&v.actorScalePercent[k]<=400)))&&
  ['near','far'].every(k=>mapFields(v[k],['point','actorHeight','viewWidth'])&&mapPoint(v[k].point)&&
  Number.isInteger(v[k].actorHeight)&&v[k].actorHeight>=10&&v[k].actorHeight<=650&&
  Number.isInteger(v[k].viewWidth)&&v[k].viewWidth>=200&&v[k].viewWidth<=1000)&&

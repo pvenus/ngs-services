@@ -98,8 +98,12 @@ def validate_perspective(graph):
         need(type(row) is dict)
         profile=row.get('perspective')
         if profile is None:continue
-        need(type(profile) is dict and set(profile)=={'near','far'})
-        for a in profile.values():
+        need(type(profile) is dict and set(profile) in ({'near','far'},{'near','far','actorScalePercent'}))
+        if 'actorScalePercent' in profile:
+            scale=profile['actorScalePercent']
+            need(type(scale) is dict and set(scale)=={'near','far'} and
+                 all(type(x) is int and 1<=x<=400 for x in scale.values()))
+        for a in (profile['near'],profile['far']):
             need(type(a) is dict and set(a)=={'point','actorHeight','viewWidth'} and
                  type(a['actorHeight']) is int and 10<=a['actorHeight']<=650 and
                  type(a['viewWidth']) is int and 200<=a['viewWidth']<=1000)

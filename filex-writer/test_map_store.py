@@ -65,12 +65,16 @@ class MapGroupStoreTest(TestCase):
 
     def test_perspective_survives_same_revision_reads_and_rejects_invalid_numbers(self):
         profile={'near':{'point':{'x':486,'y':645},'actorHeight':376,'viewWidth':872},
-                 'far':{'point':{'x':308,'y':366},'actorHeight':87,'viewWidth':543}}
+                 'far':{'point':{'x':308,'y':366},'actorHeight':87,'viewWidth':543},
+                 'actorScalePercent':{'near':100,'far':50}}
         good=self.state(1,graph={**self.graph,'regions':[{'id':'yard','perspective':profile}]})
         self.assertEqual(map_revision(self.store,good,True),good)
         self.assertEqual(map_revision(self.store,good),good)
         bad={**profile,'near':{**profile['near'],'viewWidth':True}}
         invalid=self.state(2,graph={**self.graph,'regions':[{'id':'yard','perspective':bad}]})
         with self.assertRaises(ValueError):map_revision(self.store,invalid,True)
+        invalid_scale={**profile,'actorScalePercent':{'near':100,'far':False}}
+        with self.assertRaises(ValueError):
+            map_revision(self.store,self.state(2,graph={**self.graph,'regions':[{'id':'yard','perspective':invalid_scale}]}),True)
         cleared=self.state(2,graph={**self.graph,'regions':[{'id':'yard','perspective':None}]})
         self.assertEqual(map_revision(self.store,cleared,True),cleared)

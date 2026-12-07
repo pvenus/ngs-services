@@ -49,7 +49,9 @@ export const validMapBackgroundPlayback=v=>mapFields(v,['framePercent','pixel','
  Number.isInteger(v.framePercent)&&v.framePercent>=1&&v.framePercent<=100&&[v.pixel,v.spiritual].every(pin=>pin===null||officialId(pin))&&
  (v.pixel!==null||v.spiritual!==null)&&(!v.pixel||v.pixel!==v.spiritual);
 const baseRegionFields=['id','name','description','backgroundId','imageSha256'];
-export const validMapPerspective=v=>v===null||(mapFields(v,['near','far'])&&
+export const validMapPerspective=v=>v===null||((mapFields(v,['near','far'])||
+ (mapFields(v,['near','far','actorScalePercent'])&&mapFields(v.actorScalePercent,['near','far'])&&
+ ['near','far'].every(k=>Number.isInteger(v.actorScalePercent[k])&&v.actorScalePercent[k]>=1&&v.actorScalePercent[k]<=400)))&&
  ['near','far'].every(k=>mapFields(v[k],['point','actorHeight','viewWidth'])&&mapPoint(v[k].point)&&
  Number.isInteger(v[k].actorHeight)&&v[k].actorHeight>=10&&v[k].actorHeight<=650&&
  Number.isInteger(v[k].viewWidth)&&v[k].viewWidth>=200&&v[k].viewWidth<=1000)&&
@@ -98,7 +100,7 @@ const count=(minimum,maximum)=>({type:'integer',minimum,maximum});
 const pointSchema=obj({x:count(0,1000),y:count(0,1000)});
 const rectangleSchema=obj({...pointSchema.properties,width:count(1,1000),height:count(1,1000)});
 const perspectiveAnchorSchema=obj({point:pointSchema,actorHeight:count(10,650),viewWidth:count(200,1000)});
-const perspectiveSchema={oneOf:[{type:'null'},obj({near:perspectiveAnchorSchema,far:perspectiveAnchorSchema})]};
+const perspectiveSchema={oneOf:[{type:'null'},obj({near:perspectiveAnchorSchema,far:perspectiveAnchorSchema,actorScalePercent:obj({near:count(1,400),far:count(1,400)})},['near','far'])]};
 const sequencePinSchema={oneOf:[{type:'null'},{type:'string',pattern:'^request\\.official\\.[a-f0-9]{64}$'}]};
 const regionSchema=generate=>obj({id:key,name:title,description:{type:'string',minLength:1,maxLength:1000},
  backgroundId:{type:'string',pattern:'^background\\.[a-f0-9]{64}$'},imageSha256:{type:'string',pattern:'^[a-f0-9]{64}$'},...(generate?{}:{perspective:perspectiveSchema,backgroundPlayback:obj({framePercent:count(1,100),pixel:sequencePinSchema,spiritual:sequencePinSchema})})},baseRegionFields);
