@@ -12,7 +12,7 @@ import {namedPortraitType,namedPortraitAddSchema,namedPortraitAddFields,validate
 import {storyTypes,storyPayloadSchemas} from './story-contract.mjs';
 import {actorTypes,actorPayloadSchemas} from './actor-contract.mjs';
 import {titleType,titleUpdateRoot,titleMetaPayloadSchema,titleGeneratePayloadSchema} from './title-contract.mjs';
-import {fileUpdateType,fileUpdateSchema,mapUpdateRoot,assemblyUpdateRoot,spriteUpdateRoot,spriteTargetPattern} from './file-update-envelope.mjs';
+import {fileUpdateType,fileUpdateSchema,mapUpdateRoot,assemblyUpdateRoot,backgroundPlacementRoot,spriteUpdateRoot,spriteTargetPattern} from './file-update-envelope.mjs';
 import {assemblyTypes,assemblyPayloadSchemas,assemblyContentSchema} from './assembly-contract.mjs';
 import {mapTypes,mapPayloadSchemas} from './map-contract.mjs';
 import {fileDeleteType,fileDeleteSchema,propDeleteRoot,npcDeleteRoot,npcAnimationItemDeleteRoot,npcAnimationItemDeletePath,npcPortraitGroupDeleteRoot,npcPortraitGroupDeletePath,backgroundDeleteRoot,cinematicDeleteRoot,mapDeleteRoot,backgroundLayerDeleteRoot,assemblyPropDeleteRoot,assemblyDeleteRoot,actorDeleteRoot,motionPresetDeleteRoot,uiDeleteRoot,titleDeleteRoot,validateFileDelete} from './file-delete-envelope.mjs';
@@ -208,11 +208,24 @@ const motion2DPayload={type:'object',properties:{
  },required:['schemaVersion','projectId','sourcePresetId','variantPresetId','label'],additionalProperties:false};
 const metadataId={type:'string',pattern:'^request\\.official\\.[a-f0-9]{64}$'};
 const exactObject=properties=>({type:'object',additionalProperties:false,required:Object.keys(properties),properties});
-const typedFileUpdatePayload=(root,content)=>exactObject({
+const typedFileUpdatePayload=(root,content,path=metadataId)=>exactObject({
  schemaVersion:{const:fileUpdateSchema},projectId:{const:'binari'},
- target:exactObject({root:{const:root},path:metadataId,kind:{const:'metadata'}}),
+ target:exactObject({root:{const:root},path,kind:{const:'metadata'}}),
  expected:exactObject({revision:{type:'integer',minimum:1,maximum:Number.MAX_SAFE_INTEGER-([assemblyUpdateRoot,titleUpdateRoot].includes(root)?2:1)},officialRequestId:metadataId}),
  content,
+});
+
+const placementHash={type:'string',pattern:'^[a-f0-9]{64}$'};
+const placementBundle={type:'string',minLength:82,maxLength:82,pattern:'^background\\.layers\\.[a-f0-9]{64}$'};
+const pixel=(minimum,maximum=16384)=>({type:'integer',minimum,maximum});
+const placementContent=exactObject({
+ canvas:exactObject({width:{const:2560},height:{const:1440}}),
+ assets:{type:'array',minItems:6,maxItems:6,items:exactObject({
+  id:{enum:['sky','distant-scenery','whole-ground','scene-props','left-foreground-props','right-foreground-props']},
+  sourceBundleId:placementBundle,sha256:placementHash,
+  crop:{oneOf:[{type:'null'},exactObject({x:pixel(0),y:pixel(0),width:pixel(1),height:pixel(1)})]},
+  x:pixel(-16384),y:pixel(-16384),scale:pixel(1,400),visible:{type:'boolean'},
+ })},
 });
 
 const tool={
@@ -252,6 +265,7 @@ const tool={
   {properties:{requestType:{const:fileUpdateType},payload:{oneOf:[
     typedFileUpdatePayload(mapUpdateRoot,mapPayloadSchemas[1].properties.graph),typedFileUpdatePayload(assemblyUpdateRoot,assemblyContentSchema),
     typedFileUpdatePayload(titleUpdateRoot,titleMetaPayloadSchema),
+    typedFileUpdatePayload(backgroundPlacementRoot,placementContent,placementBundle),
     exactObject({schemaVersion:{const:fileUpdateSchema},projectId:{const:'binari'},target:exactObject({
       root:{const:spriteUpdateRoot},path:{type:'string',pattern:spriteTargetPattern},kind:{const:'spritesheet'}}),
       expected:exactObject({revision:{type:'integer',minimum:1,maximum:Number.MAX_SAFE_INTEGER-1},officialRequestId:metadataId}),

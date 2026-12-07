@@ -3,6 +3,7 @@ import base64,hashlib,re,time
 from .title_contract import MAX_REV as TITLE_MAX_REV,result_ref as title_ref,title_meta,state as title_state
 from .workflow_title import storage as title_storage
 from .workflow_save_reservation import save_handoff
+from .workflow_framework import PLACEMENT_WRITER,background_placement_writer
 from .filex_read import canonical,digest
 from .workflow_cinematic import WorkflowCinematic,CinematicConflict,need,keys,match,serve as serve_workflow
 from .workflow_cinematic_sequence import exact_claim,strict_json,OFFICIAL,SAFE_INT
@@ -21,6 +22,7 @@ MAP_ROOT='canonical-files/binari/cinematics/maps'
 ASSEMBLY_ROOT='canonical-files/binari/cinematics/assemblies'
 TITLE_ROOT='canonical-files/binari/ui/titles'
 SPRITE_ROOT='canonical-files/binari/npcs'
+PLACEMENT_ROOT='canonical-files/binari/cinematics/background-layer-sets'
 SPRITE_BATCH=r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}/spritesheets/request\.official\.[a-f0-9]{64}/(?:n|ne|e|se|s|sw|w|nw)/(?:quarter|pixel)/frames'
 SPRITE_STAGES=('position','reorder','delete-renumber')
 def stage_key(stage):return 'sprite_frames_'+stage.replace('-','_')
@@ -246,7 +248,51 @@ class SpriteSheet:
         return {'ok':True,'resultRef':ref}
 
 
-ADAPTERS={MAP_ROOT:MapMetadata(),ASSEMBLY_ROOT:AssemblyMetadata(),TITLE_ROOT:TitleMetadata(),SPRITE_ROOT:SpriteSheet()}
+class BackgroundPlacement:
+    ids=('sky','distant-scenery','whole-ground','scene-props','left-foreground-props','right-foreground-props')
+    @staticmethod
+    def accepts_id(bid):
+        return match(bid,r'background\.layers\.[a-f0-9]{64}')
+    @staticmethod
+    def coordinate(v,low=-16384,high=16384):
+        return type(v) is int and low<=v<=high
+    def validate(self,content):
+        need(keys(content,('assets','canvas')) and keys(content['canvas'],('width','height')) and
+             all(type(n) is int for n in content['canvas'].values()) and content['canvas']=={'width':2560,'height':1440})
+        assets=content['assets']
+        need(type(assets) is list and len(assets)==len(self.ids))
+        seen=set()
+        for a in assets:
+            need(keys(a,('id','sourceBundleId','sha256','crop','x','y','scale','visible')) and
+                 type(a['id']) is str and a['id'] in self.ids and a['id'] not in seen and
+                 self.accepts_id(a['sourceBundleId']) and match(a['sha256'],r'[a-f0-9]{64}') and
+                 self.coordinate(a['x']) and self.coordinate(a['y']) and self.coordinate(a['scale'],1,400) and
+                 type(a['visible']) is bool)
+            seen.add(a['id'])
+            crop=a['crop']
+            if a['id'].endswith('-props'):
+                need(keys(crop,('x','y','width','height')) and
+                     all(self.coordinate(v,0 if k in ('x','y') else 1,16384) for k,v in crop.items()))
+            else:need(crop is None)
+    def result_ref(self,bid,rev):
+        return f'binari/cinematics/background-layer-sets/{bid}/placements/{rev}.json'
+    def read(self,provider,bid,rev):
+        path=PLACEMENT_WRITER+'/revision'
+        with background_placement_writer(path):
+            return provider.storage(path,{'bundleId':bid,'revision':rev})
+    def write(self,provider,oid,p):
+        bid=p['target']['path']
+        need(all((a['sourceBundleId']!=bid)==(a['id']=='whole-ground') for a in p['content']['assets']))
+        path=PLACEMENT_WRITER+'/metadata-update'
+        with background_placement_writer(path):
+            return provider.storage(path,{'bundleId':bid,'expected':p['expected'],
+                                         'officialRequestId':oid,'content':p['content']})
+    def matches(self,result,oid,bid,rev,content,*,provider=None):
+        return (type(result) is dict and result.get('schemaVersion')=='ngs.background-layer-placement.v1' and
+                result.get('projectId')=='binari' and result.get('bundleId')==bid and result.get('revision')==rev and
+                result.get('officialRequestId')==oid and result.get('content')==content)
+
+ADAPTERS={MAP_ROOT:MapMetadata(),ASSEMBLY_ROOT:AssemblyMetadata(),TITLE_ROOT:TitleMetadata(),SPRITE_ROOT:SpriteSheet(),PLACEMENT_ROOT:BackgroundPlacement()}
 
 def planned(db,oid,taskid=None):
     need(match(oid,OFFICIAL))

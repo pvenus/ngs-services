@@ -1,5 +1,6 @@
 """One HTTP admission and claimed artifact runner for PDS workflows."""
 from contextvars import ContextVar
+from contextlib import contextmanager
 from dataclasses import dataclass
 import json
 import logging
@@ -15,6 +16,17 @@ from .workflow_save_reservation import publish_claimed_artifact
 _ACTIVE_ARTIFACT_ROUTE = ContextVar('pds_workflow_artifact_route',default=None)
 _ACTIVE_SERVICE = ContextVar('pds_workflow_service',default=None)
 LOG=logging.getLogger(__name__)
+PLACEMENT_WRITER='/v1/workflow/background-placements'
+PLACEMENT_FILEX_POSTS=frozenset(PLACEMENT_WRITER+'/'+op for op in ('metadata-update','revision'))
+
+
+@contextmanager
+def background_placement_writer(path):
+    if path not in PLACEMENT_FILEX_POSTS:
+        raise ValueError('WORKFLOW_BACKGROUND_PLACEMENT_ROUTE_INVALID')
+    token=_ACTIVE_ARTIFACT_ROUTE.set(path)
+    try:yield
+    finally:_ACTIVE_ARTIFACT_ROUTE.reset(token)
 
 
 def require_workflow_entry(service):
