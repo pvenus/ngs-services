@@ -104,7 +104,7 @@ class BackgroundPlacementStore(unittest.TestCase):
             self.save()
 
     def test_prop_band_does_not_accept_non_prop_or_height_outside_png(self):
-        for index,band in ((0,{'start':0,'end':100}),(3,{'start':0,'end':201}),(3,{'start':10,'end':10})):
+        for index,band in ((0,{'start':0,'end':100}),(3,{'start':0,'end':201}),(3,{'start':10,'end':10}),(3,{'start':0,'end':100,'left':5,'right':301}),(3,{'start':0,'end':100,'left':5})):
             changed=deepcopy(self.content)
             changed['assets'][index]['heightBand']=band
             with self.assertRaisesRegex(ValueError,'BACKGROUND_PLACEMENT_INVALID'):
@@ -144,7 +144,7 @@ class BackgroundPlacementWorkflow(UnifiedFixture):
         def stop():
             app.shutdown();app.server_close();thread.join()
         self.addCleanup(stop)
-        self.content['assets'][3]['heightBand']={'start':0,'end':200}
+        self.content['assets'][3]['heightBand']={'start':0,'end':200,'left':30,'right':250}
         payload = {'schemaVersion':'ngs.file-update.v1','projectId':'binari',
                    'target':{'root':'canonical-files/binari/cinematics/background-layer-sets','path':self.detail_id,'kind':'metadata'},
                    'expected': self.pin, 'content': self.content}

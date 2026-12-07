@@ -27,7 +27,8 @@ const placementBundle=v=>typeof v==='string'&&v.length===82&&/^background\.layer
 const placementCoordinate=v=>Number.isInteger(v)&&Math.abs(v)<=16384;
 const placementAssetFields=['id','sourceBundleId','sha256','x','y','scale','visible'];
 const placementAsset=a=>mapFields(a,placementAssetFields)||
- mapFields(a,[...placementAssetFields,'heightBand'])&&typeof a.id==='string'&&a.id.endsWith('-props')&&mapFields(a.heightBand,['start','end'])&&
+ mapFields(a,[...placementAssetFields,'heightBand'])&&typeof a.id==='string'&&a.id.endsWith('-props')&&(mapFields(a.heightBand,['start','end'])||mapFields(a.heightBand,['start','end','left','right'])&&
+ Number.isSafeInteger(a.heightBand.left)&&Number.isSafeInteger(a.heightBand.right)&&0<=a.heightBand.left&&a.heightBand.left<a.heightBand.right&&a.heightBand.right<=4096)&&
  Number.isSafeInteger(a.heightBand.start)&&Number.isSafeInteger(a.heightBand.end)&&a.heightBand.start>=0&&
  a.heightBand.start<a.heightBand.end&&a.heightBand.end<=4096;
 export const validBackgroundPlacement=(p,id)=>mapFields(p,['canvas','assets'])&&mapFields(p.canvas,['width','height'])&&

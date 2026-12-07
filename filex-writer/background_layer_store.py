@@ -693,8 +693,8 @@ def _placement_valid_content(content, bid):
              _placement_coord(asset['scale'], 1, 400) and type(asset['visible']) is bool)
         if 'heightBand' in asset:
             b=asset['heightBand']
-            _placement_need(key.endswith('-props') and exact(b, ('start','end')) and
-                            all(type(n) is int for n in b.values()) and 0<=b['start']<b['end']<=4096)
+            _placement_need(key.endswith('-props') and type(b) is dict and all(type(n) is int for n in b.values()) and (exact(b,('start','end')) or exact(b,('start','end','left','right')) and 0<=b['left']<b['right']<=4096) and
+                            0<=b['start']<b['end']<=4096)
         seen.add(key)
     return content
 
@@ -728,7 +728,9 @@ def _placement_verify_assets(store, row, assets):
             raise Conflict('BACKGROUND_PLACEMENT_ASSET_MISSING') from None
         _placement_need(len(raw) == member['bytes'])
         if 'heightBand' in asset:
-            _placement_need(asset['heightBand']['end']<=struct.unpack_from('>I',raw,20)[0])
+            b=asset['heightBand']
+            width,height=struct.unpack_from('>II',raw,16)
+            _placement_need(b['end']<=height and b.get('right',width)<=width)
 
 
 
