@@ -194,12 +194,12 @@ def read_progress(request_id, path=WORKFLOW_DB):
                             set(stage)=={'id','role','index','batch'} and stage['batch'] is True and stage['id'] in ('far','middle','near','middle-path','middle-background','middle-props')) and
                             type(stage['index']) is int and key==f"background_layer_render_{stage['index']}" and
                             stage['id'] in ('original','far','middle','near','sky','distant-scenery','near-backdrop',
-                                            'middle-background','middle-path','middle-props','near-background','near-path','near-props')):
+                                            'middle-background','middle-path','middle-props','near-background','near-path','near-props','whole-ground','whole-props')):
                             tasks[-1]['backgroundLayerStage']=('detail-' if stage.get('batch') is True or independent_details else '')+stage['id']
                     if task_type=='background.layer.image' and type(blocked_detail) is str:
                         phase_stamp, _, phase = blocked_detail.partition(':')
                         if phase_stamp==str(updated_at):
-                            if status=='completed' and phase in ('no_architecture','no_nature'):
+                            if status=='completed' and phase in ('no_architecture','no_nature','no_props'):
                                 tasks[-1]['resultDetail']=phase
                             if status=='running' and phase in ('separation_preflight','separation_render'):
                                 tasks[-1]['executionPhase']=phase

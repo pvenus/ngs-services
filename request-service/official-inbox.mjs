@@ -1,5 +1,5 @@
 import {requestType as adaptiveLayerType, schemaVersion as adaptiveLayerSchema, validateAdaptiveRequest,adaptiveRequestJsonSchema} from '../workflow-planner/adaptive-background-plan.mjs';
-import {layerPublicTypes,layerTypes,layerImageType,layerUnavailable,layerInvalid,layerChildUnauthorized,isFreshLayerPipeline,isStagedDepthPipeline,validateLayerChildAgainstParent} from './background-layer-envelope.mjs';
+import {layerPublicTypes,layerTypes,layerImageType,layerUnavailable,layerInvalid,layerChildUnauthorized,isFreshLayerPipeline,isStagedDepthPipeline,isGroundPropPipeline,validateLayerChildAgainstParent} from './background-layer-envelope.mjs';
 /** Standalone Request Service registration ledger, never the workflow/Common database. */
 import {closeSync,constants,lstatSync,mkdirSync,openSync,realpathSync} from 'node:fs';
 import {dirname,isAbsolute,join,resolve} from 'node:path';
@@ -124,7 +124,7 @@ export function openOfficialInbox(directory,{now=Date.now,readSpaceRequest,propI
     }else{
      if(layerPublicTypes.includes(kind)){
       const spec=JSON.parse(payload),layers=spec.layers,roles=['far','middle','near'];
-      if(!spec.depthGroup&&!isFreshLayerPipeline(spec)&&!isStagedDepthPipeline(spec)&&(layers.length!==roles.length||!roles.every((role,i)=>layers[i].id===role&&layers[i].role===role)))throw Error(layerInvalid);
+      if(!spec.depthGroup&&!isFreshLayerPipeline(spec)&&!isStagedDepthPipeline(spec)&&!isGroundPropPipeline(spec)&&(layers.length!==roles.length||!roles.every((role,i)=>layers[i].id===role&&layers[i].role===role)))throw Error(layerInvalid);
      }
      if(isPlannerChild){
       const child=JSON.parse(payload),parent=layerParent.get(child.parentId);

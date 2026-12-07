@@ -1,5 +1,6 @@
 /** One official request, multiple ordered one-PNG tasks. Not an intake adapter. */
 import {createHash} from 'node:crypto';
+import {isGroundPropPipeline} from './background-layer-envelope.mjs';
 import {buildLayerImagePlan, verifyLayerPublication} from './background-layer-chain.mjs';
 
 export const layerSingleImageTaskType='background.layer.render-image';
@@ -8,13 +9,14 @@ const failure=code=>Error('BACKGROUND_LAYER_GRAPH_'+code);
 
 export function buildSingleLayerWorkflow(request,officialRequestId,masterSha256,options){
  const images=buildLayerImagePlan(request,officialRequestId,masterSha256,options);
+ const wholePlates=isGroundPropPipeline(request.payload??request);
  const ids=images.map(image=>'workflow.task.'+hash([officialRequestId,layerSingleImageTaskType,image.index,image.id]));
  if(new Set(ids).size!==ids.length)throw failure('DUPLICATE_TASK');
  return Object.freeze({officialRequestId,bundleId:images[0].bundleId,masterSha256,
   tasks:Object.freeze(images.map((image,index)=>{
    const key='background_layer_'+String(index).padStart(2,'0')+'_'+image.id.replaceAll('-','_');
    return Object.freeze({id:ids[index],officialRequestId,key,type:layerSingleImageTaskType,
-    workerType:'image',dependsOn:index===0?null:ids[index-1],image});
+    workerType:'image',dependsOn:index===0?null:ids[wholePlates?0:index-1],image});
   }))});
 }
 
@@ -26,7 +28,7 @@ export function bindLayerTaskClaim(workflow,taskId,receiptByTask){
  const index=workflow.tasks.findIndex(t=>t.id===taskId);
  if(index<0)throw failure('TASK_NOT_FOUND');
  let originalSha256=null,previousSha256=null;
- for(const task of workflow.tasks.slice(0,index)){
+ for(const task of (index>0&&workflow.tasks[index].dependsOn===workflow.tasks[0].id?workflow.tasks.slice(0,1):workflow.tasks.slice(0,index))){
   const proof=receiptByTask.get(task.id);
   if(!proof)throw failure('PREDECESSOR_UNPUBLISHED');
   const verified=verifyLayerPublication(task.image,proof,originalSha256);

@@ -1,4 +1,4 @@
-import {layerCreateType,layerUpdateType,layerUpdateSchema,visionLayerGroup,visionLayerMasterConceptId,isFreshLayerPipeline,isStagedDepthPipeline,validateLayer} from './background-layer-envelope.mjs';
+import {layerCreateType,layerUpdateType,layerUpdateSchema,visionLayerGroup,visionLayerMasterConceptId,isFreshLayerPipeline,isStagedDepthPipeline,isGroundPropPipeline,validateLayer} from './background-layer-envelope.mjs';
 import { createHash } from 'node:crypto';
 
 export const masterConceptId = 'category.add.f32e8c81a6de299eb8dca2007545cdfc';
@@ -44,7 +44,7 @@ const outputPath = (bundleId, parentId, index, key) => 'binari/cinematics/backgr
 
 export function buildLayerImagePlan(p, parentId, masterSha256, {nearThree=false}={}) {
   const updating=p?.schemaVersion===layerUpdateSchema;
-  if(updating)validateLayer(layerUpdateType,p);else if(p?.depthGroup||isFreshLayerPipeline(p)||isStagedDepthPipeline(p))validateLayer(layerCreateType,p);else validateBackgroundLayerRequest(p);
+  if(updating)validateLayer(layerUpdateType,p);else if(p?.depthGroup||isFreshLayerPipeline(p)||isStagedDepthPipeline(p)||isGroundPropPipeline(p))validateLayer(layerCreateType,p);else validateBackgroundLayerRequest(p);
   if (!official(parentId) || !hash(masterSha256)) fail('BACKGROUND_LAYER_PLAN_PIN_INVALID');
   const bundleId = updating?p.targetId:bundleIdFor(parentId);
   const items = [{id:'original', role:'original', direction:p.scene}, ...p.layers];

@@ -19,7 +19,7 @@ MASTER = 'category.add.f32e8c81a6de299eb8dca2007545cdfc'
 VISION_MASTER = 'category.add.2cf78db06e4c4db6b3dfab058936fd7d'
 MASTER_TITLES = {MASTER: '배경(레이어) 디자인 설계', VISION_MASTER: '영안 배경 레이어 디자인 설계'}
 RECEIPT = 'ngs.background-layer-published.v1'
-SKIP_ROLES={'middle-props':'no_architecture','near-props':'no_architecture',
+SKIP_ROLES={'whole-props':'no_props','middle-props':'no_architecture','near-props':'no_architecture',
             'middle-background':'no_nature','near-background':'no_nature'}
 ROLES = ('original', 'far', 'middle', 'near', 'occluder')
 
@@ -136,7 +136,7 @@ def read_image(store, slot):
     receipt = saved['receipt']
     if receipt.get('status')=='skipped':
         need(slot['id'] in SKIP_ROLES and
-             saved=={'receipt':receipt,'role':slot['id'].split('-')[0]} and
+             saved=={'receipt':receipt,'role':'near' if slot['id']=='whole-props' else slot['id'].split('-')[0]} and
              exact(receipt,('schemaVersion','status','reason','childKey','parentId','bundleId','index','path','originalSha256','masterSha256')) and
              receipt['schemaVersion']==RECEIPT and receipt['reason']==SKIP_ROLES[slot['id']] and
              all(receipt[k]==slot[k] for k in ('parentId','bundleId','index')) and
@@ -220,7 +220,7 @@ def publish_image(store, packet):
     if source_slot is not None:keys=(*keys,'sourceSlot')
     native_far=type(slot) is dict and 'nativeFar' in slot
     if native_far:keys=(*keys,'nativeFar')
-    skipped=exact(packet,('slot','skipped')) and packet['skipped'] in ('no_architecture','no_nature')
+    skipped=exact(packet,('slot','skipped')) and packet['skipped'] in ('no_architecture','no_nature','no_props')
     need((skipped or exact(packet, ('slot','base64'))) and slot_valid(slot) and
          exact(slot,(*keys,'aspectRatio') if ratio is not None else keys) and
          (ratio is None or slot['index']>0 and ratio in RATIO_WIDTH) and
@@ -250,7 +250,7 @@ def publish_image(store, packet):
     else:
         need(not split and source_slot is None)
     if skipped:
-        need(group=='detail-eight' and SKIP_ROLES.get(slot['id'])==packet['skipped'])
+        need((group=='detail-eight' or not split and slot['id']=='whole-props' and slot['index']==3 and slot['role']=='near') and SKIP_ROLES.get(slot['id'])==packet['skipped'])
         receipt=dict(schemaVersion=RECEIPT,status='skipped',reason=packet['skipped'],
                      childKey=child_key(slot['parentId'],slot['index']),
                      path='binari/cinematics/'+slot_path(slot),
@@ -320,7 +320,7 @@ def publish_set(store,packet):
         need(saved['role']==layer['role'] and receipt['originalSha256']==want and saved.get('aspectRatio')==(ratio if index else None) and
              (index==0 or receipt['masterSha256']==master))
         if receipt['status']=='skipped':
-            need(grouped and group=='detail-eight' and index>0)
+            need(grouped and group=='detail-eight' and index>0 or not grouped and sequence==(('far','far'),('whole-ground','middle'),('whole-props','near')) and index==3)
             skipped_layers[layer['id']]=receipt['reason']
             continue
         if index==0:original,master=receipt['sha256'],receipt['masterSha256']

@@ -115,3 +115,15 @@ view. It must render a new opaque original and publish to a new set. The other
 three stages refer to the new original and use their existing exclusions. The
 same existing image worker and request graph are reused; no new worker routing,
 implicit queueing, or detail-layer reference changes.
+
+### 원경 유지 + 통바닥·전체 프랍
+
+장면 이어 만들기에서 공개 옵션으로 고르는 `background.layer.workflow`의 입력 구성입니다.
+`sceneReference`(게시 원본 핀 + 시점)와 함께 `far:far`, `whole-ground:middle`,
+`whole-props:near`를 요청합니다. 뒤의 두 role은 합성 순서/알파 검증용으로만 쓰며,
+장면을 거리상 근·중경으로 잘라내지 않습니다. 기존 요청과 게시본은 바뀌지 않습니다.
+
+플래너는 신규 원본을 먼저 생성하고, 기존 원경 방식과 두 분리 작업을 각각 새 원본에만
+의존하도록 등록합니다. 통바닥은 가려진 땅을 복원하고 원래 좌표를 유지합니다. 전체
+프랍은 본채·자연물 등을 원래 좌표에 분리합니다. 검증된 사전 판단에서 분리할 프랍이
+없으면 `no_props`로 정상 완료하고 빈 PNG를 게시하지 않습니다.

@@ -15,7 +15,7 @@ PATH = '/v1/background-layers/ownership/workflow'
 CAP = 'workflow.background-layer-write.v1'
 WRITER = '/v1/workflow/background-layers'
 OPS = ('readiness','pin','validate-child','read','publish','result','reconcile','recover','set','archive')
-SKIP_ROLES={'middle-props':'no_architecture','near-props':'no_architecture',
+SKIP_ROLES={'whole-props':'no_props','middle-props':'no_architecture','near-props':'no_architecture',
             'middle-background':'no_nature','near-background':'no_nature'}
 ROUTES = tuple(PATH+'/'+op for op in OPS)
 CREATE,UPDATE,IMAGE = ('background.layer.workflow','background.layer.update','background.layer.image')
@@ -36,6 +36,10 @@ FRESH_WITH_BACKDROP=(*FRESH_PROPS_FIRST[:6],('middle-background','middle'),*FRES
 FRESH_SEQUENCE=(FRESH_SLOTS,FRESH_PROPS_FIRST,FRESH_WITH_BACKDROP)
 DRAW_DEPTHS=(('far','far'),('middle','middle'),('near','near'))
 STAGED_DEPTHS=(DRAW_DEPTHS[0],DRAW_DEPTHS[2],DRAW_DEPTHS[1])
+GROUND_PROP_SLOTS=(('far','far'),('whole-ground','middle'),('whole-props','near'))
+def is_ground_prop(p):
+    return not any(k in p for k in ('depthGroup','reference')) and tuple((r['id'],r['role']) for r in p['layers'])==GROUND_PROP_SLOTS
+
 def is_staged(p):
     return not any(k in p for k in ('depthGroup','reference')) and tuple((r['id'],r['role']) for r in p['layers'])==STAGED_DEPTHS
 def fresh_source(layer_id):
@@ -134,7 +138,7 @@ def single_graph(db,request_id):
         else:
             tid='workflow.task.'+digest([request_id,'background.layer.render-image',i,layer['id']])
             input_={'index':i,'id':layer['id'],'role':layer['role'],**({'direction':layer['direction']} if independent and i==6 else {})}
-            predecessor=graph[0 if independent else -1][0]['task_id'] if i else None
+            predecessor=graph[0 if independent or is_ground_prop(parent) else -1][0]['task_id'] if i else None
         t=by_id.get(tid)
         need(t is not None and t['task_key']==TASK+'_'+str(job) and t['task_type']==IMAGE and t['worker_type']=='image' and
              t['task_input']==wire(input_).decode() and
@@ -220,6 +224,9 @@ class WorkflowBackgroundLayers:
             slot=graph[index][1]
             pinned=subset[split_source_index('detail-eight' if len(graph)==9 else parent['depthGroup'],index)][1]['sha256'] if index else None
             return {**slot,'masterSha256':master,'originalSha256':pinned,'previousSha256':pinned,**({'splitGroupInternal':'detail-eight'} if len(graph)==9 else {})}
+        if is_ground_prop(parent) and index:
+            src,proof=self.prior(request_id,0)
+            return {**graph[index][1],'masterSha256':master,'originalSha256':proof['sha256'],'previousSha256':proof['sha256']}
         original=previous=None
         known=[];fresh=is_fresh(parent)
         for task,slot in graph[:index+1]:
@@ -281,7 +288,7 @@ class WorkflowBackgroundLayers:
         if saved is None:raise FileNotFoundError('BACKGROUND_LAYER_RESULT_MISSING')
         m=saved.get('receipt')
         if isinstance(m,dict) and m.get('status')=='skipped':
-            need(p.get('splitGroupInternal')=='detail-eight' and p['id'] in SKIP_ROLES and
+            need((p.get('splitGroupInternal')=='detail-eight' or p['id']=='whole-props' and is_ground_prop(self.parent(p['parentId'])[1])) and p['id'] in SKIP_ROLES and
                  exact(m,('schemaVersion','status','reason','childKey','parentId','bundleId','index','path','originalSha256','masterSha256')) and
                  m['schemaVersion']=='ngs.background-layer-published.v1' and m['reason']==SKIP_ROLES[p['id']] and
                  m['childKey']==child_key(p['parentId'],p['index']) and m['path']==result_ref(p) and
@@ -421,7 +428,7 @@ class WorkflowBackgroundLayers:
                     _,owner=self.parent(inp['parentId'])
                     if 'sceneReference' in owner:
                         ref=owner['sceneReference']
-                        need(is_staged(owner) and exact(ref,('bundleId','officialRequestId','sha256','viewpoint')) and
+                        need((is_staged(owner) or is_ground_prop(owner)) and exact(ref,('bundleId','officialRequestId','sha256','viewpoint')) and
                              oid(ref['officialRequestId']) and ref['officialRequestId']!=inp['parentId'] and
                              type(ref['viewpoint']) is str and 0<len(ref['viewpoint'])<=650 and ref['viewpoint']==ref['viewpoint'].strip())
                         out['reference']=self.shared_reference({'reference':{k:ref[k] for k in ('bundleId','officialRequestId','sha256')}})
@@ -481,10 +488,11 @@ class WorkflowBackgroundLayers:
         data=p['artifact']
         if exact(data,('skipped','originalSha256')):
             need(inp['id'] in SKIP_ROLES and data['skipped']==SKIP_ROLES[inp['id']] and
-                 inp.get('splitGroupInternal')=='detail-eight' and data['originalSha256']==inp['originalSha256'] and not reuse)
+                 data['originalSha256']==inp['originalSha256'] and not reuse)
             _,parent=self.parent(inp['parentId'])
+            need(inp.get('splitGroupInternal')=='detail-eight' or inp['id']=='whole-props' and is_ground_prop(parent))
             slot={k:inp[k] for k in (*SLOT_KEYS,'role','masterSha256','originalSha256')}
-            return {**slot,'splitReference':parent['reference'],'splitGroup':'detail-eight'},inp,data
+            return (slot if inp['id']=='whole-props' else {**slot,'splitReference':parent['reference'],'splitGroup':'detail-eight'}),inp,data
         need(exact(data,('base64','sha256')) and hs(data['sha256']) and
             type(data['base64'])is str and 0<len(data['base64'])<=4*((MAX_BYTES+2)//3))
         raw=base64.b64decode(data['base64'],validate=True)
