@@ -49,7 +49,10 @@ const withBlockedAt=withSaveStage.replace('UNIQUE(official_request_id,task_key)'
  'blocked_atINTEGER,UNIQUE(official_request_id,task_key)');
 const withBlockedDetail=withBlockedAt.replace('UNIQUE(official_request_id,task_key)',
  'blocked_detailTEXT,UNIQUE(official_request_id,task_key)');
-const saveStageSchemas=[withSaveStage,withBlockedAt,withBlockedDetail];
+// The image worker may also persist the exact art prompt for a blocked image.
+const withBlockedImagePrompt=withBlockedDetail.replace('UNIQUE(official_request_id,task_key)',
+ 'blocked_image_promptTEXT,UNIQUE(official_request_id,task_key)');
+const saveStageSchemas=[withSaveStage,withBlockedAt,withBlockedDetail,withBlockedImagePrompt];
 export function migrateWorkflowSaveStage(db){
  db.exec('BEGIN IMMEDIATE');
  try{

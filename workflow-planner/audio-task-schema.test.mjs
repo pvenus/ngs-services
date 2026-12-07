@@ -77,6 +77,12 @@ test('Planner restarts with exact worker Blocked diagnostics and retains reason 
  assert.deepEqual(rows(s.db),before);
  assert.deepEqual(runRows(s.db),beforeRuns);
  assert.deepEqual(s.db.prepare('PRAGMA foreign_key_check').all(),[]);
+ s.db.exec("ALTER TABLE workflow_tasks ADD COLUMN blocked_image_prompt TEXT; UPDATE workflow_tasks SET blocked_image_prompt='Edit the supplied reference' WHERE task_id='c';");
+ const withPrompt=rows(s.db);s.close();
+ s=new PlannerStore(path);
+ assert.deepEqual(rows(s.db),withPrompt);
+ assert.deepEqual(runRows(s.db),beforeRuns);
+ assert.deepEqual(s.db.prepare('PRAGMA foreign_key_check').all(),[]);
  s.db.exec('ALTER TABLE workflow_tasks ADD COLUMN unknown_diagnostic TEXT');
  s.close();
  assert.throws(()=>new PlannerStore(path),/WORKFLOW_AUDIO_TASK_SCHEMA_UNKNOWN/);
