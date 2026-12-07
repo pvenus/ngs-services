@@ -158,7 +158,7 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
  }
  if(row.requestType===spriteType){
   const id=key=>'workflow.task.'+sha(canonical([row.officialRequestId,key]));
-  const tasks=spriteDirections.flatMap(direction=>row.payload.variants.flatMap(variant=>{
+  const tasks=spriteDirections.flatMap(direction=>(row.payload.v2vItemId?['quarter']:row.payload.variants).flatMap(variant=>{
    const input={...row.payload,direction,variant},key=spriteKey(direction,variant),finish=spriteKey(direction,variant,true);
    return [{id:id(key),key,type:spriteTask,workerType:'image',dependsOn:null,input},
            ...(variant==='pixel'?[{id:id(spriteKey(direction,variant,'pixel')),key:spriteKey(direction,variant,'pixel'),type:spritePixel,workerType:'postprocess',dependsOn:id(key),input}]:[]),

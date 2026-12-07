@@ -52,13 +52,22 @@ def validate_aggregate(request,request_type):
  if request_type=='npc.animation.spritesheet':
   def match(pattern,value):return type(value)is str and re.fullmatch(pattern,value) is not None
   name=request.get('name');prompt=request.get('motionPrompt');variants=request.get('variants')
-  if (schema!='ngs.npc-animation-spritesheet.v1' or set(request)!={'schemaVersion','projectId','npcId','name','portraitName','variants','motionPrompt'} or
-      request.get('projectId')!='binari' or not match(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}',request.get('npcId')) or
-      not match(r'(?:standard-(?:idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})',request.get('portraitName')) or
-      type(variants)is not list or not 1<=len(variants)<=2 or any(v not in ('quarter','pixel') for v in variants) or len(set(variants))!=len(variants) or
-      type(name)is not str or not name or name.strip()!=name or re.search(r'[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]',name) or len(name.encode('utf-16-le'))>180 or
-      type(prompt)is not str or not prompt or prompt.strip()!=prompt or re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]',prompt) or
-      len(prompt.encode('utf-16-le'))>2000 or len(prompt.encode())>2000):
+  core={'schemaVersion','projectId','npcId','name','portraitName'}
+  pose=request.get('portraitName')
+  from_v2v='v2vItemId' in request
+  if from_v2v:
+   branch=(set(request)==core|{'v2vItemId'} and match(r'animation\.[a-f0-9]{64}',request['v2vItemId'])
+           and match(r'(?:standard-representative|named-[a-z0-9][a-z0-9_-]{0,47})',pose))
+  else:
+   branch=(set(request)==core|{'variants','motionPrompt'} and match(r'(?:standard-(?:idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})',pose)
+       and type(variants)is list and 1<=len(variants)<=2 and all(v in ('quarter','pixel') for v in variants)
+       and len(set(variants))==len(variants) and type(prompt)is str and prompt and prompt.strip()==prompt
+       and not re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]',prompt)
+       and len(prompt.encode('utf-16-le'))<=2000 and len(prompt.encode())<=2000)
+  if (not branch or schema!='ngs.npc-animation-spritesheet.v1' or request.get('projectId')!='binari'
+      or not match(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}',request.get('npcId'))
+      or type(name)is not str or not name or name.strip()!=name or re.search(r'[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]',name)
+      or len(name.encode('utf-16-le'))>180):
    raise ValueError('NGS_NPC_SPRITESHEET_PAYLOAD_INVALID')
   return
  if request_type=='npc.animation.i2v':

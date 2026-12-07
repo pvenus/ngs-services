@@ -26,8 +26,10 @@ MARKER='npc-spritesheet-ready.json'
 READY='workflow.npc-spritesheet-renderer-ready.v3'
 PROVIDER='codex-native-imagegen'
 FIELDS=('schemaVersion','projectId','npcId','name','portraitName','variants','motionPrompt')
+V2V_FIELDS=FIELDS[:5]+('v2vItemId',)
+V2V_ID=r'animation\.[a-f0-9]{64}'
 LOG=logging.getLogger(__name__)
-MAX_BODY=16*1024*1024
+MAX_BODY=108*1024*1024
 MAX_PNG=5*1024*1024
 def sha(raw):return hashlib.sha256(raw).hexdigest()
 def resultref(oid,npc,d=None,v=None):return f'binari/npcs/{npc}/spritesheets/{oid}'+(f'/{d}/{v}/metadata.json' if d else '')
@@ -38,12 +40,20 @@ def checked_graph(db,oid):
       and run['state']=='planned' and run['reason'] in (None,'RS_COMPLETED'))
  raw=run['payload'].encode()
  p=strict_json(raw)
- need(sha(raw)==run['payload_sha256'] and canonical(p)==raw and keys(p,FIELDS) and p['schemaVersion']==SCHEMA and p['projectId']=='binari'
-      and match(p['npcId'],r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}') and match(p['portraitName'],r'(?:standard-(?:idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})'))
- variants=p['variants']
- need(type(variants)is list and 1<=len(variants)<=2 and all(v in ('quarter','pixel') for v in variants) and len(set(variants))==len(variants))
+ from_v2v='v2vItemId' in p
+ need(sha(raw)==run['payload_sha256'] and canonical(p)==raw and keys(p,V2V_FIELDS if from_v2v else FIELDS)
+      and p['schemaVersion']==SCHEMA and p['projectId']=='binari'
+      and match(p['npcId'],r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}'))
+ if from_v2v:
+  need(match(p['v2vItemId'],V2V_ID) and match(p['portraitName'],r'(?:standard-representative|named-[a-z0-9][a-z0-9_-]{0,47})'))
+  variants=['quarter']
+ else:
+  variants=p['variants']
+  need(match(p['portraitName'],r'(?:standard-(?:idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})')
+       and type(variants)is list and 1<=len(variants)<=2 and all(v in ('quarter','pixel') for v in variants) and len(set(variants))==len(variants))
  rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 41',(oid,)).fetchall()
  legacy=any(r['task_type']==FAMILY+'.postprocess' for r in rows)
+ need(not (from_v2v and legacy))
  need(len(rows)==16*len(variants)+(0 if legacy or 'pixel' not in variants else 8))
  by_id={r['task_id']:r for r in rows}
  mapped={}
@@ -84,15 +94,38 @@ class WorkflowNpcSprite:
   with self.writer_factory() as tx:value=tx.call('POST',WRITER+'/'+op,p,missing=True)
   if value is None:raise FileNotFoundError('NPC SpriteSheet source or result')
   return value
- def checked_source(self,p):
-  a=self.call('source',{k:p[k] for k in ('npcId','portraitName','direction','variants')});ref=a['reference']
-  need(keys(ref,('referencePath','sha256','direction','stage')) and match(ref['sha256'],HASH) and
-       ref['referencePath'].startswith('npcs/'+p['npcId']+'/assets/portraits/') and
-       ref['direction'] in (p['direction'],{'e':'se','w':'sw'}.get(p['direction'])) and
-       ref['stage'] in ('original','quarter','pixel','sprite-quarter','sprite-pixel') and type(a['base64'])is str and len(a['base64'])<=4*((MAX_PNG+2)//3))
+ def checked_source(self,p,frame_index=None):
+  v2v='v2vItemId' in p
+  request={k:p[k] for k in ('npcId','portraitName','direction','variants')}
+  if v2v:request['v2vItemId']=p['v2vItemId']
+  if frame_index is not None:
+   need(v2v and type(frame_index)is int and 0<=frame_index<=999)
+   request['frameIndex']=frame_index
+  a=self.call('source',request)
+  if frame_index is not None:
+   frame=a['frame']
+   need(frame['index']==frame_index and match(frame['sha256'],HASH))
+   digest=frame['sha256']
+  else:
+   ref=a['reference']
+   need(keys(ref,('referencePath','sha256','direction','stage')) and match(ref['sha256'],HASH) and
+        ref['referencePath'].startswith('npcs/'+p['npcId']+'/assets/portraits/') and
+        (ref['direction']=='center' and ref['stage']=='original' if v2v else
+         ref['direction'] in (p['direction'],{'e':'se','w':'sw'}.get(p['direction'])) and
+         ref['stage'] in ('original','quarter','pixel','sprite-quarter','sprite-pixel')))
+   digest=ref['sha256']
+  need(type(a['base64'])is str and len(a['base64'])<=4*((MAX_PNG+2)//3))
   raw=base64.b64decode(a['base64'],validate=True)
-  need(sha(raw)==ref['sha256'] and raw.startswith(b'\x89PNG\r\n\x1a\n'))
-  return ref,raw
+  need(sha(raw)==digest and raw.startswith(b'\x89PNG\r\n\x1a\n'))
+  if frame_index is not None:return None,raw,None
+  frames=a.get('v2vFrames')
+  if v2v:
+   need(type(frames)is list and len(frames)==16 and all(keys(frame,('index','sha256','width','height'))
+        and type(frame['index'])is int and match(frame['sha256'],HASH)
+        and all(type(frame[k])is int and 0<frame[k]<=4096 for k in ('width','height')) for frame in frames))
+   indexes=[frame['index'] for frame in frames]
+   need(indexes[0]==0 and indexes[-1]<=999 and indexes==sorted(set(indexes)))
+  return ref,raw,frames
  def operate(self,op,packet):
   if op=='result':
    need(keys(packet,('officialRequestId',)))
@@ -100,14 +133,16 @@ class WorkflowNpcSprite:
    with self.planner.snapshot() as db:
     _,mapped,p=checked_graph(db,oid)
     need(all(row['status']=='completed' for row,_ in mapped.values()))
-   summary=self.call('result',{'officialRequestId':oid,'npcId':p['npcId'],'variants':p['variants']})['directions']
-   directions=[(d,v) for d in DIRECTIONS for v in p['variants']]
+   variants=['quarter'] if 'v2vItemId' in p else p['variants']
+   summary=self.call('result',{'officialRequestId':oid,'npcId':p['npcId'],'variants':variants})['directions']
+   directions=[(d,v) for d in DIRECTIONS for v in variants]
    need(type(summary)is list and len(summary)==len(directions))
    for (direction,variant),m in zip(directions,summary):
     need(m['officialRequestId']==oid and m['direction']==direction and m['variants']==[variant]
-         and all(m[k]==p[k] for k in FIELDS if k not in ('schemaVersion','variants')))
+         and all(m[k]==p[k] for k in p if k not in ('schemaVersion','variants')))
    return {'ok':True,'resultRef':resultref(oid,p['npcId'])}
-  need(op in ('read','asset','publish') and keys(packet,('claim','referenceSha256','artifacts') if op=='publish' else ('claim',)))
+  need(op in ('read','asset','publish') and keys(packet,('claim','referenceSha256','artifacts') if op=='publish' else ('claim',)) or
+       (op=='asset' and keys(packet,('claim','frameIndex')) and type(packet['frameIndex'])is int))
   c=packet['claim'];need(keys(c,CLAIM) and c['projectId']=='binari' and match(c['officialRequestId'],OFFICIAL)
       and match(c['taskId'],r'workflow\.task\.[a-f0-9]{64}') and match(c['payloadSha256'],HASH)
       and type(c['claimStamp'])is int and 0<c['claimStamp']<=SAFE_INT)
@@ -124,9 +159,9 @@ class WorkflowNpcSprite:
   p['variants']=[variant]
   if op in ('read','asset'):
    need(row['worker_type']=='image')
-   ref,raw=self.checked_source(p)
+   ref,raw,frames=self.checked_source(p,packet.get('frameIndex'))
    if op=='asset':return raw
-   return {**p,'reference':ref,'referenceSha256':ref['sha256']}
+   return {**p,'reference':ref,'referenceSha256':ref['sha256'],**({'v2vFrames':frames} if frames is not None else {})}
   need(row['task_type'] in (FAMILY+'.postprocess',FAMILY+'.split') and match(packet['referenceSha256'],HASH))
   need(all(('frames' in a)==(row['task_type']==FAMILY+'.split') for a in packet['artifacts']))
   try:

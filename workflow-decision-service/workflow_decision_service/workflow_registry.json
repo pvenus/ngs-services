@@ -194,13 +194,14 @@
   "candidateCount": 1,
   "modelCalls": 16,
   "dependsOn": [],
-  "description": "Generate exactly one raw ImageGen sheet per direction and edition, independently. The fixed prompt targets 16 sprites in a 4×4 grid at the generated native pixel size. No final layout normalization or publication in the image worker.",
+  "description": "Generate exactly one raw ImageGen sheet independently per direction and selected output. The V2V branch sends the chosen portrait original plus a 4×4 motion guide built from 16 sampled frames, always including the first and last source frame. The portrait branch uses its directional portrait and motion request. Publication is handled by postprocess.",
   "inputs": [
     "npcId",
     "name",
     "portraitName",
     "variants",
-    "motionPrompt"
+    "motionPrompt",
+    "v2vItemId"
   ],
   "outputs": [
     "private raw PNG for each direction and edition"
@@ -214,8 +215,7 @@
   "requiredUserFields": [
     "npcId",
     "name",
-    "portraitName",
-    "motionPrompt"
+    "portraitName"
   ],
   "requestRequirements": {
     "schemaVersion": {
@@ -291,12 +291,12 @@
      "npc.animation.spritesheet.render",
      "npc.animation.spritesheet.pixel"
    ],
-   "description": "Mechanically cut the native 4x4 atlas into sixteen ordered frame PNGs without any resizing after optional pixel correction; publish the frame folder.",
+   "description": "Split the 4×4 atlas into sixteen ordered PNGs and publish. In the V2V branch, upscale each frame 4× in this same task, depending only on the image task for this direction. The portrait branch retains its selected edition processing.",
    "inputs": [
      "private raw PNG for each direction and edition"
    ],
    "outputs": [
-     "sixteen ordered published native-pixel PNG frames with a stable frame folder"
+     "sixteen ordered published PNG frames with a stable frame folder"
    ],
    "requires": [
      "npc.animation.spritesheet.raw"
@@ -309,8 +309,7 @@
    "requiredUserFields": [
      "npcId",
      "name",
-     "portraitName",
-     "motionPrompt"
+     "portraitName"
    ],
    "requestRequirements": {
      "schemaVersion": {

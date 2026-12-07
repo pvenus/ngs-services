@@ -205,3 +205,76 @@ s.acknowledge(oid);s.close();"""
   fn.write_bytes(rawB)
   with self.assertRaises(ValueError):svc.operate('result',{'officialRequestId':oid})
   self.call('/v1/scopes/concept/workflow/npc-spritesheet/result','concept',{'npcId':who,'officialRequestId':oid},status=404)
+
+
+ def test_v2v_claim_samples_both_endpoints_and_publishes_only_after_same_direction_render(self):
+  who='npc.v2v-fixture'; oid='request.official.'+'1'*64; iid='animation.'+'2'*64
+  rid=self.data/'npcs'/who
+  plate=png(b'\x03\x08\x18\xff',8,12)
+  def put(path,body):
+   p=rid/path;p.parent.mkdir(parents=True,exist_ok=True)
+   if type(body)is dict:body=json.dumps(body,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode()
+   p.write_bytes(body)
+   return sha(body)
+  put('assets/portraits/representative/portrait.png',plate)
+  direction_hashes={}
+  for d in DIRECTIONS:
+   raw=[png(bytes([i,6,20,255]),3,4) for i in range(25)]
+   frames=[{'assetId':put(f'animation-items/{iid}/assets/raw/{d}/raw-{i}.png',b)+'.png',
+            'sha256':sha(b),'bytes':len(b),'mimeType':'image/png','index':i} for i,b in enumerate(raw)]
+   dg=put(f'animation-items/{iid}/raw/{d}.json',{'schemaVersion':'ngs.animation-native-png-sequence.v1',
+     'npcId':who,'generationId':'sample','direction':d,'presetId':'walk','frameCount':25,'width':3,'height':4,'frames':frames})
+   direction_hashes[d]={'rawSha256':dg}
+  item={'schemaVersion':'ngs.npc-animation-item.v1','id':iid,'npcId':who,'motion':'walk','generationId':'sample',
+        'sourcePresentation':'quarter','directions':direction_hashes}
+  put(f'animation-items/{iid}/metadata.json',item)
+  put('metadata.json',{'id':who,'animationItems':{iid:item},'portraitSets':{'representative':{'portraitAssetId':sha(plate)+'.png'}}})
+  request=dict(schemaVersion='ngs.npc-animation-spritesheet.v1',projectId='binari',npcId=who,
+               name='걷기',portraitName='standard-representative',v2vItemId=iid)
+  db=self.root/'v2v.sqlite'
+  js="""import {PlannerStore} from './workflow-planner/planner.mjs';
+import {canonical,sha} from './workflow-planner/envelope.mjs';
+const [path,oid,raw]=process.argv.slice(1),payload=JSON.parse(raw),s=new PlannerStore(path);
+s.stage({officialRequestId:oid,projectId:'binari',requestType:'npc.animation.spritesheet',schemaVersion:payload.schemaVersion,payload,
+ payloadSha256:sha(canonical(payload)),registeredAt:1,status:'registered'});
+s.acknowledge(oid);s.close();"""
+  subprocess.run(['node','--input-type=module','-e',js,str(db),oid,json.dumps(request)],cwd=Path(__file__).resolve().parents[1],capture_output=True,check=True)
+  db.chmod(0o600); stat=db.stat(); verifier=PrivatePlannerClaim(str(db),stat.st_dev,stat.st_ino); verifier.file_save_handoff=True
+  factory=lambda:FilexCASTransport({'endpoint':self.origin,'tokenFile':str(self.secret/'npc'/'writer_token'),
+    'schemaVersion':'pds-filex-cas.v1','enabled':True,'projectId':'binari','writerScope':'npc'})
+  svc=WorkflowNpcSprite(verifier,writer_factory=factory,readiness=lambda:True)
+  request_sha=sha(json.dumps(request,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode())
+  def claim(d,split=False):
+   with sqlite3.connect(db) as c:
+    key=f'npc_spritesheet_{d}_quarter'+('_split' if split else '')
+    task=c.execute('SELECT task_id FROM workflow_tasks WHERE task_key=?',(key,)).fetchone()[0]
+    c.execute("UPDATE workflow_tasks SET status='running',updated_at=10 WHERE task_id=?",(task,))
+   return dict(officialRequestId=oid,projectId='binari',taskId=task,claimStamp=10,payloadSha256=request_sha)
+  def complete(c,ref):
+   with sqlite3.connect(db) as conn:conn.execute("UPDATE workflow_tasks SET status='completed',result_ref=?,save_started_at=NULL WHERE task_id=?",(ref,c['taskId']))
+  with sqlite3.connect(db) as conn:self.assertEqual(conn.execute('SELECT count(*) FROM workflow_tasks').fetchone(),(16,))
+  for d in reversed(DIRECTIONS):
+   c=claim(d)
+   r=svc.operate('read',{'claim':c})
+   self.assertEqual(r['reference']['direction'],'center')
+   self.assertEqual(r['reference']['stage'],'original')
+   self.assertEqual(r['v2vItemId'],iid)
+   self.assertEqual(svc.operate('asset',{'claim':c}),plate)
+   self.assertEqual([f['index'] for f in r['v2vFrames']],[0,2,3,5,6,8,10,11,13,14,16,18,19,21,22,24])
+   for f in r['v2vFrames']:
+    self.assertEqual(sha(svc.operate('asset',{'claim':c,'frameIndex':f['index']})),f['sha256'])
+   if d=='nw':
+    with self.assertRaises(ValueError):svc.operate('asset',{'claim':c,'frameIndex':1})
+   final=claim(d,split=True)
+   scaled=png(b'\x09\x14\x33\xff',16,20)
+   a={**atlas('quarter',scaled),'width':16,'height':20,'sourceWidth':16,'sourceHeight':20,'upscaleFactor':4}
+   req={'claim':final,'referenceSha256':sha(plate),'artifacts':[a]}
+   with self.assertRaises(ValueError):svc.operate('publish',req)
+   complete(c,'sprite.transient.'+'f'*64)
+   result=svc.operate('publish',req)
+   m=json.loads((rid/f'spritesheets/{oid}/{d}/quarter/metadata.json').read_bytes())
+   self.assertEqual(m['v2vItemId'],iid)
+   self.assertNotIn('motionPrompt',m)
+   self.assertEqual(m['artifacts']['quarter']['upscaleFactor'],4)
+   complete(final,result['resultRef'])
+  self.assertEqual(svc.operate('result',{'officialRequestId':oid}),{'ok':True,'resultRef':resultref(oid,who)})

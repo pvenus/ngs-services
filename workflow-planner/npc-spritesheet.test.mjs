@@ -86,3 +86,33 @@ test('one SpriteSheet batch can translate, reorder and delete only via three exa
  assert.deepEqual(store.terminalReady(),[]);
  store.close();
 });
+
+test('formal V2V planning yields eight mutually independent two-task lanes',()=>{
+ const {variants,motionPrompt,...common}=payload;
+ const v2v={...common,portraitName:'standard-representative',v2vItemId:'animation.'+'b'.repeat(64)};
+ assert.equal(validateOfficialSubmit({...cmd,payload:v2v}).payload,canonical(v2v));
+ assert.equal(validateVerifiedSpaceSubmit({...cmd,sourceId:'space',payload:v2v}).payload,canonical(v2v));
+ for(const bad of [{variants},{motionPrompt},{v2vItemId:'animation.fixture'},{portraitName:'standard-idle'},{portraitName:'named-../../x'}])
+  assert.throws(()=>validateOfficialSubmit({...cmd,payload:{...v2v,...bad}}),/INVALID/);
+ const run={...row,payload:v2v,payloadSha256:sha(canonical(v2v))};
+ const jobs=buildPlan(run).tasks;
+ assert.equal(jobs.length,16);
+ const store=new PlannerStore(':memory:');
+ store.stage(run);store.acknowledge(officialRequestId);
+ const complete=(id,ref)=>store.db.prepare("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE task_id=?").run(ref,id);
+ for(const [i,d] of spriteDirections.entries()){
+  const [render,split]=jobs.slice(i*2,i*2+2);
+  assert.deepEqual(render.input,{...v2v,direction:d,variant:'quarter'});
+  assert.deepEqual(split.input,render.input);
+  assert.equal(render.type,spriteTask);
+  assert.equal(render.workerType,'image');
+  assert.equal(render.dependsOn,null);
+  assert.equal(split.type,spriteFinish);
+  assert.equal(split.workerType,'postprocess');
+  assert.equal(split.dependsOn,render.id);
+  complete(render.id,'sprite.transient.'+'f'.repeat(64));
+  complete(split.id,spriteResultRef(v2v.npcId,officialRequestId,d,'quarter'));
+ }
+ assert.equal(store.terminalReady().length,1);
+ store.close();
+});

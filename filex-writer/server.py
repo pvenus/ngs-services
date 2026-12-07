@@ -240,7 +240,7 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                     n=self.headers.get('Content-Length','')
                     if (url.query or self.headers.get('Origin') is not None or self.headers.get('Transfer-Encoding') is not None or
                         self.headers.get_all('Content-Length')!=[n] or self.headers.get('Content-Type')!='application/json' or
-                        not n.isascii() or not n.isdecimal() or len(n)>9 or not 0<int(n)<=(96 if url.path.endswith('/sequence-position') else 16)*1024*1024):
+                        not n.isascii() or not n.isdecimal() or len(n)>9 or not 0<int(n)<=(108 if url.path.endswith('/publish') else 96 if url.path.endswith('/sequence-position') else 16)*1024*1024):
                         raise ValueError('NPC SpriteSheet transport')
                     self.connection.settimeout(20)
                     body=self.rfile.read(int(n))

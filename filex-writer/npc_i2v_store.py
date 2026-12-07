@@ -159,16 +159,84 @@ def _new_sprite_handler():
  def keys(obj,names):return type(obj)is dict and set(obj)==set(names.split())
  def canonical(obj):return json.dumps(obj,ensure_ascii=False,allow_nan=False,sort_keys=True,separators=(',',':')).encode()
 
+ V2V=r'animation\.[a-f0-9]{64}'
+ V2V_POSE=r'(?:standard-representative|named-[a-z0-9][a-z0-9_-]{0,47})'
+ V2V_SOURCE='npcId portraitName direction variants v2vItemId'
+
  def validate(r):
-  need(keys(r,REQUEST) and r['schemaVersion']==SCHEMA and r['projectId']=='binari' and matches(ID,r['npcId'])
-       and matches(POSE,r['portraitName']) and r['direction'] in DIR)
-  name=r['name']; prompt=r['motionPrompt']; variants=r['variants']
+  from_v2v=type(r)is dict and 'v2vItemId' in r
+  need(keys(r,REQUEST.replace('motionPrompt','v2vItemId') if from_v2v else REQUEST)
+       and r['schemaVersion']==SCHEMA and r['projectId']=='binari' and matches(ID,r['npcId'])
+       and matches(V2V_POSE if from_v2v else POSE,r['portraitName']) and r['direction'] in DIR)
+  name=r['name']; variants=r['variants']
   need(type(variants)is list and 1<=len(variants)<=2 and all(k in EDITION for k in variants) and len(set(variants))==len(variants)
        and type(name)is str and name and name.strip()==name and len(name.encode('utf-16-le'))<=180
-       and not re.search(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]',name)
-       and type(prompt)is str and prompt and prompt.strip()==prompt and len(prompt.encode('utf-16-le'))<=2000 and len(prompt.encode())<=2000
-       and not re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]',prompt))
+       and not re.search(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]',name))
+  if from_v2v:
+   need(matches(V2V,r['v2vItemId']) and variants==['quarter'])
+  else:
+   prompt=r['motionPrompt']
+   need(type(prompt)is str and prompt and prompt.strip()==prompt and len(prompt.encode('utf-16-le'))<=2000 and len(prompt.encode())<=2000
+        and not re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]',prompt))
   return r
+
+ def checked_bytes(path,limit):
+  size=path.stat().st_size
+  need(0<size<=limit)
+  raw=path.read_bytes()
+  need(len(raw)==size)
+  return raw
+
+ def v2v_metadata(store,npc):
+  meta=json.loads(checked_bytes(store.safe(npc+'/metadata.json'),8*1024*1024))
+  need(meta.get('id')==npc)
+  return meta
+
+ def original_portrait(store,npc,meta,pose,captured_sha=None):
+  need(matches(V2V_POSE,pose))
+  if pose=='standard-representative':
+   aid=meta.get('portraitSets',{}).get('representative',{}).get('portraitAssetId')
+   relative=f'{npc}/assets/portraits/representative/portrait.png'
+  else:
+   key=pose[6:]
+   aid=meta.get('namedPortraits',{}).get(key,{}).get('assetId')
+   relative=f'{npc}/assets/portraits/{key}/image.png'
+  need(matches(HASH+r'\.png',aid))
+  raw=checked_bytes(store.safe(relative),MAX_PNG)
+  digest=sha(raw)
+  need(raw.startswith(PNG) and digest==aid[:-4])
+  if captured_sha is not None and digest!=captured_sha:raise Conflict('NPC SpriteSheet original portrait changed')
+  return {'referencePath':'npcs/'+relative,'sha256':digest,'direction':'center','stage':'original'},raw
+
+ def v2v_source(store,npc,meta,item_id,direction,frame_index=None):
+  need(matches(V2V,item_id) and direction in DIR)
+  item_root=f'{npc}/animation-items/{item_id}'
+  item=json.loads(checked_bytes(store.safe(item_root+'/metadata.json'),128*1024))
+  need(item==meta.get('animationItems',{}).get(item_id) and item.get('id')==item_id and item.get('npcId')==npc
+       and item.get('schemaVersion')=='ngs.npc-animation-item.v1' and item.get('sourcePresentation')=='quarter'
+       and set(item.get('directions',{}))==set(DIR))
+  body=checked_bytes(store.safe(f'{item_root}/raw/{direction}.json'),256*1024)
+  need(sha(body)==item['directions'][direction].get('rawSha256'))
+  manifest=json.loads(body)
+  count,w,h,frames=(manifest[k] for k in ('frameCount','width','height','frames'))
+  need(manifest.get('schemaVersion')=='ngs.animation-native-png-sequence.v1' and manifest.get('npcId')==npc
+       and manifest.get('generationId')==item.get('generationId') and manifest.get('direction')==direction
+       and manifest.get('presetId')==item.get('motion') and type(count)is int and 16<=count<=1000
+       and type(frames)is list and len(frames)==count and all(type(v)is int and 0<v<=4096 for v in (w,h)))
+  indexes=[(i*(count-1)+7)//15 for i in range(16)]
+  def frame(i):
+   spec=frames[i]
+   need(type(spec)is dict and spec.get('index')==i and matches(HASH,spec.get('sha256'))
+        and spec.get('assetId')==spec['sha256']+'.png' and spec.get('mimeType')=='image/png'
+        and type(spec.get('bytes'))is int and 0<spec['bytes']<=MAX_PNG)
+   return {'index':i,'sha256':spec['sha256'],'width':w,'height':h}
+  if frame_index is None:return [frame(i) for i in indexes]
+  need(type(frame_index)is int and frame_index in indexes)
+  spec=frame(frame_index)
+  raw=checked_bytes(store.safe(f'{item_root}/assets/raw/{direction}/raw-{frame_index}.png'),MAX_PNG)
+  need(len(raw)==frames[frame_index]['bytes'] and sha(raw)==spec['sha256']
+       and raw.startswith(PNG+b'\x00\x00\x00\x0dIHDR') and struct.unpack('>II',raw[16:24])==(w,h))
+  return {'frame':spec,'base64':base64.b64encode(raw).decode('ascii')}
 
  def origin(store,npc,pose,direction,variants=('quarter',),*,captured_sha=None):
   # Selection priority is only used when acquiring a source. On publication,
@@ -217,12 +285,14 @@ def _new_sprite_handler():
    need(edited and type(source)is int and 1<=g[-1]<source)
    g=(*g[:-1],source)
   if g in frame_layouts:
-   need('sourceWidth' not in a and 'sourceHeight' not in a)
+   need('sourceWidth' not in a and 'sourceHeight' not in a and 'upscaleFactor' not in a)
    return g
   w,h,c,r,n=g
   sw,sh=a.get('sourceWidth'),a.get('sourceHeight')
+  factor=a.get('upscaleFactor',1)
+  need(type(factor)is int and (factor==1 if 'upscaleFactor' not in a else factor==4 and 0<w<=1024 and 0<h<=1024))
   need((c,r,n)==(4,4,16) and type(sw)is int and type(sh)is int and 4<=sw<=4096 and 4<=sh<=4096 and
-       sw*sh<=8_388_608 and w==sw//4 and h==sh//4)
+       sw*sh<=8_388_608 and w==sw//4*factor and h==sh//4*factor)
   return g
 
  def verified_frame(a,geometry):
@@ -232,12 +302,14 @@ def _new_sprite_handler():
   need(len(raw)==a['bytes'] and sha(raw)==a['sha256'])
   return raw
 
- def verified_artifacts(artifacts,variants):
+ def verified_artifacts(artifacts,variants,*,from_v2v=False):
   need(type(artifacts)is list and len(artifacts)==len(variants))
   content={}; details={}
   for variant,a in zip(variants,artifacts):
+   if from_v2v:need(type(a)is dict and a.get('frameCount')==16 and a.get('upscaleFactor')==4 and 'frames' in a)
    if type(a)is dict and 'frames' in a:
     extra=' sourceWidth sourceHeight' if a.get('frameCount')==16 else ''
+    if from_v2v:extra+=' upscaleFactor'
     need(keys(a,'variant frames width height columns rows frameCount'+extra) and a['variant']==variant)
     g=frame_layout(a)
     need(type(a['frames'])is list and len(a['frames'])==g[-1])
@@ -386,6 +458,16 @@ def _new_sprite_handler():
   need(type(p)is dict and matches(ID,p.get('npcId')))
   npc=p['npcId']
   if op=='source':
+   if 'v2vItemId' in p:
+    need((keys(p,V2V_SOURCE) or keys(p,V2V_SOURCE+' frameIndex') and type(p['frameIndex'])is int)
+         and p['variants']==['quarter'] and matches(V2V_POSE,p['portraitName']))
+    with store.owner_lock(npc):
+     with store.lock():pass
+     meta=v2v_metadata(store,npc)
+     if 'frameIndex' in p:return v2v_source(store,npc,meta,p['v2vItemId'],p['direction'],p['frameIndex'])
+     reference,raw=original_portrait(store,npc,meta,p['portraitName'])
+     frames=v2v_source(store,npc,meta,p['v2vItemId'],p['direction'])
+    return {'reference':reference,'base64':base64.b64encode(raw).decode('ascii'),'v2vFrames':frames}
    need(keys(p,'npcId portraitName direction') or
         (keys(p,'npcId portraitName direction variants') and type(p['variants'])is list and
          1<=len(p['variants'])<=2 and all(v in EDITION for v in p['variants']) and len(set(p['variants']))==len(p['variants'])))
@@ -458,7 +540,8 @@ def _new_sprite_handler():
   request=validate(p['request'])
   direction=request['direction']
   need(request['npcId']==npc and matches(HASH,p['referenceSha256']))
-  content,details=verified_artifacts(p['artifacts'],request['variants'])
+  from_v2v='v2vItemId' in request
+  content,details=verified_artifacts(p['artifacts'],request['variants'],from_v2v=from_v2v)
   need(len(request['variants'])==1)
   variant=request['variants'][0]
   folder=store.safe(root+'/'+direction+'/'+variant)
@@ -471,8 +554,10 @@ def _new_sprite_handler():
     if any(prior.get(k)!=v for k,v in skeleton.items() if k!='artifacts') or prior.get('generationArtifactSha256',sha(canonical(prior['artifacts'])))!=sha(canonical(details)) or prior['reference']['sha256']!=p['referenceSha256']:
      raise Conflict('NPC SpriteSheet direction already published with different bytes')
     return prior
-   reference,_=origin(store,npc,request['portraitName'],direction,request['variants'],
-                      captured_sha=p['referenceSha256'])
+   if from_v2v:
+    reference,_=original_portrait(store,npc,v2v_metadata(store,npc),request['portraitName'],captured_sha=p['referenceSha256'])
+   else:
+    reference,_=origin(store,npc,request['portraitName'],direction,request['variants'],captured_sha=p['referenceSha256'])
    parent=store.safe(root+'/'+direction)
    parent.mkdir(parents=True,exist_ok=True)
    stage=__import__('pathlib').Path(tempfile.mkdtemp(prefix='.spritesheet-pending-',dir=parent))
