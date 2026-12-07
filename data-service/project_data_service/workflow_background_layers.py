@@ -578,7 +578,7 @@ def _operate(op):
 WORKFLOW_ROUTES=(
     ((PATH+'/readiness',),Route(_SERVICE,'GET',_ERRORS,ready_response=lambda ready:
         {'capability':CAP,'createEnabled':bool(ready),'updateEnabled':bool(ready),
-         **({'regenerateEnabled':True,'detailSplitEnabled':True} if ready else {}),
+         **({'regenerateEnabled':True,'detailSplitEnabled':True,'replaceEnabled':True} if ready else {}),
          **({'visionEnabled':True} if ready and ready['visionEnabled'] else {})})),
     ((PATH+'/publish',),Route(_SERVICE,'POST',_ERRORS,limit=2*MAX_BODY,
         artifact=Artifact(WRITER+'/publish',WorkflowBackgroundLayers.publication_claim,
