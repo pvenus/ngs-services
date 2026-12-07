@@ -1433,3 +1433,22 @@ test('historical named portrait registrations are retired by the bounded planner
  assert.equal(read(path).find(r=>r.official_request_id===id).payload_json,body);
  assert.ok(!inbox.workflowList({}).requests.some(row=>row.officialRequestId===id));
 });
+
+test('a restarted named portrait acknowledges completion on its original immutable official request', t=>{
+ const {directory,path}=folder(t);
+ const inbox=openOfficialInbox(directory);t.after(()=>inbox.close());
+ const key='direct-named-portrait-restarted',version='ngs.npc-portrait-add.v3';
+ const original=canonical({schemaVersion:version,projectId:'binari',npcId:'npc.fixture',
+  name:'비영안 족제비 · 아이들',requirements:'기존 요청의 묘사',key:'weasel-idle'});
+ const id='request.official.'+sha(canonical(['request.official.v1','local','binari',key]));
+ const fixtureDb=new DatabaseSync(path);
+ try{fixtureDb.prepare('INSERT INTO official_requests(official_request_id,source_id,project_id,idempotency_key,request_type,schema_version,payload_json,payload_sha256,state,registered_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
+   .run(id,'local','binari',key,'npc.portrait.add',version,original,sha(original),'planned',1);}
+ finally{fixtureDb.close();}
+ assert.deepEqual(inbox.updateStatus({officialRequestId:id,status:'completed'}),{officialRequestId:id,status:'completed'});
+ const row=inbox.list({status:'completed'}).requests.find(row=>row.officialRequestId===id);
+ assert.equal(row.targetName,'비영안 족제비 · 아이들');
+ const persisted=read(path).find(row=>row.official_request_id===id);
+ assert.equal(persisted.payload_json,original);
+ assert.equal(persisted.payload_sha256,sha(original));
+});

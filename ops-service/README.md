@@ -147,3 +147,15 @@ OPS의 **배포 → NGS → Viewer (Mac)** 행에 실행 중인 Viewer 커밋과
 동기화 경계에서 대기하고, 실행본을 교체한 뒤 R2/D1과 실행 버전을 검증합니다.
 다른 팀원의 로컬 Viewer는 바뀌지 않으며, 자동 배포와 전체 배포에는 포함되지 않습니다.
 업데이트 실패 시에도 운영 데이터나 인증 설정을 삭제하지 않습니다.
+
+### Retry an exhausted direct named portrait
+
+On localhost OPS, open the failed request, choose `횟수 초기화`, then
+`재시작`. The old request ID, display name and accepted request payload remain
+unchanged. For an exact exhausted direct portrait created before the current
+contract, restart atomically replaces only the Planner execution projection
+and task input with the current key-free form. The existing image task then
+uses the same worker and PDS path as new requests; the old folder key is
+never used for rendering or saving. No output folders are deleted or moved.
+The operator retry refuses ambiguous, active, cancelled, published, or
+older multi-stage graphs. No new official request is created.
