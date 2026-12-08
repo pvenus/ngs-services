@@ -521,11 +521,16 @@ def _new_sprite_handler():
        keys(c,'basis frames') and type(c['basis'])is list and 1<=len(c['basis'])<=16 and all(matches(HASH,x) for x in c['basis']) and
        type(c['frames'])is list and 1<=len(c['frames'])<=len(c['basis']))
   order=c['frames'];basis=c['basis']
-  need(all(keys(f,'index x y') and type(f['index'])is int and 0<=f['index']<len(basis) and
+  def transformed(f):
+   return f['x'] or f['y'] or f.get('scaleX',100)!=100 or f.get('scaleY',100)!=100
+  def transform_fields(f):
+   return keys(f,'index x y') or (keys(f,'index x y scaleX scaleY') and
+    all(type(f[k]) is int and 25<=f[k]<=400 for k in ('scaleX','scaleY')))
+  need(all(transform_fields(f) and type(f['index'])is int and 0<=f['index']<len(basis) and
        all(type(f[k])is int and abs(f[k])<=1024 for k in ('x','y')) for f in order))
   indexes=[f['index'] for f in order]
-  need(len(set(indexes))==len(indexes) and (indexes!=list(range(len(basis))) or any(f['x'] or f['y'] for f in order)))
-  moved=sorted(f['index'] for f in order if f['x'] or f['y'])
+  need(len(set(indexes))==len(indexes) and (indexes!=list(range(len(basis))) or any(transformed(f) for f in order)))
+  moved=sorted(f['index'] for f in order if transformed(f))
   fingerprint=sha(canonical({k:p[k] for k in ('npcId','officialRequestId','direction','variant','editRequestId','expected','content')}))
   folder=root+'/'+d+'/'+v
   request_id='spritesheet-sequence:'+edit_id

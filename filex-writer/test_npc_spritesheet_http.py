@@ -149,7 +149,7 @@ s.acknowledge(oid);s.close();"""
   # Batch Apply is three separately claimed steps; first two may only stage.
   batch_id='request.official.'+'e'*64
   batch={**edit,'target':{**edit['target'],'path':rel.rsplit('/',1)[0]},
-         'content':{'basis':[sha(rawA)]*15+[sha(relocated)],'frames':[{'index':15,'x':0,'y':0},{'index':0,'x':3,'y':-2}]}}
+         'content':{'basis':[sha(rawA)]*15+[sha(relocated)],'frames':[{'index':15,'x':0,'y':0},{'index':0,'x':0,'y':0,'scaleX':135,'scaleY':80}]}}
   subprocess.run(['node','--input-type=module','-e',stage,str(db),batch_id,json.dumps(batch)],cwd=Path(__file__).resolve().parents[1],capture_output=True,check=True)
   def batch_claim(key,stamp):
    with sqlite3.connect(db) as c:

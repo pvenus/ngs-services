@@ -4613,7 +4613,7 @@
 {
   "id": "npc.animation.spritesheet.frames.position",
   "workerId": "postprocess",
-  "description": "Apply validated X/Y offsets to retained sprite frames, storing private stage data only.",
+  "description": "Apply X/Y offsets and independent horizontal/vertical percent scales to retained sprites on the original transparent canvas, storing private stage data only.",
   "inputs": [
     "receipt-pinned sprite edition, exact frame basis, and requested edits"
   ],

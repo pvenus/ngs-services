@@ -186,6 +186,13 @@ class TitleMetadata:
         return title_storage(provider.title_factory,'publish',{'expected':p['expected'],'state':
             {'id':aid,'officialRequestId':oid,'revision':rev,'content':p['content']}})
 
+def sprite_transform_fields(f):
+    return keys(f,('index','x','y')) or (keys(f,('index','x','y','scaleX','scaleY')) and
+        all(type(f[k]) is int and 25<=f[k]<=400 for k in ('scaleX','scaleY')))
+
+def sprite_transform_changed(f):
+    return f['x'] or f['y'] or f.get('scaleX',100)!=100 or f.get('scaleY',100)!=100
+
 class SpriteSheet:
     def accepts_id(self,mid):
         return match(mid,SPRITE_BATCH) or type(mid)is str and re.fullmatch(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}/spritesheets/request\.official\.[a-f0-9]{64}/(?:n|ne|e|se|s|sw|w|nw)/(?:quarter/frames/raw|pixel/frames/pixel)-(?:[0-9]|1[0-5])\.png',mid) is not None
@@ -195,10 +202,10 @@ class SpriteSheet:
                  all(match(h,r'[a-f0-9]{64}') for h in content['basis']) and type(content['frames'])is list and
                  1<=len(content['frames'])<=len(content['basis']))
             frames=content['frames']
-            need(all(keys(f,('index','x','y')) and type(f['index'])is int and 0<=f['index']<len(content['basis']) and
+            need(all(sprite_transform_fields(f) and type(f['index'])is int and 0<=f['index']<len(content['basis']) and
                      all(type(f[k])is int and abs(f[k])<=1024 for k in ('x','y')) for f in frames))
             idx=[f['index'] for f in frames]
-            need(len(set(idx))==len(idx) and (idx!=list(range(len(content['basis']))) or any(f['x'] or f['y'] for f in frames)))
+            need(len(set(idx))==len(idx) and (idx!=list(range(len(content['basis']))) or any(sprite_transform_changed(f) for f in frames)))
             return
         need(keys(content,('sha256','x','y')) and match(content['sha256'],r'[a-f0-9]{64}') and
              type(content['x'])is int and type(content['y'])is int and abs(content['x'])<=1024 and abs(content['y'])<=1024 and (content['x'] or content['y']))
@@ -451,7 +458,7 @@ class WorkflowFileUpdate(WorkflowCinematic):
                     need(stage=='position' and ('index' in packet)==(op=='asset'))
                     if op=='read':return adapter.sequence(self,oid,p,'context')
                     idx=packet['index']
-                    need(type(idx)is int and any(f['index']==idx and (f['x'] or f['y']) for f in p['content']['frames']))
+                    need(type(idx)is int and any(f['index']==idx and sprite_transform_changed(f) for f in p['content']['frames']))
                     return adapter.sequence(self,oid,p,'asset',idx)
                 need(op=='asset' and 'index' not in packet)
                 return adapter.transact(self,oid,p,'edit-source')

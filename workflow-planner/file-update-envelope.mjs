@@ -13,12 +13,15 @@ export const spriteBatchTargetId=v=>typeof v==='string'&&new RegExp(spriteTarget
 export const spriteTargetId=v=>spriteBatchTargetId(v)||typeof v==='string'&&new RegExp(spriteTargetPattern,'u').test(v)&&(/\/pixel\/frames\/pixel-/.test(v)||/\/quarter\/frames\/raw-/.test(v));
 export const spriteUpdateContent=p=>mapFields(p,['sha256','x','y'])&&typeof p.sha256==='string'&&/^[a-f0-9]{64}$/u.test(p.sha256)&&
  Number.isInteger(p.x)&&Math.abs(p.x)<=1024&&Number.isInteger(p.y)&&Math.abs(p.y)<=1024&&Boolean(p.x||p.y);
+const spriteScale=v=>Number.isInteger(v)&&v>=25&&v<=400;
+const spriteTransformFields=f=>mapFields(f,['index','x','y'])||
+ (mapFields(f,['index','x','y','scaleX','scaleY'])&&spriteScale(f.scaleX)&&spriteScale(f.scaleY));
 const spriteBatchContent=p=>mapFields(p,['basis','frames'])&&Array.isArray(p.basis)&&p.basis.length>=1&&p.basis.length<=16&&
  p.basis.every(h=>typeof h==='string'&&/^[a-f0-9]{64}$/u.test(h))&&Array.isArray(p.frames)&&p.frames.length>=1&&p.frames.length<=p.basis.length&&
- p.frames.every(f=>mapFields(f,['index','x','y'])&&Number.isInteger(f.index)&&0<=f.index&&f.index<p.basis.length&&
+ p.frames.every(f=>spriteTransformFields(f)&&Number.isInteger(f.index)&&0<=f.index&&f.index<p.basis.length&&
   Number.isInteger(f.x)&&Math.abs(f.x)<=1024&&Number.isInteger(f.y)&&Math.abs(f.y)<=1024)&&
  new Set(p.frames.map(f=>f.index)).size===p.frames.length&&
- (p.frames.length!==p.basis.length||p.frames.some((f,i)=>f.index!==i||f.x||f.y));
+ (p.frames.length!==p.basis.length||p.frames.some((f,i)=>f.index!==i||f.x||f.y||(f.scaleX??100)!==100||(f.scaleY??100)!==100));
 const pin=p=>mapFields(p,['revision','officialRequestId'])&&Number.isSafeInteger(p.revision)&&
  p.revision>=1&&p.revision<Number.MAX_SAFE_INTEGER&&officialId(p.officialRequestId);
 
