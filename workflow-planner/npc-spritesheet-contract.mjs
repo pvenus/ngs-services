@@ -28,3 +28,22 @@ export const spritePayloadSchema={type:'object',additionalProperties:false,requi
 export const spriteFinish=spriteType+'.split',spritePixel=spriteType+'.pixel',spriteUpscale=spriteType+'.upscale';
 export const spriteKey=(d,v,finish=false)=>'npc_spritesheet_'+d+'_'+v+(finish===true?'_split':finish?'_'+finish:'');
 export const spriteResultRef=(npcId,oid,d,v)=>'binari/npcs/'+npcId+'/spritesheets/'+oid+(d?'/'+d+'/'+v+'/metadata.json':'');
+
+export const spriteUpscaleType=spriteType+'.upscale',spriteUpscaleSchema='ngs.npc-animation-spritesheet-upscale';
+export const spriteUpscaleKey='npc_spritesheet_upscale';
+const sourceId=/^request\.official\.[a-f0-9]{64}$/u,sha256=/^[a-f0-9]{64}$/u;
+const upscaleFields=['schemaVersion','projectId','npcId','name','sourceItemId','direction','sourceVariant','sourceFrameSha256'];
+export function validateSpriteUpscale(p,project){
+ if(!p||typeof p!=='object'||Array.isArray(p)||Object.keys(p).length!==upscaleFields.length||!upscaleFields.every(k=>Object.hasOwn(p,k))||
+    project!=='binari'||p.projectId!==project||p.schemaVersion!==spriteUpscaleSchema||typeof p.npcId!=='string'||!id.test(p.npcId)||
+    !text(p.name,90)||badName.test(p.name)||typeof p.sourceItemId!=='string'||!sourceId.test(p.sourceItemId)||
+    !spriteDirections.includes(p.direction)||p.sourceVariant!=='quarter'||!Array.isArray(p.sourceFrameSha256)||
+    p.sourceFrameSha256.length!==16||p.sourceFrameSha256.some(h=>typeof h!=='string'||!sha256.test(h)))
+  throw Error('NGS_NPC_SPRITESHEET_UPSCALE_PAYLOAD_INVALID');
+ return p;
+}
+export const spriteUpscalePayloadSchema={type:'object',additionalProperties:false,required:upscaleFields,
+ properties:{schemaVersion:{const:spriteUpscaleSchema},projectId:{const:'binari'},npcId:{type:'string',pattern:id.source},
+ name:{type:'string',minLength:1,maxLength:90}, sourceItemId:{type:'string',pattern:sourceId.source},
+ direction:{enum:spriteDirections},sourceVariant:{const:'quarter'},
+ sourceFrameSha256:{type:'array',minItems:16,maxItems:16,items:{type:'string',pattern:sha256.source}}}};

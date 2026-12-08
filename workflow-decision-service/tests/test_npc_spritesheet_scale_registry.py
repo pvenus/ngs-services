@@ -16,8 +16,13 @@ class SpriteScaleRegistryTest(unittest.TestCase):
             selected=select_workflow({'requestType':family,'mode':'aggregate','request':request},lambda:(registry,'repo fixture'))
             return [(stage['id'].removeprefix(family+'.'),stage['workerId']) for stage in selected['stages']]
         self.assertEqual(stages(dict(common,portraitName='standard-representative',v2vItemId='animation.'+'a'*64)),
-                         [('render','image'),('upscale','upscale')])
+                         [('render','image'),('split','postprocess')])
         self.assertEqual(stages(dict(common,portraitName='standard-idle',variants=['quarter'],motionPrompt='Walk.')),
                          [('render','image'),('split','postprocess')])
         self.assertEqual(stages(dict(common,portraitName='standard-idle',variants=['pixel'],motionPrompt='Walk.')),
                          [('render','image'),('pixel','postprocess'),('split','postprocess')])
+        upscale=family+'.upscale'
+        p=dict(common,schemaVersion='ngs.npc-animation-spritesheet-upscale',sourceItemId='request.official.'+'b'*64,
+               direction='se',sourceVariant='quarter',sourceFrameSha256=['c'*64]*16)
+        selected=select_workflow({'requestType':upscale,'mode':'single','request':p},lambda:(registry,'repo fixture'))
+        self.assertEqual([(x['id'],x['workerId']) for x in selected['stages']],[(upscale,'upscale')])

@@ -862,8 +862,9 @@ def serve(storage_root: Path, host: str, port: int):
             activation=lambda:active_assembly_prop_runtime(planner.path))
         from .workflow_npc_i2v import WorkflowNpcI2v
         server.workflow_npc_i2v=WorkflowNpcI2v(planner)
-        from .workflow_npc_spritesheet import WorkflowNpcSprite
+        from .workflow_npc_spritesheet import WorkflowNpcSprite,WorkflowNpcSpriteUpscale
         server.workflow_npc_spritesheet=WorkflowNpcSprite(planner)
+        server.workflow_npc_spritesheet_upscale=WorkflowNpcSpriteUpscale(planner)
         from .workflow_npc_spritesheet_redraw import WorkflowNpcSpriteRedraw
         server.workflow_npc_spritesheet_redraw=WorkflowNpcSpriteRedraw(planner)
         from .workflow_cinematic_sequence import WorkflowCinematicSequence

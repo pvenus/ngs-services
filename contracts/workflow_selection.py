@@ -54,7 +54,7 @@ def select_workflow(payload,snapshot):
             if 'v2vItemId' in request:
                 ids=v2v
             else:
-                excluded=set(v2v[1:])
+                excluded=set()
                 if 'pixel' not in request['variants']:
                     excluded.add('npc.animation.spritesheet.pixel')
                 ids=[i for i in ids if i not in excluded]

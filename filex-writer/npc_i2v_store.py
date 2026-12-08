@@ -125,7 +125,8 @@ def remove_i2v(store,command):
   return result
 
 
-# NPC SpriteSheet workflow, isolated from the I2V constants and handlers above.
+# Read-only verifier for already published automatic V2V scale ladders.
+# Neither the planner nor Filex can produce new multi-tier results.
 SCALE_TIERS = (1, 2, 4, 8)
 SCALE_FILES = ('preview', *(f'frame-{i}' for i in range(16)))
 SCALE_HASH = re.compile(r'[0-9a-f]{64}')
@@ -159,28 +160,6 @@ def scale_check_png(content, scale, name, digest):
     scale_require(hashlib.sha256(content).hexdigest() == digest, 'SPRITE_SCALE_ASSET_HASH')
 
 
-def scale_write_asset(store, parent, public, *, scale, name, digest, content):
-    path = scale_file_name(scale, name, digest)
-    scale_check_png(content, scale, name, digest)
-    if public.exists():
-        scale_require((public / path).is_file(), 'SPRITE_SCALE_PUBLISHED_CONFLICT')
-        scale_check_png((public / path).read_bytes(), scale, name, digest)
-    else:
-        target = parent / path
-        if target.exists():
-            scale_check_png(target.read_bytes(), scale, name, digest)
-        else:
-            from media_validation import png
-            png(content)
-            store.write(target, content)
-        # This exact logical slot may have different bytes after a deterministic
-        # retry. Only the newly acknowledged content can be taken public.
-        for shadow in target.parent.glob(name+'-*.png'):
-            if shadow != target and re.fullmatch(re.escape(name)+r'-[a-f0-9]{64}\.png',shadow.name):
-                shadow.unlink()
-    return {'scale': scale, 'name': name, 'sha256': digest, 'bytes': len(content)}
-
-
 def scale_verify_levels(folder, artifact):
     scale_require(type(artifact) is dict and set(artifact) ==
             {'columns', 'rows', 'frameCount', 'sourceWidth', 'sourceHeight', 'scaleLevels'}
@@ -201,22 +180,6 @@ def scale_verify_levels(folder, artifact):
             scale_require(path.is_file() and path.stat().st_size == info['bytes'] <= limit,
                     'SPRITE_SCALE_ASSET_MISSING')
             scale_check_png(path.read_bytes(), scale, name, info['sha256'])
-
-
-def scale_commit(store, stage, public, record, canonical):
-    """Under the NPC owner lock, publish once all 68 fixed assets are verified."""
-    if public.exists():
-        scale_require((public / 'metadata.json').read_bytes() == canonical(record), 'SPRITE_SCALE_PUBLISHED_CONFLICT')
-        scale_verify_levels(public, record['artifacts']['quarter'])
-        return
-    scale_verify_levels(stage, record['artifacts']['quarter'])
-    store.write(stage / 'metadata.json', canonical(record))
-    os.rename(stage, public)
-    fd = os.open(public.parent, os.O_RDONLY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
 
 
 def _new_sprite_handler():
@@ -383,7 +346,7 @@ def _new_sprite_handler():
   w,h,c,r,n=g
   sw,sh=a.get('sourceWidth'),a.get('sourceHeight')
   factor=a.get('upscaleFactor',1)
-  need(type(factor)is int and (factor==1 if 'upscaleFactor' not in a else factor==4 and 0<w<=1024 and 0<h<=1024))
+  need(type(factor)is int and (factor==1 if 'upscaleFactor' not in a else (factor==4 and 0<w<=1024 and 0<h<=1024 or factor==2 and (sw,sh,w,h)==(2048,2048,1024,1024))))
   need((c,r,n)==(4,4,16) and type(sw)is int and type(sh)is int and 4<=sw<=4096 and 4<=sh<=4096 and
        sw*sh<=8_388_608 and w==sw//4*factor and h==sh//4*factor)
   return g
@@ -395,14 +358,18 @@ def _new_sprite_handler():
   need(len(raw)==a['bytes'] and sha(raw)==a['sha256'])
   return raw
 
- def verified_artifacts(artifacts,variants,*,from_v2v=False):
+ def verified_artifacts(artifacts,variants,*,from_v2v=False,explicit_upscale=False):
   need(type(artifacts)is list and len(artifacts)==len(variants))
   content={}; details={}
   for variant,a in zip(variants,artifacts):
-   if from_v2v:need(type(a)is dict and a.get('frameCount')==16 and a.get('upscaleFactor')==4 and 'frames' in a)
+   if from_v2v or explicit_upscale:
+    need(type(a)is dict and tuple(a.get(k) for k in geometry_fields)==
+         ((1024,1024,4,4,16) if explicit_upscale else (512,512,4,4,16))
+         and (a.get('sourceWidth'),a.get('sourceHeight'))==(2048,2048) and 'frames' in a
+         and (a.get('upscaleFactor')==2 if explicit_upscale else 'upscaleFactor' not in a))
    if type(a)is dict and 'frames' in a:
     extra=' sourceWidth sourceHeight' if a.get('frameCount')==16 else ''
-    if from_v2v:extra+=' upscaleFactor'
+    if explicit_upscale:extra+=' upscaleFactor'
     need(keys(a,'variant frames width height columns rows frameCount'+extra) and a['variant']==variant)
     g=frame_layout(a)
     need(type(a['frames'])is list and len(a['frames'])==g[-1])
@@ -424,33 +391,93 @@ def _new_sprite_handler():
  def media_name(record,variant):
   return (variant+'-'+record['artifacts'][variant]['sha256']+'.png') if record.get('edit') else variant+'.png'
 
- def scale_storage(store,op,p,root,npc,oid):
-  suffix=' scale name sha256 bytes base64' if op=='scale-stage' else ' artifact'
-  need(keys(p,'npcId officialRequestId request referenceSha256'+suffix))
-  request=validate(p['request'])
-  need(request['npcId']==npc and 'v2vItemId' in request and request['variants']==['quarter'] and matches(HASH,p['referenceSha256']))
-  direction=request['direction']
-  folder=store.safe(root+'/'+direction+'/quarter')
-  stage=store.safe('.locks/spritesheet-scales-'+npc+'-'+oid+'-'+direction)
+ UPSCALE_REQUEST='schemaVersion projectId npcId name sourceItemId direction sourceVariant sourceFrameSha256'
+
+ def upscale_storage(store,op,p,root,npc,oid):
+  extra={'upscale-source':'','upscale-asset':' manifestSha256 index','upscale-publish':' manifestSha256 artifact','upscale-result':''}
+  need(op in extra and keys(p,'npcId officialRequestId request'+extra[op]))
+  request=p['request']
+  need(keys(request,UPSCALE_REQUEST) and request['schemaVersion']=='ngs.npc-animation-spritesheet-upscale'
+       and request['projectId']=='binari' and request['npcId']==npc
+       and type(request['name']) is str and 0<len(request['name'].encode('utf-16-le'))<=180 and request['name'].strip()==request['name']
+       and not re.search(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]',request['name'])
+       and request['direction'] in DIR and request['sourceVariant']=='quarter'
+       and matches(OID,request['sourceItemId']) and request['sourceItemId']!=oid
+       and type(request['sourceFrameSha256']) is list and len(request['sourceFrameSha256'])==16
+       and all(matches(HASH,h) for h in request['sourceFrameSha256']))
+  src,d,v=(request[k] for k in ('sourceItemId','direction','sourceVariant'))
+  folder=store.safe(root+'/'+d+'/'+v)
+  source=f'{npc}/spritesheets/{src}/{d}/{v}'
   with store.owner_lock(npc):
    with store.lock():pass
-   if op=='scale-stage':
-    need(type(p['bytes'])is int and 57<=p['bytes']<=17*1024*1024 and type(p['base64'])is str and len(p['base64'])==4*((p['bytes']+2)//3))
-    raw=base64.b64decode(p['base64'],validate=True)
-    need(len(raw)==p['bytes'])
-    return scale_write_asset(store,stage,folder,scale=p['scale'],name=p['name'],digest=p['sha256'],content=raw)
-   artifact=p['artifact']
-   identity={**request,'schemaVersion':RESULT,'officialRequestId':oid,'fps':16,'artifacts':{'quarter':artifact}}
-   if folder.exists():
-    record=read_one(store,npc,oid,direction,'quarter')
-    if any(record.get(k)!=v for k,v in identity.items()) or record['reference']['sha256']!=p['referenceSha256']:
-     raise Conflict('NPC SpriteSheet direction already published with different bytes')
-    return record
-   reference,_=original_portrait(store,npc,v2v_metadata(store,npc),request['portraitName'],captured_sha=p['referenceSha256'])
-   folder.parent.mkdir(parents=True,exist_ok=True)
-   record={**identity,'reference':reference,'publishedAt':datetime.datetime.now(datetime.timezone.utc).isoformat()}
-   scale_commit(store,stage,folder,record,canonical)
-   return record
+   if op=='upscale-result' or op=='upscale-publish' and folder.exists():
+    result=read_one(store,npc,oid,d,v)
+    proof=result.get('upscaleSource')
+    need(keys(proof,'itemId direction variant manifestSha256') and proof['itemId']==src and proof['direction']==d and proof['variant']==v
+         and matches(HASH,proof['manifestSha256']) and result['name']==request['name']
+         and result.get('upscaleRequestSha256')==sha(canonical(request)))
+    if op=='upscale-publish':
+     _,details=verified_artifacts([p['artifact']],[v],explicit_upscale=True)
+     if proof['manifestSha256']!=p['manifestSha256'] or result.get('generationArtifactSha256')!=sha(canonical(details)):
+      raise Conflict('NPC SpriteSheet upscale already published with different bytes')
+    return result
+   # Verify the metadata under the exact NPC writer lock. Never silently use the
+   # latest edition when a redraw or frame reorder invalidates the supplied pin.
+   record=json.loads(store.safe(source+'/metadata.json').read_bytes())
+   need(record.get('schemaVersion')==RESULT and record.get('projectId')=='binari'
+        and record.get('npcId')==npc and record.get('officialRequestId')==src and record.get('direction')==d
+        and record.get('variants')==[v] and matches(V2V,record.get('v2vItemId'))
+        and not record.get('upscaleSource'))
+   spec=record['artifacts'][v]
+   need(frame_layout(spec,edited=True)==(512,512,4,4,16) and spec['frameCount']==16
+        and (spec.get('sourceWidth'),spec.get('sourceHeight'))==(2048,2048)
+        and spec.get('upscaleFactor',1)==1 and type(spec.get('frames')) is list and len(spec['frames'])==16)
+   entries=spec['frames']
+   need(all(type(f)is dict and matches(HASH,f.get('sha256')) and type(f.get('bytes'))is int and 0<f['bytes']<=MAX_PNG for f in entries))
+   if [f['sha256'] for f in entries]!=request['sourceFrameSha256']:
+    raise Conflict('NPC_SPRITESHEET_UPSCALE_SOURCE_CHANGED')
+   pin=sha(canonical(record))
+   if op!='upscale-source' and p['manifestSha256']!=pin:
+    raise Conflict('NPC_SPRITESHEET_UPSCALE_SOURCE_CHANGED')
+   def frame_at(i):
+    f=entries[i]
+    path=store.safe(source+'/'+frame_name(v,i))
+    need(path.is_file() and path.stat().st_size==f['bytes'])
+    raw=checked_png(path.read_bytes(),(512,512))
+    if sha(raw)!=f['sha256']:raise Conflict('NPC_SPRITESHEET_UPSCALE_SOURCE_CHANGED')
+    return raw
+   if op=='upscale-asset':
+    i=p['index']
+    need(type(i)is int and 0<=i<16)
+    return {'base64':base64.b64encode(frame_at(i)).decode('ascii')}
+   for i in range(16):frame_at(i)
+   if op=='upscale-source':
+    return {'manifestSha256':pin,'frames':[{'index':i,'sha256':f['sha256'],'bytes':f['bytes'],'width':512,'height':512} for i,f in enumerate(entries)]}
+   content,details=verified_artifacts([p['artifact']],[v],explicit_upscale=True)
+   result={k:record[k] for k in ('schemaVersion','projectId','npcId','direction','variants','fps','reference','v2vItemId','portraitName')}
+   result.update(officialRequestId=oid,name=request['name'],artifacts=details,generationArtifactSha256=sha(canonical(details)),
+    publishedAt=datetime.datetime.now(datetime.timezone.utc).isoformat(),upscaleRequestSha256=sha(canonical(request)),
+    upscaleSource={'itemId':src,'direction':d,'variant':v,'manifestSha256':pin})
+   atomic_direction(store,folder,content,result)
+   return result
+
+ def atomic_direction(store,folder,content,record):
+  parent=folder.parent
+  parent.mkdir(parents=True,exist_ok=True)
+  stage=__import__('pathlib').Path(tempfile.mkdtemp(prefix='.spritesheet-pending-',dir=parent))
+  try:
+   for variant,raw in content.items():
+    if type(raw)is list:
+     (stage/'frames').mkdir()
+     for i,frame in enumerate(raw):store.write(stage/frame_name(variant,i),frame)
+    else:store.write(stage/(variant+'.png'),raw)
+   store.write(stage/'metadata.json',canonical(record))
+   os.rename(stage,folder)
+   fd=os.open(parent,os.O_RDONLY)
+   try:os.fsync(fd)
+   finally:os.close(fd)
+  finally:
+   if stage.exists():shutil.rmtree(stage)
 
  def read_one(store,npc,oid,direction,variant=None):
   root=f'{npc}/spritesheets/{oid}/{direction}'+(f'/{variant}' if variant else '')
@@ -600,7 +627,7 @@ def _new_sprite_handler():
    return {'reference':reference,'base64':base64.b64encode(raw).decode('ascii')}
   oid=p.get('officialRequestId');need(matches(OID,oid))
   root=f'{npc}/spritesheets/{oid}'
-  if op in ('scale-stage','scale-commit'):return scale_storage(store,op,p,root,npc,oid)
+  if op in ('upscale-source','upscale-asset','upscale-publish','upscale-result'):return upscale_storage(store,op,p,root,npc,oid)
   if op.startswith('sequence-'):return sequence(store,op,p,root)
   if op in redraw_ops:return redraw(store,root,op,p)
   if op in ('edit','edit-read','edit-source'):
@@ -667,7 +694,6 @@ def _new_sprite_handler():
   direction=request['direction']
   need(request['npcId']==npc and matches(HASH,p['referenceSha256']))
   from_v2v='v2vItemId' in request
-  need(not from_v2v)
   content,details=verified_artifacts(p['artifacts'],request['variants'],from_v2v=from_v2v)
   need(len(request['variants'])==1)
   variant=request['variants'][0]
@@ -685,24 +711,9 @@ def _new_sprite_handler():
     reference,_=original_portrait(store,npc,v2v_metadata(store,npc),request['portraitName'],captured_sha=p['referenceSha256'])
    else:
     reference,_=origin(store,npc,request['portraitName'],direction,request['variants'],captured_sha=p['referenceSha256'])
-   parent=store.safe(root+'/'+direction)
-   parent.mkdir(parents=True,exist_ok=True)
-   stage=__import__('pathlib').Path(tempfile.mkdtemp(prefix='.spritesheet-pending-',dir=parent))
    now=datetime.datetime.now(datetime.timezone.utc).isoformat()
    record={**skeleton,'reference':reference,'publishedAt':now,'generationArtifactSha256':sha(canonical(details))}
-   try:
-    for variant,raw in content.items():
-     if type(raw)is list:
-      (stage/'frames').mkdir()
-      for i,frame in enumerate(raw):store.write(stage/frame_name(variant,i),frame)
-     else:store.write(stage/(variant+'.png'),raw)
-    store.write(stage/'metadata.json',canonical(record))
-    os.rename(stage,folder)
-    fd=os.open(parent,os.O_RDONLY)
-    try:os.fsync(fd)
-    finally:os.close(fd)
-   finally:
-    if stage.exists():shutil.rmtree(stage)
+   atomic_direction(store,folder,content,record)
    return record
 
  return call

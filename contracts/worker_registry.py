@@ -189,11 +189,12 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        policy.get('apply')!='authorized-mutation'):raise ValueError('LAYA_BACKGROUND_V2_ADAPTER_CONTRACT')
   elif action['id'] in ('npc.animation.spritesheet.render','npc.animation.spritesheet.pixel','npc.animation.spritesheet.split','npc.animation.spritesheet.upscale'):
    render,pixel,finish,upscale=('npc.animation.spritesheet.'+stage for stage in ('render','pixel','split','upscale'))
-   expected={render:('image',16,[]),pixel:('postprocess',0,[render]),finish:('postprocess',0,[render]),upscale:('upscale',24,[render])}[action['id']]
+   expected={render:('image',16,[]),pixel:('postprocess',0,[render]),finish:('postprocess',0,[render]),upscale:('upscale',1,[])}[action['id']]
    if ((worker,action.get('modelCalls'),action.get('dependsOn'))!=expected or
-       action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','const':'ngs.npc-animation-spritesheet.v1'} or
-       registry['requestTypes'].get('npc.animation.spritesheet',{}).get('stageIds')!=[render,pixel,finish,upscale] or
-       registry['requestTypes']['npc.animation.spritesheet'].get('v2vStages')!=[render,upscale] or
+       action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','const':'ngs.npc-animation-spritesheet-upscale' if action['id']==upscale else 'ngs.npc-animation-spritesheet.v1'} or
+       registry['requestTypes'].get('npc.animation.spritesheet',{}).get('stageIds')!=[render,pixel,finish] or
+       registry['requestTypes']['npc.animation.spritesheet'].get('v2vStages')!=[render,finish] or
+       registry['requestTypes'].get(upscale,{}).get('stageIds')!=[upscale] or
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_NPC_SPRITESHEET_ADAPTER_CONTRACT')

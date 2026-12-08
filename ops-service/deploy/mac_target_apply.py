@@ -59,7 +59,7 @@ LABEL_PID = re.compile(r'^\s*pid = ([1-9][0-9]*)\s*$', re.MULTILINE)
 
 
 UPSCALE_TASK_TYPES=('media.frames.upscale','cinematic.sequence.upscale','background.animation.upscale',
-                    'npc.animation.scale-up','npc.animation-render-upscale')
+                    'npc.animation.scale-up','npc.animation-render-upscale','npc.animation.spritesheet.upscale')
 
 
 def upscale_running(db):

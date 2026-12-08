@@ -4,7 +4,7 @@ import {layerTypes,layerSchemas,layerImageType,validateLayer} from './background
 import {storyTypes,storySchemas,validateStory} from './story-contract.mjs';
 import {actorTypes,actorSchemas,validateActor} from './actor-contract.mjs';
 import {redrawType,redrawSchema,validateRedraw} from "./npc-spritesheet-redraw.mjs";
-import {spriteType,spriteSchema,validateSprite} from './npc-spritesheet-contract.mjs';
+import {spriteType,spriteSchema,validateSprite,spriteUpscaleType,spriteUpscaleSchema,validateSpriteUpscale} from './npc-spritesheet-contract.mjs';
 import {npcI2vType,npcI2vSchema,validateNpcI2v} from './npc-i2v-contract.mjs';
 import {ttsTypes,ttsSchema,validateTts} from './audio-tts-envelope.mjs';
 import {npcScaleTypes,npcScaleSchema,canonicalNpcScale} from './npc-animation-scale-envelope.mjs';
@@ -46,6 +46,7 @@ const workflowFamilies=new Map([
  ...actorTypes.map((type,i)=>[type,{schemas:[actorSchemas[i]],validate:v=>validateActor(v,type)}]),
  [redrawType,{schemas:[redrawSchema],validate:validateRedraw}],
  [spriteType,{schemas:[spriteSchema],validate:(p,project)=>canonical(validateSprite(p,project))}],
+ [spriteUpscaleType,{schemas:[spriteUpscaleSchema],validate:(p,project)=>canonical(validateSpriteUpscale(p,project))}],
  [npcI2vType,{schemas:[npcI2vSchema],validate:(p,project)=>canonical(validateNpcI2v(p,project))}],
   ...ttsTypes.map(type=>[type,{schemas:[ttsSchema[type]],validate:(p,project)=>validateTts(p,project,type)}]),
  ...npcScaleTypes.map(type=>[type,{schemas:[npcScaleSchema],validate:(body,project)=>canonicalNpcScale(body,project,type)}]),
@@ -108,7 +109,7 @@ function validateSubmit(value,sourceId,allowedType){
   payloadSha256:sha(payload),schemaVersion:value.payload.schemaVersion,
   ...(kind===npcRequestType?
    {npcId:value.payload.character.npcId,npcSlug:value.payload.character.slug}:
-   [spriteType,npcI2vType,npcAnimationGenerateType,npcAnimationRegenerateType,...npcScaleTypes].includes(kind)?{npcId:value.payload.npcId}:
+   [spriteType,spriteUpscaleType,npcI2vType,npcAnimationGenerateType,npcAnimationRegenerateType,...npcScaleTypes].includes(kind)?{npcId:value.payload.npcId}:
    kind===conceptCategoryRequestType?{categoryId:value.payload.categoryId}:{})};
 }
 

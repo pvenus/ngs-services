@@ -279,6 +279,17 @@ def validate_route_request(request, contract):
       not scale_match(r'request\.official\.[a-f0-9]{64}',pins['officialRequestId']) or
       not scale_match(r'[a-f0-9]{64}',pins['sha256']) or type(request.get('pixelPostprocess')) is not bool or
       kind=='npc-animation-scale-up' and request['pixelPostprocess']):fail()
+ elif kind=='npc-spritesheet-upscale':
+  def match(pattern,value):return type(value) is str and re.fullmatch(pattern,value) is not None
+  hashes=request.get('sourceFrameSha256')
+  if (set(request)!=set('schemaVersion projectId npcId name sourceItemId direction sourceVariant sourceFrameSha256'.split())
+      or request.get('schemaVersion')!='ngs.npc-animation-spritesheet-upscale'
+      or not match(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}',request.get('npcId'))
+      or not text(request.get('name')) or len(request['name'].encode('utf-16-le'))>180
+      or request['name']!=request['name'].strip() or re.search(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]',request['name'])
+      or not match(r'request\.official\.[a-f0-9]{64}',request.get('sourceItemId'))
+      or request.get('direction') not in ('n','ne','e','se','s','sw','w','nw') or request.get('sourceVariant')!='quarter'
+      or type(hashes)is not list or len(hashes)!=16 or not all(match(r'[a-f0-9]{64}',h) for h in hashes)):fail()
  elif kind=='npc-spritesheet-frame-redraw':
   target,expected,content=(request.get(k) for k in ('target','expected','content'))
   def exact(value,fields):return type(value)is dict and set(value)==set(fields.split())

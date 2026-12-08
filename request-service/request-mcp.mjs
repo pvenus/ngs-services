@@ -3,7 +3,7 @@ import {requestType as adaptiveLayerType, schemaVersion as adaptiveLayerSchema, 
 import {assemblyPropTypes,assemblyPropJsonSchemas,assemblyPropInvalid,assemblyPropUnavailable} from './prop-assembly-envelope.mjs';
 import {layerPublicTypes,layerTypes,layerImageType,layerJsonSchemas,layerPlannerSubmitTool,layerPlannerToolSchema,layerInvalid,layerUnavailable,layerChildUnauthorized} from './background-layer-envelope.mjs';
 import {redrawType,redrawPayloadSchema} from "./npc-spritesheet-redraw.mjs";
-import {spriteType,spritePayloadSchema} from './npc-spritesheet-contract.mjs';
+import {spriteType,spritePayloadSchema,spriteUpscaleType,spriteUpscalePayloadSchema} from './npc-spritesheet-contract.mjs';
 import {npcI2vType,npcI2vPayloadSchema} from './npc-i2v-contract.mjs';
 import {ttsVoiceType,ttsDialogueType,ttsPayload} from './audio-tts-envelope.mjs';
 import {npcScaleTypes} from './npc-animation-scale-envelope.mjs';
@@ -404,7 +404,7 @@ function addPropFamily(tool,kind,payload){
   requestType:{enum:[...tool.inputSchema.properties.requestType.enum,kind]}},
   oneOf:[...tool.inputSchema.oneOf,{properties:{requestType:{const:kind},payload}}]}};
 }
-export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnabled=false,propImageReadiness,propGenerateEnabled=false,propGenerateMotionEnabled=false,propAnimationEnabled=propGenerateMotionEnabled,propAnimationReadiness,propMutationsEnabled=false,propPackageReadiness,cinematicEnabled=false,cinematicReadiness,cinematicSourceReadiness,cinematicLegacyAdmission=true,cinematicSequenceReadiness,cinematicSequenceSourceReadiness,cinematicPlaybackReadiness,cinematicPlaybackTargetReadiness,cinematicOperationReadiness,backgroundAnimationReferencesReadiness,fileDeleteReadiness,ttsVoiceReadiness,ttsDialogueReadiness,npcI2vReadiness,npcSpriteReadiness,npcSpriteRedrawReadiness,backgroundLayerReadiness,assemblyPropReadiness}={}){
+export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnabled=false,propImageReadiness,propGenerateEnabled=false,propGenerateMotionEnabled=false,propAnimationEnabled=propGenerateMotionEnabled,propAnimationReadiness,propMutationsEnabled=false,propPackageReadiness,cinematicEnabled=false,cinematicReadiness,cinematicSourceReadiness,cinematicLegacyAdmission=true,cinematicSequenceReadiness,cinematicSequenceSourceReadiness,cinematicPlaybackReadiness,cinematicPlaybackTargetReadiness,cinematicOperationReadiness,backgroundAnimationReferencesReadiness,fileDeleteReadiness,ttsVoiceReadiness,ttsDialogueReadiness,npcI2vReadiness,npcSpriteReadiness,npcSpriteUpscaleReadiness,npcSpriteRedrawReadiness,backgroundLayerReadiness,assemblyPropReadiness}={}){
  if(!allowed(req,req.socket.localPort))return send(res,403,{error:'REQUEST_MCP_LOOPBACK_REQUIRED'});
  if(req.url!=='/mcp')return send(res,404,{error:'NOT_FOUND'});
  if(req.method!=='POST')return send(res,405,{error:'REQUEST_MCP_POST_ONLY'},{Allow:'POST'});
@@ -445,6 +445,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
   for(const type of layerPublicTypes)if(await layerReady(type))submit=addPropFamily(submit,type,layerJsonSchemas[type]);
   if(await layerReady(adaptiveLayerType))submit=addPropFamily(submit,adaptiveLayerType,adaptiveRequestJsonSchema);
   if(await npcSpriteReadiness?.()===true)submit=addPropFamily(submit,spriteType,spritePayloadSchema);
+  if(await npcSpriteUpscaleReadiness?.()===true)submit=addPropFamily(submit,spriteUpscaleType,spriteUpscalePayloadSchema);
   if(await npcSpriteRedrawReadiness?.()===true)submit=addPropFamily(submit,redrawType,redrawPayloadSchema);
   if(await npcI2vReadiness?.()===true)submit=addPropFamily(submit,npcI2vType,npcI2vPayloadSchema);
   if(await voiceReady())submit=addPropFamily(submit,ttsVoiceType,ttsPayload[ttsVoiceType]);
@@ -496,6 +497,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
   if((site||params.name===submitTool)&&layerTypes.includes(args?.requestType)&&
    (!layerPublicTypes.includes(args.requestType)||!await layerReady(args.requestType)))throw Error(layerUnavailable);
   if(args?.requestType===redrawType&&(site||params.name===submitTool)&&await npcSpriteRedrawReadiness?.()!==true)throw Error('NGS_NPC_SPRITESHEET_FRAME_REDRAW_UNAVAILABLE');
+  if(args?.requestType===spriteUpscaleType&&(site||params.name===submitTool)&&await npcSpriteUpscaleReadiness?.()!==true)throw Error('NGS_NPC_SPRITESHEET_UPSCALE_UNAVAILABLE');
   if(args?.requestType===spriteType&&(site||params.name===submitTool)&&await npcSpriteReadiness?.()!==true)throw Error('NGS_NPC_SPRITESHEET_UNAVAILABLE');
   if((site||params.name===submitTool)&&args?.requestType===npcI2vType&&await npcI2vReadiness?.()!==true)throw Error('NGS_NPC_I2V_UNAVAILABLE');
   if((site||params.name===submitTool)&&(args?.requestType===ttsVoiceType&&!await voiceReady()||args?.requestType===ttsDialogueType&&!await dialogueReady()))throw Error('NGS_AUDIO_TTS_UNAVAILABLE');

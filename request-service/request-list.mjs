@@ -1,7 +1,7 @@
 import {assemblyPropGenerate,assemblyPropRevise} from './prop-assembly-envelope.mjs';
 import {requestType as adaptiveLayerType} from '../workflow-planner/adaptive-background-plan.mjs';
 import {layerTypes,layerCreateType,layerUpdateType,layerImageType} from './background-layer-envelope.mjs';
-import {spriteType} from './npc-spritesheet-contract.mjs';
+import {spriteType,spriteUpscaleType} from './npc-spritesheet-contract.mjs';
 import {npcI2vType} from './npc-i2v-contract.mjs';
 import {ttsVoiceType,ttsDialogueType} from './audio-tts-envelope.mjs';
 import {npcScaleTypes} from './npc-animation-scale-envelope.mjs';
@@ -76,6 +76,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${propRegenerateType}' THEN json_extract(payload_json,'$.propId')
    WHEN '${propScaleType}' THEN json_extract(payload_json,'$.propId')
    WHEN '${spriteType}' THEN json_extract(payload_json,'$.npcId')
+   WHEN '${spriteUpscaleType}' THEN json_extract(payload_json,'$.npcId')
    WHEN '${npcI2vType}' THEN json_extract(payload_json,'$.npcId')
    WHEN '${propAnimationType}' THEN json_extract(payload_json,'$.propId')
    WHEN '${cinematicType}' THEN official_request_id
@@ -153,6 +154,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${propRegenerateType}' THEN '프랍 재생성'
    WHEN '${propScaleType}' THEN '프랍 배율 생성'
    WHEN '${spriteType}' THEN 'NPC SpriteSheet 애니메이션'
+   WHEN '${spriteUpscaleType}' THEN 'NPC 스프라이트 시트 2배 업스케일'
    WHEN '${npcI2vType}' THEN 'NPC I2V 애니메이션'
    WHEN '${propAnimationType}' THEN '프랍 애니메이션 추가'
    WHEN '${cinematicType}' THEN '시네마틱 영상 생성'

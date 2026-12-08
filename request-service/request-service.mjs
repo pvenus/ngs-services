@@ -1,6 +1,6 @@
 import {assemblyPropReadiness as liveAssemblyPropReadiness} from './prop-assembly-readiness.mjs';
 import {backgroundLayerReadiness,verifyBackgroundLayerChild} from './background-layer-readiness.mjs';
-import {npcSpriteRedrawReady,npcSpriteReady,npcI2vReady} from './cinematic-readiness.mjs';
+import {npcSpriteRedrawReady,npcSpriteReady,npcSpriteUpscaleReady,npcI2vReady} from './cinematic-readiness.mjs';
 import {ttsVoiceReady,ttsDialogueReady} from './audio-tts-readiness.mjs';
 import {createServer} from 'node:http';
 import {pathToFileURL} from 'node:url';
@@ -20,7 +20,7 @@ export function configuration(env){
  const readSpaceRequest=configureSpaceMachineReader(env);
  return {directory,...(readSpaceRequest?{readSpaceRequest}:{})};
 }
-export function createRequestService({directory,readSpaceRequest,propImageEnabled=false,propImageReadiness,propGenerateEnabled=false,propGenerateMotionEnabled=false,propAnimationEnabled=false,propAnimationReadiness,propMutationsEnabled=false,propPackageReadiness,cinematicEnabled=false,cinematicReadiness,cinematicSourceReadiness,cinematicLegacyAdmission,cinematicSequenceReadiness,cinematicSequenceSourceReadiness,cinematicPlaybackReadiness,cinematicPlaybackTargetReadiness,cinematicOperationReadiness,backgroundAnimationReferencesReadiness,fileDeleteReadiness,ttsVoiceReadiness,ttsDialogueReadiness,npcI2vReadiness,npcSpriteReadiness,npcSpriteRedrawReadiness,backgroundLayerEnabled=false,verifyBackgroundLayerChild,backgroundLayerReadiness,assemblyPropReadiness}){
+export function createRequestService({directory,readSpaceRequest,propImageEnabled=false,propImageReadiness,propGenerateEnabled=false,propGenerateMotionEnabled=false,propAnimationEnabled=false,propAnimationReadiness,propMutationsEnabled=false,propPackageReadiness,cinematicEnabled=false,cinematicReadiness,cinematicSourceReadiness,cinematicLegacyAdmission,cinematicSequenceReadiness,cinematicSequenceSourceReadiness,cinematicPlaybackReadiness,cinematicPlaybackTargetReadiness,cinematicOperationReadiness,backgroundAnimationReferencesReadiness,fileDeleteReadiness,ttsVoiceReadiness,ttsDialogueReadiness,npcI2vReadiness,npcSpriteReadiness,npcSpriteUpscaleReadiness,npcSpriteRedrawReadiness,backgroundLayerEnabled=false,verifyBackgroundLayerChild,backgroundLayerReadiness,assemblyPropReadiness}){
  if(readSpaceRequest!==undefined&&typeof readSpaceRequest!=='function')throw Error('REQUEST_SPACE_INVALID');
  const inbox=openOfficialInbox(directory,{readSpaceRequest,propImageEnabled,propGenerateEnabled,propGenerateMotionEnabled,propAnimationEnabled,propMutationsEnabled,cinematicEnabled,backgroundLayerEnabled,verifyBackgroundLayerChild});
  const server=createServer({headersTimeout:15000,requestTimeout:15000},(req,res)=>{
@@ -39,7 +39,7 @@ export function createRequestService({directory,readSpaceRequest,propImageEnable
    return;
   }
 
-  void requestMcp(req,res,inbox,{readSpaceRequest,propImageEnabled,propImageReadiness,propGenerateEnabled,propGenerateMotionEnabled,propAnimationEnabled,propAnimationReadiness,propMutationsEnabled,propPackageReadiness,cinematicEnabled,cinematicReadiness,cinematicSourceReadiness,cinematicLegacyAdmission,cinematicSequenceReadiness,cinematicSequenceSourceReadiness,cinematicPlaybackReadiness,cinematicPlaybackTargetReadiness,cinematicOperationReadiness,backgroundAnimationReferencesReadiness,fileDeleteReadiness,ttsVoiceReadiness,ttsDialogueReadiness,npcI2vReadiness,npcSpriteReadiness,npcSpriteRedrawReadiness,backgroundLayerReadiness:backgroundLayerEnabled?backgroundLayerReadiness:undefined,assemblyPropReadiness}).catch(()=>{
+  void requestMcp(req,res,inbox,{readSpaceRequest,propImageEnabled,propImageReadiness,propGenerateEnabled,propGenerateMotionEnabled,propAnimationEnabled,propAnimationReadiness,propMutationsEnabled,propPackageReadiness,cinematicEnabled,cinematicReadiness,cinematicSourceReadiness,cinematicLegacyAdmission,cinematicSequenceReadiness,cinematicSequenceSourceReadiness,cinematicPlaybackReadiness,cinematicPlaybackTargetReadiness,cinematicOperationReadiness,backgroundAnimationReferencesReadiness,fileDeleteReadiness,ttsVoiceReadiness,ttsDialogueReadiness,npcI2vReadiness,npcSpriteReadiness,npcSpriteUpscaleReadiness,npcSpriteRedrawReadiness,backgroundLayerReadiness:backgroundLayerEnabled?backgroundLayerReadiness:undefined,assemblyPropReadiness}).catch(()=>{
    if(res.headersSent)return res.destroy();
    const raw=JSON.stringify({error:'OFFICIAL_REQUEST_REGISTER_FAILED'});
    res.writeHead(503,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'}).end(raw);
@@ -54,7 +54,7 @@ if(process.argv[1]&&import.meta.url===pathToFileURL(process.argv[1]).href){
    propGenerateEnabled:true,propMutationsEnabled:true,propAnimationEnabled:true,
    cinematicEnabled:true,cinematicLegacyAdmission:false,cinematicSequenceReadiness:cinematicSequenceReady,cinematicSequenceSourceReadiness:cinematicSequenceSourceReady,
    cinematicPlaybackReadiness:cinematicPlaybackReady,cinematicPlaybackTargetReadiness:cinematicPlaybackTargetReady,cinematicOperationReadiness:cinematicOperationReady,backgroundAnimationReferencesReadiness:backgroundAnimationReferencesReady,
-   propAnimationReadiness:propAnimationReady,propPackageReadiness:propPackageReady,fileDeleteReadiness:fileDeleteReady,ttsVoiceReadiness:ttsVoiceReady,ttsDialogueReadiness:ttsDialogueReady,npcI2vReadiness:npcI2vReady,npcSpriteReadiness:npcSpriteReady,npcSpriteRedrawReadiness:npcSpriteRedrawReady});
+   propAnimationReadiness:propAnimationReady,propPackageReadiness:propPackageReady,fileDeleteReadiness:fileDeleteReady,ttsVoiceReadiness:ttsVoiceReady,ttsDialogueReadiness:ttsDialogueReady,npcI2vReadiness:npcI2vReady,npcSpriteReadiness:npcSpriteReady,npcSpriteUpscaleReadiness:npcSpriteUpscaleReady,npcSpriteRedrawReadiness:npcSpriteRedrawReady});
   server.on('error',err=>{
    console.error(err.code==='EADDRINUSE'?'REQUEST_SERVICE_PORT_IN_USE':'REQUEST_SERVICE_START_FAILED');
    server.close();

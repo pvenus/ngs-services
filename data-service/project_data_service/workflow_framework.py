@@ -16,7 +16,8 @@ from .workflow_save_reservation import publish_claimed_artifact
 _ACTIVE_ARTIFACT_ROUTE = ContextVar('pds_workflow_artifact_route',default=None)
 _ACTIVE_SERVICE = ContextVar('pds_workflow_service',default=None)
 LOG=logging.getLogger(__name__)
-SPRITE_SCALE_FILEX_POSTS=frozenset(('/v1/workflow/npc-spritesheet/scale-stage','/v1/workflow/npc-spritesheet/scale-commit'))
+SPRITE_SCALE_FILEX_POSTS=frozenset(('/v1/workflow/npc-spritesheet/upscale-source','/v1/workflow/npc-spritesheet/upscale-asset',
+ '/v1/workflow/npc-spritesheet/upscale-publish','/v1/workflow/npc-spritesheet/upscale-result'))
 PLACEMENT_WRITER='/v1/workflow/background-placements'
 MAP_START_WRITER='/v1/workflow/map-start'
 PLACEMENT_FILEX_POSTS=frozenset(base+'/'+op for base in (PLACEMENT_WRITER,MAP_START_WRITER) for op in ('metadata-update','revision'))

@@ -194,7 +194,7 @@
   "candidateCount": 1,
   "modelCalls": 16,
   "dependsOn": [],
-  "description": "Generate exactly one raw ImageGen sheet independently per direction and selected output. The V2V branch sends the chosen portrait original plus a 4×4 motion guide built from 16 sampled frames, always including the first and last source frame. The portrait branch uses its directional portrait and motion request. Publication is handled by postprocess.",
+  "description": "Generate exactly one raw ImageGen sheet independently per direction and selected output. The V2V branch sends the chosen portrait original plus a 4×4 motion guide built from 16 sampled frames, always including the first and last source frame. The portrait branch uses its directional portrait and motion request. The 2048-pixel V2V atlas is split and published by postprocess without AI upscale.",
   "inputs": [
     "npcId",
     "name",
@@ -332,40 +332,43 @@
    "id": "npc.animation.spritesheet.upscale",
    "workerId": "upscale",
    "candidateCount": 1,
-   "modelCalls": 24,
-   "dependsOn": [
-     "npc.animation.spritesheet.render"
-   ],
-   "description": "For each direction, align the 16-frame V2V sheet then run the existing SeedVR2 2× model three times. Publish all 1×, 2×, 4× and 8× levels with exact frame order and four small previews.",
+   "modelCalls": 1,
+   "dependsOn": [],
+   "description": "Upscale one selected published 16-frame V2V direction exactly 2× with SeedVR2. The request pins the exact source frame order and hashes; publish one separate new result without changing the source.",
    "inputs": [
-     "private raw PNG for each direction and edition",
-     "hash-pinned per-frame V2V alignment margins"
+     "sourceItemId",
+     "direction",
+     "sourceVariant",
+     "sourceFrameSha256"
    ],
    "outputs": [
-     "one atomically published four-tier result and ordered PNG frames"
+     "one separate 16-frame result at double input resolution"
    ],
-   "requires": [
-     "npc.animation.spritesheet.raw"
-   ],
+   "requires": [],
    "provides": [
-     "npc.animation.spritesheet.published"
+     "npc.animation.spritesheet.upscale.published"
    ],
    "generationKind": "generative",
    "variations": [],
    "requiredUserFields": [
      "npcId",
      "name",
-     "portraitName",
-     "v2vItemId"
+     "sourceItemId",
+     "direction",
+     "sourceVariant"
    ],
    "requestRequirements": {
      "schemaVersion": {
        "type": "string",
-       "const": "ngs.npc-animation-spritesheet.v1"
+       "const": "ngs.npc-animation-spritesheet-upscale"
      },
      "projectId": {
        "type": "string",
        "const": "binari"
+     },
+     "sourceVariant": {
+       "type": "string",
+       "const": "quarter"
      }
    },
    "outputPolicy": {
@@ -5078,7 +5081,8 @@
     "story.revise":{"stageIds":["story.revise"],"eligibleStageIds":["story.revise"],"requestContract":{"kind":"story.revise"}},
     "actor.generate":{"stageIds":["actor.generate"],"eligibleStageIds":["actor.generate"],"requestContract":{"kind":"actor.generate"}},
     "actor.update":{"stageIds":["actor.update"],"eligibleStageIds":["actor.update"],"requestContract":{"kind":"actor.update"}},
-    "npc.animation.spritesheet":{"stageIds":["npc.animation.spritesheet.render","npc.animation.spritesheet.pixel","npc.animation.spritesheet.split","npc.animation.spritesheet.upscale"],"eligibleStageIds":["npc.animation.spritesheet.render","npc.animation.spritesheet.pixel","npc.animation.spritesheet.split","npc.animation.spritesheet.upscale"],"v2vStages":["npc.animation.spritesheet.render","npc.animation.spritesheet.upscale"]},
+    "npc.animation.spritesheet":{"stageIds":["npc.animation.spritesheet.render","npc.animation.spritesheet.pixel","npc.animation.spritesheet.split"],"eligibleStageIds":["npc.animation.spritesheet.render","npc.animation.spritesheet.pixel","npc.animation.spritesheet.split"],"v2vStages":["npc.animation.spritesheet.render","npc.animation.spritesheet.split"]},
+    "npc.animation.spritesheet.upscale":{"stageIds":["npc.animation.spritesheet.upscale"],"eligibleStageIds":["npc.animation.spritesheet.upscale"],"requestContract":{"kind":"npc-spritesheet-upscale"}},
     "npc.animation.i2v":{"stageIds":["npc.animation.i2v.render"],"eligibleStageIds":["npc.animation.i2v.render"]},
     "npc.animation.upscale": {"stageIds": ["npc.animation.scale-up"], "eligibleStageIds": ["npc.animation.scale-up"], "requestContract": {"kind": "npc-animation-scale-up"}},
     "npc.animation.downscale": {"stageIds": ["npc.animation.scale-down"], "eligibleStageIds": ["npc.animation.scale-down"], "requestContract": {"kind": "npc-animation-scale-down"}},

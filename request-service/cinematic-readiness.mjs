@@ -93,3 +93,13 @@ export async function npcSpriteRedrawReady(fetcher=fetch){
   return v?.enabled===true&&v.schemaVersion==='workflow.npc-spritesheet-frame-redraw.v1';
  }catch{return false;}
 }
+
+export async function npcSpriteUpscaleReady(fetcher=fetch){
+ try {
+  const r=await fetcher('http://127.0.0.1:8030/v1/npcs/ownership/workflow-spritesheet-upscale',
+   {signal:AbortSignal.timeout(2000),redirect:'error',cache:'no-store'});
+  if(r.status!==200){await r.body?.cancel();return false;}
+  const v=await r.json();
+  return v?.enabled===true&&v.schemaVersion==='workflow.npc-spritesheet-upscale-write';
+ }catch{return false;}
+}

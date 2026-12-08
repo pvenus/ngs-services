@@ -283,7 +283,7 @@ def stat_db(path):
 # but the OPS HTTP server's status probe runs without that helper loader.
 # Keep this lane allowlist paired with mac_target_apply.UPSCALE_TASK_TYPES.
 UPSCALE_TASK_TYPES=('media.frames.upscale','cinematic.sequence.upscale','background.animation.upscale',
-                    'npc.animation.scale-up','npc.animation-render-upscale')
+                    'npc.animation.scale-up','npc.animation-render-upscale','npc.animation.spritesheet.upscale')
 
 
 def running_count(path, worker):
