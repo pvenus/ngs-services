@@ -1,5 +1,5 @@
 import {requestType as adaptiveLayerType, schemaVersion as adaptiveLayerSchema, validateAdaptiveRequest,adaptiveRequestJsonSchema} from '../workflow-planner/adaptive-background-plan.mjs';
-import {layerPublicTypes,layerTypes,layerImageType,layerUnavailable,layerInvalid,layerChildUnauthorized,isFreshLayerPipeline,isStagedDepthPipeline,isGroundPropPipeline,validateLayerChildAgainstParent} from './background-layer-envelope.mjs';
+import {layerCreateType,layerPublicTypes,layerTypes,layerImageType,layerUnavailable,layerInvalid,layerChildUnauthorized,isGroundPropPipeline,isRetiredLayerCreation,validateLayerChildAgainstParent} from './background-layer-envelope.mjs';
 /** Standalone Request Service registration ledger, never the workflow/Common database. */
 import {closeSync,constants,lstatSync,mkdirSync,openSync,realpathSync} from 'node:fs';
 import {dirname,isAbsolute,join,resolve} from 'node:path';
@@ -72,7 +72,7 @@ export function openOfficialInbox(directory,{now=Date.now,readSpaceRequest,propI
  const insert=db.prepare(`INSERT INTO official_requests(
   official_request_id,source_id,project_id,idempotency_key,request_type,schema_version,
   payload_json,payload_sha256,state,registered_at) VALUES(?,?,?,?,?,?,?,?,?,?)`);
- const ownedStatus=db.prepare(`SELECT state,request_type FROM official_requests
+ const ownedStatus=db.prepare(`SELECT state,request_type,payload_json FROM official_requests
   WHERE official_request_id=? AND ${allowedWorkflowSourceSql} AND project_id='binari'
   AND ${propMutationsEnabled===true?'1=1':`request_type NOT IN ('${propTypes[1]}','${propTypes[2]}','${propScaleType}')`}
   AND ${propAnimationEnabled===true?'1=1':`request_type<>'${propAnimationType}'`}
@@ -132,7 +132,7 @@ export function openOfficialInbox(directory,{now=Date.now,readSpaceRequest,propI
     }else{
      if(layerPublicTypes.includes(kind)){
       const spec=JSON.parse(payload),layers=spec.layers,roles=['far','middle','near'];
-      if(!spec.depthGroup&&!isFreshLayerPipeline(spec)&&!isStagedDepthPipeline(spec)&&!isGroundPropPipeline(spec)&&(layers.length!==roles.length||!roles.every((role,i)=>layers[i].id===role&&layers[i].role===role)))throw Error(layerInvalid);
+      if(!spec.depthGroup&&(kind===layerCreateType?!isGroundPropPipeline(spec):layers.length!==roles.length||!roles.every((role,i)=>layers[i].id===role&&layers[i].role===role)))throw Error(layerInvalid);
      }
      if(isPlannerChild){
       const child=JSON.parse(payload),parent=layerParent.get(child.parentId);
@@ -216,7 +216,8 @@ export function openOfficialInbox(directory,{now=Date.now,readSpaceRequest,propI
     }
     if(row.state!==status){
      const allowed=status==='planned'?row.state==='registered':row.state==='planned'||
-      status==='failed'&&row.state==='registered'&&row.request_type===propRegenerateType;
+      status==='failed'&&row.state==='registered'&&(row.request_type===propRegenerateType||
+       row.request_type===layerCreateType&&isRetiredLayerCreation(JSON.parse(row.payload_json)));
      if(!allowed||transition.run(status,officialRequestId,row.state).changes!==1)
       throw Error('OFFICIAL_REQUEST_STATUS_CONFLICT');
     }

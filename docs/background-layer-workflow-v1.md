@@ -2,20 +2,18 @@
 아트·디자인의 **배경(레이어) 디자인 설계** / `category.add.f32e8c81a6de299eb8dca2007545cdfc`를 게시본으로 해시 고정한다. 기존 일반/영안 배경, 픽셀, 애니메이션, 시네마틱 워크플로는 교체하지 않는다.
 
 ## 요청과 등록
-- 사용자 요청 `background.layer.workflow`: 제목, 원본 장면 요구, 원경→중경→근경→가림막 순서의 레이어 2–6개(고정 ID, 역할, 상세 요구). 개별 리소스 설정이나 최신 원본 자동 선택을 받지 않는다.
-- 내부 요청 `background.layer.image`: 원본·레이어를 각각 독립적인 공식 요청/워크플로로 등록한다. 워커 종류는 image이고 각각 이미지 태스크 하나만 소유한다. 사용자 입력에서 이 내부 요청은 노출하지 않는다.
-- Planner는 원본 워크플로 하나를 먼저 등록한다. 정확한 Filex 게시 증명이 확보된 뒤만 다음 레이어를 등록한다. 각 내부 요청은 부모·순번에서 도출되는 멱등키로 재기동/응답 유실에도 중복되지 않는다.
-- 모든 추출은 **같은 원본 PNG SHA**를 넘긴다. 직전 이미지 SHA는 순서/증명용이며 이미지 생성 레퍼런스로 넘기지 않는다.
-- 총 2–6개의 레이어가 선택되면 원본 포함 3–7개의 이미지 워크플로다. 상위 요청은 산출물을 직접 만들지 않으며, 마지막 게시와 집계 확인 뒤 완료된다.
+- 사용자 요청 `background.layer.workflow`: 제목, 원본 장면 요구, 원경·통바닥·전체 프랍의 고정 슬롯과 상세 요구. 장면 참조는 선택이다.
+- 한 정식 요청 안에 이미지 태스크 4개(원본·원경·통바닥·전체 프랍)를 등록한다. 게시 검증을 통과한 신규 원본 하나만 후속 세 작업의 의존성이다. 후속 작업끼리 서로 대기하지 않고 각각 같은 원본 PNG SHA를 사용한다.
+- 내부 슬롯과 게시 증명은 부모 요청·순번에서 도출한다. 재기동/응답 유실에도 같은 논리 단계가 중복 등록되지 않는다. 사용자에게 내부 이미지 등록 도구를 열지 않는다.
 
 ## 게시와 워커
-- 기존 이미지 워커를 쓰되 독립 레이어 생성용 입력/저장 계약을 연결한다. QHD 2560×1440, 원본과 원경 바탕은 불투명, 중경·근경·가림막은 유효한 투명 알파가 있는 PNG다. 투명 레이어가 RGB/불투명으로 나오면 게시하지 않는다. 이미지 전체가 비어도 게시하지 않는다.
+- 기존 이미지 워커를 쓰되 독립 레이어 생성용 입력/저장 계약을 연결한다. QHD 2560×1440, 원본과 원경 바탕은 불투명, 통바닥·전체 프랍은 유효한 투명 알파가 있는 PNG다. 투명 레이어가 RGB/불투명으로 나오면 게시하지 않는다. 이미지 전체가 비어도 게시하지 않는다.
 - 원본 SHA, 마스터 컨셉 SHA, 부모 요청, 순번과 요청된 대상 슬롯에 매인 게시 결과만 받는다. 저장 중·완료 플래그만으로 게시 성공으로 보지 않는다.
 - 새 자료는 별도 레이어 세트로 게시한다. 이미 게시된 원본/레이어는 후속 실패로 덮어쓰지 않고, 동일 단계의 기존 정식 재시도만 허용한다.
 - 최종 목록의 재조립은 자산 단위 PNG를 합성하며, 게임의 시차·충돌·카메라·영안은 여기서 생성하거나 수정하지 않는다.
 
 ## 적용 경로와 검증
-- 공식 로컬 Request MCP가 `background.layer.workflow`(신규)와 `background.layer.update`(기존 세트 ID 및 기대 revision)를 받는다. Workflow Decision의 정적 레지스트리를 호출하는 범용 경로가 아니라, Request와 Planner에서 명시적으로 등록하고 검증하는 typed 경로다.
+- 정식 Request MCP가 `background.layer.workflow`(신규)와 `background.layer.update`(기존 세트 ID 및 기대 revision)를 받는다. Workflow Decision의 정적 레지스트리를 호출하는 범용 경로가 아니라, Request와 Planner에서 명시적으로 등록하고 검증하는 typed 경로다.
 - 같은 세트는 수정 후에도 `cinematics/background-layer-sets/<id>/`를 유지한다. `source.json`은 활성 revision, `<sha256>.png`는 해시 고정 원본·레이어, `versions/<official-request-id>/`는 검증 이력이다. 공통 목록 규칙 `meta/content.json`의 `itemIds`와 `entries[id].sha256`가 정확한 source.json을 지정한다. 갱신은 예상 revision을 검증하고 인덱스를 마지막으로 게시한다.
 - 서비스 테스트는 로컬 정식 등록부터 Planner, Image Worker 어댑터, PDS, 인증된 Filex HTTP 저장까지 실행해 신규/수정과 해시·순서 제약을 검증한다. 이미지 바이트만 테스트 픽스처로 대체하므로 실제 이미지 품질 확인은 별도다.
 - 운영 요청은 새 Request·Planner·이미지 워커·PDS·Filex와 게시된 레이어 마스터 컨셉이 모두 준비를 증명할 때만 열린다. 공식 Filex 이미지 준비에는 이 변경을 포함한 OPS 준비기가 먼저 필요하다. 기존 스코프와 일반 배경은 바뀌지 않는다.
@@ -73,55 +71,24 @@ Use the original project proof camera and its actual limits, not an assumed pixe
 - 원경 원본은 게시된 결과 세트에 참조 자산으로 복사한다. `farSourceAsset`에 별도로 기록하되 7장의 재합성 대상인 `assets`에는 넣지 않는다. 옛 `split-seven`의 입력 계약을 바꾸지 않는다. 기존 및 신규 7장 결과에 대한 영안 후속 생성은 각각의 게시된 레이어 이미지를 그대로 참조한다.
 - 상단 구도는 실제 캔버스를 자르지 않는다. 하늘은 상단에 구름과 질감을 두고 아래는 톤만 이어 전체 화면을 불투명하게 받친다. 먼 풍경은 지평선 주변의 넓고 낮은 띠와 필요한 겹침 여유만 남기고 아래는 투명하게 둔다. 생성된 먼 풍경은 가까운 배경의 입력이 아니다.
 
-### 기본 신규 제작
-- 기본 신규 접수는 한 정식 요청 안에서 첫 원본 1장 → 원경·중경·근경 3단 → 최종 7장을 순서대로 만든다. 신규 팝업은 `depthGroup` 또는 외부 배경 참조를 제출하지 않는다. 이미 등록된 이전 계약과 게시 결과는 그대로 보존한다.
-- 신규 팝업의 원경 세부 지시는 하늘·먼 풍경·가까운 배경 입력란으로 나뉜다. 원경 중간본은 세 지시를 합쳐 참고하지만, 최종 세 단계에는 각각의 입력만 전달한다. 세 단계 모두 같은 원경 중간본 파일을 참조한다.
-- 원경은 첫 원본을 참조한다. 중경은 첫 원본과 확정된 원경을, 근경은 첫 원본과 확정된 원경·중경을 순서대로 받는다. 이미 확정된 깊이의 이미지는 중복을 제외하는 데만 쓰며, 남은 근경 요소가 전혀 없을 때만 원본 화풍에 맞는 낮은 프랍과 이어지는 짧은 길을 보완한다. 하늘·먼 풍경·가까운 배경은 해당 요청에서 새로 만든 원경 단계, 중경 길·프랍은 중경 단계, 근경 길·프랍은 근경 단계의 파일과 해시를 참조한다. 새로 나오는 7장만 최종 합성에 쓰며, 3단 합성본은 검수용으로 별도 저장한다. 첫 원본은 양쪽 합성에 넣지 않는다. 하늘·먼 풍경·가까운 배경 3장의 생성 목표는 2560×960(8:3)이다. 도구가 다른 가로형 크기(예: 1536×1024)로 반환해도 원본 PNG를 자르거나 확대·패딩하지 않고 그대로 검증·저장한다. 게시 데이터의 width/height는 실제 PNG 크기, placement는 별도의 2560×1440 합성 좌표계 안 배치 영역을 나타낸다. 비교 뷰에서만 종횡비를 유지해 각 영역에 맞춘다. 하늘만 빈 좌우·하단을 뷰에서 가장자리 색으로 채우며, 먼 풍경과 가까운 배경의 알파는 그대로 사용한다. 기존 QHD 등록 결과에는 배치 메타가 없으므로 그대로 표시한다.
-- 근경의 경계는 이미지 행이 아니라 카메라 거리와 가까운 물체의 접지 위치 및 그 길 구간으로 정한다. 물체는 프랍, 물체가 가렸던 지면은 길에만 넣는다. 달·해·별·구름 등 하늘 요소는 근경에서 제외한다.
+### 게시된 예전 레이어 세트와 독립 편집
 
-### Local background-layer workspace
+예전 거리별 신규 생성 방식은 퇴역했다. 이전 버전의 게시·합성·참조는 읽을 수 있다.
+변형, 상세 분리와 부분 교체는 선택한 게시 원본을 검증해서 작업하므로 기존의 별도 동작을 유지한다.
+포털, 충돌 및 프랍 배치 데이터는 생성 요청에 포함하지 않는다.
 
-The workspace creates only a new source set (original → far → near → middle),
-a pinned three-depth variation, or a pinned detailed split. Old request
-implementations remain compatible with already-admitted jobs and historical
-catalog rows but are not offered or admitted by the new Local workspace.
+### 배경 레이어 생성: 원경 + 통바닥 + 전체 프랍
 
-A variation copies the first original as a comparison reference and redraws
-each depth from that depth's verified published plate. Camera, coordinates,
-depth ownership and opacity coverage stay fixed. It publishes a separate
-set and does not update or delete the selected baseline. Filex rejects
-deletion of published baseline sets that contain the three verified depths.
+Local, Space, Viewer의 기본 `background.layer.workflow` 입력은
+`far:far`, `whole-ground:middle`, `whole-props:near` 순서입니다.
+뒤의 두 role은 합성 순서/알파 검증용으로만 쓰며, 거리상 근·중경으로 분류하지 않습니다.
+예전 원경/중경/근경 요청은 새 생성으로 접수하지 않습니다. 게시본의 읽기 형식은 그대로입니다.
 
-Detailed split is one official request with exactly three ordered image-worker
-jobs (far → middle → near). Each job receives one verified depth PNG and its
-own brief. The default contract produces two PNGs per job: sky and remaining
-distance; path and remaining middle; path and remaining near. The image worker
-uses two per-plane model renders within each job, not one model call that
-returns multiple images. The first job adopts the comparison original without
-rendering it. All files in a job use one PDS save reservation and immutable
-Filex slots. On retry, existing verified per-image receipts are reused.
-The detail catalog appears only after all three jobs and all six outputs have
-verified receipts. Catalog order remains far-to-near; old rows still render.
-
-### Sequential scene continuation
-
-The existing background.layer.workflow request can optionally carry
-`sceneReference: {bundleId, officialRequestId, sha256, viewpoint}` for the staged
-original → far → near → middle flow. This is not the split/regeneration `reference`.
-NGS pins a published layer set's original; the viewpoint describes where the
-player stands and looks, while `scene` describes the new composition. Stage zero
-uses the pinned previous original as an Edit reference, reframing to the next
-view. It must render a new opaque original and publish to a new set. The other
-three stages refer to the new original and use their existing exclusions. The
-same existing image worker and request graph are reused; no new worker routing,
-implicit queueing, or detail-layer reference changes.
-
-### 원경 유지 + 통바닥·전체 프랍
-
-장면 이어 만들기에서 공개 옵션으로 고르는 `background.layer.workflow`의 입력 구성입니다.
-`sceneReference`(게시 원본 핀 + 시점)와 함께 `far:far`, `whole-ground:middle`,
-`whole-props:near`를 요청합니다. 뒤의 두 role은 합성 순서/알파 검증용으로만 쓰며,
-장면을 거리상 근·중경으로 잘라내지 않습니다. 기존 요청과 게시본은 바뀌지 않습니다.
+참조는 선택입니다. 새 장면만 요청하면 `sceneReference`를 보내지 않습니다.
+원본을 이어서 편집할 때만 게시 원본 핀과 시점
+`sceneReference: {bundleId, officialRequestId, sha256, viewpoint}`을 보냅니다.
+기존 장면은 신규 원본 편집 단계에서만 참조하고 결과에 지속적인 참조로 남기지 않습니다.
+3단 변형/상세 분리의 소스인 `reference`와는 별개입니다.
 
 플래너는 신규 원본을 먼저 생성하고, 기존 원경 방식과 두 분리 작업을 각각 새 원본에만
 의존하도록 등록합니다. 통바닥은 가려진 땅을 복원하고 원래 좌표를 유지합니다. 전체

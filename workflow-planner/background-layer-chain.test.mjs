@@ -7,8 +7,8 @@ import {
 
 const parentId='request.official.'+'a'.repeat(64), master='f'.repeat(64);
 const request={schemaVersion:requestSchema,projectId:'binari',title:'달빛 폐가 레이어',scene:'산속 폐가의 고정 카메라 원본',
-  layers:[{id:'ridge',role:'far',direction:'밤하늘과 먼 산'},{id:'woods',role:'middle',direction:'계곡과 숲'},
-          {id:'roots',role:'near',direction:'양 끝의 뿌리와 바위'}]};
+  layers:[{id:'far',role:'far',direction:'밤하늘과 먼 산'},{id:'whole-ground',role:'middle',direction:'계곡과 숲'},
+          {id:'whole-props',role:'near',direction:'양 끝의 뿌리와 바위'}]};
 const plan=buildLayerImagePlan(request,parentId,master);
 const sha=i=>String(i+1).repeat(64);
 function record(index,status='published',change={}) {
@@ -29,7 +29,7 @@ test('original plus one explicitly identified independent image workflow per lay
 });
 test('canonical order and unauthorized extra settings cannot become work',()=>{
   assert.throws(()=>buildLayerImagePlan({...request,pixel:true},parentId,master),/REQUEST_INVALID/);
-  assert.throws(()=>buildLayerImagePlan({...request,layers:request.layers.toReversed()},parentId,master),/ORDER_INVALID/);
+  assert.throws(()=>buildLayerImagePlan({...request,layers:request.layers.toReversed()},parentId,master),/REQUEST_INVALID/);
   assert.throws(()=>buildLayerImagePlan({...request,layers:[request.layers[0],request.layers[0]]},parentId,master),/REQUEST_INVALID/);
   assert.throws(()=>buildLayerImagePlan(request,parentId,'latest'),/PIN_INVALID/);
 });
@@ -94,10 +94,18 @@ test('a route-continuation request still generates a new original then three lay
  const {validateLayer,layerCreateType}=await import('./background-layer-envelope.mjs');
  const parent='request.official.'+'d'.repeat(64);
  const pin={bundleId:'background.layers.'+'a'.repeat(64),officialRequestId:'request.official.'+'b'.repeat(64),sha256:'c'.repeat(64),viewpoint:'대문을 통과해 폐가를 바라봄'};
- const brief={schemaVersion:'ngs.background-layer-workflow.v1',projectId:'binari',title:'폐가 앞마당',scene:'굿터는 마당 가운데',layers:['far','near','middle'].map(role=>({id:role,role,direction:'기준 유지'})),sceneReference:pin};
+ const brief={schemaVersion:'ngs.background-layer-workflow.v1',projectId:'binari',title:'폐가 앞마당',scene:'굿터는 마당 가운데',layers:[['far','far'],['whole-ground','middle'],['whole-props','near']].map(([id,role])=>({id,role,direction:'기준 유지'})),sceneReference:pin};
  assert.equal(validateLayer(layerCreateType,brief),brief);
  const plan=buildLayerImagePlan(brief,parent,'e'.repeat(64));
- assert.deepEqual(plan.map(x=>x.id),['original','far','near','middle']);
+ assert.deepEqual(plan.map(x=>x.id),['original','far','whole-ground','whole-props']);
+ const {sceneReference,...unreferenced}=brief;
+ assert.deepEqual(buildLayerImagePlan(unreferenced,parent,'e'.repeat(64)),plan);
+ for(const layers of [['far','near','middle'],['far','middle','near']].map(roles=>
+  roles.map(role=>({id:role,role,direction:'구버전'})))){
+  assert.throws(()=>validateLayer(layerCreateType,{...unreferenced,layers}),/BACKGROUND_LAYER_REQUEST_INVALID/);
+  assert.throws(()=>validateLayer(layerCreateType,{...brief,layers}),/BACKGROUND_LAYER_REQUEST_INVALID/);
+ }
+ assert.throws(()=>validateLayer(layerCreateType,{...brief,sceneReference:null}),/BACKGROUND_LAYER_REQUEST_INVALID/);
  assert.equal(plan[0].direction,brief.scene);
  assert.notEqual(plan[0].bundleId,pin.bundleId);
  assert.throws(()=>validateLayer(layerCreateType,{...brief,sceneReference:{...pin,viewpoint:''}}));

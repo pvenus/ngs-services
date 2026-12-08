@@ -1371,12 +1371,12 @@ test('OPS lists the layer set title and labels each already-registered child wit
  t.after(()=>inbox.close());
  const title='폐가 진입부',projectId='binari',masterSha256='a'.repeat(64);
  const request={schemaVersion:layer.layerCreateSchema,projectId,title,scene:'기준 구도',
-  layers:[{id:'far',role:'far',direction:'하늘'},{id:'middle',role:'middle',direction:'숲'},{id:'near',role:'near',direction:'바위'}]};
+  layers:[{id:'far',role:'far',direction:'하늘'},{id:'whole-ground',role:'middle',direction:'숲'},{id:'whole-props',role:'near',direction:'바위'}]};
  const {officialRequestId:parentId}=inbox.register({sourceId:'local',requestType:layer.layerCreateType,idempotencyKey:'layer-name',payload:request});
  inbox.updateStatus({officialRequestId:parentId,status:'planned'});
  const bundleId=layer.layerSetId(parentId);
  const idByRole=new Map();
- for(const [index,role] of ['original','far','middle'].entries()){
+ for(const [index,role] of ['original','far','middle','near'].entries()){
   const payload={schemaVersion:layer.layerImageSchema,projectId,parentId,bundleId,masterConceptId:layer.layerMasterConceptId,masterSha256,index,
    id:index===0?'original':request.layers[index-1].id,role,title,direction:index===0?request.scene:request.layers[index-1].direction,
    originalSha256:index===0?null:'b'.repeat(64),previousSha256:index===0?null:'b'.repeat(64)};
@@ -1385,7 +1385,7 @@ test('OPS lists the layer set title and labels each already-registered child wit
  }
  const byId=new Map(inbox.list({}).requests.map(row=>[row.officialRequestId,row]));
  assert.equal(byId.get(parentId).targetName,title);
- for(const [role,label] of [['original','메인 원본'],['far','원경'],['middle','중경']]){
+ for(const [role,label] of [['original','메인 원본'],['far','원경'],['middle','통바닥 분리'],['near','전체 프랍 분리']]){
   const row=byId.get(idByRole.get(role));assert.equal(row.targetName,title+' · '+label);assert.equal(row.targetNpcId,bundleId);
  }
 });
@@ -1451,4 +1451,37 @@ test('a restarted named portrait acknowledges completion on its original immutab
  const persisted=read(path).find(row=>row.official_request_id===id);
  assert.equal(persisted.payload_json,original);
  assert.equal(persisted.payload_sha256,sha(original));
+});
+
+test('pre-existing depth creation requests retire in place without feeding the image worker', async t=>{
+ const {layerCreateType,layerCreateSchema,retiredLayerCreateReason}=await import('./background-layer-envelope.mjs');
+ const {PlannerStore,pollOnce}=await import('../workflow-planner/planner.mjs');
+ const {directory,path}=folder(t);
+ const inbox=openOfficialInbox(directory,{backgroundLayerEnabled:true,verifyBackgroundLayerChild:async()=>true});t.after(()=>inbox.close());
+ const store=new PlannerStore(join(directory,'layer-planner.sqlite'),{backgroundLayerPorts:{}});t.after(()=>store.close());
+ const legacy={schemaVersion:layerCreateSchema,projectId:'binari',title:'보존된 구방식 생성 요청',
+  scene:'옛 풍경',layers:['far','near','middle'].map(role=>({id:role,role,direction:'원본'}))};
+ const body=canonical(legacy), hash=sha(body);
+ const db=new DatabaseSync(path);t.after(()=>db.close());
+ const insert=db.prepare('INSERT INTO official_requests(official_request_id,source_id,project_id,idempotency_key,request_type,schema_version,payload_json,payload_sha256,state,registered_at) VALUES(?,?,?,?,?,?,?,?,?,?)');
+ const ids=[];
+ for(const status of ['registered','planned','completed']){
+  const key='retired-layer-'+status;
+  const id='request.official.'+sha(canonical(['request.official.v1','local','binari',key]));
+  ids.push(id);insert.run(id,'local','binari',key,layerCreateType,layerCreateSchema,body,hash,status,1);
+ }
+ for(const [id,reason,status] of [[ids[1],null,'pending'],[ids[2],'RS_COMPLETED','completed']]){
+  store.db.prepare("INSERT INTO workflow_runs VALUES(?,?,?,?,?,?,?,'planned',?,?)").run(id,'binari',layerCreateType,layerCreateSchema,body,hash,1,1,reason);
+  store.db.prepare("INSERT INTO workflow_tasks(task_id,official_request_id,task_key,task_type,worker_type,task_input,status,updated_at) VALUES(?,?,?,?,?,?,?,?)")
+   .run('workflow.task.'+sha(id),id,'background_layer_render_0','background.layer.image','image','{}',status,1);
+ }
+ const out=await pollOnce(store,{call:async (tool,v)=>{
+  if(tool==='request_workflow_list')return inbox.workflowList(v);
+  if(tool==='request_update_status')return inbox.updateStatus(v);
+  assert.fail(tool);
+ }});
+ assert.equal(out.pollError,false,JSON.stringify(out));
+ assert.deepEqual(read(path).map(r=>[r.state,r.payload_json]),[['failed',body],['failed',body],['completed',body]]);
+ assert.equal(store.db.prepare('SELECT reason FROM workflow_runs WHERE official_request_id=?').get(ids[1]).reason,retiredLayerCreateReason);
+ assert.equal(store.db.prepare('SELECT COUNT(*) AS count FROM workflow_tasks WHERE official_request_id=?').get(ids[0]).count,0);
 });

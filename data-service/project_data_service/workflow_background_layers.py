@@ -458,7 +458,7 @@ class WorkflowBackgroundLayers:
                     _,owner=self.parent(inp['parentId'])
                     if 'sceneReference' in owner:
                         ref=owner['sceneReference']
-                        need((is_staged(owner) or is_ground_prop(owner)) and exact(ref,('bundleId','officialRequestId','sha256','viewpoint')) and
+                        need(is_ground_prop(owner) and exact(ref,('bundleId','officialRequestId','sha256','viewpoint')) and
                              oid(ref['officialRequestId']) and ref['officialRequestId']!=inp['parentId'] and
                              type(ref['viewpoint']) is str and 0<len(ref['viewpoint'])<=650 and ref['viewpoint']==ref['viewpoint'].strip())
                         out['reference']=self.shared_reference({'reference':{k:ref[k] for k in ('bundleId','officialRequestId','sha256')}})
@@ -473,6 +473,9 @@ class WorkflowBackgroundLayers:
             row=db.execute('SELECT request_type FROM workflow_runs WHERE official_request_id=?',(request_id,)).fetchone()
             if row is None or row['request_type']==IMAGE:return checked_image(db,request_id)
             run,tasks=single_graph(db,request_id)
+            if run['request_type']==CREATE:
+                parent=strict_json(run['payload'].encode())
+                need('depthGroup' in parent or is_ground_prop(parent))
             matches=[(t,x) for t,x in tasks if t['task_id']==claim.get('taskId')]
             need(bool(matches))
             task,inp=matches[0]

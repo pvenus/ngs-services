@@ -274,6 +274,7 @@ test('owner-refetched Space map and assembly tickets use exact Local contracts a
  backgroundDelete.target.kind='file';
  const records=[['map.generate',mapGeneration],['map.update',mapUpdate],['assembly.generate',assemblyGeneration],
   ['assembly.update',assemblyUpdate],['assembly.generate',assemblyV1],['file.delete',mapDelete],['file.delete',assemblyDelete],['file.delete',npcDelete],['file.delete',propDelete],['file.delete',backgroundDelete],
+  ['file.delete',deletion('canonical-files/binari/cinematics/background-layer-sets','background.layers.'+'d'.repeat(64))],
   ['file.delete',deletion('canonical-files/binari/cinematics','sequences/'+assemblyId,{sourceSha256:'a'.repeat(64)})],
   ['file.delete',deletion('canonical-files/binari/motion-presets','sword-attack-flat-2d',{presetSha256:'a'.repeat(64)})],
   ['file.delete',deletion('canonical-files/binari/ui/assets',mapId,{sha256:'a'.repeat(64)})],
@@ -344,8 +345,8 @@ test('a verified Viewer/Space TTS receipt enters the same planner only when the 
 test('verified Space background commands plan identically to Local, without exposing internal image work',async t=>{
  const {layerCreateType,layerCreateSchema,layerUpdateType,layerUpdateSchema,layerImageType}=await import('./background-layer-envelope.mjs');
  const payload={schemaVersion:layerCreateSchema,projectId:'binari',title:'Team background',
-  scene:'폐가 진입부',layers:[{id:'far',role:'far',direction:'하늘'},{id:'near',role:'near',direction:'앞의 지면'},
-   {id:'middle',role:'middle',direction:'대문으로 올라가는 길'}]};
+  scene:'폐가 진입부',layers:[{id:'far',role:'far',direction:'하늘'},{id:'whole-ground',role:'middle',direction:'앞의 지면'},
+   {id:'whole-props',role:'near',direction:'길 옆 프랍'}]};
  const update={schemaVersion:layerUpdateSchema,projectId:'binari',title:payload.title,scene:'원경만 교체',
   depthGroup:'detail-prop-sheet',expectedRevision:2,targetId:'background.layers.'+'c'.repeat(64),
   reference:{bundleId:'background.layers.'+'d'.repeat(64),officialRequestId:'request.official.'+'e'.repeat(64),sha256:'f'.repeat(64)},
@@ -354,6 +355,7 @@ test('verified Space background commands plan identically to Local, without expo
  const requests=new Map([
   ['team-layer-create',spaceQueue('team-layer-create',layerCreateType,payload)],
   ['team-layer-update',spaceQueue('team-layer-update',layerUpdateType,update)],
+  ['team-layer-legacy',spaceQueue('team-layer-legacy',layerCreateType,{...payload,layers:payload.layers.map(l=>({...l,id:l.role}))})],
   ['team-layer-child',spaceQueue('team-layer-child',layerImageType,payload)],
   ['team-layer-foreign',spaceQueue('team-layer-foreign',layerCreateType,{...payload,projectId:'foreign'})],
  ]);
@@ -363,7 +365,7 @@ test('verified Space background commands plan identically to Local, without expo
   assert.equal((await call(toolSubmit,{queueId:id})).status,'registered');
   assert.equal((await call('request_submit',{sourceId:'local',requestType:type,idempotencyKey:id,payload:data})).status,'registered');
  }
- for(const queueId of ['team-layer-child','team-layer-foreign'])
+ for(const queueId of ['team-layer-child','team-layer-foreign','team-layer-legacy'])
   assert.equal((await call(toolSubmit,{queueId})).status,400);
  const {buildPlan}=await import('../workflow-planner/planner.mjs');
  const {requests:feed}=await call('request_workflow_list',{});

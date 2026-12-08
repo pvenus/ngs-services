@@ -3,6 +3,8 @@ import {canonical,ident,sha,isBasicSchema} from './one-stop-envelope.mjs';
 import {canonicalWorkflowPayload,knownWorkflowSchema} from './request-envelope.mjs';
 import {officialIdFor,spaceQueueIdPattern} from './space-intake.mjs';
 
+import {layerCreateType,isRetiredLayerCreation} from './background-layer-envelope.mjs';
+
 export const unsupportedReason='REQUEST_UNSUPPORTED_RECREATE';
 const family=/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 const spaceKey=new RegExp(spaceQueueIdPattern);
@@ -26,7 +28,7 @@ function unsupported(row){
   const payload=JSON.parse(raw);
   if(!payload||Array.isArray(payload)||typeof payload!=='object'||payload.projectId!==projectId||
      payload.schemaVersion!==schema||canonical(payload)!==raw)return false;
-  if(!knownWorkflowSchema(type,schema))return true;
+  if(!knownWorkflowSchema(type,schema)||type===layerCreateType&&isRetiredLayerCreation(payload))return true;
   // A known route with malformed/currently invalid inputs isn't proof of an
   // obsolete schema. It does not become terminal under this policy.
   return unsupportedPlannerPolicy(type,payload)&&canonicalWorkflowPayload(payload,projectId,type,schema)===raw;

@@ -169,8 +169,9 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${layerCreateType}' THEN json_extract(payload_json,'$.title')
    WHEN '${layerUpdateType}' THEN json_extract(payload_json,'$.title') || ' · 수정'
    WHEN '${layerImageType}' THEN json_extract(payload_json,'$.title') || ' · ' ||
-    CASE json_extract(payload_json,'$.role') WHEN 'original' THEN '메인 원본' WHEN 'far' THEN '원경'
-     WHEN 'middle' THEN '중경' WHEN 'near' THEN '근경' WHEN 'occluder' THEN '가림 레이어' ELSE '레이어' END
+    CASE json_extract(payload_json,'$.id') WHEN 'whole-ground' THEN '통바닥 분리' WHEN 'whole-props' THEN '전체 프랍 분리'
+     ELSE CASE json_extract(payload_json,'$.role') WHEN 'original' THEN '메인 원본' WHEN 'far' THEN '원경'
+      WHEN 'middle' THEN '중경' WHEN 'near' THEN '근경' WHEN 'occluder' THEN '가림 레이어' ELSE '레이어' END END
    WHEN '${backgroundVisionType}' THEN json_extract(payload_json,'$.title')
    WHEN '${backgroundPixelType}' THEN json_extract(payload_json,'$.title')
    WHEN '${cinematicArchiveType}' THEN '시네마틱 애니메이션 삭제'

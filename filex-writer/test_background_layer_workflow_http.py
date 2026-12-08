@@ -1,5 +1,6 @@
 """Local RS/Planner/worker/PDS/Filex integration with generated binary fixtures only."""
 import hashlib
+import base64
 from http.server import ThreadingHTTPServer
 import json
 import os
@@ -24,12 +25,16 @@ MAIN="""
 import {PlannerStore,pollOnce} from './workflow-planner/planner.mjs';
 import {backgroundLayerPlannerPorts} from './workflow-planner/background-layer-pds.mjs';
 import {openOfficialInbox} from './request-service/official-inbox.mjs';
-import {layerCreateType,layerUpdateType,splitSixRoles,splitSevenRoles,freshLayerSlots,freshPropsFirstSlots,freshMiddleBackgroundSlots,groundPropSlots,visionLayerMasterConceptId} from './workflow-planner/background-layer-envelope.mjs';
+import {layerCreateType,layerUpdateType,splitSixRoles,splitSevenRoles,groundPropSlots,visionLayerMasterConceptId} from './workflow-planner/background-layer-envelope.mjs';
 import {readFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
 import assert from 'node:assert/strict';
 const [dbPath,inboxPath,origin,workerPath,fixtureDir,mode]=process.argv.slice(1);
 const splitOnly=mode==='split-only';
+// Historical request shapes are fixtures, not supported envelope options.
+const freshLayerSlots=[...['far','middle','near'].map(x=>[x,x]),...splitSevenRoles];
+const freshPropsFirstSlots=[...freshLayerSlots.slice(0,6),freshLayerSlots[7],freshLayerSlots[6],...freshLayerSlots.slice(8)];
+const freshMiddleBackgroundSlots=[...freshPropsFirstSlots.slice(0,6),['middle-background','middle'],...freshPropsFirstSlots.slice(6)];
 const fresh=mode==='fresh';
 const skipAbsent=process.argv[7]==='depth-skip-test';
 const stagedMiddleThree=process.argv[7]==='depth-mid-three'||skipAbsent;
@@ -68,8 +73,9 @@ const replaceSheet=process.argv[7]==='detail-section-replace';
 const twoPlate=replaceSheet||['whole-plates','whole-plates-empty','whole-plates-sheet'].includes(process.argv[7]);
 const propSheet=replaceSheet||process.argv[7]==='whole-plates-sheet';
 const noProps=process.argv[7]==='whole-plates-empty';
+const legacySeed=JSON.parse(readFileSync(fixtureDir+'/legacy-seed.json','utf-8'));
 const continuation=process.argv[7]==='scene-continuation'||twoPlate;
-const staged=continuation||['staged-depth','depth-tabs','depth-mid-three','depth-skip-test'].includes(process.argv[7]);
+const staged=['staged-depth','depth-tabs','depth-mid-three','depth-skip-test'].includes(process.argv[7]);
 const depthTabs=process.argv[7]==='depth-tabs'||stagedMiddleThree;
 async function drive(requestType,payload) {
  const variant=payload.depthGroup==='regenerate-three'&&payload.layers[1]?.id==='whole-ground';
@@ -103,7 +109,7 @@ async function drive(requestType,payload) {
   const state=()=>store.db.prepare('SELECT status,save_started_at,result_ref FROM workflow_tasks WHERE task_id=?').get(next.taskId);
   if(payload.depthGroup==='far'&&index===2){
    const rejected=await runBackgroundLayerImage({dbPath,officialRequestId:parent.officialRequestId,
-    taskId:next.taskId,pds,renderBackgroundLayer:async()=>readFileSync(fixtureDir+'/invalid-alpha.png')});
+    taskId:next.taskId,pds,renderBackgroundLayer:async()=>readFileSync(fixtureDir+'/invalid-geometry.png')});
    assert.equal(rejected.state,'failed',JSON.stringify(rejected));
    assert.deepEqual({...state()},{status:'failed',save_started_at:null,result_ref:null});
    elapseRetry();
@@ -115,10 +121,8 @@ async function drive(requestType,payload) {
     publishBackgroundLayer:async()=>{throw Error('fixture: PDS not reached')}};
    const rejected=await runBackgroundLayerImage({dbPath,officialRequestId:parent.officialRequestId,
     taskId:next.taskId,pds:offline,renderBackgroundLayer:async()=>image});
-   assert.equal(rejected.state,'failed',JSON.stringify(rejected));
-   assert.deepEqual({...state()},{status:'failed',save_started_at:null,result_ref:null});
-   // Restore the old worker's stale state in this fixture only.
-   store.db.prepare("UPDATE workflow_tasks SET status='running',updated_at=? WHERE task_id=?").run(abandoned.claimStamp,next.taskId);
+   assert.equal(rejected.state,'save_unconfirmed',JSON.stringify(rejected));
+   assert.equal(state().status,'running');
    assert.deepEqual(await call(parentPath+'/recover',{claim:abandoned}),{state:'failed',taskId:next.taskId});
    await assert.rejects(call(parentPath+'/recover',{claim:abandoned}));
    assert.deepEqual({...state()},{status:'failed',save_started_at:null,result_ref:null});
@@ -185,7 +189,7 @@ async function drive(requestType,payload) {
     }
     if(whole&&index===3){
      await onSeparationPhase('separation_preflight');
-     if(noProps)return {skipped:'no_props',originalSha256:original};
+     if(noProps&&payload.sceneReference)return {skipped:'no_props',originalSha256:original};
     }
     return image;
    }});
@@ -205,16 +209,19 @@ try{
  const source={schemaVersion:'ngs.background-layer-workflow.v1',projectId:'binari',title:'폐가 진입',
   scene:'높은 산과 어두운 초저녁',layers:[{id:'far',role:'far',direction:'원경 산'},{id:'middle',role:'middle',direction:'솔숲'}, {id:'near',role:'near',direction:'가장자리 돌'}]};
  if(fresh){
-  const out=await drive(layerCreateType,{...source,layers:(withMid?freshMiddleBackgroundSlots:propsFirst?freshPropsFirstSlots:freshLayerSlots).map(([id,role])=>({id,role,direction:id==='far'?farPreview:farNotes[id]??'새 원본 분리'}))});
-  assert.equal(out.count,withMid?12:11);assert.equal(seen.length,0);
-  console.log(JSON.stringify({target:out.bundleId}));
+  const payload={...source,layers:(withMid?freshMiddleBackgroundSlots:propsFirst?freshPropsFirstSlots:freshLayerSlots).map(([id,role])=>({id,role,direction:'구버전 생성'}))};
+  assert.throws(()=>inbox.register({sourceId:'local',requestType:layerCreateType,idempotencyKey:'retired-fresh',payload}),
+   /BACKGROUND_LAYER_REQUEST_INVALID/);
+  assert.equal(inbox.workflowList({limit:8}).requests.length,0);
+  console.log(JSON.stringify({retired:true}));
  }else{
+ if(continuation)source.layers=groundPropSlots.map(([id,role])=>({id,role,direction:'원본 구도 유지'}));
  if(staged)source.layers=[source.layers[0],source.layers[2],source.layers[1]];
- const base=await drive(layerCreateType,source),target=base.bundleId;
+ const base=legacySeed??await drive(layerCreateType,source),target=base.bundleId;
+ if(legacySeed)count++;
  if(staged)assert.equal(base.count,4);
  if(continuation){
   const follow=await drive(layerCreateType,{...source,title:'폐가 앞마당',scene:'뜰 가운데 굿터',
-   ...(twoPlate?{layers:groundPropSlots.map(([id,role])=>({id,role,direction:'원본 구도 유지'}))}:{}),
    sceneReference:{bundleId:target,officialRequestId:base.officialRequestId,sha256:base.originalSha256,viewpoint:'대문 안에서 집을 바라봄'}});
   assert.notEqual(follow.originalSha256,base.originalSha256);
   assert.notEqual(follow.bundleId,target);
@@ -403,13 +410,13 @@ class BackgroundLayerFixture(UnifiedFixture):
     def test_staged_depth_then_explicit_refinement_resolves_sources_by_role(self):
         self.run_workflow_fixture(True,staged=True)
 
-    def test_fresh_once_with_three_preview_and_seven_final_stages(self):
+    def test_rejects_legacy_fresh_with_three_preview_and_seven_final_stages(self):
         self.run_workflow_fixture(False,fresh=True)
 
-    def test_fresh_props_first_execution_keeps_path_below_props_in_publication(self):
+    def test_rejects_legacy_fresh_props_first_execution(self):
         self.run_workflow_fixture(False,fresh=True,props_first=True)
 
-    def test_fresh_middle_background_precedes_props_and_ground(self):
+    def test_rejects_legacy_fresh_with_middle_backdrop(self):
         self.run_workflow_fixture(False,fresh=True,with_mid=True)
 
     def test_depth_tabs_grouped_generation_and_publication(self):
@@ -435,6 +442,42 @@ class BackgroundLayerFixture(UnifiedFixture):
 
     def test_targeted_detail_replacement_runs_only_selected_images(self):
         self.run_workflow_fixture(True,staged=True,continuation=True,two_plate=True,prop_sheet=True,replace_sheet=True)
+
+    def seed_legacy_source(self, db, staged):
+        # Start newer requests from an already-published historical set, not
+        # from a newly submitted request using the retired creation protocol.
+        from background_layer_store import call, MASTER
+        from media_store import CinematicProjectStore
+        from project_data_service.workflow_background_layers import wire, digest, bundle_id
+        parent='request.official.'+'f'*63+'1'
+        bundle=bundle_id(parent)
+        ids=('far','near','middle') if staged else ('far','middle','near')
+        src={'schemaVersion':'ngs.background-layer-workflow.v1','projectId':'binari','title':'폐가 진입',
+             'scene':'높은 산과 어두운 초저녁','layers':[{'id':i,'role':i,'direction':'기존 자료'} for i in ids]}
+        store=CinematicProjectStore(str(self.data/'cinematics'))
+        markdown='# 배경(레이어) 디자인 설계\n원본을 보존한다.'
+        master=hashlib.sha256(markdown.encode()).hexdigest()
+        call(store,'pin',{'officialRequestId':parent,'design':{'categoryId':MASTER,'sha256':master,'markdown':markdown}})
+        original=None
+        with sqlite3.connect(db) as cx:
+            raw=wire(src)
+            cx.execute("INSERT INTO workflow_runs VALUES(?,?,?,?,?,?,?,'planned',?,'RS_COMPLETED')",
+                       (parent,'binari','background.layer.workflow',src['schemaVersion'],raw.decode(),hashlib.sha256(raw).hexdigest(),1,1))
+            previous=None
+            for index,id_ in enumerate(('original',*ids)):
+                slot={'bundleId':bundle,'parentId':parent,'index':index,'id':id_,'role':id_,
+                      'originalSha256':original,'masterSha256':master}
+                payload=(self.root/f'{index}.png').read_bytes()
+                receipt=call(store,'publish',{'slot':slot,'base64':base64.b64encode(payload).decode()})['receipt']
+                if not index:original=receipt['sha256']
+                task='workflow.task.'+digest([parent,'background.layer.render-image',index,id_])
+                cx.execute("INSERT INTO workflow_tasks(task_id,official_request_id,task_key,task_type,worker_type,task_input,result_ref,updated_at,depends_on_task_id,status) VALUES(?,?,?,?,?,?,?,?,?,'completed')",
+                           (task,parent,'background_layer_render_'+str(index),'background.layer.image','image',
+                            wire({'index':index,'id':id_,'role':id_}).decode(),receipt['path'],1,previous))
+                previous=task
+            call(store,'set',{'parentId':parent,'bundleId':bundle,'expectedRevision':0,'title':src['title'],
+                              'scene':src['scene'],'layers':src['layers'],'publishedAt':1})
+        return {'bundleId':bundle,'officialRequestId':parent,'originalSha256':original,'count':4}
 
     def run_workflow_fixture(self,split_only,seven=False,vision=False,shared_far=False,fresh=False,props_first=False,with_mid=False,staged=False,depth_tabs=False,detail_mid=False,skip_absent=False,continuation=False,two_plate=False,no_props=False,prop_sheet=False,replace_sheet=False):
         workers=Path(os.environ.get('NGS_LAYER_E2E_WORKERS',str(WORKERS)))
@@ -477,7 +520,7 @@ class BackgroundLayerFixture(UnifiedFixture):
                 self.assertGreater(row[1],0)
             return original_store(op,p,**kwargs)
         app.workflow_background_layers.store=guarded_store
-        (self.root/'invalid-alpha.png').write_bytes(png(18,False,(640,320)))
+        (self.root/'invalid-geometry.png').write_bytes(png(18,True,(640,321)))
         for i in range(24):
             shape=(640,320) if 9<=i<=11 else (900,300) if 13<=i<=14 else (2560,1440)
             (self.root/f'{i}.png').write_bytes(png(i,(i%4>=2 or i>=13) if i<16 else i>=18,shape))
@@ -511,11 +554,18 @@ class BackgroundLayerFixture(UnifiedFixture):
         if fresh:
             for i in range(12 if with_mid else 11):
                 (self.root/f'{32+i}.png').write_bytes(png(32+i,i not in ((0,1,4,8) if with_mid else (0,1,4,7) if props_first else (0,1,4)),(1536,1024) if i in (4,5,6) else (2560,1440)))
+        legacy_seed=self.seed_legacy_source(db,staged) if not fresh and not (continuation or two_plate) else None
+        (self.root/'legacy-seed.json').write_text(json.dumps(legacy_seed))
         result=subprocess.run([*NODE,MAIN,str(db),str(self.root/'inbox'),origin,
             (workers/'workflow-production/image/background-layer-worker.mjs').as_uri(),str(self.root),'fresh' if fresh else 'split-only' if split_only else 'legacy','detail-section-replace' if replace_sheet else 'whole-plates-sheet' if prop_sheet else 'whole-plates-empty' if no_props else 'whole-plates' if two_plate else 'scene-continuation' if continuation else 'depth-skip-test' if skip_absent else 'depth-mid-three' if detail_mid else 'depth-tabs' if depth_tabs else 'staged-depth' if staged else 'middle-background' if with_mid else 'props-first' if props_first else 'shared-far' if shared_far else 'vision-seven' if vision else 'split-seven' if seven else ''],
             cwd=REPO,capture_output=True,timeout=180,text=True)
         self.assertEqual(result.returncode,0,result.stderr)
-        self.assertEqual(len(live_writer_checks),19 if replace_sheet else 16 if prop_sheet else 8 if continuation else (17 if detail_mid else 15) if depth_tabs else (12 if with_mid else 11) if fresh else (20 if vision else 12 if seven else 11) if split_only else 15)
+        if fresh:
+            self.assertEqual(json.loads(result.stdout),{'retired':True})
+            self.assertEqual(live_writer_checks,[])
+            return
+        self.assertEqual(len(live_writer_checks),(19 if replace_sheet else 16 if prop_sheet else 8 if continuation or two_plate else (17 if detail_mid else 15) if depth_tabs else (20 if vision else 12 if seven else 11) if split_only else 15)-(4 if legacy_seed else 0))
+        continuation=continuation or two_plate
         summary=json.loads(result.stdout)
         target=summary['target'];root=self.data/'cinematics'/'background-layer-sets'
         catalog=json.loads((root/'meta'/'content.json').read_bytes())
@@ -525,8 +575,11 @@ class BackgroundLayerFixture(UnifiedFixture):
             first=json.loads((root/target/'source.json').read_bytes())
             later=json.loads((root/summary['continuation']/'source.json').read_bytes())
             self.assertNotEqual(first['assets'][0]['sha256'],later['assets'][0]['sha256'])
+            self.assertNotIn('sceneReference',first)
+            self.assertNotIn('sceneReference',later)
+            self.assertEqual([x['id'] for x in first['assets']],['original','far','whole-ground','whole-props'])
             self.assertEqual([x['id'] for x in later['assets']],
-                             ['original','far','whole-ground',*([] if no_props else ['whole-props'])] if two_plate else ['original','far','middle','near'])
+                             ['original','far','whole-ground',*([] if no_props else ['whole-props'])])
             if no_props:self.assertEqual(later['skippedLayers'],{'whole-props':'no_props'})
             if prop_sheet:
                 detail=json.loads((root/summary['detail']/'source.json').read_bytes())
@@ -564,25 +617,6 @@ class BackgroundLayerFixture(UnifiedFixture):
                 self.assertEqual([x['id'] for x in split['assets']][-1],'near-path')
                 self.assertEqual(len(list((root/summary['split']).glob('*.png'))),7)
             if detail_mid:self.assertEqual([p['id'] for p in split['assets']][3:6],['middle-path','middle-background','middle-props'])
-            return
-        if fresh:
-            self.assertEqual(catalog['itemIds'],[target])
-            row=json.loads((root/target/'source.json').read_bytes())
-            self.assertNotIn('depthGroup',row)
-            self.assertNotIn('reference',row)
-            self.assertEqual([x['id'] for x in row['previewAssets']],['far','middle','near'])
-            self.assertEqual([x['id'] for x in row['assets']],['original','sky','distant-scenery','near-backdrop',*(['middle-background'] if with_mid else []),'middle-path','middle-props','near-path','near-props'])
-            for y,align,a,i in zip((0,270,480),('top','center','bottom'),row['assets'][1:4],(36,37,38)):
-                self.assertEqual((a['width'],a['height']),(1536,1024))
-                self.assertEqual(a['placement'],dict(x=0,y=y,width=2560,height=960,fit='contain',alignY=align))
-                src=(self.root/f'{i}.png').read_bytes()
-                self.assertEqual(a['sha256'],hashlib.sha256(src).hexdigest())
-                self.assertEqual((root/target/(a['sha256']+'.png')).read_bytes(),src)
-            drawing_pairs=(39,41,40) if with_mid else (40,39) if props_first else (39,40)
-            for slot,a in zip(drawing_pairs,row['assets'][4:4+len(drawing_pairs)]):
-                self.assertEqual(a['sha256'],hashlib.sha256((self.root/f'{slot}.png').read_bytes()).hexdigest())
-            self.assertTrue(all((x['width'],x['height'])==(2560,1440) and 'placement' not in x
-                                for x in [row['assets'][0],*row['assets'][4:],*row['previewAssets']]))
             return
         if split_only:
             if staged:

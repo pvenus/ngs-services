@@ -1,4 +1,4 @@
-import {layerCreateType,layerUpdateType,layerUpdateSchema,visionLayerGroup,visionLayerMasterConceptId,isFreshLayerPipeline,isStagedDepthPipeline,isGroundPropPipeline,validateLayer} from './background-layer-envelope.mjs';
+import {layerCreateType,layerUpdateType,layerUpdateSchema,visionLayerGroup,visionLayerMasterConceptId,validateLayer} from './background-layer-envelope.mjs';
 import { createHash } from 'node:crypto';
 
 export const masterConceptId = 'category.add.f32e8c81a6de299eb8dca2007545cdfc';
@@ -11,30 +11,10 @@ export const roles = Object.freeze(['far', 'middle', 'near', 'occluder']);
 const hash = s => typeof s === 'string' && /^[a-f0-9]{64}$/u.test(s);
 const official = s => typeof s === 'string' && /^request\.official\.[a-f0-9]{64}$/u.test(s);
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
-const own = (v, k) => Object.hasOwn(v, k);
 const exact = (v, keys) => Boolean(v) && typeof v === 'object' && !Array.isArray(v) &&
-  Object.keys(v).length === keys.length && keys.every(k => own(v, k));
-const text = (v, limit) => typeof v === 'string' && v === v.trim() && v.isWellFormed() &&
-  [...v].length > 0 && [...v].length <= limit && !/[\p{Cc}\p{Cs}\u2028\u2029]/u.test(v);
-const layerId = s => typeof s === 'string' && /^[a-z][a-z0-9-]{0,35}$/u.test(s) && s !== 'original';
+  Object.keys(v).length === keys.length && keys.every(k => Object.hasOwn(v, k));
 const fail = code => { throw new Error(code); };
-export function validateBackgroundLayerRequest(p) {
-  if (!exact(p, ['schemaVersion', 'projectId', 'title', 'scene', 'layers']) ||
-      p.schemaVersion !== requestSchema || !/^[a-z][a-z0-9-]{0,47}$/u.test(p.projectId) ||
-      !text(p.title, 105) || !text(p.scene, 1400) || !Array.isArray(p.layers) ||
-      p.layers.length < 2 || p.layers.length > 6) fail('BACKGROUND_LAYER_REQUEST_INVALID');
-  let previous = -1;
-  const ids = new Set();
-  for (const l of p.layers) {
-    if (!exact(l, ['id', 'role', 'direction']) || !layerId(l.id) || !roles.includes(l.role) ||
-        !text(l.direction, 650) || ids.has(l.id)) fail('BACKGROUND_LAYER_REQUEST_INVALID');
-    const i = roles.indexOf(l.role);
-    if (i < previous) fail('BACKGROUND_LAYER_ORDER_INVALID');
-    previous = i;
-    ids.add(l.id);
-  }
-  return p;
-}
+export const validateBackgroundLayerRequest = p => validateLayer(layerCreateType,p);
 
 const assetKey = (id, index) => index === 0 ? 'original' : id;
 export const bundleIdFor = parentId => 'background.layers.' + digest([requestType, parentId]);
@@ -44,7 +24,7 @@ const outputPath = (bundleId, parentId, index, key) => 'binari/cinematics/backgr
 
 export function buildLayerImagePlan(p, parentId, masterSha256, {nearThree=false}={}) {
   const updating=p?.schemaVersion===layerUpdateSchema;
-  if(updating)validateLayer(layerUpdateType,p);else if(p?.depthGroup||isFreshLayerPipeline(p)||isStagedDepthPipeline(p)||isGroundPropPipeline(p))validateLayer(layerCreateType,p);else validateBackgroundLayerRequest(p);
+  if(updating)validateLayer(layerUpdateType,p);else validateBackgroundLayerRequest(p);
   if (!official(parentId) || !hash(masterSha256)) fail('BACKGROUND_LAYER_PLAN_PIN_INVALID');
   const bundleId = updating?p.targetId:bundleIdFor(parentId);
   const items = [{id:'original', role:'original', direction:p.scene}, ...p.layers];

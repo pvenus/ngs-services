@@ -1,6 +1,6 @@
 import {requestType as adaptiveLayerType, schemaVersion as adaptiveLayerSchema,validateAdaptiveRequest,buildAdaptivePlan} from './adaptive-background-plan.mjs';
 import {assemblyPropTypes,assemblyPropSchemas,validateAssemblyProp,assemblyPropInvalid,assemblyPropUnavailable,buildAssemblyPropWorkflow,assemblyPropId,assemblyPropResultRef} from './prop-assembly-envelope.mjs';
-import {layerTypes,layerSchemas,layerImageType,layerPublicTypes,layerImageKey,layerUnavailable,layerInvalid,validateLayer,layerManifest,layerHash} from './background-layer-envelope.mjs';
+import {layerCreateType,isRetiredLayerCreation,retiredLayerCreateReason,layerTypes,layerSchemas,layerImageType,layerPublicTypes,layerImageKey,layerUnavailable,layerInvalid,validateLayer,layerManifest,layerHash} from './background-layer-envelope.mjs';
 import {buildSingleLayerWorkflow,backgroundDetailJobs} from './background-layer-single-workflow-plan.mjs';
 import {coordinateBackgroundLayers} from './background-layer-coordinator.mjs';
 import {storyTypes,storyTask,storyRef,validateStory} from './story-contract.mjs';
@@ -76,6 +76,10 @@ export function checkRow(row){
   return body;
  }
  if(layerTypes.includes(row.requestType)){
+  if(retiredLayerRow(row)){
+   ensure(row.schemaVersion===layerSchemas[row.requestType]&&sha(canonical(row.payload))===row.payloadSha256,'WORKFLOW_PAYLOAD_BINDING_CHANGED');
+   throw Error(retiredLayerCreateReason);
+  }
   const body=canonical(validateLayer(row.requestType,row.payload,row.projectId));
   ensure(row.schemaVersion===layerSchemas[row.requestType]&&sha(body)===row.payloadSha256,layerInvalid);
   return body;
@@ -131,6 +135,7 @@ export function checkRow(row){
  return payload;
 }
 
+const retiredLayerRow=row=>row?.requestType===layerCreateType&&isRetiredLayerCreation(row.payload);
 const retiredNamedSchema=schema=>[namedPortraitSchema,productionSchema,'ngs.npc-portrait-add.v3','ngs.npc-portrait-add.v4'].includes(schema);
 const retiredNamedReason='WORKFLOW_NAMED_PORTRAIT_SCHEMA_RETIRED';
 
@@ -643,8 +648,7 @@ export class PlannerStore{
   try{migrateWorkflowRetryCount(this.db);migrateWorkflowAudioTask(this.db);migrateNpcPortraitReadOwner(this.db);migrateWorkflowRetryPolicy(this.db);migrateWorkflowDependencies(this.db);migrateWorkflowSaveStage(this.db);}catch(e){this.db.close();throw e;}
  }
  stage(row){
-  const payload=checkRow(row);
-  if(assemblyPropTypes.includes(row.requestType)&&!this.#assemblyPropPublish)throw Error(assemblyPropUnavailable);
+  const payload=checkRow(row);  if(assemblyPropTypes.includes(row.requestType)&&!this.#assemblyPropPublish)throw Error(assemblyPropUnavailable);
   if(row.requestType===adaptiveLayerType&&!this.#adaptiveBackgroundResult)throw Error(layerUnavailable);
   if(layerTypes.includes(row.requestType)&&!this.#backgroundLayerPorts)throw Error(layerUnavailable);
   if(propTypes.includes(row.requestType)){
@@ -1039,10 +1043,24 @@ export class PlannerStore{
       AND EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=r.official_request_id AND t.status<>'completed')
       AND NOT EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=r.official_request_id AND t.status='running')
     ORDER BY r.registered_at,r.official_request_id`).all(propRegenerateType,namedPortraitType,namedPortraitSchema,productionSchema,'ngs.npc-portrait-add.v3','ngs.npc-portrait-add.v4');
+   const retiredLayers=this.db.prepare(`SELECT r.official_request_id,r.request_type,r.payload FROM workflow_runs r
+    WHERE r.request_type=? AND r.state IN ('awaiting_rs','planned') AND r.reason IS NULL
+      AND EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=r.official_request_id AND t.status<>'completed')
+      AND NOT EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=r.official_request_id AND t.status='running')
+    ORDER BY r.registered_at,r.official_request_id`).all(layerCreateType);
+   retired.push(...retiredLayers.filter(r=>isRetiredLayerCreation(JSON.parse(r.payload)))
+    .map(({official_request_id,request_type})=>({official_request_id,request_type})));
    this.db.exec('COMMIT');const ids=new Set(retired.map(r=>r.official_request_id));return [...ready.filter(r=>!ids.has(r.official_request_id)),...retired];
   }catch(e){this.db.exec('ROLLBACK');throw e;}
  }
  terminalFailureAcknowledged(id,requestType){
+  if(requestType===layerCreateType){
+   const row=this.db.prepare('SELECT payload FROM workflow_runs WHERE official_request_id=? AND request_type=?').get(id,requestType);
+   if(row&&isRetiredLayerCreation(JSON.parse(row.payload)))return this.db.prepare(`UPDATE workflow_runs SET state='failed',reason=?,updated_at=?
+    WHERE official_request_id=? AND request_type=? AND state IN ('awaiting_rs','planned') AND reason IS NULL
+      AND NOT EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=workflow_runs.official_request_id AND t.status='running')`)
+    .run(retiredLayerCreateReason,Date.now(),id,requestType).changes;
+  }
   if(requestType===namedPortraitType){
    const retired=this.db.prepare(`UPDATE workflow_runs SET state='failed',reason=?,updated_at=?
     WHERE official_request_id=? AND request_type=? AND schema_version IN (?,?,?,?) AND state IN ('awaiting_rs','planned')
@@ -1075,7 +1093,7 @@ export async function pollOnce(store,rs){
    for(const row of page.requests){
     try{staged+=Number(store.stage(row));}
     catch(e){
-     if([propRegenerateRetired,retiredNamedReason].includes(e.message)){
+     if([propRegenerateRetired,retiredNamedReason,retiredLayerCreateReason].includes(e.message)){
       // A legacy RS registration without a persisted run is terminal; do not plan it.
       const id=row.officialRequestId,status='failed';
       try{

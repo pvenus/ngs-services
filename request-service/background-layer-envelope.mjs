@@ -47,19 +47,14 @@ function validGroup(v){
    v.layers.every((row,i)=>row?.id===slots[i][0]&&row?.role===slots[i][1]):
    v.layers.every((row,i)=>row?.role===depthLayerRole(v.depthGroup,i)&&row.id===v.depthGroup+'-0'+(i+1)));
 }
-export const freshLayerSlots=Object.freeze([...['far','middle','near'].map(x=>Object.freeze([x,x])),...splitSevenRoles]);
-// New official requests send props before ground. Already admitted payloads remain exact.
-export const freshPropsFirstSlots=Object.freeze([...freshLayerSlots.slice(0,6),freshLayerSlots[7],freshLayerSlots[6],...freshLayerSlots.slice(8)]);
-export const freshMiddleBackgroundSlots=Object.freeze([...freshPropsFirstSlots.slice(0,6),Object.freeze(['middle-background','middle']),...freshPropsFirstSlots.slice(6)]);
 export const groundPropSlots=Object.freeze([['far','far'],['whole-ground','middle'],['whole-props','near']].map(Object.freeze));
 export const isGroundPropPipeline=v=>Boolean(v&&!Object.hasOwn(v,'depthGroup')&&!Object.hasOwn(v,'reference')&&
  Array.isArray(v.layers)&&v.layers.length===groundPropSlots.length&&groundPropSlots.every(([id,role],i)=>v.layers[i]?.id===id&&v.layers[i]?.role===role));
-export const stagedDepthSlots=Object.freeze(['far','near','middle'].map(x=>Object.freeze([x,x])));
-export const isStagedDepthPipeline=v=>Boolean(v&&!Object.hasOwn(v,'depthGroup')&&!Object.hasOwn(v,'reference')&&
- Array.isArray(v.layers)&&v.layers.length===stagedDepthSlots.length&&stagedDepthSlots.every(([id,role],i)=>v.layers[i]?.id===id&&v.layers[i]?.role===role));
-const freshSequences=Object.freeze([freshLayerSlots,freshPropsFirstSlots,freshMiddleBackgroundSlots]);
-export const isFreshLayerPipeline=v=>Boolean(v&&!Object.hasOwn(v,'depthGroup')&&!Object.hasOwn(v,'reference')&&
- Array.isArray(v.layers)&&freshSequences.some(slots=>v.layers.length===slots.length&&slots.every(([id,role],i)=>v.layers[i]?.id===id&&v.layers[i]?.role===role)));
+export const retiredLayerCreateReason='BACKGROUND_LAYER_DEPTH_CREATION_RETIRED';
+export const isRetiredLayerCreation=v=>Boolean(v?.schemaVersion===layerCreateSchema&&
+ !Object.hasOwn(v,'depthGroup')&&!Object.hasOwn(v,'reference')&&Array.isArray(v.layers)&&
+ v.layers[0]?.id==='far'&&v.layers[0]?.role==='far'&&
+ [['middle','near'],['near','middle']].some(pair=>pair.every((id,i)=>v.layers[i+1]?.id===id&&v.layers[i+1]?.role===id)));
 const imageKeys=['schemaVersion','projectId','parentId','bundleId','masterConceptId','masterSha256','index','id','role','title','direction','originalSha256','previousSha256'];
 
 export function validateLayer(type,v,project='binari'){
@@ -69,11 +64,11 @@ export function validateLayer(type,v,project='binari'){
  if(replacement&&(type!==layerUpdateType||v.depthGroup!=='detail-prop-sheet'||!replacementIndices(v.replaceSection)||v.targetId===v.reference?.bundleId))throw Error(layerInvalid);
  const ratio=Object.hasOwn(v??{},'aspectRatio');
  const sceneReference=Object.hasOwn(v??{},'sceneReference');
- if(isGroundPropPipeline(v)&&(!sceneReference||type!==layerCreateType||grouped||ratio))throw Error(layerInvalid);
+ if(isGroundPropPipeline(v)&&(type!==layerCreateType||grouped||ratio))throw Error(layerInvalid);
  const expected=[...base,...(grouped?groupedKeys:[]),...(ratio?['aspectRatio']:[]),...(sceneReference?['sceneReference']:[]),...(replacement?['replaceSection']:[])];
  if(sceneReference){
   const x=v.sceneReference;
-  if(type!==layerCreateType||grouped||ratio||!(isStagedDepthPipeline(v)||isGroundPropPipeline(v))||!exact(x,['bundleId','officialRequestId','sha256','viewpoint'])||
+  if(type!==layerCreateType||grouped||ratio||!isGroundPropPipeline(v)||!exact(x,['bundleId','officialRequestId','sha256','viewpoint'])||
     !setId(x.bundleId)||!layerOfficial(x.officialRequestId)||!layerHash(x.sha256)||!text(x.viewpoint,650))throw Error(layerInvalid);
  }
  if(splitSlots(v?.depthGroup)&&type!==layerCreateType&&!replacement||!layerTypes.includes(type)||!exact(v,expected)||grouped&&!validGroup(v)||ratio&&(!layerAspectRatios.includes(v.aspectRatio)||!grouped&&(type!==layerImageType||v.index===0))||
@@ -86,7 +81,8 @@ export function validateLayer(type,v,project='binari'){
       (v.index===1&&v.originalSha256!==v.previousSha256))||!text(v.direction,v.index===0?1400:650))throw Error(layerInvalid);
   return v;
  }
- if(type===layerCreateType&&(isFreshLayerPipeline(v)||isStagedDepthPipeline(v)||isGroundPropPipeline(v))){
+ if(type===layerCreateType&&!grouped){
+  if(!isGroundPropPipeline(v))throw Error(layerInvalid);
   if(!text(v.scene,1400)||v.layers.some(row=>!exact(row,['id','role','direction'])||!text(row.direction,650)))throw Error(layerInvalid);
   return v;
  }
@@ -128,7 +124,9 @@ const updateFields={schemaVersion:literal(layerUpdateSchema),targetId:{type:'str
 const sourceFields={projectId:literal('binari'),title:string(105),scene:string(1400),layers:{type:'array',minItems:2,maxItems:7,
  items:object({id:string(36),role:{enum:layerRoles},direction:string(650)})}};
 export const layerJsonSchemas=Object.freeze({
- [layerCreateType]:{anyOf:[...publicSchema({schemaVersion:literal(layerCreateSchema),...sourceFields}).anyOf,...[stagedDepthSlots,...freshSequences].map(slots=>freshSchema({schemaVersion:literal(layerCreateSchema),...sourceFields},slots)),freshSchema({schemaVersion:literal(layerCreateSchema),...sourceFields,sceneReference:object({...groupFields.reference.properties,viewpoint:string(650)})},stagedDepthSlots),freshSchema({schemaVersion:literal(layerCreateSchema),...sourceFields,sceneReference:object({...groupFields.reference.properties,viewpoint:string(650)})},groundPropSlots)]},
+ [layerCreateType]:{anyOf:[...publicSchema({schemaVersion:literal(layerCreateSchema),...sourceFields}).anyOf.slice(1),
+  freshSchema({schemaVersion:literal(layerCreateSchema),...sourceFields},groundPropSlots),
+  freshSchema({schemaVersion:literal(layerCreateSchema),...sourceFields,sceneReference:object({...groupFields.reference.properties,viewpoint:string(650)})},groundPropSlots)]},
  [layerUpdateType]:{anyOf:[...publicSchema({...updateFields,...sourceFields}).anyOf,
   freshSchema({...updateFields,...sourceFields,depthGroup:literal('detail-prop-sheet'),reference:groupFields.reference,replaceSection:{enum:['far','props']}},splitSlots('detail-prop-sheet'))]},
  [layerImageType]:object({schemaVersion:literal(layerImageSchema),projectId:literal('binari'),

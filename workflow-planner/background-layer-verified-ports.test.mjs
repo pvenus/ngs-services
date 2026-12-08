@@ -5,7 +5,7 @@ import {buildLayerImagePlan,requestSchema,outputSchema,imageRunType} from './bac
 import {assertBackgroundLayerChild,expectedLayerChild,readVerifiedBackgroundLayer} from './background-layer-verified-ports.mjs';
 
 const request={schemaVersion:requestSchema,projectId:'binari',title:'폐가 레이어',scene:'구도',
- layers:[{id:'ridge',role:'far',direction:'산'},{id:'roots',role:'near',direction:'뿌리'}]};
+ layers:[{id:'far',role:'far',direction:'산'},{id:'whole-ground',role:'middle',direction:'땅'},{id:'whole-props',role:'near',direction:'뿌리'}]};
 const parentId='request.official.'+'d'.repeat(64),masterSha256='a'.repeat(64);
 const plan=buildLayerImagePlan(request,parentId,masterSha256);
 const bytes=Buffer.from('mock published png bytes');
