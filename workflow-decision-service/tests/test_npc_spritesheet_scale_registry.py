@@ -16,7 +16,7 @@ class SpriteScaleRegistryTest(unittest.TestCase):
             selected=select_workflow({'requestType':family,'mode':'aggregate','request':request},lambda:(registry,'repo fixture'))
             return [(stage['id'].removeprefix(family+'.'),stage['workerId']) for stage in selected['stages']]
         self.assertEqual(stages(dict(common,portraitName='standard-representative',v2vItemId='animation.'+'a'*64)),
-                         [('render','image'),('split','postprocess')])
+                         [('prepare','postprocess'),('render-half','image'),('assemble','postprocess')])
         self.assertEqual(stages(dict(common,portraitName='standard-idle',variants=['quarter'],motionPrompt='Walk.')),
                          [('render','image'),('split','postprocess')])
         self.assertEqual(stages(dict(common,portraitName='standard-idle',variants=['pixel'],motionPrompt='Walk.')),

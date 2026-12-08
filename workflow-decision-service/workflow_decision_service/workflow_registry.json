@@ -189,12 +189,152 @@
       }
     },
 {
+  "id": "npc.animation.spritesheet.prepare",
+  "workerId": "postprocess",
+  "candidateCount": 1,
+  "modelCalls": 0,
+  "dependsOn": [],
+  "description": "Pin the selected portrait and sample the 16 V2V frames including both endpoints; normalize per frame and split into two ordered 8-frame guides per direction.",
+  "inputs": [
+    "v2vItemId",
+    "portraitName"
+  ],
+  "outputs": [
+    "private pinned portrait and two 2×4 motion guides per direction"
+  ],
+  "requires": [],
+  "provides": [
+    "npc.animation.spritesheet.guides"
+  ],
+  "generationKind": "deterministic",
+  "variations": [],
+  "requiredUserFields": [
+    "npcId",
+    "name",
+    "portraitName",
+    "v2vItemId"
+  ],
+  "requestRequirements": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "ngs.npc-animation-spritesheet.v1"
+    },
+    "projectId": {
+      "type": "string",
+      "const": "binari"
+    }
+  },
+  "outputPolicy": {
+    "kind": "single-result",
+    "count": 1,
+    "selection": "none",
+    "apply": "authorized-mutation",
+    "authorization": "same-authorized-actor-target-and-action-or-fail"
+  }
+},
+{
+  "id": "npc.animation.spritesheet.render-half",
+  "workerId": "image",
+  "candidateCount": 1,
+  "modelCalls": 16,
+  "dependsOn": [
+    "npc.animation.spritesheet.prepare"
+  ],
+  "description": "Two independent ImageGen calls per direction. Front and back each render their own 8 frames; retrying one never reruns its sibling.",
+  "inputs": [
+    "private pinned portrait",
+    "this direction and half’s motion guide"
+  ],
+  "outputs": [
+    "private 2×4 raw PNG for each direction and half"
+  ],
+  "requires": [
+    "npc.animation.spritesheet.guides"
+  ],
+  "provides": [
+    "npc.animation.spritesheet.rendered-halves"
+  ],
+  "generationKind": "generative",
+  "variations": [],
+  "requiredUserFields": [
+    "npcId",
+    "name",
+    "portraitName",
+    "v2vItemId"
+  ],
+  "requestRequirements": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "ngs.npc-animation-spritesheet.v1"
+    },
+    "projectId": {
+      "type": "string",
+      "const": "binari"
+    }
+  },
+  "outputPolicy": {
+    "kind": "single-result",
+    "count": 1,
+    "selection": "none",
+    "apply": "authorized-mutation",
+    "authorization": "same-authorized-actor-target-and-action-or-fail"
+  }
+},
+{
+  "id": "npc.animation.spritesheet.assemble",
+  "workerId": "postprocess",
+  "candidateCount": 1,
+  "modelCalls": 0,
+  "dependsOn": [
+    "npc.animation.spritesheet.render-half"
+  ],
+  "description": "Wait for both halves of the same direction, assemble 16 ordered frames in one 2048×2048 sheet and publish without automatic upscale.",
+  "inputs": [
+    "both matching raw half checkpoints",
+    "private pinned alignment guide"
+  ],
+  "outputs": [
+    "sixteen ordered published 512×512 PNG frames with a stable frame folder"
+  ],
+  "requires": [
+    "npc.animation.spritesheet.rendered-halves"
+  ],
+  "provides": [
+    "npc.animation.spritesheet.published"
+  ],
+  "generationKind": "deterministic",
+  "variations": [],
+  "requiredUserFields": [
+    "npcId",
+    "name",
+    "portraitName",
+    "v2vItemId"
+  ],
+  "requestRequirements": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "ngs.npc-animation-spritesheet.v1"
+    },
+    "projectId": {
+      "type": "string",
+      "const": "binari"
+    }
+  },
+  "outputPolicy": {
+    "kind": "single-result",
+    "count": 1,
+    "selection": "none",
+    "apply": "authorized-mutation",
+    "authorization": "same-authorized-actor-target-and-action-or-fail"
+  }
+},
+{
   "id": "npc.animation.spritesheet.render",
   "workerId": "image",
   "candidateCount": 1,
   "modelCalls": 16,
   "dependsOn": [],
-  "description": "Generate exactly one raw ImageGen sheet independently per direction and selected output. The V2V branch sends the chosen portrait original plus a 4×4 motion guide built from 16 sampled frames, always including the first and last source frame. The portrait branch uses its directional portrait and motion request. The 2048-pixel V2V atlas is split and published by postprocess without AI upscale.",
+  "description": "Generate one raw ImageGen sheet independently per direction and selected portrait edition. The portrait branch uses its directional portrait and motion request.",
   "inputs": [
     "npcId",
     "name",
@@ -5081,7 +5221,7 @@
     "story.revise":{"stageIds":["story.revise"],"eligibleStageIds":["story.revise"],"requestContract":{"kind":"story.revise"}},
     "actor.generate":{"stageIds":["actor.generate"],"eligibleStageIds":["actor.generate"],"requestContract":{"kind":"actor.generate"}},
     "actor.update":{"stageIds":["actor.update"],"eligibleStageIds":["actor.update"],"requestContract":{"kind":"actor.update"}},
-    "npc.animation.spritesheet":{"stageIds":["npc.animation.spritesheet.render","npc.animation.spritesheet.pixel","npc.animation.spritesheet.split"],"eligibleStageIds":["npc.animation.spritesheet.render","npc.animation.spritesheet.pixel","npc.animation.spritesheet.split"],"v2vStages":["npc.animation.spritesheet.render","npc.animation.spritesheet.split"]},
+    "npc.animation.spritesheet":{"stageIds":["npc.animation.spritesheet.render","npc.animation.spritesheet.pixel","npc.animation.spritesheet.split"],"eligibleStageIds":["npc.animation.spritesheet.render","npc.animation.spritesheet.pixel","npc.animation.spritesheet.split","npc.animation.spritesheet.prepare","npc.animation.spritesheet.render-half","npc.animation.spritesheet.assemble"],"v2vStages":["npc.animation.spritesheet.prepare","npc.animation.spritesheet.render-half","npc.animation.spritesheet.assemble"]},
     "npc.animation.spritesheet.upscale":{"stageIds":["npc.animation.spritesheet.upscale"],"eligibleStageIds":["npc.animation.spritesheet.upscale"],"requestContract":{"kind":"npc-spritesheet-upscale"}},
     "npc.animation.i2v":{"stageIds":["npc.animation.i2v.render"],"eligibleStageIds":["npc.animation.i2v.render"]},
     "npc.animation.upscale": {"stageIds": ["npc.animation.scale-up"], "eligibleStageIds": ["npc.animation.scale-up"], "requestContract": {"kind": "npc-animation-scale-up"}},

@@ -6,7 +6,7 @@ import {coordinateBackgroundLayers} from './background-layer-coordinator.mjs';
 import {storyTypes,storyTask,storyRef,validateStory} from './story-contract.mjs';
 import {actorTypes,actorTask,actorRef,validateActor} from './actor-contract.mjs';
 import {redrawType,redrawTask,redrawKey,redrawRef,validateRedraw} from "./npc-spritesheet-redraw.mjs";
-import {spriteType,spriteTask,spriteFinish,spritePixel,spriteUpscale,spriteDirections,spriteKey,spriteResultRef,validateSprite,spriteUpscaleType,spriteUpscaleKey,validateSpriteUpscale} from './npc-spritesheet-contract.mjs';
+import {spriteType,spriteTask,spriteFinish,spritePixel,spriteUpscale,spritePrepare,spriteHalf,spriteAssemble,spriteDirections,spriteKey,spriteResultRef,validateSprite,spriteUpscaleType,spriteUpscaleKey,validateSpriteUpscale} from './npc-spritesheet-contract.mjs';
 import {npcI2vType,npcI2vKey,npcI2vTask,npcI2vResultRef,validateNpcI2v} from './npc-i2v-contract.mjs';
 import {ttsTypes,ttsSchema,ttsTask,ttsRef,ttsInvalid,validateTts,buildTtsPlan} from './audio-tts-envelope.mjs';
 import {npcScaleTypes,npcScaleDirections,canonicalNpcScale} from './npc-animation-scale-envelope.mjs';
@@ -142,12 +142,12 @@ const retiredLayerRow=row=>row?.requestType===layerCreateType&&isRetiredLayerCre
 const retiredNamedSchema=schema=>[namedPortraitSchema,productionSchema,'ngs.npc-portrait-add.v3','ngs.npc-portrait-add.v4'].includes(schema);
 const retiredNamedReason='WORKFLOW_NAMED_PORTRAIT_SCHEMA_RETIRED';
 
-export function buildPlan(row,{pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true,legacyBackgroundBatch=false,historical=false}={}){
+export function buildPlan(row,{pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true,legacyBackgroundBatch=false,historicalV2vGraph=false,historical=false}={}){
  if(!historical&&row.requestType===namedPortraitType&&retiredNamedSchema(row.schemaVersion))throw Error(retiredNamedReason);
- return materializePlan(row,checkRow(row,{historical}),pixelPortraits,multiDependencies,splitPropScales,replacePropScales,trimEffect,legacyBackgroundBatch);
+ return materializePlan(row,checkRow(row,{historical}),pixelPortraits,multiDependencies,splitPropScales,replacePropScales,trimEffect,legacyBackgroundBatch,historicalV2vGraph);
 }
 
-function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true,legacyBackgroundBatch=false){
+function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true,legacyBackgroundBatch=false,historicalV2vGraph=false){
  if(assemblyPropTypes.includes(row.requestType))return {payload,tasks:buildAssemblyPropWorkflow(JSON.parse(payload),row.officialRequestId)};
  if(row.requestType===adaptiveLayerType)return {payload,tasks:buildAdaptivePlan(JSON.parse(payload),row.officialRequestId).tasks};
  if(layerPublicTypes.includes(row.requestType)){
@@ -173,6 +173,14 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
   const id=key=>'workflow.task.'+sha(canonical([row.officialRequestId,key]));
   const tasks=spriteDirections.flatMap(direction=>(row.payload.v2vItemId?['quarter']:row.payload.variants).flatMap(variant=>{
    const input={...row.payload,direction,variant},key=spriteKey(direction,variant),finish=spriteKey(direction,variant,true);
+   if(row.payload.v2vItemId&&!historicalV2vGraph){
+    const [prep,front,back,assemble]=['prepare','front','back','assemble'].map(stage=>spriteKey(direction,variant,stage));
+    return [
+     {id:id(prep),key:prep,type:spritePrepare,workerType:'postprocess',dependsOn:null,input},
+     ...[[front,'front'],[back,'back']].map(([key,motionHalf])=>({id:id(key),key,type:spriteHalf,workerType:'image',dependsOn:id(prep),input:{...input,motionHalf}})),
+     {id:id(assemble),key:assemble,type:spriteAssemble,workerType:'postprocess',dependsOn:id(front),additionalDependencies:[id(back)],input},
+    ];
+   }
    return [{id:id(key),key,type:spriteTask,workerType:'image',dependsOn:null,input},
            ...(variant==='pixel'?[{id:id(spriteKey(direction,variant,'pixel')),key:spriteKey(direction,variant,'pixel'),type:spritePixel,workerType:'postprocess',dependsOn:id(key),input}]:[]),
            {id:id(finish),key:finish,type:spriteFinish,workerType:'postprocess',dependsOn:id(variant==='pixel'?spriteKey(direction,variant,'pixel'):key),input}];
@@ -462,11 +470,11 @@ export function migrateNpcPortraitReadOwner(db){
 // A legal worker transition cannot make this exact graph runnable again. In
 // particular, a running claim is never inferred to have failed, and a failed
 // task below the cap is still live even while its retry cooldown is in effect.
-function restoreStoredPlan(run,{multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true,legacyBackgroundBatch=false}={}){
+function restoreStoredPlan(run,{multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true,legacyBackgroundBatch=false,historicalV2vGraph=false}={}){
  try{
   const plan=buildPlan({officialRequestId:run.official_request_id,projectId:run.project_id,
    requestType:run.request_type,schemaVersion:run.schema_version,payload:JSON.parse(run.payload),
-   payloadSha256:run.payload_sha256,status:'registered',registeredAt:run.registered_at},{multiDependencies,splitPropScales,replacePropScales,trimEffect,legacyBackgroundBatch,historical:true});
+   payloadSha256:run.payload_sha256,status:'registered',registeredAt:run.registered_at},{multiDependencies,splitPropScales,replacePropScales,trimEffect,legacyBackgroundBatch,historicalV2vGraph,historical:true});
   return plan.payload===run.payload?plan:null;
  }catch{return null;}
 }
@@ -566,7 +574,7 @@ function hasExhaustedPortraitGraph(run,readTasks){
  return plan.tasks.every(task=>{
   const row=map.get(task.id);
   if(!exactStoredTask(row,task))return false;
-  if(exhausted(row)||row.status==='pending'&&blocked.has(task.dependsOn)){blocked.add(task.id);return true;}
+  if(exhausted(row)||row.status==='pending'&&[task.dependsOn,...(task.additionalDependencies??[])].some(id=>blocked.has(id))){blocked.add(task.id);return true;}
   return row.status==='completed';
  });
 }
@@ -792,7 +800,9 @@ export class PlannerStore{
      continue;
     }
     if(row.request_type===spriteType){
-     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,41);
+     const rows=evidence.all(row.official_request_id,41);
+     if(!rows.every(t=>t.status==='completed'))continue;
+     const plan=restoreStoredPlan(row,{historicalV2vGraph:!rows.some(r=>r.task_type===spritePrepare)});
      if(!plan)continue;
      const legacy=rows.some(r=>r.task_type===spriteType+'.postprocess');
      const publishedV2v=Object.hasOwn(plan.tasks[0].input,'v2vItemId')&&rows.every(t=>t.status==='completed')&&rows.some(t=>t.task_type===spriteUpscale);
@@ -808,7 +818,7 @@ export class PlannerStore{
      }):plan.tasks;
      if(rows.length!==tasks.length)continue;
      const keyed=new Map(rows.map(r=>[r.task_id,r]));
-     if(tasks.every(t=>exactStoredTask(keyed.get(t.id),t)&&([spriteTask,spritePixel].includes(t.type)?/^sprite\.transient\.[a-f0-9]{64}$/u.test(keyed.get(t.id).result_ref):keyed.get(t.id).result_ref===spriteResultRef(t.input.npcId,row.official_request_id,t.input.direction,t.input.variant))))
+     if(tasks.every(t=>exactStoredTask(keyed.get(t.id),t)&&([spriteTask,spritePixel,spritePrepare,spriteHalf].includes(t.type)?/^sprite\.transient\.[a-f0-9]{64}$/u.test(keyed.get(t.id).result_ref):keyed.get(t.id).result_ref===spriteResultRef(t.input.npcId,row.official_request_id,t.input.direction,t.input.variant))))
       result.push({official_request_id:row.official_request_id,publication:{family:spriteType,officialRequestId:row.official_request_id,resultRef:spriteResultRef(plan.tasks[0].input.npcId,row.official_request_id)}});
      continue;
     }

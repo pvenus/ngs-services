@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {canonical,sha} from './envelope.mjs';
 import {buildPlan,PlannerStore} from './planner.mjs';
 import {validateOfficialSubmit,validateVerifiedSpaceSubmit} from '../request-service/request-envelope.mjs';
-import {spriteType,spriteSchema,spriteTask,spriteFinish,spritePixel,spriteUpscale,spriteKey,spriteDirections,spriteResultRef,spriteUpscaleType,spriteUpscaleSchema,spriteUpscaleKey} from './npc-spritesheet-contract.mjs';
+import {spriteType,spriteSchema,spriteTask,spriteFinish,spritePixel,spriteUpscale,spritePrepare,spriteHalf,spriteAssemble,spriteKey,spriteDirections,spriteResultRef,spriteUpscaleType,spriteUpscaleSchema,spriteUpscaleKey} from './npc-spritesheet-contract.mjs';
 const payload={schemaVersion:spriteSchema,projectId:'binari',npcId:'npc.fixture',name:'달리는 서진',portraitName:'named-combat',variants:['quarter','pixel'],motionPrompt:'Move once.\nFixed camera.'};
 const cmd={sourceId:'local',requestType:spriteType,idempotencyKey:'sprite-fixture',payload};
 const officialRequestId='request.official.'+'a'.repeat(64);
@@ -87,7 +87,7 @@ test('one SpriteSheet batch can translate, reorder and delete only via three exa
  store.close();
 });
 
-test('formal V2V planning yields eight mutually independent two-task lanes',()=>{
+test('formal V2V planning yields eight independent four-task lanes',()=>{
  const {variants,motionPrompt,...common}=payload;
  const v2v={...common,portraitName:'standard-representative',v2vItemId:'animation.'+'b'.repeat(64)};
  assert.equal(validateOfficialSubmit({...cmd,payload:v2v}).payload,canonical(v2v));
@@ -96,24 +96,60 @@ test('formal V2V planning yields eight mutually independent two-task lanes',()=>
   assert.throws(()=>validateOfficialSubmit({...cmd,payload:{...v2v,...bad}}),/INVALID/);
  const run={...row,payload:v2v,payloadSha256:sha(canonical(v2v))};
  const jobs=buildPlan(run).tasks;
- assert.equal(jobs.length,16);
+ assert.equal(jobs.length,32);
+ const sourceKey='sprite-v2v-fixture';
+ const space={...run,sourceId:'space',sourceKey,officialRequestId:'request.official.'+sha(canonical(['request.official.v1','space','binari',sourceKey]))};
+ assert.deepEqual(buildPlan(space).tasks.map(({key,type,workerType,input})=>({key,type,workerType,input})),
+                  jobs.map(({key,type,workerType,input})=>({key,type,workerType,input})));
  const store=new PlannerStore(':memory:');
  store.stage(run);store.acknowledge(officialRequestId);
  const complete=(id,ref)=>store.db.prepare("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE task_id=?").run(ref,id);
+ const privateRef='sprite.transient.'+'f'.repeat(64);
  for(const [i,d] of spriteDirections.entries()){
-  const [render,split]=jobs.slice(i*2,i*2+2);
-  assert.deepEqual(render.input,{...v2v,direction:d,variant:'quarter'});
-  assert.deepEqual(split.input,render.input);
-  assert.equal(render.type,spriteTask);
-  assert.equal(render.workerType,'image');
-  assert.equal(render.dependsOn,null);
-  assert.equal(split.type,spriteFinish);
-  assert.equal(split.workerType,'postprocess');
-  assert.equal(split.dependsOn,render.id);
-  complete(render.id,'sprite.transient.'+'f'.repeat(64));
-  complete(split.id,spriteResultRef(v2v.npcId,officialRequestId,d,'quarter'));
+  const [prep,front,back,finish]=jobs.slice(i*4,i*4+4);
+  const input={...v2v,direction:d,variant:'quarter'};
+  assert.deepEqual([prep,front,back,finish].map(t=>t.key),['prepare','front','back','assemble'].map(stage=>spriteKey(d,'quarter',stage)));
+  assert.deepEqual([prep,front,back,finish].map(t=>t.type),[spritePrepare,spriteHalf,spriteHalf,spriteAssemble]);
+  assert.deepEqual([prep,front,back,finish].map(t=>t.workerType),['postprocess','image','image','postprocess']);
+  assert.deepEqual([prep,front,back,finish].map(t=>t.input),[input,{...input,motionHalf:'front'},{...input,motionHalf:'back'},input]);
+  assert.deepEqual([prep,front,back,finish].map(t=>t.dependsOn),[null,prep.id,prep.id,front.id]);
+  assert.deepEqual(finish.additionalDependencies,[back.id]);
+  assert.equal(store.db.prepare('SELECT depends_on_task_id_2 id FROM workflow_tasks WHERE task_id=?').get(finish.id).id,back.id);
+  complete(prep.id,privateRef);complete(front.id,privateRef);
+  if(d==='nw'){
+   store.db.prepare("UPDATE workflow_tasks SET status='failed',retry_count=retry_limit WHERE task_id=?").run(back.id);
+   assert.equal(store.terminalReady().length,0);
+   assert.equal(store.terminalFailures().length,1);
+   store.db.prepare("UPDATE workflow_tasks SET status='pending',retry_count=0 WHERE task_id=?").run(back.id);
+   assert.equal(store.db.prepare('SELECT status FROM workflow_tasks WHERE task_id=?').get(front.id).status,'completed');
+   assert.equal(store.terminalFailures().length,0);
+  }
+  complete(back.id,privateRef);
+  complete(finish.id,spriteResultRef(v2v.npcId,officialRequestId,d,'quarter'));
  }
  assert.equal(store.terminalReady().length,1);
+ store.close();
+});
+
+test('completed two-task native V2V remains readable but replay does not replan',()=>{
+ const {variants,motionPrompt,...common}=payload;
+ const v2v={...common,portraitName:'standard-representative',v2vItemId:'animation.'+'b'.repeat(64)};
+ const run={...row,payload:v2v,payloadSha256:sha(canonical(v2v))};
+ const store=new PlannerStore(':memory:');
+ store.stage(run);store.acknowledge(officialRequestId);
+ for(const task of buildPlan(run).tasks.reverse())store.db.prepare('DELETE FROM workflow_tasks WHERE task_id=?').run(task.id);
+ const previous=buildPlan(run,{historicalV2vGraph:true}).tasks;
+ const add=store.db.prepare(`INSERT INTO workflow_tasks(task_id,official_request_id,task_key,task_type,worker_type,task_input,depends_on_task_id,updated_at,status,result_ref)
+   VALUES(?,?,?,?,?,?,?,?,?,?)`);
+ for(const job of previous){
+  const ref=job.type===spriteFinish?spriteResultRef(v2v.npcId,officialRequestId,job.input.direction,'quarter'):'sprite.transient.'+'f'.repeat(64);
+  add.run(job.id,officialRequestId,job.key,job.type,job.workerType,canonical(job.input),job.dependsOn,1,'completed',ref);
+ }
+ assert.equal(store.stage(run),false);
+ assert.equal(store.db.prepare('SELECT count(*) n FROM workflow_tasks').get().n,16);
+ assert.equal(store.terminalReady().length,1);
+ store.db.prepare("UPDATE workflow_tasks SET status='pending',result_ref=NULL WHERE task_key=?").run(spriteKey('nw','quarter',true));
+ assert.equal(store.terminalReady().length,0);
  store.close();
 });
 
@@ -123,10 +159,13 @@ test('old automatic V2V upscale DAGs cannot restart; completed ones retain exact
  const run={...row,payload:v2v,payloadSha256:sha(canonical(v2v))};
  const store=new PlannerStore(':memory:');
  store.stage(run);store.acknowledge(officialRequestId);
- for(const job of buildPlan(run).tasks.filter(x=>x.type===spriteFinish)){
-  const key=spriteKey(job.input.direction,'quarter','upscale'),id='workflow.task.'+sha(canonical([officialRequestId,key]));
-  store.db.prepare("UPDATE workflow_tasks SET task_id=?,task_key=?,task_type=?,worker_type='upscale' WHERE task_id=?")
-   .run(id,key,spriteUpscale,job.id);
+ for(const task of buildPlan(run).tasks.reverse())store.db.prepare('DELETE FROM workflow_tasks WHERE task_id=?').run(task.id);
+ const historical=buildPlan(run,{historicalV2vGraph:true}).tasks;
+ for(const job of historical){
+  const key=job.type===spriteFinish?spriteKey(job.input.direction,'quarter','upscale'):job.key;
+  const id='workflow.task.'+sha(canonical([officialRequestId,key]));
+  store.db.prepare("INSERT INTO workflow_tasks(task_id,official_request_id,task_key,task_type,worker_type,task_input,depends_on_task_id,updated_at) VALUES(?,?,?,?,?,?,?,?)")
+   .run(id,officialRequestId,key,job.type===spriteFinish?spriteUpscale:job.type,job.type===spriteFinish?'upscale':'image',canonical(job.input),job.dependsOn,1);
  }
  assert.equal(store.stage(run),false,'replay cannot replace old graph');
  assert.equal(store.terminalReady().length,0);

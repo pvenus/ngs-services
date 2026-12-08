@@ -66,6 +66,8 @@ function taskName(key,stage){
  if(stage&&Object.hasOwn(layerStageNames,stage))return layerStageNames[stage];
  if(!key)return '—';
  if(Object.hasOwn(taskNames,key))return taskNames[key];
+ const v2v=key.match(/^npc_spritesheet_(n|ne|e|se|s|sw|w|nw)_quarter_(prepare|front|back|assemble)$/);
+ if(v2v)return directionNames[v2v[1]]+' · '+{prepare:'모션 가이드 준비',front:'앞 8프레임 생성',back:'뒤 8프레임 생성',assemble:'16프레임 조립·게시'}[v2v[2]];
  const portrait=key.match(/^portrait_(n|ne|e|se|s|sw|w|nw)$/);
  if(portrait)return directionNames[portrait[1]]+' 포트레이트';
  const motion=key.match(/^(animation|frames)_(walk|run)_(n|ne|e|se|s|sw|w|nw)$/);

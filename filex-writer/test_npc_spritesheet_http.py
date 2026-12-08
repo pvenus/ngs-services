@@ -212,7 +212,7 @@ s.acknowledge(oid);s.close();"""
   self.call('/v1/scopes/concept/workflow/npc-spritesheet/result','concept',{'npcId':who,'officialRequestId':oid},status=404)
 
 
- def test_v2v_claim_samples_both_endpoints_and_publishes_only_after_same_direction_render(self):
+ def test_v2v_claim_samples_both_endpoints_and_publishes_only_after_both_same_direction_halves(self):
   who='npc.v2v-fixture'; oid='request.official.'+'1'*64; iid='animation.'+'2'*64
   rid=self.data/'npcs'/who
   plate=png(b'\x03\x08\x18\xff',8,12)
@@ -249,15 +249,15 @@ s.acknowledge(oid);s.close();"""
     'schemaVersion':'pds-filex-cas.v1','enabled':True,'projectId':'binari','writerScope':'npc'})
   svc=WorkflowNpcSprite(verifier,writer_factory=factory,readiness=lambda:True)
   request_sha=sha(json.dumps(request,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode())
-  def claim(d,split=False):
+  def claim(d,stage="prepare"):
    with sqlite3.connect(db) as c:
-    key=f'npc_spritesheet_{d}_quarter'+('_split' if split else '')
+    key=f'npc_spritesheet_{d}_quarter_{stage}'
     task=c.execute('SELECT task_id FROM workflow_tasks WHERE task_key=?',(key,)).fetchone()[0]
     c.execute("UPDATE workflow_tasks SET status='running',updated_at=10 WHERE task_id=?",(task,))
    return dict(officialRequestId=oid,projectId='binari',taskId=task,claimStamp=10,payloadSha256=request_sha)
   def complete(c,ref):
    with sqlite3.connect(db) as conn:conn.execute("UPDATE workflow_tasks SET status='completed',result_ref=?,save_started_at=NULL WHERE task_id=?",(ref,c['taskId']))
-  with sqlite3.connect(db) as conn:self.assertEqual(conn.execute('SELECT count(*) FROM workflow_tasks').fetchone(),(16,))
+  with sqlite3.connect(db) as conn:self.assertEqual(conn.execute('SELECT count(*) FROM workflow_tasks').fetchone(),(32,))
   for d in reversed(DIRECTIONS):
    c=claim(d)
    r=svc.operate('read',{'claim':c})
@@ -270,13 +270,25 @@ s.acknowledge(oid);s.close();"""
     self.assertEqual(sha(svc.operate('asset',{'claim':c,'frameIndex':f['index']})),f['sha256'])
    if d=='nw':
     with self.assertRaises(ValueError):svc.operate('asset',{'claim':c,'frameIndex':1})
-   final=claim(d,split=True)
+   final=claim(d,'assemble')
    request_pngs=[png(bytes([i,20,33,255]),512,512) for i in range(16)]
    artifact={'variant':'quarter','width':512,'height':512,'columns':4,'rows':4,'frameCount':16,'sourceWidth':2048,'sourceHeight':2048,
              'frames':[frame(data) for data in request_pngs]}
    command={'claim':final,'referenceSha256':sha(plate),'artifacts':[artifact]}
    with self.assertRaises(ValueError):svc.operate('publish',command)
    complete(c,'sprite.transient.'+'f'*64)
+   front=claim(d,'front')
+   with self.assertRaises(ValueError):svc.operate('read',{'claim':front})
+   complete(front,'sprite.transient.'+'a'*64)
+   with self.assertRaises(ValueError):svc.operate('publish',command)
+   if d=='nw':
+    with sqlite3.connect(db) as conn:
+     other=conn.execute("SELECT task_id FROM workflow_tasks WHERE task_key='npc_spritesheet_n_quarter_back'").fetchone()[0]
+     exact=conn.execute('SELECT depends_on_task_id_2 FROM workflow_tasks WHERE task_id=?',(final['taskId'],)).fetchone()[0]
+     conn.execute('UPDATE workflow_tasks SET depends_on_task_id_2=? WHERE task_id=?',(other,final['taskId']))
+    with self.assertRaises(ValueError):svc.operate('publish',command)
+    with sqlite3.connect(db) as conn:conn.execute('UPDATE workflow_tasks SET depends_on_task_id_2=? WHERE task_id=?',(exact,final['taskId']))
+   complete(claim(d,'back'),'sprite.transient.'+'b'*64)
    result=svc.operate('publish',command)
    m=json.loads((rid/f'spritesheets/{oid}/{d}/quarter/metadata.json').read_bytes())
    self.assertEqual(m['v2vItemId'],iid)

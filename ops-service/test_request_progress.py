@@ -175,6 +175,27 @@ class ProgressTests(unittest.TestCase):
         with self.assertRaises(ProgressUnavailable):
             self.reader(A)
 
+    def test_sprite_halves_show_independent_progress_reason_and_both_assemble_links(self):
+        with sqlite3.connect(self.db) as db:
+            db.execute('ALTER TABLE workflow_tasks ADD COLUMN depends_on_task_id_2 TEXT')
+            db.execute('ALTER TABLE workflow_tasks ADD COLUMN blocked_at INTEGER')
+            db.execute('ALTER TABLE workflow_tasks ADD COLUMN blocked_detail TEXT')
+            family='npc.animation.spritesheet.'
+            db.executemany("""INSERT INTO workflow_tasks
+             (task_id,official_request_id,task_key,task_type,worker_type,status,depends_on_task_id,depends_on_task_id_2,updated_at,blocked_at,blocked_detail)
+             VALUES(?,?,?,?,?,?,?,?,?,?,?)""", [
+                 ('prep',A,'npc_spritesheet_nw_quarter_prepare',family+'prepare','postprocess','completed',None,None,55,None,None),
+                 ('front',A,'npc_spritesheet_nw_quarter_front',family+'render-half','image','completed','prep',None,55,None,None),
+                 ('back',A,'npc_spritesheet_nw_quarter_back',family+'render-half','image','failed','prep',None,55,55,'55:output_unverified'),
+                 ('finish',A,'npc_spritesheet_nw_quarter_assemble',family+'assemble','postprocess','pending','front','back',55,None,None)])
+        prep,front,back,finish=self.reader(A)['tasks'][-4:]
+        self.assertEqual([prep['status'],front['status'],back['displayStatus'],finish['status']],
+                         ['completed','completed','blocked','pending'])
+        self.assertEqual(back['blockedReason'],'output_unverified')
+        self.assertNotIn('blockedReason',front)
+        self.assertEqual(finish['dependencies'],[front['key'],back['key']])
+        self.assertNotIn('blocked_detail',back)
+
     def test_multi_selection_projection_exceeds_past_256_task_guard(self):
         with sqlite3.connect(self.db) as db:
             db.execute("INSERT INTO workflow_runs VALUES (?,?,?)",(UNKNOWN,'planned','PRIVATE NPC REQUEST'))

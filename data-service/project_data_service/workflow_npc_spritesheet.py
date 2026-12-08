@@ -60,14 +60,35 @@ def checked_graph(db,oid,*,allow_published_legacy=False):
   need(match(p['portraitName'],r'(?:standard-(?:idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})')
        and type(variants)is list and 1<=len(variants)<=2 and all(v in ('quarter','pixel') for v in variants) and len(set(variants))==len(variants))
  rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 41',(oid,)).fetchall()
+ staged=from_v2v and any(r['task_type']==FAMILY+'.prepare' for r in rows)
  published_legacy=allow_published_legacy and from_v2v and all(r['status']=='completed' for r in rows) and any(r['task_type']==FAMILY+'.upscale' for r in rows)
  legacy=any(r['task_type']==FAMILY+'.postprocess' for r in rows)
  need(not (from_v2v and legacy))
- need(len(rows)==16*len(variants)+(0 if legacy or 'pixel' not in variants else 8))
+ need(not from_v2v or staged or allow_published_legacy and all(r['status']=='completed' for r in rows))
+ need(len(rows)==(32 if staged else 16*len(variants)+(0 if legacy or 'pixel' not in variants else 8)))
  by_id={r['task_id']:r for r in rows}
  mapped={}
  for direction in DIRECTIONS:
   for variant in variants:
+   if staged:
+    keys_by_stage={stage:f'npc_spritesheet_{direction}_{variant}_{stage}' for stage in ('prepare','front','back','assemble')}
+    ids={stage:'workflow.task.'+sha(canonical([oid,key])) for stage,key in keys_by_stage.items()}
+    for stage,key in keys_by_stage.items():
+     row=by_id.get(ids[stage])
+     half=stage in ('front','back')
+     primary=ids['prepare'] if half else ids['front'] if stage=='assemble' else None
+     second=ids['back'] if stage=='assemble' else None
+     task_input={**p,'direction':direction,'variant':variant,**({'motionHalf':stage} if half else {})}
+     need(row is not None and row['task_key']==key and row['task_type']==FAMILY+'.'+('render-half' if half else stage)
+          and row['worker_type']==('image' if half else 'postprocess')
+          and row['depends_on_task_id']==primary and row['depends_on_task_id_2']==second
+          and all(row[col] is None for col in row.keys() if col.startswith('depends_on_task_id_') and col!='depends_on_task_id_2')
+          and row['task_input']==canonical(task_input).decode())
+     if row['status']=='completed':
+      need(row['result_ref']==resultref(oid,p['npcId'],direction,variant) if stage=='assemble' else
+           match(row['result_ref'],r'sprite\.transient\.[a-f0-9]{64}'))
+     mapped[ids[stage]]=(row,task_input)
+    continue
    prior=None
    for stage in (('render','postprocess') if legacy else (('render','upscale') if published_legacy else (('render','pixel','split') if variant=='pixel' else ('render','split')))):
     finish=stage in ('postprocess','split','upscale')
@@ -160,19 +181,20 @@ class WorkflowNpcSprite:
    run,mapped,_=checked_graph(db,oid)
    need(c['taskId'] in mapped)
    row,p=mapped[c['taskId']]
-   prior=row['depends_on_task_id']
+   parents=[row[k] for k in row.keys() if k.startswith('depends_on_task_id') and row[k] is not None]
    need(run['reason'] is None and run['payload_sha256']==c['payloadSha256'] and
       row['status']=='running' and row['result_ref'] is None and row['updated_at']==c['claimStamp']
-      and 0<=run['registered_at']<=c['claimStamp'] and (prior is None or mapped[prior][0]['status']=='completed'))
+      and 0<=run['registered_at']<=c['claimStamp'] and all(mapped[parent][0]['status']=='completed' for parent in parents))
   variant=p.pop('variant')
   p['variants']=[variant]
   if op in ('read','asset'):
-   need(row['worker_type']=='image')
+   need(row['task_type']==FAMILY+('.prepare' if 'v2vItemId' in p else '.render'))
    ref,raw,frames=self.checked_source(p,packet.get('frameIndex'))
    if op=='asset':return raw
    return {**p,'reference':ref,'referenceSha256':ref['sha256'],**({'v2vFrames':frames} if frames is not None else {})}
-  need(row['task_type'] in (FAMILY+'.postprocess',FAMILY+'.split') and match(packet['referenceSha256'],HASH))
-  need(all(('frames' in a)==(row['task_type']==FAMILY+'.split') for a in packet['artifacts']))
+  stages=('.assemble',) if 'v2vItemId' in p else ('.postprocess','.split')
+  need(row['task_type'] in tuple(FAMILY+stage for stage in stages) and match(packet['referenceSha256'],HASH))
+  need(all(('frames' in a)==(row['task_type']!=FAMILY+'.postprocess') for a in packet['artifacts']))
   try:
    with optionally_save(self.planner,c,True,continuation=True):
     value=self.call('publish',{'npcId':p['npcId'],'officialRequestId':oid,'request':p,
