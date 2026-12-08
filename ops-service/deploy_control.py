@@ -18,6 +18,7 @@ DECIMAL = re.compile(r'[1-9][0-9]{0,19}\Z')
 STAMP = re.compile(r'\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ\Z')
 COOKIE = 'ngs_ops_deploy'
 TTL = 900
+TRUSTED_BROWSER_TTL = 30 * 24 * 60 * 60
 BOOTSTRAP_TTL = 30
 
 
@@ -62,12 +63,12 @@ def bounded_private(path, limit):
 
 
 class DeployControl:
-    def __init__(self, root, *, cycle=None, clock=time.monotonic, viewer=None):
+    def __init__(self, root, *, cycle=None, clock=time.monotonic, wall_clock=time.time, viewer=None):
         if cycle is None:
             from deploy_cycle import DeploymentCycle
             cycle = DeploymentCycle(root)
         self.root = Path(root)
-        self.cycle, self.clock = cycle, clock
+        self.cycle, self.clock, self.wall_clock = cycle, clock, wall_clock
         self.lock = threading.Lock()
         self.sessions = {}
         self.bootstraps = {}
@@ -142,16 +143,34 @@ class DeployControl:
             expiry=self.bootstraps.pop(pin,None)
             if expiry is None or expiry<=now:
                 reject(403,'OPS_DEPLOY_BOOTSTRAP_INVALID')
-            return self._new_session(key,now)
+            # Only the launcher-proven browser gets the durable cookie. The
+            # cookie contains no owner key and is invalidated by key rotation.
+            expiry=int(self.wall_clock())+TRUSTED_BROWSER_TTL
+            payload=f'{expiry:08x}'+secrets.token_hex(12)
+            return payload+self._browser_mac(key,b'ops-trusted-browser.v1:',payload)[:32]
+
+    @staticmethod
+    def _browser_mac(key, domain, value):
+        return hmac.new(key.encode('ascii'),domain+value.encode('ascii'),hashlib.sha256).hexdigest()
+
+    def _trusted_csrf(self, key, sid):
+        if not isinstance(sid,str) or not KEY.fullmatch(sid):
+            return None
+        payload,mac=sid[:32],sid[32:]
+        expected=self._browser_mac(key,b'ops-trusted-browser.v1:',payload)[:32]
+        if not hmac.compare_digest(mac,expected) or int(payload[:8],16)<=int(self.wall_clock()):
+            return None
+        return self._browser_mac(key,b'ops-trusted-browser.csrf.v1:',sid)
 
     def _session(self, sid, csrf=None):
         key=self._proof()
         row=self.sessions.get(sid)
-        if not row or row[1]<=self.clock() or not hmac.compare_digest(row[2],key):
+        token=row[0] if row and row[1]>self.clock() and hmac.compare_digest(row[2],key) else self._trusted_csrf(key,sid)
+        if token is None:
             reject(401,'OPS_DEPLOY_OWNER_REQUIRED')
-        if csrf is not None and (not KEY.fullmatch(csrf) or not hmac.compare_digest(row[0],csrf)):
+        if csrf is not None and (not KEY.fullmatch(csrf) or not hmac.compare_digest(token,csrf)):
             reject(403,'OPS_DEPLOY_CSRF_DENIED')
-        return row[0]
+        return token
 
     def authorize_owner(self, sid, csrf):
         with self.lock:

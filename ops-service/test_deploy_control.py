@@ -79,6 +79,40 @@ class DeployTests(unittest.TestCase):
             old=mint()
             private(self.root/'owner-key',b'e'*64+b'\n')
             self.assertEqual(self.req(port,path,old)[0],403)
+    def test_verified_browser_opens_direct_url_after_restart_without_reentering_owner_code(self):
+        wall=[1796707200]
+        clock=lambda:wall[0]
+        controller=D.DeployControl(self.root,wall_clock=clock)
+        path='/api/deployments/session'
+        with started(S.server(0,deploy_control=controller)) as port:
+            _,_,body=self.req(port,path,{'action':'begin-browser-bootstrap'})
+            challenge=json.loads(body)['challenge']
+            _,_,body=self.req(port,path,{'action':'mint-browser-bootstrap','challenge':challenge,
+                'proof':hmac.new(KEY.encode(),b'ops-owner-launcher.v1:'+challenge.encode(),hashlib.sha256).hexdigest()})
+            status,cookie,_=self.req(port,path,json.loads(body))
+            self.assertEqual(status,200)
+            self.assertIn(f'Max-Age={D.TRUSTED_BROWSER_TTL}',cookie)
+            sid={'Cookie':cookie.split(';')[0]}
+            status,_,body=self.req(port,'/api/deployments',headers=sid)
+            self.assertEqual(status,200)
+            csrf=json.loads(body)['csrf']
+        wall[0]+=D.TTL+1
+        with started(S.server(0,deploy_control=D.DeployControl(self.root,wall_clock=clock))) as port:
+            self.assertEqual(self.req(port,'/api/deployments')[0],401)
+            self.assertEqual(self.req(port,'/api/deployments',headers={**sid,'Sec-Fetch-Site':'cross-site'})[0],403)
+            status,_,body=self.req(port,'/api/deployments',headers=sid)
+            self.assertEqual(status,200)
+            self.assertEqual(json.loads(body)['csrf'],csrf)
+            self.assertEqual(self.wake(port,{**sid,'X-OPS-Deploy-CSRF':'a'*64})[0],403)
+            raw=sid['Cookie']
+            changed=raw[:-1]+('a' if raw[-1]!='a' else 'b')
+            self.assertEqual(self.req(port,'/api/deployments',headers={'Cookie':changed})[0],401)
+            wall[0]+=D.TRUSTED_BROWSER_TTL
+            self.assertEqual(self.req(port,'/api/deployments',headers=sid)[0],401)
+            wall[0]-=D.TRUSTED_BROWSER_TTL
+            private(self.root/'owner-key',b'e'*64+b'\n')
+            self.assertEqual(self.req(port,'/api/deployments',headers=sid)[0],401)
+
     def test_default_off_and_not_discoverable_through_heartbeat(self):
         self.assertIsNone(D.from_environment({},root=self.root))
         with started(S.server(0)) as port:

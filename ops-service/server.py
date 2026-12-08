@@ -9,7 +9,7 @@ import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
-from deploy_control import COOKIE, TTL, KEY, Rejected, from_environment
+from deploy_control import COOKIE, TTL, TRUSTED_BROWSER_TTL, KEY, Rejected, from_environment
 from heartbeat import Heartbeats, MCP_TOOL, SERVER_NAME_PATTERN
 from ngs_source_compare import NgsSourceCompare
 from space_publish_api import METHODS as SPACE_PUBLISH_TOOLS, SpacePublisher
@@ -334,7 +334,8 @@ class Handler(BaseHTTPRequestHandler):
             if action=='session' and set(value) in ({'ownerKey'},{'browserBootstrap'}):
                 session=(control.begin(value['ownerKey']) if 'ownerKey' in value else
                          control.redeem_browser_bootstrap(value['browserBootstrap']))
-                return self.send(200,{'ok':True},cookie=f'{COOKIE}={session}; HttpOnly; SameSite=Strict; Path=/api/deployments; Max-Age={TTL}')
+                duration=TRUSTED_BROWSER_TTL if 'browserBootstrap' in value else TTL
+                return self.send(200,{'ok':True},cookie=f'{COOKIE}={session}; HttpOnly; SameSite=Strict; Path=/api/deployments; Max-Age={duration}')
             if action=='wake' and set(value)=={'action','officialRequestId'} and value['action']=='cancel-archive-background-layer':
                 token=self.headers.get_all('X-OPS-Deploy-CSRF',[])
                 if len(token)!=1 or not KEY.fullmatch(token[0]):
