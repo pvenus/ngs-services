@@ -113,6 +113,18 @@ class BackgroundPlacementStore(unittest.TestCase):
         changed['assets'][3]['heightBand']={'start':0,'end':200}
         self.assertEqual(self.save(content=changed)['content'],changed)
 
+    def test_prop_rotation_rejects_invalid_angles_without_changing_live_record(self):
+        content=deepcopy(self.content)
+        content['assets'][3]['heightBand']={'start':0,'end':80,'angle':-180}
+        saved=self.save(content=content)
+        self.assertEqual(saved['content'],content)
+        for angle in (-181,181,1.5,True,'20',None):
+            candidate=deepcopy(content)
+            candidate['assets'][3]['heightBand']['angle']=angle
+            with self.assertRaisesRegex(ValueError,'BACKGROUND_PLACEMENT_INVALID'):
+                self.save('f',{k:saved[k] for k in self.pin},candidate)
+            self.assertEqual(load(self.store,receipt_path(self.detail_id)),saved)
+
     def test_interrupted_write_can_only_resume_exact_revision(self):
         first = self.save()
         self.store.layout_path(receipt_path(self.detail_id)).unlink()
