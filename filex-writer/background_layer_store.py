@@ -720,7 +720,7 @@ def _placement_pin(value):
 
 
 def _placement_valid_content(content, bid):
-    _placement_need(type(content) is dict and {'assets','canvas'} <= set(content) <= {'assets','canvas','collisionOverrides','actorPerspective'} and
+    _placement_need(type(content) is dict and {'assets','canvas'} <= set(content) <= {'assets','canvas','collisionOverrides','actorPerspective','hillZones'} and
          exact(content['canvas'], ('width', 'height')) and
          all(type(n) is int for n in content['canvas'].values()) and content['canvas'] == {'width': 2560, 'height': 1440})
     if 'actorPerspective' in content:
@@ -729,9 +729,10 @@ def _placement_valid_content(content, bid):
             exact(endpoint,('height','scale')) and type(endpoint['height']) is int and 0<=endpoint['height']<=1440 and
             type(endpoint['scale']) is int and 1<=endpoint['scale']<=400 for endpoint in profile.values()) and
             profile['start']['height']!=profile['end']['height'])
-    if 'collisionOverrides' in content:
-        regions = content['collisionOverrides']
-        _placement_need(exact(regions, ('clearances', 'extra')))
+    for name,fields in (('collisionOverrides',('clearances','extra')),('hillZones',('left','right'))):
+        if name not in content: continue
+        regions=content[name]
+        _placement_need(exact(regions,fields))
         for group in regions.values():
             _placement_need(type(group) is list and len(group) <= 16)
             for r in group:

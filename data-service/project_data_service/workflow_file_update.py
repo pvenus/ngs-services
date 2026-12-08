@@ -257,7 +257,7 @@ class BackgroundPlacement:
     def coordinate(v,low=-16384,high=16384):
         return type(v) is int and low<=v<=high
     def validate(self,content):
-        need(type(content) is dict and {'assets','canvas'} <= set(content) <= {'assets','canvas','collisionOverrides','actorPerspective'} and
+        need(type(content) is dict and {'assets','canvas'} <= set(content) <= {'assets','canvas','collisionOverrides','actorPerspective','hillZones'} and
              keys(content['canvas'],('width','height')) and
              all(type(n) is int for n in content['canvas'].values()) and content['canvas']=={'width':2560,'height':1440})
         if 'actorPerspective' in content:
@@ -266,9 +266,10 @@ class BackgroundPlacement:
                 keys(endpoint,('height','scale')) and type(endpoint['height']) is int and 0<=endpoint['height']<=1440 and
                 type(endpoint['scale']) is int and 1<=endpoint['scale']<=400 for endpoint in profile.values()) and
                 profile['start']['height']!=profile['end']['height'])
-        if 'collisionOverrides' in content:
-            regions=content['collisionOverrides']
-            need(keys(regions,('clearances','extra')))
+        for name,fields in (('collisionOverrides',('clearances','extra')),('hillZones',('left','right'))):
+            if name not in content: continue
+            regions=content[name]
+            need(keys(regions,fields))
             for group in regions.values():
                 need(type(group) is list and len(group)<=16)
                 for r in group:

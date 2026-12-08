@@ -218,15 +218,22 @@ const typedFileUpdatePayload=(root,content,path=metadataId)=>exactObject({
 const placementHash={type:'string',pattern:'^[a-f0-9]{64}$'};
 const placementBundle={type:'string',minLength:82,maxLength:82,pattern:'^background\\.layers\\.[a-f0-9]{64}$'};
 const pixel=(minimum,maximum=16384)=>({type:'integer',minimum,maximum});
-const placementContent=exactObject({
+const placementRegion={...exactObject({x:pixel(0,2560),y:pixel(0,1440),width:pixel(1,2560),height:pixel(1,1440),angle:pixel(-180,180)}),
+ required:['x','y','width','height']};
+const placementRegions={type:'array',maxItems:16,items:placementRegion};
+const placementEndpoint=exactObject({height:pixel(0,1440),scale:pixel(1,400)});
+const placementContent={...exactObject({
  canvas:exactObject({width:{const:2560},height:{const:1440}}),
- assets:{type:'array',minItems:6,maxItems:6,items:exactObject({
+ assets:{type:'array',minItems:6,maxItems:6,items:{...exactObject({
   id:{enum:['sky','distant-scenery','whole-ground','scene-props','left-foreground-props','right-foreground-props']},
   sourceBundleId:placementBundle,sha256:placementHash,
-  crop:{oneOf:[{type:'null'},exactObject({x:pixel(0),y:pixel(0),width:pixel(1),height:pixel(1)})]},
   x:pixel(-16384),y:pixel(-16384),scale:pixel(1,400),visible:{type:'boolean'},
- })},
-});
+  heightBand:{...exactObject({start:pixel(0,4096),end:pixel(1,4096),left:pixel(0,4096),right:pixel(1,4096)}),required:['start','end']},
+ }),required:['id','sourceBundleId','sha256','x','y','scale','visible']}},
+ collisionOverrides:exactObject({clearances:placementRegions,extra:placementRegions}),
+ actorPerspective:exactObject({start:placementEndpoint,end:placementEndpoint}),
+ hillZones:exactObject({left:placementRegions,right:placementRegions}),
+}),required:['canvas','assets']};
 
 const tool={
  name:submitTool,description:'Register an exact typed NPC, NPC document add/update, concept category, BGM generation, sound-effect generation, BGM removal, BGM separation, 2D motion-preset conversion, selected NPC animation, or local map/assembly/Actor/Story workflow without executing it.',

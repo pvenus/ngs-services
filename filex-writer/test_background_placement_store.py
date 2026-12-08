@@ -145,6 +145,8 @@ class BackgroundPlacementWorkflow(UnifiedFixture):
             app.shutdown();app.server_close();thread.join()
         self.addCleanup(stop)
         self.content['assets'][3]['heightBand']={'start':0,'end':200,'left':30,'right':250}
+        self.content['hillZones']={'left':[{'x':200,'y':600,'width':300,'height':100,'angle':-12}],
+                                   'right':[{'x':1700,'y':600,'width':300,'height':100}]}
         payload = {'schemaVersion':'ngs.file-update.v1','projectId':'binari',
                    'target':{'root':'canonical-files/binari/cinematics/background-layer-sets','path':self.detail_id,'kind':'metadata'},
                    'expected': self.pin, 'content': self.content}
@@ -192,7 +194,7 @@ store.close();
         self.assertEqual(receipt['officialRequestId'],registered['officialRequestId'])
         self.assertEqual(receipt['content'],self.content)
         self.assertEqual(receipt, load(self.store, receipt_path(self.detail_id)))
-        self.assertEqual(receipt, load(self.store, receipt_path(self.detail_id, 2)))
+        self.assertIsNone(load(self.store, receipt_path(self.detail_id, 2)))  # Current placement is latest-only.
         self.assertEqual(receipt['source']['sha256'],
                          sha(self.store.layout_path(f'{BASE}/{self.detail_id}/source.json').read_bytes()))
 
