@@ -112,6 +112,9 @@ s.acknowledge(oid);s.close();"""
      late.unlink()
     complete(c,out['resultRef'])
   self.assertEqual(svc.operate('result',{'officialRequestId':oid}),{'ok':True,'resultRef':resultref(oid,who)})
+  # The remainder is the existing low-level edit replay fixture. The
+  # canonical spritesheet publication above used the required save handoff.
+  verifier.file_save_handoff=False
   from project_data_service.workflow_file_update import WorkflowFileUpdate
   from project_data_service.workflow_cinematic import CinematicConflict
   rel=who+'/spritesheets/'+oid+'/n/quarter/frames/raw-15.png'
