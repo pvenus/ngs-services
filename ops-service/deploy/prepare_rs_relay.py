@@ -12,14 +12,14 @@ from prepare_ngs_release import (
 )
 
 
-RELAY_CLOSURE = tuple('sites/npcgen/build/' + n for n in (
-    'rs-mcp.mjs', 'rs-ops-ngs-health.mjs', 'local-ops-health-report.mjs',
-    'folder-mcp-loopback.mjs', 'space-machine-mcp.mjs', 'file-sync-raw-client.mjs'))
+RELAY_RUNTIME_ROOT = 'sites/npcgen/build/'
 
 
 def _equivalent(files, prior, folder, sha, ready, prior_digest):
-    # Compare the fixed entry (and all of its current relative imports) byte
-    # for byte. A future changed importer fails this no-op check, not execution.
+    # All bundled runtime files are in this flat directory. A hand-maintained
+    # list of imports silently missed new/transitive contract dependencies.
+    # Prefer a redundant rollout to falsely treating changed request validation
+    # as equivalent. Docs and test changes alone do not invalidate equivalence.
     v = plistlib.loads(prior)
     old = Path(v['WorkingDirectory'])
     suffix = old.name.removeprefix(TARGETS['rs-mcp'].release_prefix)
@@ -29,10 +29,14 @@ def _equivalent(files, prior, folder, sha, ready, prior_digest):
     observed = max(rows,key=lambda r:r['deployedAt'],default=None)
     if observed is None or observed['sha'] == sha or not observed['sha'].startswith(suffix):
         return None
+    members = sorted(n for n in files if n.startswith(RELAY_RUNTIME_ROOT))
+    if TARGETS['rs-mcp'].entry not in members:
+        return None
     try:
-        for n in RELAY_CLOSURE:
-            if n not in files:
-                return None
+        old_names = {p.name for p in (old / RELAY_RUNTIME_ROOT).iterdir()}
+        if old_names != {Path(n).name for n in members}:
+            return None
+        for n in members:
             private_file(old/n)
             if (old/n).read_bytes() != files[n]:
                 return None
@@ -41,7 +45,7 @@ def _equivalent(files, prior, folder, sha, ready, prior_digest):
     return {'schemaVersion':'ops.deploy-target-equivalent.v1','target':'rs-mcp','sha':sha,
             'observedSha':observed['sha'],'artifactSha256':ready['artifactSha256'],
             'runnerSha256':ready['runnerSha256'],'selectorSha256':prior_digest,
-            'runtimeTreeSha256':digest(json_bytes({n:digest(files[n]) for n in RELAY_CLOSURE})),
+            'runtimeTreeSha256':digest(json_bytes({n:digest(files[n]) for n in members})),
             'verifiedAt':ready['verifiedAt']}
 
 
@@ -120,6 +124,10 @@ def prepare_rs_relay(control, home, *, sha, expected_prior_sha256, expected_runn
 
     verify_current()
     equivalent = _equivalent(files, prior, folder, sha, ready, expected_prior_sha256) if report_equivalence else None
+    if report_equivalence and equivalent is None:
+        stale = _read_existing(folder / 'equivalent.json')
+        if stale and stale.get('sha') == sha:
+            (folder / 'equivalent.json').unlink()
     if (old := _read_existing(folder / 'ready.json')) is not None and all(
         old.get(k) == v for k, v in ready.items() if k != 'verifiedAt'
     ):

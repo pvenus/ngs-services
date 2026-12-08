@@ -7,7 +7,7 @@ import tempfile
 import unittest
 
 import prepare_ngs_release as source
-from prepare_rs_relay import prepare_rs_relay
+from prepare_rs_relay import _equivalent, prepare_rs_relay
 from mac_target_apply import apply_target, TARGETS
 from test_mac_target_apply import FakeHost
 
@@ -92,3 +92,21 @@ class RelayTests(unittest.TestCase):
             self.prepare()
         self.assertFalse((self.folder / 'candidate.json').exists())
         self.assertFalse((self.folder / 'ready.json').exists())
+
+    def test_changed_imported_contract_is_not_equivalent(self):
+        prior = self.selector.read_bytes()
+        old = Path(plistlib.loads(prior)['WorkingDirectory'])
+        entry = TARGETS['rs-mcp'].entry
+        contract = 'sites/npcgen/build/background-layer-request-contract.mjs'
+        files = {entry: b'import "./background-layer-request-contract.mjs";',
+                 contract: b'export const referenceRequired = true;'}
+        for name, body in files.items():
+            (old / name).parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+            (old / name).write_bytes(body)
+        source.atomic_write(self.folder / 'observed.json', source.json_bytes(
+            {'sha': 'b' * 40, 'deployedAt': '2026-12-08T07:00:00Z'}))
+        ready = {'artifactSha256': self.digest, 'runnerSha256': source.digest(self.runner.read_bytes()),
+                 'verifiedAt': '2026-12-08T07:01:00Z'}
+        self.assertIsNotNone(_equivalent(files, prior, self.folder, self.sha, ready, self.prior))
+        files[contract] = b'export const referenceRequired = false;'
+        self.assertIsNone(_equivalent(files, prior, self.folder, self.sha, ready, self.prior))
