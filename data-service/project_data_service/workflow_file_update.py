@@ -313,9 +313,30 @@ class BackgroundPlacement:
 
 MAP_START_ROOT='canonical-files/binari/cinematics/map-start'
 
+def valid_map_portals(value):
+    if not keys(value, ('startMap','portals')) or not valid_pin(value['startMap']):
+        return False
+    rows=value['portals']
+    if type(rows) is not list or len(rows)>96:
+        return False
+    ids=set()
+    def point(p):
+        return keys(p,('x','y')) and all(type(p[k]) is int and 0<=p[k]<=1000 for k in ('x','y'))
+    for row in rows:
+        if not (keys(row,('id','from','to','point','arrival','range')) and type(row['id']) is str and
+                re.fullmatch(r'portal-[a-z0-9]{1,32}',row['id']) and row['id'] not in ids and
+                match(row['from'],r'background[.]layers[.][a-f0-9]{64}') and match(row['to'],r'background[.]layers[.][a-f0-9]{64}') and row['from']!=row['to'] and
+                point(row['point']) and point(row['arrival']) and type(row['range']) is int and 8<=row['range']<=360):
+            return False
+        ids.add(row['id'])
+    return True
+
 class MapStartMetadata:
-    def accepts_id(self,path): return path=='placement'
-    def validate(self,v):
+    def accepts_id(self,path): return path in ('placement','portals')
+    def validate(self,v,path='placement'):
+        if path=='portals':
+            need(valid_map_portals(v))
+            return
         need(keys(v,('layers','start')) and type(v['layers']) is list and len(v['layers'])<=24)
         ids=set()
         for row in v['layers']:
@@ -326,17 +347,18 @@ class MapStartMetadata:
         start=v['start']
         need(start is None if not ids else keys(start,('bundleId','x','y')) and type(start['bundleId']) is str and
              start['bundleId'] in ids and all(type(start[k]) is int and 0<=start[k]<=1000 for k in ('x','y')))
-    def result_ref(self,path,rev):return 'binari/cinematics/map-start/placement.json'
+    def result_ref(self,path,rev):return f'binari/cinematics/map-start/{path}.json'
     def read(self,provider,path,rev):
         route=MAP_START_WRITER+'/revision'
         with background_placement_writer(route):
-            return provider.storage(route,{'revision':rev})
+            return provider.storage(route,{'revision':rev,**({'target':'portals'} if path=='portals' else {})})
     def write(self,provider,oid,p):
         route=MAP_START_WRITER+'/metadata-update'
         with background_placement_writer(route):
-            return provider.storage(route,{'expected':p['expected'],'officialRequestId':oid,'content':p['content']})
+            return provider.storage(route,{'expected':p['expected'],'officialRequestId':oid,'content':p['content'],
+                                           **({'target':'portals'} if p['target']['path']=='portals' else {})})
     def matches(self,result,oid,path,rev,content,*,provider=None):
-        return type(result) is dict and result.get('schemaVersion')=='ngs.map-start-placement' and result.get('projectId')=='binari' and result.get('revision')==rev and result.get('officialRequestId')==oid and result.get('content')==content
+        return type(result) is dict and result.get('schemaVersion')==('ngs.map-point-portals' if path=='portals' else 'ngs.map-start-placement') and result.get('projectId')=='binari' and result.get('revision')==rev and result.get('officialRequestId')==oid and result.get('content')==content
 
 ADAPTERS={MAP_START_ROOT:MapStartMetadata(),MAP_ROOT:MapMetadata(),ASSEMBLY_ROOT:AssemblyMetadata(),TITLE_ROOT:TitleMetadata(),SPRITE_ROOT:SpriteSheet(),PLACEMENT_ROOT:BackgroundPlacement()}
 
@@ -362,6 +384,7 @@ def planned(db,oid,taskid=None):
          (not is_title or p['expected']['revision']<TITLE_MAX_REV))
     batch=target['root']==SPRITE_ROOT and match(target['path'],SPRITE_BATCH)
     if isinstance(adapter,SpriteSheet):adapter.validate(p['content'],batch=batch)
+    elif isinstance(adapter,MapStartMetadata):adapter.validate(p['content'],target['path'])
     else:adapter.validate(p['content'])
     tasks=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 4',(oid,)).fetchall()
     stages=SPRITE_STAGES if batch else (None,)

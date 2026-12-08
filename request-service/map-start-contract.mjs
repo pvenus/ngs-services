@@ -17,3 +17,27 @@ export function validMapStartContent(v){
  return ids.size===v.layers.length&&(v.layers.length===0?v.start===null:
   keys(v.start,['bundleId','x','y'])&&ids.has(v.start.bundleId)&&coord(v.start.x)&&coord(v.start.y));
 }
+
+export const mapPortalTarget='portals';
+export const mapPortalRef='binari/cinematics/map-start/portals.json';
+export const mapPortalSchema='ngs.map-point-portals';
+export const mapPortalLimit=96;
+export const mapPortalPoint=v=>keys(v,['x','y'])&&coord(v.x)&&coord(v.y);
+const portalFields=Object.keys({id:0,from:0,to:0,point:0,arrival:0,range:0});
+export function validMapPortalContent(v){
+ if(!keys(v,['startMap','portals'])||!mapStartExpected(v.startMap)||v.startMap.revision<1||
+  !Array.isArray(v.portals)||v.portals.length>mapPortalLimit)return false;
+ const ids=new Set();
+ return Array.from(v.portals).every(row=>{
+  if(!keys(row,portalFields)||typeof row.id!=='string'||!/^portal-[a-z0-9]{1,32}$/u.test(row.id)||
+   ids.has(row.id)||!bid(row.from)||!bid(row.to)||row.from===row.to||!mapPortalPoint(row.point)||!mapPortalPoint(row.arrival)||
+   !Number.isInteger(row.range)||row.range<8||row.range>360)return false;
+  ids.add(row.id);return true;
+ });
+}
+export function mapPortalsMatchStart(content,startMap){
+ if(!validMapPortalContent(content)||!startMap||!validMapStartContent(startMap.content)||
+  startMap.revision!==content.startMap.revision||startMap.officialRequestId!==content.startMap.officialRequestId)return false;
+ const ids=new Set(startMap.content.layers.map(p=>p.bundleId));
+ return content.portals.every(p=>ids.has(p.from)&&ids.has(p.to));
+}

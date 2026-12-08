@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from background_layer_store import BASE,CATALOG,CATALOG_SCHEMA,asset_path,dump,load,placement_receipt_path,sha,wire
-from background_layer_store import MAP_START_ASSETS as ASSETS,MAP_START_META as META,map_start_call as call
+from background_layer_store import MAP_START_ASSETS as ASSETS,MAP_START_META as META,MAP_PORTAL_META as PORTALS,map_start_call as call
 from media_store import CinematicProjectStore
 from server import Conflict
 
@@ -86,8 +86,39 @@ class StartMapTests(unittest.TestCase):
         self.assertEqual(load(self.store,META),first)
 
 
+    def portal_fixture(self, start):
+        target='background.layers.'+'e'*64
+        start['content']['layers'].append({**start['content']['layers'][0],'bundleId':target})
+        dump(self.store,META,start)
+        portal={'id':'portal-test','from':self.bid,'to':target,
+                'point':{'x':500,'y':700},'arrival':{'x':350,'y':430},'range':75}
+        return {'startMap':{k:start[k] for k in ('revision','officialRequestId')},'portals':[portal]}
+
+    def test_portal_head_is_separate_and_pins_current_membership(self):
+        content=self.portal_fixture(self.save())
+        before=load(self.store,META)
+        packet={'target':'portals','expected':{'revision':0,'officialRequestId':None},'officialRequestId':oid('e'),'content':content}
+        state=call(self.store,'metadata-update',packet)
+        self.assertEqual(state,call(self.store,'metadata-update',packet))
+        self.assertEqual(state,call(self.store,'revision',{'target':'portals','revision':1}))
+        self.assertEqual(load(self.store,META),before)
+        following={**packet,'expected':{'revision':1,'officialRequestId':oid('e')},'officialRequestId':oid('b')}
+        invalid=deepcopy(following);invalid['content']['portals'][0]['to']='background.layers.'+'a'*64
+        with self.assertRaisesRegex(Conflict,'MAP_PORTAL_UNKNOWN_MAP'):
+            call(self.store,'metadata-update',invalid)
+        dump(self.store,META,{**before,'revision':2})
+        with self.assertRaisesRegex(Conflict,'MAP_PORTAL_START_CHANGED'):
+            call(self.store,'metadata-update',following)
+        self.assertEqual(load(self.store,PORTALS),state)
+
 class MapStartWorkflow(UnifiedFixture):
     def test_real_official_inbox_planner_worker_pds_and_canonical_readback(self):
+        self.run_chain(False)
+
+    def test_point_portals_use_the_same_official_save_pipeline(self):
+        self.run_chain(True)
+
+    def run_chain(self,portals):
         StartMapTests.seed(self, CinematicProjectStore(self.data/'cinematics'))
         repo = Path(__file__).resolve().parents[1]
         worker = Path(os.environ.get('MAP_START_TEST_WORKERS', repo.parent/'workers'))
@@ -111,6 +142,10 @@ class MapStartWorkflow(UnifiedFixture):
         payload = {'schemaVersion':'ngs.file-update.v1','projectId':'binari',
                    'target':{'root':'canonical-files/binari/cinematics/map-start','path':'placement','kind':'metadata'},
                    'expected':{'revision':0,'officialRequestId':None},'content':self.content}
+        if portals:
+            start=StartMapTests.save(self)
+            payload['target']['path']='portals'
+            payload['content']=StartMapTests.portal_fixture(self,start)
         script = r"""
 import {PlannerStore,pollOnce} from './workflow-planner/planner.mjs';
 import {openOfficialInbox} from './request-service/official-inbox.mjs';
@@ -150,8 +185,8 @@ store.close();
              str(db),str(self.root/'inbox.sqlite'),f'http://127.0.0.1:{app.server_port}/v1/storage/workflow-file-update',
              (worker/'workflow-production/file/cinematic-playback-worker.mjs').resolve().as_uri(),
              json.dumps(payload)],cwd=repo))
-        receipt=json.loads(self.call('/v1/scopes/cinematics/workflow/map-start/revision','media',{'revision':1}))
+        receipt=json.loads(self.call('/v1/scopes/cinematics/workflow/map-start/revision','media',{'revision':1,**({'target':'portals'} if portals else {})}))
         self.assertEqual(receipt['officialRequestId'],registered['officialRequestId'])
-        self.assertEqual(receipt['content'],self.content)
-        self.assertEqual(receipt,load(self.store,META))
+        self.assertEqual(receipt['content'],payload['content'])
+        self.assertEqual(receipt,load(self.store,PORTALS if portals else META))
         self.assertEqual(load(self.store,placement_receipt_path(self.bid)),self.old)

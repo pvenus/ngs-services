@@ -1054,6 +1054,27 @@ def map_start_valid_expected(pin):
         pin['revision'] == 0 and pin['officialRequestId'] is None or
         0 < pin['revision'] < 2**53-1 and oid(pin['officialRequestId']))
 
+MAP_PORTAL_META = 'map-start/portals.json'
+MAP_PORTAL_SCHEMA = 'ngs.map-point-portals'
+
+def valid_map_portals(value):
+    if not exact(value, ('startMap','portals')) or not map_start_valid_expected(value['startMap']) or value['startMap']['revision']<1:
+        return False
+    rows=value['portals']
+    if type(rows) is not list or len(rows)>96:
+        return False
+    ids=set()
+    def point(p):
+        return exact(p,('x','y')) and all(type(p[k]) is int and 0<=p[k]<=1000 for k in ('x','y'))
+    for row in rows:
+        if not (exact(row,('id','from','to','point','arrival','range')) and type(row['id']) is str and
+                re.fullmatch(r'portal-[a-z0-9]{1,32}',row['id']) and row['id'] not in ids and
+                bundle(row['from']) and bundle(row['to']) and row['from']!=row['to'] and
+                point(row['point']) and point(row['arrival']) and type(row['range']) is int and 8<=row['range']<=360):
+            return False
+        ids.add(row['id'])
+    return True
+
 def map_start_need(ok):
     if not ok:
         raise ValueError('MAP_START_INVALID')
@@ -1086,8 +1107,41 @@ def map_start_capture(store, pin):
     return {'binding':pin,'placement':head,'set':{**{k:row[k] for k in ('id','revision','officialRequestId','depthGroup')},
            'assets':files,'placementAssets':[]},'title':row['title']}
 
+def map_portal_call(store, op, packet):
+    with store.lock():
+        head=load(store,MAP_PORTAL_META,MAP_START_LIMIT)
+        if op=='revision':
+            map_start_need(exact(packet,('target','revision')) and type(packet['revision']) is int and packet['revision']>0)
+            if not head or head['revision']!=packet['revision']:
+                raise FileNotFoundError('MAP_PORTAL_REVISION_NOT_FOUND')
+            return head
+        map_start_need(op=='metadata-update' and exact(packet,('target','expected','officialRequestId','content'))
+                       and map_start_valid_expected(packet['expected']) and oid(packet['officialRequestId'])
+                       and valid_map_portals(packet['content']))
+        expected,official,content=packet['expected'],packet['officialRequestId'],packet['content']
+        revision=expected['revision']+1
+        if head and head['officialRequestId']==official:
+            if head['revision']==revision and head['content']==content:
+                return head
+            raise Conflict('FILE_UPDATE_REVISION_CONFLICT')
+        current={k:head[k] for k in ('revision','officialRequestId')} if head else {'revision':0,'officialRequestId':None}
+        if current!=expected:
+            raise Conflict('FILE_UPDATE_REVISION_CONFLICT')
+        start=load(store,MAP_START_META,MAP_START_LIMIT)
+        if not start or any(start.get(k)!=content['startMap'][k] for k in ('revision','officialRequestId')):
+            raise Conflict('MAP_PORTAL_START_CHANGED')
+        map_start_need(map_start_valid_content(start.get('content')))
+        ids={pin['bundleId'] for pin in start['content']['layers']}
+        if any(row['from'] not in ids or row['to'] not in ids for row in content['portals']):
+            raise Conflict('MAP_PORTAL_UNKNOWN_MAP')
+        state={'schemaVersion':MAP_PORTAL_SCHEMA,'projectId':'binari','revision':revision,'officialRequestId':official,'content':content}
+        dump(store,MAP_PORTAL_META,state)
+        return state
+
 def map_start_call(store, op, packet):
     map_start_need(type(packet) is dict)
+    if packet.get('target')=='portals':
+        return map_portal_call(store,op,packet)
     with store.lock():
         head=load(store,MAP_START_META,MAP_START_LIMIT)
         if op=='revision':

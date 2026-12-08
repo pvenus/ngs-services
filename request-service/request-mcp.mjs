@@ -1,4 +1,4 @@
-import {mapStartRoot,mapStartTarget} from './map-start-contract.mjs';
+import {mapStartRoot,mapStartTarget,mapPortalTarget} from './map-start-contract.mjs';
 import {requestType as adaptiveLayerType, schemaVersion as adaptiveLayerSchema, validateAdaptiveRequest,adaptiveRequestJsonSchema} from '../workflow-planner/adaptive-background-plan.mjs';
 import {assemblyPropTypes,assemblyPropJsonSchemas,assemblyPropInvalid,assemblyPropUnavailable} from './prop-assembly-envelope.mjs';
 import {layerPublicTypes,layerTypes,layerUpdateType,layerImageType,layerJsonSchemas,layerPlannerSubmitTool,layerPlannerToolSchema,layerInvalid,layerUnavailable,layerChildUnauthorized} from './background-layer-envelope.mjs';
@@ -274,6 +274,17 @@ const tool={
     typedFileUpdatePayload(mapUpdateRoot,mapPayloadSchemas[1].properties.graph),typedFileUpdatePayload(assemblyUpdateRoot,assemblyContentSchema),
     typedFileUpdatePayload(titleUpdateRoot,titleMetaPayloadSchema),
     typedFileUpdatePayload(backgroundPlacementRoot,placementContent,placementBundle),
+    exactObject({schemaVersion:{const:fileUpdateSchema},projectId:{const:'binari'},
+     target:exactObject({root:{const:mapStartRoot},path:{const:mapPortalTarget},kind:{const:'metadata'}}),
+     expected:{oneOf:[exactObject({revision:{const:0},officialRequestId:{const:null}}),
+      exactObject({revision:pixel(1,Number.MAX_SAFE_INTEGER-1),officialRequestId:metadataId})]},
+     content:exactObject({
+      startMap:exactObject({revision:pixel(1,Number.MAX_SAFE_INTEGER-1),officialRequestId:metadataId}),
+      portals:{type:'array',maxItems:96,items:exactObject({
+       id:{type:'string',pattern:'^portal-[a-z0-9]{1,32}$'},from:placementBundle,to:placementBundle,
+       point:exactObject({x:pixel(0,1000),y:pixel(0,1000)}),arrival:exactObject({x:pixel(0,1000),y:pixel(0,1000)}),range:pixel(8,360),
+      })},
+     })}),
     exactObject({schemaVersion:{const:fileUpdateSchema},projectId:{const:'binari'},
      target:exactObject({root:{const:mapStartRoot},path:{const:mapStartTarget},kind:{const:'metadata'}}),
      expected:{oneOf:[exactObject({revision:{const:0},officialRequestId:{const:null}}),

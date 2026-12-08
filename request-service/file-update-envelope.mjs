@@ -1,4 +1,4 @@
-import {mapStartRoot,mapStartRef,mapStartTarget,mapStartExpected,validMapStartContent} from './map-start-contract.mjs';
+import {mapStartRoot,mapStartRef,mapStartTarget,mapStartExpected,validMapStartContent,mapPortalTarget,mapPortalRef,validMapPortalContent} from './map-start-contract.mjs';
 import {titleUpdateRoot,titleRef,validTitleMeta} from './title-contract.mjs';
 import {validAssemblyContent,assemblyRef} from './assembly-contract.mjs';
 import {mapFields, mapCanonical, officialId, validMapGraph} from './map-contract.mjs';
@@ -53,7 +53,7 @@ export const backgroundPlacementRef=(id,revision)=>'binari/cinematics/background
 
 // Adapters own content validation. Never accept arbitrary filesystem paths or partial patches.
 const targets=Object.freeze({
- [mapStartRoot]:{id:id=>id===mapStartTarget,content:validMapStartContent,ref:()=>mapStartRef},
+ [mapStartRoot]:{id:id=>id===mapStartTarget||id===mapPortalTarget,content:(v,id)=>id===mapPortalTarget?validMapPortalContent(v):validMapStartContent(v),ref:id=>id===mapPortalTarget?mapPortalRef:mapStartRef},
  [backgroundPlacementRoot]:{id:placementBundle,content:validBackgroundPlacement,ref:backgroundPlacementRef},
  [spriteUpdateRoot]:{id:spriteTargetId,content:(c,path)=>spriteBatchTargetId(path)?spriteBatchContent(c):spriteUpdateContent(c),ref:id=>'binari/npcs/'+id},
  [titleUpdateRoot]:{id:officialId,content:validTitleMeta,ref:titleRef},
