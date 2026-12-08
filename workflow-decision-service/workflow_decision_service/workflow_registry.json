@@ -1098,7 +1098,7 @@
       ],
       "preconditions": [
         "active NPC",
-        "published exact reference portrait"
+        "published exact center portrait"
       ],
       "provides": [
         "npc.portrait.six-way.original"
@@ -1356,7 +1356,7 @@
       ],
       "preconditions": [
         "active NPC",
-        "published exact reference portrait"
+        "published exact center portrait"
       ],
       "provides": [
         "npc.portrait.eight-way.originals"
@@ -1390,7 +1390,7 @@
     {
       "id": "npc.portrait.regenerate-direction.original",
       "workerId": "image",
-      "description": "Generate one new original for the pinned target direction, from the written requirements and the pinned pose reference only.",
+      "description": "Generate one new original for the pinned target direction from the same center source and rendering stage as six-way portrait production.",
       "generationKind": "candidate",
       "inputs": [
         "pinned direction repair envelope"
@@ -1400,7 +1400,7 @@
       ],
       "preconditions": [
         "active NPC",
-        "published exact reference portrait"
+        "published exact center portrait"
       ],
       "provides": [
         "npc.portrait.regenerate-direction.original.result"
@@ -1423,7 +1423,7 @@
       "requestRequirements": {
         "schemaVersion": {
           "type": "string",
-          "const": "ngs.npc-portrait-regenerate-direction.v1"
+          "const": "ngs.npc-portrait-regenerate-direction"
         },
         "projectId": {
           "type": "string",
@@ -1470,7 +1470,7 @@
       "requestRequirements": {
         "schemaVersion": {
           "type": "string",
-          "const": "ngs.npc-portrait-regenerate-direction.v1"
+          "const": "ngs.npc-portrait-regenerate-direction"
         },
         "projectId": {
           "type": "string",
@@ -1517,7 +1517,7 @@
       "requestRequirements": {
         "schemaVersion": {
           "type": "string",
-          "const": "ngs.npc-portrait-regenerate-direction.v1"
+          "const": "ngs.npc-portrait-regenerate-direction"
         },
         "projectId": {
           "type": "string",
@@ -1564,11 +1564,97 @@
       "requestRequirements": {
         "schemaVersion": {
           "type": "string",
-          "const": "ngs.npc-portrait-regenerate-direction.v1"
+          "const": "ngs.npc-portrait-regenerate-direction"
         },
         "projectId": {
           "type": "string",
           "const": "binari"
+        }
+      }
+    },
+    {
+      "id": "npc.portrait.regenerate-direction.sprite-quarter",
+      "workerId": "postprocess",
+      "description": "Fit the unchanged directional original into the transparent 448×352 SpriteSheet portrait canvas.",
+      "generationKind": "candidate",
+      "inputs": [
+        "exact directional original PNG (not another derivative)"
+      ],
+      "outputs": [
+        "one 448×352 verified portrait PNG per rendered direction"
+      ],
+      "preconditions": [
+        "same request, NPC, source and direction"
+      ],
+      "provides": [
+        "npc.portrait.regenerate-direction.sprite-quarter"
+      ],
+      "requires": [
+        "npc.portrait.regenerate-direction.original.result"
+      ],
+      "dependsOn": [
+        "npc.portrait.regenerate-direction.original"
+      ],
+      "variations": [],
+      "candidateCount": 1,
+      "modelCalls": 0,
+      "outputPolicy": {
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail",
+        "count": 1,
+        "kind": "single-result",
+        "selection": "none"
+      },
+      "requiredUserFields": [
+        "npcId"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.npc-portrait-regenerate-direction"
+        }
+      }
+    },
+    {
+      "id": "npc.portrait.regenerate-direction.sprite-pixel",
+      "workerId": "postprocess",
+      "description": "Quantize the exact directional original into the transparent 448×352 SpriteSheet portrait canvas.",
+      "generationKind": "candidate",
+      "inputs": [
+        "exact directional original PNG (not another derivative)"
+      ],
+      "outputs": [
+        "one 448×352 verified portrait PNG per rendered direction"
+      ],
+      "preconditions": [
+        "same request, NPC, source and direction"
+      ],
+      "provides": [
+        "npc.portrait.regenerate-direction.sprite-pixel"
+      ],
+      "requires": [
+        "npc.portrait.regenerate-direction.original.result"
+      ],
+      "dependsOn": [
+        "npc.portrait.regenerate-direction.original"
+      ],
+      "variations": [],
+      "candidateCount": 1,
+      "modelCalls": 0,
+      "outputPolicy": {
+        "apply": "authorized-mutation",
+        "authorization": "same-authorized-actor-target-and-action-or-fail",
+        "count": 1,
+        "kind": "single-result",
+        "selection": "none"
+      },
+      "requiredUserFields": [
+        "npcId"
+      ],
+      "requestRequirements": {
+        "schemaVersion": {
+          "type": "string",
+          "const": "ngs.npc-portrait-regenerate-direction"
         }
       }
     },
@@ -4952,7 +5038,7 @@
     "npc.animation.generate-named": {"stageIds": ["npc.animation.named-original"], "eligibleStageIds": ["npc.animation.named-original"], "stageSchemas": {"ngs.npc-animation.generate.v1": ["npc.animation.named-original"], "ngs.npc-animation.generate.v2": ["npc.animation.named-dual-original"], "ngs.npc-animation.generate.v3": ["npc.animation.named-diagonal-original"], "ngs.npc-animation.generate.v4": ["npc.animation.named-final"]}},
     "npc.animation.regenerate": {"stageIds": ["npc.animation.expansion-render", "npc.animation.expansion-postprocess"]},
     "npc.workflow": {"stageIds": ["npc.basic.preset", "npc.basic.overview", "npc.basic.art", "npc.basic.plan-representative", "npc.basic.portrait-representative"]},
-    "npc.portrait.regenerate-direction": {"requestContract":{"kind":"portrait-direction-repair"},"stageIds":["npc.portrait.regenerate-direction.original","npc.portrait.regenerate-direction.quarter","npc.portrait.regenerate-direction.pixel-source","npc.portrait.regenerate-direction.pixel"]},
+    "npc.portrait.regenerate-direction": {"requestContract":{"kind":"portrait-direction-repair"},"stageIds":["npc.portrait.regenerate-direction.original","npc.portrait.regenerate-direction.quarter","npc.portrait.regenerate-direction.pixel-source","npc.portrait.regenerate-direction.pixel","npc.portrait.regenerate-direction.sprite-quarter","npc.portrait.regenerate-direction.sprite-pixel"]},
     "npc.portrait.eight-way": {"requestContract": {"kind":"eight-way-portrait"}, "eligibleStageIds": ["npc.portrait.eight-way"], "stageIds": ["npc.portrait.eight-way"], "plannerStages": {"ngs.npc-portrait-eight-way.v2": ["npc.portrait.eight-way", "npc.portrait.eight-way.quarter", "npc.portrait.eight-way.pixel-source", "npc.portrait.eight-way.pixel"], "ngs.npc-portrait-six-way.v1": ["npc.portrait.six-way", "npc.portrait.six-way.quarter", "npc.portrait.six-way.pixel-source", "npc.portrait.six-way.pixel", "npc.portrait.six-way.sprite-quarter", "npc.portrait.six-way.sprite-pixel"]}},
     "npc.portrait.add": {"eligibleStageIds": ["npc.portrait.direct-center"], "stageIds": ["npc.portrait.direct-center"], "stageSchemas": {"ngs.npc-portrait-add": ["npc.portrait.direct-center"]}},
     "audio.tts.voice.generate":{"stageIds":["audio.tts.voice.generate"],"eligibleStageIds":["audio.tts.voice.generate"]},

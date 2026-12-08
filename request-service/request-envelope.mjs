@@ -123,7 +123,7 @@ export const validateVerifiedSpaceSubmit=value=>{
  if(value?.requestType==='motion-preset.convert-2d')throw Error('NGS_MOTION_PRESET_CONVERT_2D_RETIRED');
  const p=value?.payload,type=value?.requestType;
  if(type===eightType&&p?.schemaVersion!==sixExpansionSchema||
-    type===directionRepairType&&[p?.target?.direction,p?.reference?.direction].some(d=>d==='e'||d==='w'))
+    type===directionRepairType&&['e','w'].includes(p?.target?.direction))
    throw Error('NGS_NPC_PORTRAIT_SIX_WAY_REQUIRED');
  return validateSubmit(value,'space',type=>type!==adaptiveLayerType&&!assemblyPropTypes.includes(type)&&type!==layerImageType&&!npcScaleTypes.includes(type));
 };

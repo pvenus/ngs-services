@@ -247,11 +247,10 @@ const tool={
   {properties:{requestType:{const:conceptCategoryRequestType},payload:conceptPayload}},
   {properties:{requestType:{const:npcPlanningUpdateType},payload:npcPlanningUpdatePayload}},
   {properties:{requestType:{const:directionRepairType},payload:{type:'object',additionalProperties:false,
-    required:['schemaVersion','projectId','npcId','portrait','target','reference','requirements'],properties:{schemaVersion:{const:directionRepairSchema},projectId:{const:'binari'},
+    required:['schemaVersion','projectId','npcId','portrait','target'],properties:{schemaVersion:{const:directionRepairSchema},projectId:{const:'binari'},
       npcId:{type:'string',pattern:eightNpcPattern},portrait:{type:'object',additionalProperties:false,required:['sourceId','sourceSha256','officialRequestId'],
        properties:{sourceId:{type:'string',pattern:eightIdPattern},sourceSha256:{type:'string',pattern:'^[a-f0-9]{64}$'},officialRequestId:{type:'string',pattern:'^request\\.official\\.[a-f0-9]{64}$'}}},
-      ...Object.fromEntries(['target','reference'].map(k=>[k,{type:'object',additionalProperties:false,required:['direction','sha256'],properties:{direction:{enum:eightDirections},sha256:{type:'string',pattern:'^[a-f0-9]{64}$'}}}])),
-      requirements:{type:'string',minLength:1,maxLength:1000}}}}},
+      target:{type:'object',additionalProperties:false,required:['direction','sha256'],properties:{direction:{enum:eightDirections.filter(d=>d!=='e'&&d!=='w')},sha256:{type:'string',pattern:'^[a-f0-9]{64}$'}}}}}}},
   {properties:{requestType:{const:eightType},payload:{type:'object',additionalProperties:false,
     required:['schemaVersion','projectId','npcId','portraits'],properties:{schemaVersion:{const:sixExpansionSchema},projectId:{const:'binari'},
       npcId:{type:'string',pattern:eightNpcPattern},portraits:{type:'array',minItems:1,maxItems:32,items:{type:'object',additionalProperties:false,
@@ -505,7 +504,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
   if(!site&&params.name===submitTool&&args?.requestType===eightType&&args.payload?.schemaVersion!==sixExpansionSchema)
    throw Error('NGS_NPC_PORTRAIT_SIX_WAY_REQUIRED');
   if(!site&&params.name===submitTool&&args?.requestType===directionRepairType&&
-     [args.payload?.target?.direction,args.payload?.reference?.direction].some(d=>d==='e'||d==='w'))
+     ['e','w'].includes(args.payload?.target?.direction))
    throw Error('NGS_NPC_PORTRAIT_SIX_WAY_REQUIRED');
   if(!site&&params.name===submitTool&&args?.requestType===npcAnimationGenerateType&&args.payload?.schemaVersion!==npcAnimationFinalSchema)
    throw Error('NGS_NPC_ANIMATION_GENERATE_VERSION_RETIRED');

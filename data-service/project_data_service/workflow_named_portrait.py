@@ -194,16 +194,15 @@ class WorkflowPortraitProduction(WorkflowNamedPortrait):
         need(t is not None)
         d=p['target']['direction'];pin=p['portrait']
         def key(stage):return 'portrait8p_0_'+stage.replace('-','_')+'_'+d
-        stages=[x for x in PROD_STAGES if key(x)==t['task_key']]
+        stages=[x for x in PROD_STAGES+SPRITE_STAGES if key(x)==t['task_key']]
         need(len(stages)==1)
-        stage=stages[0];idx=PROD_STAGES.index(stage)
+        stage=stages[0];idx=(PROD_STAGES+SPRITE_STAGES).index(stage)
         inp={'npcId':p['npcId'],'sourceId':pin['sourceId'],'sourceSha256':pin['sourceSha256'],'stage':stage,'direction':d,
-             'repair':{'portraitRequestId':pin['officialRequestId'],'targetSha256':p['target']['sha256'],
-                       'reference':p['reference'],'requirements':p['requirements']}}
+             'repair':{'portraitRequestId':pin['officialRequestId'],'targetSha256':p['target']['sha256']}}
         task=lambda k:'workflow.task.'+digest([oid,k])
         need(t['task_id']==task(key(stage)) and t['task_type']==PROD_TYPE and
-             t['worker_type']==('postprocess' if stage in ('quarter','pixel') else 'image') and strict_json(t['task_input'].encode())==inp)
-        pred=PROD_STAGES[idx-1] if idx else None
+             t['worker_type']==('postprocess' if stage in ('quarter','pixel',*SPRITE_STAGES) else 'image') and strict_json(t['task_input'].encode())==inp)
+        pred='original' if stage in SPRITE_STAGES else PROD_STAGES[idx-1] if idx else None
         parent=task(key(pred)) if pred else None
         need(t['depends_on_task_id']==parent and all(t['depends_on_task_id_'+str(i)] is None for i in range(2,6)))
         if pred:
@@ -216,7 +215,7 @@ class WorkflowPortraitProduction(WorkflowNamedPortrait):
 
     def graph(self,db,oid,taskid):
         r=db.execute('SELECT * FROM workflow_runs WHERE official_request_id=?',(oid,)).fetchone()
-        if r is not None and r['request_type']=='npc.portrait.regenerate-direction' and r['schema_version']=='ngs.npc-portrait-regenerate-direction.v1':
+        if r is not None and r['request_type']=='npc.portrait.regenerate-direction' and r['schema_version']=='ngs.npc-portrait-regenerate-direction':
             return self.repair_graph(db,r,oid,taskid)
         if r is not None and r['request_type']==EIGHT_TYPE and r['schema_version'] in (EXPANSION_SCHEMA,SIX_EXPANSION_SCHEMA):
             return self.expansion_graph(db,r,oid,taskid)

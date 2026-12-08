@@ -145,24 +145,26 @@ test('direct named portrait stages one image, and restarting does not add the re
  assert.deepEqual(s.db.prepare('SELECT task_key,depends_on_task_id FROM workflow_tasks').all().map(x=>[x.task_key,x.depends_on_task_id]),[['npc_portrait_add',null]]);
 });
 
-test('one direction repair is demand driven, rejects retired directions from Space, and keeps four exact tasks',async()=>{
- const {directionRepairType:requestType,directionRepairSchema:schemaVersion}=await import('./portrait-eight-contract.mjs');
+test('one direction repair is demand driven, rejects retired directions from Space, and matches the six-way branch exactly',async()=>{
+ const {directionRepairType:requestType,directionRepairSchema:schemaVersion,expansionGraph,sixExpansionSchema}=await import('./portrait-eight-contract.mjs');
  const payload={schemaVersion,projectId:'binari',npcId:'npc.fixture',
   portrait:{sourceId:'standard-idle',sourceSha256:'b'.repeat(64),officialRequestId:'request.official.'+'a'.repeat(64)},
-  target:{direction:'e',sha256:'c'.repeat(64)},reference:{direction:'w',sha256:'d'.repeat(64)},requirements:'두 다리를 분리합니다.'};
+  target:{direction:'e',sha256:'c'.repeat(64)}};
  const command={sourceId:'local',requestType,idempotencyKey:'fixture-repair',payload};
  assert.equal(validateOfficialSubmit(command).payload,canonical(payload));
  assert.throws(()=>validateVerifiedSpaceSubmit({...command,sourceId:'space'}),/NGS_NPC_PORTRAIT_SIX_WAY_REQUIRED/);
- const current={...payload,target:{...payload.target,direction:'ne'},reference:{...payload.reference,direction:'sw'}};
+ const current={...payload,target:{...payload.target,direction:'ne'}};
  assert.equal(validateVerifiedSpaceSubmit({...command,sourceId:'space',payload:current}).payload,canonical(current));
- for(const invalid of [{requirements:' '},{reference:payload.target},{target:{...payload.target,direction:'center'}},{preset:'ignored'}])
+ for(const invalid of [{requirements:'임의 수정'},{reference:payload.target},{target:{...payload.target,direction:'center'}},{preset:'ignored'}])
    assert.throws(()=>validateOfficialSubmit({...command,payload:{...payload,...invalid}}));
  const plan=buildPlan({officialRequestId:'request.official.'+'f'.repeat(64),projectId:'binari',schemaVersion,
-  payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:1,requestType});
- assert.deepEqual(plan.tasks.map(t=>[t.input.direction,t.input.stage,t.workerType]),[
-   ['e','original','image'],['e','quarter','postprocess'],['e','pixel-source','image'],['e','pixel','postprocess']]);
- assert.deepEqual(plan.tasks.map(t=>t.dependsOn),[null,...plan.tasks.slice(0,-1).map(t=>t.id)]);
- assert.ok(plan.tasks.every(t=>t.input.repair.requirements===payload.requirements&&t.input.repair.reference.direction==='w'));
+  payload:current,payloadSha256:sha(canonical(current)),status:'registered',registeredAt:1,requestType});
+ const branch=expansionGraph({schemaVersion:sixExpansionSchema,npcId:payload.npcId,
+  portraits:[{id:payload.portrait.sourceId,sha256:payload.portrait.sourceSha256}]}).filter(t=>t.input.direction==='ne');
+ assert.equal(plan.tasks.length,6);
+ assert.deepEqual(plan.tasks.map(t=>{const {repair,...input}=t.input;return {key:t.key,input,workerType:t.workerType,
+  depends:plan.tasks.find(task=>task.id===t.dependsOn)?.key??null};}),branch);
+ assert.ok(plan.tasks.every(t=>t.input.repair.targetSha256===payload.target.sha256&&t.input.repair.portraitRequestId===payload.portrait.officialRequestId));
 });
 
 test('six-way expansion never schedules east or west at any stage',async()=>{

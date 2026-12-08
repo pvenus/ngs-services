@@ -13,15 +13,13 @@ _story_spec.loader.exec_module(_story_contract)
 
 def valid_portrait_direction_repair(request):
  def m(pattern,value):return type(value) is str and re.fullmatch(pattern,value) is not None
- if type(request) is not dict or set(request)!={'schemaVersion','projectId','npcId','portrait','target','reference','requirements'}:return False
- if request['projectId']!='binari' or request['schemaVersion']!='ngs.npc-portrait-regenerate-direction.v1' or not m(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}',request['npcId']):return False
+ if type(request) is not dict or set(request)!={'schemaVersion','projectId','npcId','portrait','target'}:return False
+ if request['projectId']!='binari' or request['schemaVersion']!='ngs.npc-portrait-regenerate-direction' or not m(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}',request['npcId']):return False
  pin=request['portrait']
  if type(pin)is not dict or set(pin)!={'sourceId','sourceSha256','officialRequestId'} or not m(r'(?:standard-(?:representative|idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})',pin['sourceId']) or not m(r'[0-9a-f]{64}',pin['sourceSha256']) or not m(r'request\.official\.[0-9a-f]{64}',pin['officialRequestId']):return False
- a,b=request['target'],request['reference']
- for x in (a,b):
-  if type(x)is not dict or set(x)!={'direction','sha256'} or x['direction'] not in ('n','ne','e','se','s','sw','w','nw') or not m(r'[0-9a-f]{64}',x['sha256']):return False
- t=request['requirements']
- return a['direction']!=b['direction'] and type(t)is str and bool(t) and t==t.strip() and not re.search(r'[\x00-\x1f\x7f-\x9f\u2028\u2029\ud800-\udfff]',t) and len(t.encode('utf-16-le'))<=2000
+ target=request['target']
+ return (type(target)is dict and set(target)=={'direction','sha256'} and
+         target['direction'] in ('n','ne','se','s','sw','nw') and m(r'[a-f0-9]{64}',target['sha256']))
 
 def validate_aggregate(request,request_type):
  schema=request.get('schemaVersion')

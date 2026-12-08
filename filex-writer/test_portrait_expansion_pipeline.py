@@ -128,50 +128,67 @@ class Expansion(UnifiedFixture):
                             source_binding(anim_oid,'e','walk','idle','8'*64,'idle'))
         with self.assertRaises(ValueError):
             s.workflow_media_read('animation',{**binding,'portraitExpansion':{**pin_done,'officialRequestId':anim_oid}})
-        # The one-direction request takes the left original as the sole pose reference,
-        # stages three predecessors privately, and atomically swaps just the right chain.
+        ordinal=0
+        dirs=('center','n','ne','se','s','sw','nw')
+        completed={}
+        for d in dirs:
+            last=None;upstream=pin;original_task=None;original_sha=None
+            for stage in (('quarter','pixel-source','pixel') if d=='center' else ('original','quarter','pixel-source','pixel','sprite-quarter','sprite-pixel')):
+                sprite=stage in ('sprite-quarter','sprite-pixel')
+                c=task('7',2,stage,d,original_task if sprite else last,schema=SIX_EXPANSION_SCHEMA)
+                out,a,b=build(c,2+ordinal,raw_draft=stage=='pixel-source');ordinal+=1
+                self.assertEqual((b['width'],b['height']),(12,8) if stage=='original' else (3,2))
+                self.assertEqual(b['reference']['sha256'],original_sha if sprite else upstream)
+                self.assertEqual(publish(c,a)['resultRef'],f'binari/npcs/{owner}/assets/portraits/expansions/{source}/{d}/{stage}.png')
+                last=c['taskId'];upstream=a['sha256'];completed[(d,stage)]=out
+                if stage=='original':original_task=last;original_sha=upstream
+        group=lambda:json.loads(s.safe(folder+'metadata.json').read_bytes())['portraitExpansions'][source]
+        self.assertEqual(sum(map(len,group()['directions'].values())),39)
+        self.assertEqual(db.execute("SELECT count(*) FROM workflow_tasks WHERE status='completed'").fetchone()[0],76)
+        self.assertEqual(s.safe(folder+'assets/portraits/idle/portrait.png').read_bytes(),center)
+        pin_done={**pin_done,'officialRequestId':'request.official.'+'7'*64}
+        # The one-direction request starts from the same center, stages both branches
+        # privately, and publishes only when all six results are available.
         repair_oid='request.official.'+'f'*64
-        schema='ngs.npc-portrait-regenerate-direction.v1'
+        schema='ngs.npc-portrait-regenerate-direction'
         req={'schemaVersion':schema,'projectId':'binari','npcId':owner,'portrait':pin_done,
-             'target':{'direction':'e','sha256':sha256(completed[('e','original')]).hexdigest()},
-             'reference':{'direction':'w','sha256':sha256(completed[('w','original')]).hexdigest()},
-             'requirements':'좌측과 같이 두 다리를 분리하고 우측을 바라봅니다.'}
+             'target':{'direction':'n','sha256':sha256(completed[('n','original')]).hexdigest()}}
         db.execute('INSERT INTO workflow_runs VALUES(?,?,?,?,?,?,?,?,?)',
             (repair_oid,'binari','npc.portrait.regenerate-direction',schema,'planned',None,encoded(req).decode(),digest(req),20))
         original_group=group()
-        parent=None;expected=req['reference']['sha256'];new={}
-        for i,step in enumerate(('original','quarter','pixel-source','pixel')):
-            key='portrait8p_0_'+step.replace('-','_')+'_e';tid='workflow.task.'+digest([repair_oid,key])
-            stamp=21+i;lane='postprocess' if step in ('quarter','pixel') else 'image'
-            inp={'npcId':owner,'sourceId':source,'sourceSha256':pin,'stage':step,'direction':'e',
-                 'repair':{'portraitRequestId':pin_done['officialRequestId'],'targetSha256':req['target']['sha256'],
-                           'reference':req['reference'],'requirements':req['requirements']}}
+        parent=None;expected=pin;new={};original_task=None;original_sha=None
+        for i,step in enumerate(('original','quarter','pixel-source','pixel','sprite-quarter','sprite-pixel')):
+            key='portrait8p_0_'+step.replace('-','_')+'_n';tid='workflow.task.'+digest([repair_oid,key])
+            stamp=21+i;sprite=step in ('sprite-quarter','sprite-pixel');lane='postprocess' if step in ('quarter','pixel') or sprite else 'image'
+            inp={'npcId':owner,'sourceId':source,'sourceSha256':pin,'stage':step,'direction':'n',
+                 'repair':{'portraitRequestId':pin_done['officialRequestId'],'targetSha256':req['target']['sha256']}}
             db.execute('INSERT INTO workflow_tasks VALUES(?,?,?,?,?,?,?,?,?,?,0,3,NULL,NULL,NULL,NULL,NULL)',
-                        (repair_oid,tid,key,PROD_TYPE,lane,parent,encoded(inp).decode(),'running',None,stamp));db.commit()
+                        (repair_oid,tid,key,PROD_TYPE,lane,original_task if sprite else parent,encoded(inp).decode(),'running',None,stamp));db.commit()
             c={'officialRequestId':repair_oid,'taskId':tid,'projectId':'binari','payloadSha256':digest(req),'claimStamp':stamp}
             out,a,scope=build(c,210+i)
-            self.assertEqual(scope['reference']['sha256'],expected)
-            self.assertEqual(scope['repair']['requirements'],req['requirements'])
-            if i==3:
+            self.assertEqual(scope['reference']['sha256'],original_sha if sprite else expected)
+            self.assertEqual(scope['repair']['targetSha256'],req['target']['sha256'])
+            if i==5:
                 from portrait_assets import portrait_production
                 from server import Conflict
                 with self.assertRaises(Conflict):portrait_production(s,{**inp,'registeredAt':20,'officialRequestId':repair_oid},{**a,'basis':'0'*64})
                 self.assertEqual(group(),original_group)
             self.assertTrue(publish(c,a)['ok'])
             expected=a['sha256'];new[step]=out;parent=tid
-            if i<3:
+            if step=='original':original_task=parent;original_sha=expected
+            if i<5:
                 self.assertEqual(group(),original_group)
-                self.assertEqual(s.safe(folder+'assets/portraits/expansions/'+source+'/e/'+step+'.png').read_bytes(),completed[('e',step)])
+                self.assertEqual(s.safe(folder+'assets/portraits/expansions/'+source+'/n/'+step+'.png').read_bytes(),completed[('n',step)])
         for d in dirs:
-            if d!='e':self.assertEqual(group()['directions'][d],original_group['directions'][d])
+            if d!='n':self.assertEqual(group()['directions'][d],original_group['directions'][d])
         for step,out in new.items():
-            self.assertEqual(s.safe(folder+'assets/portraits/expansions/'+source+'/e/'+step+'.png').read_bytes(),out)
+            self.assertEqual(s.safe(folder+'assets/portraits/expansions/'+source+'/n/'+step+'.png').read_bytes(),out)
         self.assertEqual(group()['officialRequestId'],original_group['officialRequestId'])
         self.assertEqual(s.safe(folder+'assets/portraits/idle/portrait.png').read_bytes(),center)
         # Existing broad expansion digest remains usable and resolves the new target bytes only.
         with s.lock():
             d=s.documents_unlocked(owner)
-            self.assertTrue(d[folder+'metadata.json']['portraitExpansions'][source]['directions']['e'])
+            self.assertTrue(d[folder+'metadata.json']['portraitExpansions'][source]['directions']['n'])
         delayed=task('b',2,'original','s');_,stale,_=build(delayed,91)
         fresh=task('c',3,'quarter','center');out,good,_=build(fresh,92);publish(fresh,good)
         self.assertEqual(set(group()['directions']),{'center'})

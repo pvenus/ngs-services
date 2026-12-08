@@ -307,13 +307,10 @@ def _production_basis(store, docs, b):
     return source_raw,aid,character,canvas,digest(identity)
 
 def _repair_address(b):
-    r=b.get('repair');ref=r.get('reference') if type(r)is dict else None
-    return (type(r)is dict and set(r)=={'portraitRequestId','targetSha256','reference','requirements'} and
+    r=b.get('repair')
+    return (type(r)is dict and set(r)=={'portraitRequestId','targetSha256'} and
             matches(r['portraitRequestId'],OID) and matches(r['targetSha256'],HASH) and
-            type(ref)is dict and set(ref)=={'direction','sha256'} and ref['direction'] in DIRECTIONS and
-            ref['direction']!=b['direction'] and matches(ref['sha256'],HASH) and b['direction'] in DIRECTIONS and
-            type(r['requirements']) is str and len(r['requirements'])<=1000 and
-            bool(r['requirements']) and r['requirements']==r['requirements'].strip())
+            b['direction'] in set(DIRECTIONS)-{'e','w'})
 
 def _repair_stage(store,scratch,stage):
     path=store.safe(scratch+'/'+stage+'.json')
@@ -325,7 +322,7 @@ def _repair_stage(store,scratch,stage):
 
 def _repair_basis(store,docs,b):
     owner,key,d,stage,oid=(b[k] for k in ('npcId','sourceId','direction','stage','officialRequestId'))
-    r=b['repair']; ref=r['reference']; prefix=owner+'/'
+    r=b['repair'];prefix=owner+'/'
     target='assets/portraits/expansions/'+key
     scratch='.locks/portrait-direction-'+digest([owner,key,d,oid])
     root,meta=docs['metadata.json'],docs[prefix+'metadata.json']
@@ -339,8 +336,8 @@ def _repair_basis(store,docs,b):
     group=meta.get('portraitExpansions',{}).get(key,{})
     directions=group.get('directions',{})
     if (group.get('officialRequestId')!=r['portraitRequestId'] or group.get('sourceSha256')!=b['sourceSha256'] or
-        set(directions) not in (set(PROD_DIRECTIONS),set(PROD_DIRECTIONS)-{'e','w'}) or
-        any(set(directions[j])!=set(PROD_STAGES[1:] if j=='center' else PROD_STAGES) for j in directions) or d not in directions or ref['direction'] not in directions):
+        set(directions)!=set(PROD_DIRECTIONS)-{'e','w'} or
+        any(set(directions[j])-set(SPRITE_STAGES)!=set(PROD_STAGES[1:] if j=='center' else PROD_STAGES) for j in directions) or d not in directions):
         raise Conflict('NPC_REPAIR_EXPANSION_CHANGED')
     def source(which,sha):
         if directions[which]['original']['assetId']!=sha+'.png':raise Conflict('NPC_REPAIR_PIN_CHANGED')
@@ -350,22 +347,24 @@ def _repair_basis(store,docs,b):
         if hashlib.sha256(v).hexdigest()!=sha:raise Conflict('NPC_REPAIR_ORIGINAL_CHANGED')
         return v
     old=source(d,r['targetSha256'])
-    pose=source(ref['direction'],ref['sha256'])
-    mw,mh=_portrait_dimensions(old); idx=PROD_STAGES.index(stage)
-    if (mw,mh)!=_portrait_dimensions(center_bytes) or (mw,mh)!=_portrait_dimensions(pose) or min(mw,mh)<4:
+    mw,mh=_portrait_dimensions(old)
+    if (mw,mh)!=_portrait_dimensions(center_bytes) or min(mw,mh)<4:
         raise Conflict('NPC_REPAIR_ORIGINAL_GEOMETRY')
-    canvas=(mw,mh) if not idx else ((mw+2)//4,(mh+2)//4)
-    carried=[];data=pose;source_sha=ref['sha256']
-    for j,prior in enumerate(PROD_STAGES[:idx]):
+    original_canvas=(mw,mh)
+    quarter=((mw+2)//4,(mh+2)//4)
+    canvas=original_canvas if stage=='original' else quarter
+    data=center_bytes;source_sha=b['sourceSha256']
+    ancestors=('original',) if stage in SPRITE_STAGES else PROD_STAGES[:PROD_STAGES.index(stage)]
+    for prior in ancestors:
         a,data=_repair_stage(store,scratch,prior)
-        if (a['sourceSha256']!=source_sha or not _portrait_stage_geometry(prior,_portrait_dimensions(data),(mw,mh) if j==0 else canvas)):
+        if (a['sourceSha256']!=source_sha or not _portrait_stage_geometry(prior,_portrait_dimensions(data),original_canvas if prior=='original' else quarter)):
             raise Conflict('NPC_REPAIR_STAGED_LINEAGE_CHANGED')
-        source_sha=a['sha256'];carried.append((prior,a,data))
+        source_sha=a['sha256']
     character={k:str(meta.get(k) or owner) for k in ('name','role','slug')}
     character.update(npcId=owner,actId=str(meta.get('actId') or root.get('actId') or 'unspecified'),
                      chapterId=str((meta.get('chapters') or ['unspecified'])[0]))
     basis=digest([state['generationId'],b,source_sha,list(canvas),character])
-    return target,scratch,group,carried,data,source_sha,character,canvas,basis
+    return target,scratch,group,data,source_sha,character,canvas,basis
 
 def _portrait_direction_repair(store,b,a):
     owner,key,d,stage,oid=(b[k] for k in ('npcId','sourceId','direction','stage','officialRequestId'))
@@ -384,13 +383,13 @@ def _portrait_direction_repair(store,b,a):
     with store.lock():
         store.require_no_migration()
         receipt_path=store.receipt_path(receipt_id)
-        if stage=='pixel' and a is not None and receipt_path.exists():
+        if a is not None and receipt_path.exists():
             receipt=json.loads(receipt_path.read_bytes())
-            if receipt.get('operationHash')!=digest([b,a['basis'],a['sha256']]):
+            if receipt.get('stageHashes',{}).get(stage)!=digest([a['basis'],a['sha256']]):
                 raise Conflict('NPC_REPAIR_RECEIPT_CHANGED')
             return result
-        docs=store.documents_unlocked(owner) if a is None or stage!='pixel' else store.documents_unlocked()
-        target,scratch,group,carried,data,sha,char,canvas,basis=_repair_basis(store,docs,b)
+        docs=store.documents_unlocked(owner) if a is None else store.documents_unlocked()
+        target,scratch,group,data,sha,char,canvas,basis=_repair_basis(store,docs,b)
         w,h=canvas
         if a is None:
             return {'basis':basis,'character':char,'width':w,'height':h,
@@ -398,19 +397,30 @@ def _portrait_direction_repair(store,b,a):
         if a['basis']!=basis or not _portrait_stage_geometry(stage,_portrait_dimensions(raw),canvas):
             raise Conflict('NPC_REPAIR_WRONG_BASIS_OR_GEOMETRY')
         staged={**a,'sourceSha256':sha}
-        if stage!='pixel':
-            path=store.safe(scratch+'/'+stage+'.json')
-            if path.exists():
-                if path.read_bytes()!=encoded(staged):raise Conflict('NPC_REPAIR_STAGE_ALREADY_WRITTEN')
-                return result
+        path=store.safe(scratch+'/'+stage+'.json')
+        if path.exists():
+            if path.read_bytes()!=encoded(staged):raise Conflict('NPC_REPAIR_STAGE_ALREADY_WRITTEN')
+        else:
             store.write(path,encoded(staged))
+        stages=PROD_STAGES+SPRITE_STAGES
+        if not all(store.safe(scratch+'/'+name+'.json').is_file() for name in stages):
             return result
         tracks=group['directions']
-        writes={};replacement={}
-        for name,body,blob in [*carried,(stage,staged,raw)]:
+        writes={};replacement={};stage_hashes={}
+        expected=b['sourceSha256']
+        original_sha=None
+        for name in stages:
+            body,blob=_repair_stage(store,scratch,name)
+            upstream=original_sha if name in SPRITE_STAGES else expected
             width,height=_portrait_dimensions(blob)
+            if body['sourceSha256']!=upstream:
+                raise Conflict('NPC_REPAIR_STAGED_LINEAGE_CHANGED')
+            if name=='original':
+                original_sha=body['sha256']
+            if name not in SPRITE_STAGES:
+                expected=body['sha256']
             writes[prefix+target+'/'+d+'/'+name+'.png']=blob
-            # Whole expansion keeps its original identity; the per-repair receipt records this separate operation.
+            stage_hashes[name]=digest([body['basis'],body['sha256']])
             replacement[name]={'assetId':body['sha256']+'.png','officialRequestId':group['officialRequestId'],
                                'sourceSha256':b['sourceSha256'] if name=='original' else body['sourceSha256'],
                                'width':width,'height':height}
@@ -430,10 +440,9 @@ def _portrait_direction_repair(store,b,a):
         store.check_document_hash({**changes,'metadata.json':next_root})
         writes.update({prefix+'metadata.json':encoded(updated),'metadata.json':encoded(next_root),
                        prefix+'.owned-assets.json':encoded(plan(owner,{**owner_docs,'metadata.json':updated}))})
-        receipt={'requestId':receipt_id,'officialRequestId':oid,'direction':d,'operationHash':op,'result':result}
-        stale=[prefix+target+'/'+d+'/'+name+'.png' for name in SPRITE_STAGES if name in tracks.get(d,{})]
-        OwnedNPCStore.commit_owned(store,receipt_id,receipt,writes,removes=stale)
-        for name,_,_ in carried:
+        receipt={'requestId':receipt_id,'officialRequestId':oid,'direction':d,'operationHash':op,'result':result,'stageHashes':stage_hashes}
+        OwnedNPCStore.commit_owned(store,receipt_id,receipt,writes)
+        for name in stages:
             try:store.safe(scratch+'/'+name+'.json').unlink()
             except OSError:pass
         try:store.safe(scratch).rmdir()
@@ -449,7 +458,7 @@ def portrait_production(store,b,a=None):
             0<=b['registeredAt']<2**53 if expanding else matches(b['key'],KEY) and not matches(b['key'],DEVICE)) and
            ('repair' not in b or expanding and _repair_address(b)) and
            b['direction'] in PROD_DIRECTIONS and b['stage'] in PROD_STAGES+SPRITE_STAGES and
-           (b['stage'] not in SPRITE_STAGES or ('repair' not in b and expanding and b['direction']!='center')) and
+           (b['stage'] not in SPRITE_STAGES or (expanding and b['direction']!='center')) and
            (b['stage'],b['direction'])!=('original','center') and matches(b['officialRequestId'],OID)):
         raise ValueError('NPC_PRODUCTION_BINDING')
     if 'repair' in b:return _portrait_direction_repair(store,b,a)
