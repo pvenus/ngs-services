@@ -33,6 +33,7 @@ _SYNC_ARGS['properties']['motionPresetScopes']={'type':'boolean','const':True}
 _SYNC_ARGS['properties']['actorScopes']={'type':'boolean','const':True}
 _SYNC_ARGS['properties']['backgroundLayerScopes']={'type':'boolean','const':True}
 _SYNC_ARGS['properties']['propAssemblyScopes']={'type':'boolean','const':True}
+_SYNC_ARGS['properties']['mapStartScopes']={'type':'boolean','const':True}
 _SYNC_ARGS['properties']['catalogScopes']={'oneOf':[{'type':'boolean','const':True},{'type':'integer','enum':[2,3]}]}
 _COMPARE_ARGS=object_(scope=_PATH,files=array(object_(path=_PATH,sha256=_HASH),files.MAX_ENTRIES))
 _COMPARE_ARGS['properties']['folder']={'type':'string','maxLength':255,'description':'One top-level folder name; empty selects direct project files only.'}
@@ -82,6 +83,7 @@ def _call(handler,id,folders,name,args):
             or 'actorScopes' in args and (args['actorScopes'] is not True or 'catalogScopes' not in args)
             or 'backgroundLayerScopes' in args and (args['backgroundLayerScopes'] is not True or args.get('catalogScopes')!=3)
             or 'propAssemblyScopes' in args and (args['propAssemblyScopes'] is not True or args.get('catalogScopes')!=3)
+            or 'mapStartScopes' in args and (args['mapStartScopes'] is not True or args.get('catalogScopes')!=3)
             or 'motionPresetScopes' in args and 'catalogScopes' in args):
         return _error(handler,id,-32602,'Invalid tool arguments')
     try:
@@ -89,7 +91,8 @@ def _call(handler,id,folders,name,args):
         elif name==_SYNC_FOLDERS:
             value=files.sync_folders(folders,args['scope'],motion_preset_scopes=args.get('motionPresetScopes',False),
                                      catalog_scopes=args.get('catalogScopes',False),actor_scopes=args.get('actorScopes',False),
-                                     background_layer_scopes=args.get('backgroundLayerScopes',False),prop_assembly_scopes=args.get('propAssemblyScopes',False))
+                                     background_layer_scopes=args.get('backgroundLayerScopes',False),prop_assembly_scopes=args.get('propAssemblyScopes',False),map_start_scopes=args.get('mapStartScopes',False))
+            if args.get('mapStartScopes') is True:value['mapStartScopes']=True
             if args.get('propAssemblyScopes') is True:value['propAssemblyScopes']=True
             # Echo the negotiated capability only for v3 opt-in. Senders
             # deliberately skip Actor/Story unless both peers acknowledge it.

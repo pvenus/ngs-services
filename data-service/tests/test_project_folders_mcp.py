@@ -629,6 +629,23 @@ class Tests(unittest.TestCase):
             self.assertTrue(error['isError'])
             self.assertEqual(json.loads(error['content'][0]['text'])['error'],'FOLDER_SOURCE_UNSAFE')
 
+    def test_start_map_scope_exposes_only_saved_subtree_to_opt_in_receiver(self):
+        project=self.file.parent
+        def write(relative, raw):
+            p=project/relative;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(raw)
+        base='cinematics/map-start'
+        image=base+'/images/'+'d'*64+'.png'
+        write('cinematics/meta/content.json',b'{}')
+        write(base+'/placement.json',b'{}')
+        write(image,b'image payload')
+        ordinary=self.value('npc_project_sync_folders',scope='binari',catalogScopes=3)
+        self.assertNotIn(base,ordinary['folders'])
+        opted=self.value('npc_project_sync_folders',scope='binari',catalogScopes=3,mapStartScopes=True)
+        self.assertTrue(opted['mapStartScopes'])
+        self.assertIn(base,opted['folders'])
+        found=self.value('npc_folders_compare',scope='binari',folder=base,files=[],includeDeleted=True)
+        self.assertEqual({f['path'] for group in found['groups'] for f in group['files']},{base+'/placement.json',image})
+
     def test_map_assembly_revision3_discovery_uses_only_catalogs_and_exact_item_scopes(self):
         project=self.file.parent
         map_id='request.official.'+'a'*64
