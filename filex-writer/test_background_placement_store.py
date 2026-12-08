@@ -144,7 +144,7 @@ class BackgroundPlacementWorkflow(UnifiedFixture):
         def stop():
             app.shutdown();app.server_close();thread.join()
         self.addCleanup(stop)
-        self.content['assets'][3]['heightBand']={'start':0,'end':200,'left':30,'right':250}
+        self.content['assets'][3]['heightBand']={'start':0,'end':200,'left':30,'right':250,'angle':-27}
         self.content['hillZones']={'left':[{'x':200,'y':600,'width':300,'height':100,'angle':-12}],
                                    'right':[{'x':1700,'y':600,'width':300,'height':100}]}
         payload = {'schemaVersion':'ngs.file-update.v1','projectId':'binari',
