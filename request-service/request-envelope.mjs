@@ -123,5 +123,5 @@ export const validateVerifiedSpaceSubmit=value=>{
  if(type===eightType&&p?.schemaVersion!==sixExpansionSchema||
     type===directionRepairType&&[p?.target?.direction,p?.reference?.direction].some(d=>d==='e'||d==='w'))
    throw Error('NGS_NPC_PORTRAIT_SIX_WAY_REQUIRED');
- return validateSubmit(value,'space',type=>type!==adaptiveLayerType&&!assemblyPropTypes.includes(type)&&!layerTypes.includes(type)&&!npcScaleTypes.includes(type));
+ return validateSubmit(value,'space',type=>type!==adaptiveLayerType&&!assemblyPropTypes.includes(type)&&type!==layerImageType&&!npcScaleTypes.includes(type));
 };

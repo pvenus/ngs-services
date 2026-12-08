@@ -340,3 +340,41 @@ test('a verified Viewer/Space TTS receipt enters the same planner only when the 
  source={...source,payload:{...payload,voiceDirection:'다른 요청'}};
  assert.equal((await call(toolSubmit,{queueId})).status,409);
 });
+
+test('verified Space background commands plan identically to Local, without exposing internal image work',async t=>{
+ const {layerCreateType,layerCreateSchema,layerUpdateType,layerUpdateSchema,layerImageType}=await import('./background-layer-envelope.mjs');
+ const payload={schemaVersion:layerCreateSchema,projectId:'binari',title:'Team background',
+  scene:'폐가 진입부',layers:[{id:'far',role:'far',direction:'하늘'},{id:'near',role:'near',direction:'앞의 지면'},
+   {id:'middle',role:'middle',direction:'대문으로 올라가는 길'}]};
+ const update={schemaVersion:layerUpdateSchema,projectId:'binari',title:payload.title,scene:'원경만 교체',
+  depthGroup:'detail-prop-sheet',expectedRevision:2,targetId:'background.layers.'+'c'.repeat(64),
+  reference:{bundleId:'background.layers.'+'d'.repeat(64),officialRequestId:'request.official.'+'e'.repeat(64),sha256:'f'.repeat(64)},
+  replaceSection:'far',layers:[{id:'sky',role:'far',direction:'하늘만'},{id:'distant-scenery',role:'middle',direction:'산만'},
+   {id:'prop-sheet',role:'near',direction:'프랍 시트'}]};
+ const requests=new Map([
+  ['team-layer-create',spaceQueue('team-layer-create',layerCreateType,payload)],
+  ['team-layer-update',spaceQueue('team-layer-update',layerUpdateType,update)],
+  ['team-layer-child',spaceQueue('team-layer-child',layerImageType,payload)],
+  ['team-layer-foreign',spaceQueue('team-layer-foreign',layerCreateType,{...payload,projectId:'foreign'})],
+ ]);
+ const {call}=await fixture(t,async id=>requests.get(id),{backgroundLayerEnabled:true,
+  backgroundLayerReadiness:async()=>true,verifyBackgroundLayerChild:async()=>true});
+ for(const [id,type,data] of [['team-layer-create',layerCreateType,payload],['team-layer-update',layerUpdateType,update]]){
+  assert.equal((await call(toolSubmit,{queueId:id})).status,'registered');
+  assert.equal((await call('request_submit',{sourceId:'local',requestType:type,idempotencyKey:id,payload:data})).status,'registered');
+ }
+ for(const queueId of ['team-layer-child','team-layer-foreign'])
+  assert.equal((await call(toolSubmit,{queueId})).status,400);
+ const {buildPlan}=await import('../workflow-planner/planner.mjs');
+ const {requests:feed}=await call('request_workflow_list',{});
+ assert.equal(feed.length,4);
+ for(const type of [layerCreateType,layerUpdateType]){
+  const site=feed.find(r=>r.sourceId==='space'&&r.requestType===type);
+  const local=feed.find(r=>!r.sourceId&&r.requestType===type);
+  assert.ok(site&&local);
+  assert.notEqual(site.officialRequestId,local.officialRequestId);
+  assert.throws(()=>buildPlan({...site,sourceKey:'forged'}),/WORKFLOW_ROW_INVALID/);
+  const comparables=({tasks})=>tasks.map(x=>[x.key,x.type,x.input,!!x.dependsOn]);
+  assert.deepEqual(comparables(buildPlan(site)),comparables(buildPlan(local)));
+ }
+});

@@ -46,7 +46,7 @@ export function openOfficialInbox(directory,{now=Date.now,readSpaceRequest,propI
  try{initializeOfficialSchema(db);}catch(error){db.close();throw error;}
  const layersOn=backgroundLayerEnabled===true&&typeof verifyBackgroundLayerChild==='function';
  const layerParent=db.prepare(`SELECT request_type,payload_json,state FROM official_requests
-  WHERE source_id='local' AND project_id='binari' AND official_request_id=?`);
+  WHERE ${allowedWorkflowSourceSql} AND project_id='binari' AND official_request_id=?`);
  const original=db.prepare(`SELECT * FROM official_requests
   WHERE source_id=? AND project_id=? AND idempotency_key=?`);
  try{ensurePendingReasonTable(db);}catch(error){db.close();throw error;}
