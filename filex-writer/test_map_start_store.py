@@ -15,7 +15,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from background_layer_store import BASE,CATALOG,CATALOG_SCHEMA,asset_path,dump,load,placement_receipt_path,sha,wire
-from map_start_store import ASSETS,META,call
+from background_layer_store import MAP_START_ASSETS as ASSETS,MAP_START_META as META,map_start_call as call
 from media_store import CinematicProjectStore
 from server import Conflict
 

@@ -628,7 +628,7 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                     if url.path.startswith(PLACEMENTS+'/') and hasattr(store,'cinematic_source_generate'):
                         routes.update({PLACEMENTS+'/'+op:(lambda p,op=op:placement_call(store,op,p))
                                        for op in ('revision','metadata-update')})
-                    from map_start_store import ROUTE as MAP_START,call as map_start_call
+                    from background_layer_store import MAP_START_ROUTE as MAP_START,map_start_call
                     if url.path.startswith(MAP_START+'/') and hasattr(store,'cinematic_source_generate'):
                         routes.update({MAP_START+'/'+op:(lambda p,op=op:map_start_call(store,op,p))
                                        for op in ('revision','metadata-update')})
