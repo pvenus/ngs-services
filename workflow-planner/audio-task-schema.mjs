@@ -26,7 +26,11 @@ function ddl(table,{audio=true,retry=true,ifMissing=false,portraitReadOwner=fals
   ) STRICT`;
 }
 export const createWorkflowTasksSql=ddl(live,{ifMissing:true});
-const normal=sql=>sql?.replace(/"workflow_tasks"/g,live).replace(/'[^']*'|\s+/g,token=>token[0]==="'"?token:'');
+const workerCheck="CHECK(worker_type IN ("+oldWorkers+",'audio'))";
+const upscaleCheck="CHECK(worker_type IN ("+oldWorkers+",'audio','upscale'))";
+const physicalNormal=sql=>sql?.replace(/"workflow_tasks"/g,live).replace(/'[^']*'|\s+/g,token=>token[0]==="'"?token:'');
+const normalUpscale=physicalNormal(upscaleCheck),normalWorker=physicalNormal(workerCheck);
+const normal=sql=>physicalNormal(sql)?.replace(normalUpscale,normalWorker);
 const legacy=normal(ddl(live,{audio:false})),current=normal(ddl(live)),withPortraitReadOwner=normal(ddl(live,{portraitReadOwner:true}));
 const withRetryPolicy=normal(ddl(live,{portraitReadOwner:true,policy:true}));
 export const ADDITIONAL_DEPENDENCY_COLUMNS=Object.freeze([2,3,4,5].map(n=>'depends_on_task_id_'+n));
@@ -154,4 +158,40 @@ export function migrateWorkflowRetryPolicy(db) {
   if(db.prepare('PRAGMA foreign_key_check').all().length)throw Error('WORKFLOW_RETRY_POLICY_FOREIGN_KEY');
   db.exec('COMMIT');return true;
  }catch(err){db.exec('ROLLBACK');throw err;}
+}
+
+
+// The dedicated upscale worker was introduced independently of the original
+// scheduler's lane CHECK. Widen only that CHECK; copy every task byte-for-byte
+// and recreate all explicit index/trigger definitions in the same transaction.
+export function migrateWorkflowUpscaleLane(db){
+ const newTable='workflow_tasks_upscale_stage';
+ db.exec('BEGIN IMMEDIATE');
+ try{
+  const sql=db.prepare("SELECT sql FROM sqlite_schema WHERE type='table' AND name=?").get(live)?.sql;
+  const exact=physicalNormal(sql);
+  if(!sql||!saveStageSchemas.includes(exact?.replace(normalUpscale,normalWorker)))throw Error('WORKFLOW_UPSCALE_SCHEMA_UNKNOWN');
+  if(exact.includes(normalUpscale)){db.exec('COMMIT');return false;}
+  if(!sql.includes(workerCheck)||db.prepare(`PRAGMA foreign_key_check(${live})`).all().length)
+   throw Error('WORKFLOW_UPSCALE_SCHEMA_UNKNOWN');
+  const definitions=db.prepare("SELECT type,name,sql FROM sqlite_schema WHERE tbl_name=? AND type IN ('index','trigger') AND sql IS NOT NULL ORDER BY type,name").all(live);
+  const preserved=db.prepare(`PRAGMA table_info(${live})`).all().map(({name})=>name);
+  if(preserved.some(n=>!/^[a-z0-9_]+$/u.test(n)))throw Error('WORKFLOW_UPSCALE_SCHEMA_UNKNOWN');
+  const all=preserved.join(',');
+  const replacement=sql.replace(/^CREATE TABLE "(?:workflow_tasks)"(?=\()/u,'CREATE TABLE '+newTable)
+   .replace(/^CREATE TABLE workflow_tasks(?=\()/u,'CREATE TABLE '+newTable)
+   .replace(/REFERENCES "?(?:workflow_tasks)"?(?=\()/u,'REFERENCES '+newTable).replace(workerCheck,upscaleCheck);
+  if(!replacement.startsWith('CREATE TABLE '+newTable+'(')||!replacement.includes('REFERENCES '+newTable+'('))
+   throw Error('WORKFLOW_UPSCALE_SCHEMA_UNKNOWN');
+  db.exec(`PRAGMA defer_foreign_keys=ON; ${replacement};
+    INSERT INTO ${newTable}(rowid,${all}) SELECT rowid,${all} FROM ${live};`);
+  for(const [a,b] of [[live,newTable],[newTable,live]])
+   if(db.prepare(`SELECT rowid,${all} FROM ${a} EXCEPT SELECT rowid,${all} FROM ${b} LIMIT 1`).get())
+    throw Error('WORKFLOW_UPSCALE_MIGRATION_MISMATCH');
+  if(db.prepare(`PRAGMA foreign_key_check(${newTable})`).all().length)throw Error('WORKFLOW_UPSCALE_FOREIGN_KEY');
+  db.exec(`DROP TABLE ${live}; ALTER TABLE ${newTable} RENAME TO ${live};`);
+  for(const {sql} of definitions) db.exec(sql);
+  if(db.prepare('PRAGMA foreign_key_check').all().length)throw Error('WORKFLOW_UPSCALE_FOREIGN_KEY');
+  db.exec('COMMIT');return true;
+ }catch(error){db.exec('ROLLBACK');throw error;}
 }

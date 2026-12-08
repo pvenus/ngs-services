@@ -52,7 +52,7 @@ class FilexCASTransport:
     limit=24*1024*1024 if method=='POST' and path in ('/v1/workflow/props/asset','/v1/workflow/cinematics-background/asset','/v1/workflow/cinematics-sequence/upscale-input','/v1/workflow/background-layers/source','/v1/workflow/assembly-props/source','/v1/workflow/assembly-props/reference') else 16*1024*1024
     raw=r.read()if asset_read else r.read(limit+1)
   except urllib.error.HTTPError as e:
-   if method=='POST' and path==SPRITE_PUBLISH:
+   if method=='POST' and path in (SPRITE_PUBLISH,'/v1/workflow/npc-spritesheet/scale-stage','/v1/workflow/npc-spritesheet/scale-commit'):
     try:
      problem=json.loads(e.read(513))
      key=problem.get('error') if type(problem) is dict and set(problem)=={'error'} else None

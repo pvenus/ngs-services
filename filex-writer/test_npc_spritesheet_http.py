@@ -1,4 +1,4 @@
-import base64,hashlib,json,sqlite3,struct,subprocess,zlib
+import base64,hashlib,json,random,sqlite3,struct,subprocess,zlib
 from pathlib import Path
 from project_data_service.filex_cas_transport import FilexCASTransport
 from project_data_service.workflow_delete_claim import PrivatePlannerClaim
@@ -12,6 +12,14 @@ def png(pixel,width,height):
   return struct.pack('>I',len(data))+blob+struct.pack('>I',zlib.crc32(blob))
  data=(b'\x00'+pixel*width)*height
  return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',width,height,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(data))+chunk(b'IEND',b'')
+def noisy_8x_png():
+ def chunk(kind,data):
+  blob=kind+data
+  return struct.pack('>I',len(data))+blob+struct.pack('>I',zlib.crc32(blob))
+ rng=random.Random(417)
+ rows=b''.join(b'\x00'+rng.randbytes(8192) for _ in range(2048))
+ return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',2048,2048,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(rows,0))+chunk(b'IEND',b'')
+
 def frame(raw):
  return {'bytes':len(raw),'sha256':sha(raw),'base64':base64.b64encode(raw).decode()}
 def atlas(variant,raw):
@@ -39,7 +47,7 @@ const [path,oid,raw]=process.argv.slice(1),payload=JSON.parse(raw),s=new Planner
 const h=sha(canonical(payload));s.stage({officialRequestId:oid,projectId:'binari',requestType:'npc.animation.spritesheet',schemaVersion:payload.schemaVersion,payload,payloadSha256:h,registeredAt:1,status:'registered'});
 s.acknowledge(oid);s.close();"""
   subprocess.run(['node','--input-type=module','-e',js,str(db),oid,json.dumps(request)],cwd=Path(__file__).resolve().parents[1],capture_output=True,check=True)
-  db.chmod(0o600);stat=db.stat(); verifier=PrivatePlannerClaim(str(db),stat.st_dev,stat.st_ino)
+  db.chmod(0o600);stat=db.stat(); verifier=PrivatePlannerClaim(str(db),stat.st_dev,stat.st_ino); verifier.file_save_handoff=True
   factory=lambda:FilexCASTransport({'endpoint':self.origin,'tokenFile':str(self.secret/'npc'/'writer_token'),
      'schemaVersion':'pds-filex-cas.v1','enabled':True,'projectId':'binari','writerScope':'npc'})
   svc=WorkflowNpcSprite(verifier,writer_factory=factory,readiness=lambda:True)
@@ -54,7 +62,7 @@ s.acknowledge(oid);s.close();"""
    return {'officialRequestId':oid,'projectId':'binari','taskId':item,'claimStamp':stamp,
            'payloadSha256':sha(json.dumps(request,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode())}
   def complete(c,result):
-   with sqlite3.connect(db) as saved:saved.execute("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE task_id=?",(result,c['taskId']))
+   with sqlite3.connect(db) as saved:saved.execute("UPDATE workflow_tasks SET status='completed',result_ref=?,save_started_at=NULL WHERE task_id=?",(result,c['taskId']))
   with self.assertRaises(ValueError):svc.operate('result',{'officialRequestId':oid})
   for i,d in enumerate(reversed(DIRECTIONS)):
    for v in ('pixel','quarter'):
@@ -80,12 +88,14 @@ s.acknowledge(oid);s.close();"""
      from project_data_service.workflow_cinematic import CinematicConflict
      with self.assertRaisesRegex(CinematicConflict,'WORKFLOW_SPRITESHEET_ARTIFACT_INVALID'):
       svc.operate('publish',{**command,'artifacts':[dict(atlas(v,raw),width=100)]})
+     c=claim(d,v,100+i,'split');command['claim']=c
     if d=='w':
      # A late SW derivative must not replace the original frozen by the W
      # render. Add one per edition only after its source has been read.
      from project_data_service.workflow_cinematic import CinematicConflict
      with self.assertRaises(CinematicConflict):
       svc.operate('publish',{**command,'referenceSha256':'9'*64})
+     c=claim(d,v,200+i,'split');command['claim']=c
      late=rid/f'assets/portraits/production/combat/sw/sprite-{v}.png'
      late.write_bytes(prepared if v=='quarter' else pix_prepared)
     out=svc.operate('publish',command)
@@ -246,13 +256,14 @@ s.acknowledge(oid);s.close();"""
   request_sha=sha(json.dumps(request,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode())
   def claim(d,split=False):
    with sqlite3.connect(db) as c:
-    key=f'npc_spritesheet_{d}_quarter'+('_split' if split else '')
+    key=f'npc_spritesheet_{d}_quarter'+('_upscale' if split else '')
     task=c.execute('SELECT task_id FROM workflow_tasks WHERE task_key=?',(key,)).fetchone()[0]
     c.execute("UPDATE workflow_tasks SET status='running',updated_at=10 WHERE task_id=?",(task,))
    return dict(officialRequestId=oid,projectId='binari',taskId=task,claimStamp=10,payloadSha256=request_sha)
   def complete(c,ref):
    with sqlite3.connect(db) as conn:conn.execute("UPDATE workflow_tasks SET status='completed',result_ref=?,save_started_at=NULL WHERE task_id=?",(ref,c['taskId']))
   with sqlite3.connect(db) as conn:self.assertEqual(conn.execute('SELECT count(*) FROM workflow_tasks').fetchone(),(16,))
+  self.call('/v1/scopes/concept/workflow/npc-spritesheet/scale-stage','concept',{},status=404)
   for d in reversed(DIRECTIONS):
    c=claim(d)
    r=svc.operate('read',{'claim':c})
@@ -266,15 +277,39 @@ s.acknowledge(oid);s.close();"""
    if d=='nw':
     with self.assertRaises(ValueError):svc.operate('asset',{'claim':c,'frameIndex':1})
    final=claim(d,split=True)
-   scaled=png(b'\x09\x14\x33\xff',16,20)
-   a={**atlas('quarter',scaled),'width':16,'height':20,'sourceWidth':16,'sourceHeight':20,'upscaleFactor':4}
-   req={'claim':final,'referenceSha256':sha(plate),'artifacts':[a]}
-   with self.assertRaises(ValueError):svc.operate('publish',req)
+   self.assertTrue(svc.scale_ready())
+   metadata=rid/f'spritesheets/{oid}/{d}/quarter/metadata.json'
+   req={'claim':final,'referenceSha256':sha(plate)}
+   one={**req,'scale':1,'name':'frame-0',**frame(png(b'\x09\x14\x33\xff',256,256))}
+   with self.assertRaises(ValueError):svc.operate('scale-stage',one)
    complete(c,'sprite.transient.'+'f'*64)
-   result=svc.operate('publish',req)
-   m=json.loads((rid/f'spritesheets/{oid}/{d}/quarter/metadata.json').read_bytes())
+   with self.assertRaises(ValueError):svc.operate('publish',{**req,'artifacts':[]})
+   with self.assertRaises(ValueError):svc.operate('scale-stage',{**one,'claim':{**final,'claimStamp':9}})
+   with self.assertRaises(ValueError):svc.operate('scale-stage',{**one,'scale':16})
+   levels=[]
+   for scale in (1,2,4,8):
+    size=256*scale
+    f=frame(png(b'\x09\x14\x33\xff',size,size))
+    preview=frame(png(b'\x09\x14\x33\xff',1024,1024))
+    frames=[f]*16
+    if d=='nw' and scale==8:
+     frames[-1]=frame(noisy_8x_png())
+     self.assertGreater(len(frames[-1]['base64']),16*1024*1024)
+    for name,packet in [('preview',preview)]+[(f'frame-{i}',value) for i,value in enumerate(frames)]:
+     self.assertEqual(svc.operate('scale-stage',{**req,'scale':scale,'name':name,**packet}),
+      {'scale':scale,'name':name,'bytes':packet['bytes'],'sha256':packet['sha256']})
+    clean=lambda packet:{k:packet[k] for k in ('sha256','bytes')}
+    levels.append({'scale':scale,'width':size,'height':size,
+                   'preview':clean(preview),'frames':list(map(clean,frames))})
+   self.assertFalse(metadata.exists())
+   with sqlite3.connect(db) as conn:
+    self.assertEqual(conn.execute("SELECT save_started_at FROM workflow_tasks WHERE task_id=?",(final['taskId'],)).fetchone(),(None,))
+   result=svc.operate('scale-commit',{**req,'artifact':{
+    'columns':4,'rows':4,'frameCount':16,'sourceWidth':1024,'sourceHeight':1024,'scaleLevels':levels}})
+   m=json.loads(metadata.read_bytes())
    self.assertEqual(m['v2vItemId'],iid)
    self.assertNotIn('motionPrompt',m)
-   self.assertEqual(m['artifacts']['quarter']['upscaleFactor'],4)
+   self.assertEqual(m['artifacts']['quarter']['scaleLevels'],levels)
+   self.assertEqual(len(list(metadata.parent.glob('scales/*/*.png'))),68)
    complete(final,result['resultRef'])
   self.assertEqual(svc.operate('result',{'officialRequestId':oid}),{'ok':True,'resultRef':resultref(oid,who)})

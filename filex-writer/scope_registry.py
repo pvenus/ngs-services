@@ -38,6 +38,7 @@ _NPC_POST={'/v1/storage/delete-target','/v1/asset','/v1/batch','/v1/cas','/v1/cr
  '/v1/workflow/portrait-pixel','/v1/workflow/portrait-pixel/read',
  '/v1/workflow/npc-planning-add','/v1/workflow/npc-planning-add/read',
  '/v1/workflow/npc-spritesheet/source','/v1/workflow/npc-spritesheet/publish','/v1/workflow/npc-spritesheet/result','/v1/workflow/npc-spritesheet/edit','/v1/workflow/npc-spritesheet/edit-read','/v1/workflow/npc-spritesheet/edit-source','/v1/workflow/npc-spritesheet/sequence-context','/v1/workflow/npc-spritesheet/sequence-asset','/v1/workflow/npc-spritesheet/sequence-position','/v1/workflow/npc-spritesheet/sequence-reorder','/v1/workflow/npc-spritesheet/sequence-delete-renumber','/v1/workflow/npc-spritesheet/sequence-result',
+ '/v1/workflow/npc-spritesheet/scale-stage','/v1/workflow/npc-spritesheet/scale-commit',
  '/v1/workflow/npc-spritesheet/redraw-read','/v1/workflow/npc-spritesheet/redraw-asset','/v1/workflow/npc-spritesheet/redraw-publish',
  '/v1/workflow/npc-spritesheet/redraw-inspect','/v1/workflow/npc-spritesheet/redraw-recover','/v1/workflow/npc-spritesheet/redraw-proof',
  '/v1/workflow/npc-i2v/source','/v1/workflow/npc-i2v/publish','/v1/workflow/npc-i2v/result',

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {canonical,sha} from './envelope.mjs';
 import {buildPlan,PlannerStore} from './planner.mjs';
 import {validateOfficialSubmit,validateVerifiedSpaceSubmit} from '../request-service/request-envelope.mjs';
-import {spriteType,spriteSchema,spriteTask,spriteFinish,spritePixel,spriteKey,spriteDirections,spriteResultRef} from './npc-spritesheet-contract.mjs';
+import {spriteType,spriteSchema,spriteTask,spriteFinish,spritePixel,spriteUpscale,spriteKey,spriteDirections,spriteResultRef} from './npc-spritesheet-contract.mjs';
 const payload={schemaVersion:spriteSchema,projectId:'binari',npcId:'npc.fixture',name:'달리는 서진',portraitName:'named-combat',variants:['quarter','pixel'],motionPrompt:'Move once.\nFixed camera.'};
 const cmd={sourceId:'local',requestType:spriteType,idempotencyKey:'sprite-fixture',payload};
 const officialRequestId='request.official.'+'a'.repeat(64);
@@ -107,12 +107,44 @@ test('formal V2V planning yields eight mutually independent two-task lanes',()=>
   assert.equal(render.type,spriteTask);
   assert.equal(render.workerType,'image');
   assert.equal(render.dependsOn,null);
-  assert.equal(split.type,spriteFinish);
-  assert.equal(split.workerType,'postprocess');
+  assert.equal(split.type,spriteUpscale);
+  assert.equal(split.workerType,'upscale');
   assert.equal(split.dependsOn,render.id);
   complete(render.id,'sprite.transient.'+'f'.repeat(64));
   complete(split.id,spriteResultRef(v2v.npcId,officialRequestId,d,'quarter'));
  }
  assert.equal(store.terminalReady().length,1);
+ store.close();
+});
+
+test('old V2V split DAGs cannot restart; completed ones retain exact publication proof',()=>{
+ const {variants,motionPrompt,...common}=payload;
+ const v2v={...common,portraitName:'standard-representative',v2vItemId:'animation.'+'b'.repeat(64)};
+ const run={...row,payload:v2v,payloadSha256:sha(canonical(v2v))};
+ const store=new PlannerStore(':memory:');
+ store.stage(run);store.acknowledge(officialRequestId);
+ for(const job of buildPlan(run).tasks.filter(x=>x.type===spriteUpscale)){
+  const key=spriteKey(job.input.direction,'quarter',true),id='workflow.task.'+sha(canonical([officialRequestId,key]));
+  store.db.prepare("UPDATE workflow_tasks SET task_id=?,task_key=?,task_type=?,worker_type='postprocess' WHERE task_id=?")
+   .run(id,key,spriteFinish,job.id);
+ }
+ assert.equal(store.stage(run),false,'replay cannot replace old graph');
+ assert.equal(store.terminalReady().length,0);
+ assert.deepEqual(store.terminalFailures().map(x=>({...x})),[{official_request_id:officialRequestId,request_type:spriteType}]);
+ const final=store.db.prepare("SELECT task_id FROM workflow_tasks WHERE task_type=? LIMIT 1").get(spriteFinish).task_id;
+ store.db.prepare("UPDATE workflow_tasks SET status='running' WHERE task_id=?").run(final);
+ assert.equal(store.terminalFailures().length,0,'do not interrupt exact in-flight work');
+ store.db.prepare("UPDATE workflow_tasks SET status='pending' WHERE task_id=?").run(final);
+ const done=store.db.prepare("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE task_key=?");
+ for(const direction of spriteDirections) {
+  done.run('sprite.transient.'+'f'.repeat(64),spriteKey(direction,'quarter'));
+  done.run(spriteResultRef(v2v.npcId,officialRequestId,direction,'quarter'),spriteKey(direction,'quarter',true));
+ }
+ assert.equal(store.terminalReady().length,1);
+ assert.equal(store.terminalFailures().length,0);
+ store.db.prepare("UPDATE workflow_tasks SET status='pending',result_ref=NULL WHERE task_id=?").run(final);
+ assert.equal(store.terminalFailureAcknowledged(officialRequestId,spriteType),1);
+ assert.equal(store.db.prepare('SELECT reason FROM workflow_runs').get().reason,'WORKFLOW_NPC_SPRITESHEET_PRE_SCALE_LADDER_RETIRED');
+ assert.equal(store.db.prepare("SELECT count(*) n FROM workflow_tasks WHERE worker_type='upscale'").get().n,0);
  store.close();
 });

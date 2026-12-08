@@ -6,7 +6,7 @@ import {coordinateBackgroundLayers} from './background-layer-coordinator.mjs';
 import {storyTypes,storyTask,storyRef,validateStory} from './story-contract.mjs';
 import {actorTypes,actorTask,actorRef,validateActor} from './actor-contract.mjs';
 import {redrawType,redrawTask,redrawKey,redrawRef,validateRedraw} from "./npc-spritesheet-redraw.mjs";
-import {spriteType,spriteTask,spriteFinish,spritePixel,spriteDirections,spriteKey,spriteResultRef,validateSprite} from './npc-spritesheet-contract.mjs';
+import {spriteType,spriteTask,spriteFinish,spritePixel,spriteUpscale,spriteDirections,spriteKey,spriteResultRef,validateSprite} from './npc-spritesheet-contract.mjs';
 import {npcI2vType,npcI2vKey,npcI2vTask,npcI2vResultRef,validateNpcI2v} from './npc-i2v-contract.mjs';
 import {ttsTypes,ttsSchema,ttsTask,ttsRef,ttsInvalid,validateTts,buildTtsPlan} from './audio-tts-envelope.mjs';
 import {npcScaleTypes,npcScaleDirections,canonicalNpcScale} from './npc-animation-scale-envelope.mjs';
@@ -32,7 +32,7 @@ import {audioEffectType,audioEffectTask,audioEffectTrimType,audioEffectTrimTask,
 import {audioRequestType,audioTaskKey,validateAudioGenerate} from './audio-generate-envelope.mjs';
 import {audioDeleteType,audioDeleteTaskKey,validateAudioDelete} from './audio-delete-envelope.mjs';
 import {audioSeparateType,audioSeparateTaskKey,validateAudioSeparate} from './audio-separate-envelope.mjs';
-import {createWorkflowTasksSql,PORTRAIT_READ_OWNER_COLUMN,RETRY_COUNT_COLUMN,WORKFLOW_TASK_MAX_RETRIES,FAST_RETRY_LIMIT,migrateWorkflowAudioTask,migrateWorkflowRetryPolicy,migrateWorkflowDependencies,migrateWorkflowSaveStage,ADDITIONAL_DEPENDENCY_COLUMNS} from './audio-task-schema.mjs';
+import {createWorkflowTasksSql,PORTRAIT_READ_OWNER_COLUMN,RETRY_COUNT_COLUMN,WORKFLOW_TASK_MAX_RETRIES,FAST_RETRY_LIMIT,migrateWorkflowAudioTask,migrateWorkflowRetryPolicy,migrateWorkflowDependencies,migrateWorkflowSaveStage,migrateWorkflowUpscaleLane,ADDITIONAL_DEPENDENCY_COLUMNS} from './audio-task-schema.mjs';
 
 import {motionFbxType,validateMotionFbx,buildMotionFbxTask,motionFbxRef} from './motion-preset-generate.mjs';
 import {motion2DRequestType,validateMotion2D} from './motion-preset-convert-2d-envelope.mjs';
@@ -167,10 +167,10 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
  if(row.requestType===spriteType){
   const id=key=>'workflow.task.'+sha(canonical([row.officialRequestId,key]));
   const tasks=spriteDirections.flatMap(direction=>(row.payload.v2vItemId?['quarter']:row.payload.variants).flatMap(variant=>{
-   const input={...row.payload,direction,variant},key=spriteKey(direction,variant),finish=spriteKey(direction,variant,true);
+   const input={...row.payload,direction,variant},key=spriteKey(direction,variant),isV2v=Object.hasOwn(row.payload,'v2vItemId'),finish=spriteKey(direction,variant,isV2v?'upscale':'split');
    return [{id:id(key),key,type:spriteTask,workerType:'image',dependsOn:null,input},
            ...(variant==='pixel'?[{id:id(spriteKey(direction,variant,'pixel')),key:spriteKey(direction,variant,'pixel'),type:spritePixel,workerType:'postprocess',dependsOn:id(key),input}]:[]),
-           {id:id(finish),key:finish,type:spriteFinish,workerType:'postprocess',dependsOn:id(variant==='pixel'?spriteKey(direction,variant,'pixel'):key),input}];
+           {id:id(finish),key:finish,type:isV2v?spriteUpscale:spriteFinish,workerType:isV2v?'upscale':'postprocess',dependsOn:id(variant==='pixel'?spriteKey(direction,variant,'pixel'):key),input}];
   }));
   return {payload,tasks};
  }
@@ -650,7 +650,7 @@ export class PlannerStore{
     updated_at INTEGER NOT NULL, reason TEXT
   ) STRICT;
   ${createWorkflowTasksSql};`);
-  try{migrateWorkflowRetryCount(this.db);migrateWorkflowAudioTask(this.db);migrateNpcPortraitReadOwner(this.db);migrateWorkflowRetryPolicy(this.db);migrateWorkflowDependencies(this.db);migrateWorkflowSaveStage(this.db);}catch(e){this.db.close();throw e;}
+  try{migrateWorkflowRetryCount(this.db);migrateWorkflowAudioTask(this.db);migrateNpcPortraitReadOwner(this.db);migrateWorkflowRetryPolicy(this.db);migrateWorkflowDependencies(this.db);migrateWorkflowSaveStage(this.db);migrateWorkflowUpscaleLane(this.db);}catch(e){this.db.close();throw e;}
  }
  stage(row){
   const payload=checkRow(row);  if(assemblyPropTypes.includes(row.requestType)&&!this.#assemblyPropPublish)throw Error(assemblyPropUnavailable);
@@ -781,7 +781,12 @@ export class PlannerStore{
      const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,41);
      if(!plan)continue;
      const legacy=rows.some(r=>r.task_type===spriteType+'.postprocess');
-     const tasks=legacy?plan.tasks.filter(t=>t.type!==spritePixel).map(t=>{
+     const publishedV2v=plan.tasks.some(t=>t.type===spriteUpscale)&&rows.every(t=>t.status==='completed')&&rows.some(t=>t.task_type===spriteFinish);
+     const tasks=publishedV2v?plan.tasks.map(t=>{
+      if(t.type!==spriteUpscale)return t;
+      const key=spriteKey(t.input.direction,t.input.variant,true);
+      return {...t,key,id:'workflow.task.'+sha(canonical([row.official_request_id,key])),type:spriteFinish,workerType:'postprocess'};
+     }):legacy?plan.tasks.filter(t=>t.type!==spritePixel).map(t=>{
       if(t.type!==spriteFinish)return t;
       const key=spriteKey(t.input.direction,t.input.variant,'postprocess');
       const id=k=>'workflow.task.'+sha(canonical([row.official_request_id,k]));
@@ -1052,6 +1057,13 @@ export class PlannerStore{
       AND EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=r.official_request_id AND t.status<>'completed')
       AND NOT EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=r.official_request_id AND t.status='running')
     ORDER BY r.registered_at,r.official_request_id`).all(propRegenerateType,namedPortraitType,namedPortraitSchema,productionSchema,'ngs.npc-portrait-add.v3','ngs.npc-portrait-add.v4');
+   retired.push(...this.db.prepare(`SELECT r.official_request_id,r.request_type FROM workflow_runs r
+    WHERE r.request_type=? AND r.state IN ('awaiting_rs','planned') AND r.reason IS NULL
+      AND json_extract(r.payload,'$.v2vItemId') IS NOT NULL
+      AND EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=r.official_request_id AND t.task_type=?)
+      AND EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=r.official_request_id AND t.status<>'completed')
+      AND NOT EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=r.official_request_id AND t.status='running')
+    ORDER BY r.registered_at,r.official_request_id`).all(spriteType,spriteFinish));
    const retiredLayers=this.db.prepare(`SELECT r.official_request_id,r.request_type,r.payload FROM workflow_runs r
     WHERE r.request_type=? AND r.state IN ('awaiting_rs','planned') AND r.reason IS NULL
       AND EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=r.official_request_id AND t.status<>'completed')
@@ -1063,6 +1075,16 @@ export class PlannerStore{
   }catch(e){this.db.exec('ROLLBACK');throw e;}
  }
  terminalFailureAcknowledged(id,requestType){
+  if(requestType===spriteType){
+   const retired=this.db.prepare(`UPDATE workflow_runs SET state='failed',reason='WORKFLOW_NPC_SPRITESHEET_PRE_SCALE_LADDER_RETIRED',updated_at=?
+    WHERE official_request_id=? AND request_type=? AND state IN ('awaiting_rs','planned') AND reason IS NULL
+      AND json_extract(payload,'$.v2vItemId') IS NOT NULL
+      AND EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=workflow_runs.official_request_id AND t.task_type=?)
+      AND EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=workflow_runs.official_request_id AND t.status<>'completed')
+      AND NOT EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=workflow_runs.official_request_id AND t.status='running')`)
+    .run(Date.now(),id,requestType,spriteFinish).changes;
+   if(retired)return retired;
+  }
   if(requestType===layerCreateType){
    const row=this.db.prepare('SELECT payload FROM workflow_runs WHERE official_request_id=? AND request_type=?').get(id,requestType);
    if(row&&isRetiredLayerCreation(JSON.parse(row.payload)))return this.db.prepare(`UPDATE workflow_runs SET state='failed',reason=?,updated_at=?

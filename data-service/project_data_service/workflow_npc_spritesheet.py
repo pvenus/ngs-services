@@ -11,7 +11,8 @@ from .filex_writer_binding import writer
 from .filex_cas_transport import SpriteFilexRefusal
 from .workflow_cinematic import CinematicConflict,Denied,CLAIM,HASH,OFFICIAL,SAFE_INT,canonical,keys,match,need,serve as serve_cinematic,strict_json
 from .prop_animation_ready import renderer_ready
-from .workflow_save_reservation import optionally_save
+from .workflow_save_reservation import optionally_save,save_handoff
+from .workflow_framework import sprite_scale_writer
 
 FAMILY='npc.animation.spritesheet'
 SCHEMA='ngs.npc-animation-spritesheet.v1'
@@ -19,7 +20,10 @@ TASK=FAMILY+'.render'
 DIRECTIONS=('n','ne','e','se','s','sw','w','nw')
 PATH='/v1/npcs/ownership/workflow-spritesheet'
 CAP='workflow.npc-spritesheet-write.v1'
-ROUTES=(PATH,PATH+'/read',PATH+'/asset',PATH+'/result')
+SCALE_READY=PATH+'/scale-ready'
+SCALE_CAP='workflow.npc-spritesheet-scale-write'
+SCALE_FRAME_LIMIT=17*1024*1024
+ROUTES=(PATH,PATH+'/read',PATH+'/asset',PATH+'/result',SCALE_READY,PATH+'/scale-stage',PATH+'/scale-commit')
 WRITER='/v1/workflow/npc-spritesheet'
 SLOTS=Path.home()/'Workspaces/Workers/runtime/image-worker-slots'
 MARKER='npc-spritesheet-ready.json'
@@ -33,7 +37,7 @@ MAX_BODY=108*1024*1024
 MAX_PNG=5*1024*1024
 def sha(raw):return hashlib.sha256(raw).hexdigest()
 def resultref(oid,npc,d=None,v=None):return f'binari/npcs/{npc}/spritesheets/{oid}'+(f'/{d}/{v}/metadata.json' if d else '')
-def checked_graph(db,oid):
+def checked_graph(db,oid,*,allow_published_legacy=False):
  need(match(oid,OFFICIAL))
  run=db.execute('SELECT * FROM workflow_runs WHERE official_request_id=?',(oid,)).fetchone()
  need(run is not None and run['request_type']==FAMILY and run['schema_version']==SCHEMA and run['project_id']=='binari'
@@ -52,6 +56,7 @@ def checked_graph(db,oid):
   need(match(p['portraitName'],r'(?:standard-(?:idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})')
        and type(variants)is list and 1<=len(variants)<=2 and all(v in ('quarter','pixel') for v in variants) and len(set(variants))==len(variants))
  rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 41',(oid,)).fetchall()
+ published_legacy=allow_published_legacy and from_v2v and all(r['status']=='completed' for r in rows) and any(r['task_type']==FAMILY+'.split' for r in rows)
  legacy=any(r['task_type']==FAMILY+'.postprocess' for r in rows)
  need(not (from_v2v and legacy))
  need(len(rows)==16*len(variants)+(0 if legacy or 'pixel' not in variants else 8))
@@ -60,14 +65,14 @@ def checked_graph(db,oid):
  for direction in DIRECTIONS:
   for variant in variants:
    prior=None
-   for stage in (('render','postprocess') if legacy else (('render','pixel','split') if variant=='pixel' else ('render','split'))):
-    finish=stage in ('postprocess','split')
+   for stage in (('render','postprocess') if legacy else (('render','upscale') if from_v2v and not published_legacy else (('render','pixel','split') if variant=='pixel' else ('render','split')))):
+    finish=stage in ('postprocess','split','upscale')
     key=f'npc_spritesheet_{direction}_{variant}'+('' if stage=='render' else '_'+stage)
     task_id='workflow.task.'+sha(canonical([oid,key]))
     row=by_id.get(task_id)
     task_input={**p,'direction':direction,'variant':variant}
     need(row is not None and row['task_key']==key and row['task_type']==(FAMILY+'.'+stage)
-         and row['worker_type']==('image' if stage=='render' else 'postprocess') and row['depends_on_task_id']==prior
+         and row['worker_type']==('image' if stage=='render' else 'upscale' if stage=='upscale' else 'postprocess') and row['depends_on_task_id']==prior
          and row['task_input']==canonical(task_input).decode()
          and all(row[c] is None for c in row.keys() if c.startswith('depends_on_task_id_')))
     if row['status']=='completed':
@@ -90,6 +95,9 @@ class WorkflowNpcSprite:
   if not self.readiness():return False
   with self.planner.snapshot():pass
   with self.writer_factory() as tx:return tx.capabilities().get('workflowNpcSpriteSheetV1') is True
+ def scale_ready(self):
+  with self.planner.snapshot():pass
+  with self.writer_factory() as tx:return tx.capabilities().get('workflowNpcSpriteSheetScale') is True
  def call(self,op,p):
   with self.writer_factory() as tx:value=tx.call('POST',WRITER+'/'+op,p,missing=True)
   if value is None:raise FileNotFoundError('NPC SpriteSheet source or result')
@@ -131,7 +139,7 @@ class WorkflowNpcSprite:
    need(keys(packet,('officialRequestId',)))
    oid=packet['officialRequestId']
    with self.planner.snapshot() as db:
-    _,mapped,p=checked_graph(db,oid)
+    _,mapped,p=checked_graph(db,oid,allow_published_legacy=True)
     need(all(row['status']=='completed' for row,_ in mapped.values()))
    variants=['quarter'] if 'v2vItemId' in p else p['variants']
    summary=self.call('result',{'officialRequestId':oid,'npcId':p['npcId'],'variants':variants})['directions']
@@ -141,7 +149,16 @@ class WorkflowNpcSprite:
     need(m['officialRequestId']==oid and m['direction']==direction and m['variants']==[variant]
          and all(m[k]==p[k] for k in p if k not in ('schemaVersion','variants')))
    return {'ok':True,'resultRef':resultref(oid,p['npcId'])}
-  need(op in ('read','asset','publish') and keys(packet,('claim','referenceSha256','artifacts') if op=='publish' else ('claim',)) or
+  if op=='scale-stage':
+   need(keys(packet,('claim','referenceSha256','scale','name','sha256','bytes','base64'))
+        and type(packet['scale']) is int and packet['scale'] in (1,2,4,8)
+        and match(packet['name'],r'(?:preview|frame-(?:[0-9]|1[0-5]))')
+        and match(packet['sha256'],HASH) and type(packet['bytes']) is int and 57<=packet['bytes']<=SCALE_FRAME_LIMIT
+        and type(packet['base64']) is str and len(packet['base64'])==4*((packet['bytes']+2)//3))
+  elif op=='scale-commit':
+   need(keys(packet,('claim','referenceSha256','artifact')) and type(packet['artifact']) is dict)
+  else:
+   need(op in ('read','asset','publish') and keys(packet,('claim','referenceSha256','artifacts') if op=='publish' else ('claim',)) or
        (op=='asset' and keys(packet,('claim','frameIndex')) and type(packet['frameIndex'])is int))
   c=packet['claim'];need(keys(c,CLAIM) and c['projectId']=='binari' and match(c['officialRequestId'],OFFICIAL)
       and match(c['taskId'],r'workflow\.task\.[a-f0-9]{64}') and match(c['payloadSha256'],HASH)
@@ -162,6 +179,25 @@ class WorkflowNpcSprite:
    ref,raw,frames=self.checked_source(p,packet.get('frameIndex'))
    if op=='asset':return raw
    return {**p,'reference':ref,'referenceSha256':ref['sha256'],**({'v2vFrames':frames} if frames is not None else {})}
+  if op in ('scale-stage','scale-commit'):
+   need(row['task_type']==FAMILY+'.upscale' and row['worker_type']=='upscale' and 'v2vItemId' in p
+        and match(packet['referenceSha256'],HASH))
+   args={k:v for k,v in packet.items() if k!='claim'}
+   args.update(npcId=p['npcId'],officialRequestId=oid,request=p)
+   try:
+    with save_handoff(self.planner,c,require_reservation=True) as reservation,sprite_scale_writer(WRITER+'/'+op):
+     receipt=self.call(op,args)
+     if op=='scale-stage':
+      expected={key:packet[key] for key in ('scale','name','sha256','bytes')}
+      need(receipt==expected)
+      # Incomplete assets are private; do not leave the save clock running across GPU passes.
+      reservation.finish(document=False)
+      return receipt
+     need(receipt['officialRequestId']==oid and receipt['direction']==p['direction']
+          and receipt['reference']['sha256']==packet['referenceSha256'])
+   except SpriteFilexRefusal as exc:
+    raise CinematicConflict(str(exc)) from exc
+   return {'ok':True,'resultRef':resultref(oid,p['npcId'],p['direction'],variant)}
   need(row['task_type'] in (FAMILY+'.postprocess',FAMILY+'.split') and match(packet['referenceSha256'],HASH))
   need(all(('frames' in a)==(row['task_type']==FAMILY+'.split') for a in packet['artifacts']))
   try:
@@ -181,4 +217,4 @@ class WorkflowNpcSprite:
   return {'ok':True,'resultRef':resultref(oid,p['npcId'],p['direction'],variant)}
 
 def serve(handler):
- return serve_cinematic(handler,attribute='workflow_npc_spritesheet',path=PATH,capability=CAP,body_limits={PATH:MAX_BODY},implementation=WorkflowNpcSprite)
+ return serve_cinematic(handler,attribute='workflow_npc_spritesheet',path=PATH,capability=CAP,body_limits={PATH:MAX_BODY,PATH+'/scale-stage':4*((SCALE_FRAME_LIMIT+2)//3)+4096,PATH+'/scale-commit':32768},additional_ready=(SCALE_READY,SCALE_CAP,'scale_ready'),implementation=WorkflowNpcSprite)

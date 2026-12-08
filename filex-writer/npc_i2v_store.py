@@ -1,5 +1,5 @@
 """Immutable NPC I2V previews; one verified MP4 and metadata per request."""
-import base64,datetime,hashlib,json,os,re,shutil,tempfile
+import base64,datetime,hashlib,json,os,re,shutil,struct,tempfile
 from server import Conflict
 ROUTE='/v1/workflow/npc-i2v'
 SCHEMA='ngs.npc-animation-i2v.v1'
@@ -126,6 +126,99 @@ def remove_i2v(store,command):
 
 
 # NPC SpriteSheet workflow, isolated from the I2V constants and handlers above.
+SCALE_TIERS = (1, 2, 4, 8)
+SCALE_FILES = ('preview', *(f'frame-{i}' for i in range(16)))
+SCALE_HASH = re.compile(r'[0-9a-f]{64}')
+SCALE_PNG_LIMIT = 17 * 1024 * 1024
+SCALE_PNG_HEADER = b'\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR'
+SCALE_PNG_END = b'\x00\x00\x00\x00IEND\xaeB\x60\x82'
+
+
+def scale_require(ok, code):
+    if not ok:
+        raise ValueError(code)
+
+
+def scale_valid_address(scale, name):
+    scale_require(type(scale) is int and scale in SCALE_TIERS and name in SCALE_FILES, 'SPRITE_SCALE_ASSET_ADDRESS')
+
+
+def scale_file_name(scale, name, digest):
+    scale_valid_address(scale, name)
+    scale_require(isinstance(digest, str) and SCALE_HASH.fullmatch(digest), 'SPRITE_SCALE_ASSET_HASH')
+    return f'scales/{scale}/{name}-{digest}.png'
+
+
+def scale_check_png(content, scale, name, digest):
+    expected = 1024 if name == 'preview' else 256 * scale
+    limit = 8 * 1024 * 1024 if name == 'preview' else SCALE_PNG_LIMIT
+    scale_require(type(content) is bytes and 57 <= len(content) <= limit
+            and content.startswith(SCALE_PNG_HEADER) and content.endswith(SCALE_PNG_END)
+            and struct.unpack('>IIBB', content[16:26]) == (expected, expected, 8, 6),
+            'SPRITE_SCALE_ASSET_GEOMETRY')
+    scale_require(hashlib.sha256(content).hexdigest() == digest, 'SPRITE_SCALE_ASSET_HASH')
+
+
+def scale_write_asset(store, parent, public, *, scale, name, digest, content):
+    path = scale_file_name(scale, name, digest)
+    scale_check_png(content, scale, name, digest)
+    if public.exists():
+        scale_require((public / path).is_file(), 'SPRITE_SCALE_PUBLISHED_CONFLICT')
+        scale_check_png((public / path).read_bytes(), scale, name, digest)
+    else:
+        target = parent / path
+        if target.exists():
+            scale_check_png(target.read_bytes(), scale, name, digest)
+        else:
+            from media_validation import png
+            png(content)
+            store.write(target, content)
+        # This exact logical slot may have different bytes after a deterministic
+        # retry. Only the newly acknowledged content can be taken public.
+        for shadow in target.parent.glob(name+'-*.png'):
+            if shadow != target and re.fullmatch(re.escape(name)+r'-[a-f0-9]{64}\.png',shadow.name):
+                shadow.unlink()
+    return {'scale': scale, 'name': name, 'sha256': digest, 'bytes': len(content)}
+
+
+def scale_verify_levels(folder, artifact):
+    scale_require(type(artifact) is dict and set(artifact) ==
+            {'columns', 'rows', 'frameCount', 'sourceWidth', 'sourceHeight', 'scaleLevels'}
+            and tuple(artifact[k] for k in ('columns', 'rows', 'frameCount', 'sourceWidth', 'sourceHeight')) ==
+            (4, 4, 16, 1024, 1024)
+            and type(artifact['scaleLevels']) is list and len(artifact['scaleLevels']) == len(SCALE_TIERS),
+            'SPRITE_SCALE_MANIFEST')
+    for scale, level in zip(SCALE_TIERS, artifact['scaleLevels']):
+        scale_require(type(level) is dict and set(level) == {'scale', 'width', 'height', 'preview', 'frames'}
+                and type(level['scale']) is int and level['scale'] == scale
+                and level['width'] == level['height'] == 256 * scale
+                and type(level['frames']) is list and len(level['frames']) == 16, 'SPRITE_SCALE_MANIFEST')
+        for name, info in zip(SCALE_FILES, [level['preview'], *level['frames']]):
+            scale_require(type(info) is dict and set(info) == {'sha256', 'bytes'} and type(info['bytes']) is int,
+                    'SPRITE_SCALE_MANIFEST')
+            path = folder / scale_file_name(scale, name, info['sha256'])
+            limit = 8 * 1024 * 1024 if name == 'preview' else SCALE_PNG_LIMIT
+            scale_require(path.is_file() and path.stat().st_size == info['bytes'] <= limit,
+                    'SPRITE_SCALE_ASSET_MISSING')
+            scale_check_png(path.read_bytes(), scale, name, info['sha256'])
+
+
+def scale_commit(store, stage, public, record, canonical):
+    """Under the NPC owner lock, publish once all 68 fixed assets are verified."""
+    if public.exists():
+        scale_require((public / 'metadata.json').read_bytes() == canonical(record), 'SPRITE_SCALE_PUBLISHED_CONFLICT')
+        scale_verify_levels(public, record['artifacts']['quarter'])
+        return
+    scale_verify_levels(stage, record['artifacts']['quarter'])
+    store.write(stage / 'metadata.json', canonical(record))
+    os.rename(stage, public)
+    fd = os.open(public.parent, os.O_RDONLY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def _new_sprite_handler():
  """Immutable NPC sprite sheets, published atomically one direction at a time."""
  import base64
@@ -331,6 +424,34 @@ def _new_sprite_handler():
  def media_name(record,variant):
   return (variant+'-'+record['artifacts'][variant]['sha256']+'.png') if record.get('edit') else variant+'.png'
 
+ def scale_storage(store,op,p,root,npc,oid):
+  suffix=' scale name sha256 bytes base64' if op=='scale-stage' else ' artifact'
+  need(keys(p,'npcId officialRequestId request referenceSha256'+suffix))
+  request=validate(p['request'])
+  need(request['npcId']==npc and 'v2vItemId' in request and request['variants']==['quarter'] and matches(HASH,p['referenceSha256']))
+  direction=request['direction']
+  folder=store.safe(root+'/'+direction+'/quarter')
+  stage=store.safe('.locks/spritesheet-scales-'+npc+'-'+oid+'-'+direction)
+  with store.owner_lock(npc):
+   with store.lock():pass
+   if op=='scale-stage':
+    need(type(p['bytes'])is int and 57<=p['bytes']<=17*1024*1024 and type(p['base64'])is str and len(p['base64'])==4*((p['bytes']+2)//3))
+    raw=base64.b64decode(p['base64'],validate=True)
+    need(len(raw)==p['bytes'])
+    return scale_write_asset(store,stage,folder,scale=p['scale'],name=p['name'],digest=p['sha256'],content=raw)
+   artifact=p['artifact']
+   identity={**request,'schemaVersion':RESULT,'officialRequestId':oid,'fps':16,'artifacts':{'quarter':artifact}}
+   if folder.exists():
+    record=read_one(store,npc,oid,direction,'quarter')
+    if any(record.get(k)!=v for k,v in identity.items()) or record['reference']['sha256']!=p['referenceSha256']:
+     raise Conflict('NPC SpriteSheet direction already published with different bytes')
+    return record
+   reference,_=original_portrait(store,npc,v2v_metadata(store,npc),request['portraitName'],captured_sha=p['referenceSha256'])
+   folder.parent.mkdir(parents=True,exist_ok=True)
+   record={**identity,'reference':reference,'publishedAt':datetime.datetime.now(datetime.timezone.utc).isoformat()}
+   scale_commit(store,stage,folder,record,canonical)
+   return record
+
  def read_one(store,npc,oid,direction,variant=None):
   root=f'{npc}/spritesheets/{oid}/{direction}'+(f'/{variant}' if variant else '')
   record=json.loads(store.safe(root+'/metadata.json').read_bytes())
@@ -341,6 +462,10 @@ def _new_sprite_handler():
        and type(record['artifacts'])is dict and set(record['artifacts'])==set(variants))
   for variant in variants:
    meta=record['artifacts'][variant]
+   if 'scaleLevels' in meta:
+    need(variant=='quarter' and 'v2vItemId' in record)
+    scale_verify_levels(store.safe(root),meta)
+    continue
    if 'frames' in meta:
     geometry=frame_layout(meta,edited=True)
     need(type(meta['frames'])is list and len(meta['frames'])==meta['frameCount'])
@@ -475,6 +600,7 @@ def _new_sprite_handler():
    return {'reference':reference,'base64':base64.b64encode(raw).decode('ascii')}
   oid=p.get('officialRequestId');need(matches(OID,oid))
   root=f'{npc}/spritesheets/{oid}'
+  if op in ('scale-stage','scale-commit'):return scale_storage(store,op,p,root,npc,oid)
   if op.startswith('sequence-'):return sequence(store,op,p,root)
   if op in redraw_ops:return redraw(store,root,op,p)
   if op in ('edit','edit-read','edit-source'):
@@ -541,6 +667,7 @@ def _new_sprite_handler():
   direction=request['direction']
   need(request['npcId']==npc and matches(HASH,p['referenceSha256']))
   from_v2v='v2vItemId' in request
+  need(not from_v2v)
   content,details=verified_artifacts(p['artifacts'],request['variants'],from_v2v=from_v2v)
   need(len(request['variants'])==1)
   variant=request['variants'][0]

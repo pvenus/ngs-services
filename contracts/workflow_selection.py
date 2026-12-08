@@ -48,6 +48,16 @@ def select_workflow(payload,snapshot):
         if by_schema:
             if request['schemaVersion'] not in by_schema:raise ValueError('WORKFLOW_REGISTERED_SCHEMA_UNSUPPORTED')
             ids=by_schema[request['schemaVersion']]
+        if request_type=='npc.animation.spritesheet':
+            spec=registry['requestTypes'][request_type]
+            v2v=spec['v2vStages']
+            if 'v2vItemId' in request:
+                ids=v2v
+            else:
+                excluded=set(v2v[1:])
+                if 'pixel' not in request['variants']:
+                    excluded.add('npc.animation.spritesheet.pixel')
+                ids=[i for i in ids if i not in excluded]
         if request_type=='background.animation.workflow':
             if request['schemaVersion'].endswith('.v4'):
                 refs=request.get('references')
@@ -77,7 +87,11 @@ def select_workflow(payload,snapshot):
         if matched:ids=matched[0]['stageIds']
         if execution_mode=='single' and (len(eligible)!=1 or eligible!=ids):
             raise ValueError('WORKFLOW_REGISTERED_ROUTE_AMBIGUOUS')
-        if execution_mode=='aggregate':ids=_order(ids,registry)
+        if execution_mode=='aggregate':
+            ids=_order(ids,registry)
+            pixel='npc.animation.spritesheet.pixel';split='npc.animation.spritesheet.split'
+            if request_type=='npc.animation.spritesheet' and pixel in ids and split in ids and ids.index(pixel)>ids.index(split):
+                ids.remove(pixel);ids.insert(ids.index(split),pixel)
         if registry.get('selectionPolicy',{}).get('executionContract')!='worker-count.v1':
             raise ValueError('WORKFLOW_EXECUTION_CONTRACT_UNSUPPORTED')
         by={x['id']:x for x in registry['actions']}

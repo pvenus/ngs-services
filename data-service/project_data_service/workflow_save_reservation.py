@@ -16,7 +16,7 @@ _FILEX_PUBLISH_RESERVED=ContextVar('workflow_filex_publish_reserved',default=Fal
 
 def require_filex_publish_handoff(method,path):
     """The PDS Filex bridge cannot publish a new workflow artifact directly."""
-    if method=='POST' and path.startswith('/v1/workflow/') and path.endswith('/publish'):
+    if method=='POST' and path.startswith('/v1/workflow/') and (path.endswith('/publish') or path in ('/v1/workflow/npc-spritesheet/scale-stage','/v1/workflow/npc-spritesheet/scale-commit')):
         if not _FILEX_PUBLISH_RESERVED.get():
             raise ValueError('WORKFLOW_FILE_SAVE_HANDOFF_REQUIRED')
 
@@ -93,12 +93,12 @@ class SaveReservation:
             (result_ref,max(int(time.time()*1000),claim['claimStamp']+1),claim['taskId'],
              claim['officialRequestId'],claim['claimStamp'],self.started,claim['payloadSha256']))==1)
 
-    def finish(self):
+    def finish(self, *, document=True):
         claim=self.claim
         require(self._change("""UPDATE workflow_tasks SET save_started_at=NULL
-            WHERE task_id=? AND official_request_id=? AND updated_at=? AND worker_type='document'
+            WHERE task_id=? AND official_request_id=? AND updated_at=? AND (?=0 OR worker_type='document')
             AND status='running' AND result_ref IS NULL AND save_started_at=?""",
-            (claim['taskId'],claim['officialRequestId'],claim['claimStamp'],self.started))==1)
+            (claim['taskId'],claim['officialRequestId'],claim['claimStamp'],int(document),self.started))==1)
 
 def publish_reserved(reservation, operation):
     # Only PDS owns workflow state. Never hold the SQLite transaction over Filex I/O.

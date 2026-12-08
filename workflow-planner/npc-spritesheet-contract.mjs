@@ -25,6 +25,6 @@ export const spritePayloadSchema={type:'object',additionalProperties:false,requi
  properties:{schemaVersion:{const:spriteSchema},projectId:{const:'binari'},npcId:{type:'string',pattern:id.source},
  name:{type:'string',minLength:1,maxLength:90},portraitName:{type:'string',pattern:'^(?:standard-(?:representative|idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})$'},v2vItemId:{type:'string',pattern:v2v.source},
  variants:{type:'array',minItems:1,maxItems:2,uniqueItems:true,items:{enum:variants}},motionPrompt:{type:'string',minLength:1,maxLength:1000}}};
-export const spriteFinish=spriteType+'.split',spritePixel=spriteType+'.pixel';
+export const spriteFinish=spriteType+'.split',spritePixel=spriteType+'.pixel',spriteUpscale=spriteType+'.upscale';
 export const spriteKey=(d,v,finish=false)=>'npc_spritesheet_'+d+'_'+v+(finish===true?'_split':finish?'_'+finish:'');
 export const spriteResultRef=(npcId,oid,d,v)=>'binari/npcs/'+npcId+'/spritesheets/'+oid+(d?'/'+d+'/'+v+'/metadata.json':'');
