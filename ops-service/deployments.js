@@ -1,7 +1,7 @@
 'use strict';
 const $=id=>document.getElementById(id);
 const api='/api/deployments',notice=$('deploy-status'),gate=$('deploy-gate'),details=$('deploy-details'),groupsNode=$('deploy-groups');
-const unlock=$('deploy-unlock'),key=$('deploy-owner-key'),all=$('deploy-all');
+const all=$('deploy-all');
 const stateLabels={
  not_prepared:'검증된 후보 없음',not_configured:'배포 경로 미설정',blocked:'차단됨',pending:'후보 검증 대기',queued:'배포 대기',
  ready:'배포 준비',running:'배포 중',deployed:'배포 완료',current:'최신 상태',
@@ -261,7 +261,7 @@ async function reload(feedback){
  try{
   const r=await fetch(api,{credentials:'same-origin',cache:'no-store'});
   if(sequence!==readSequence)return;
-  if(r.status===401){current=null;disableActions();details.hidden=true;gate.hidden=false;status('Mac 소유자 확인이 필요합니다.');return;}
+  if(r.status===401){current=null;disableActions();details.hidden=true;gate.hidden=false;status('이 Mac에서 OPS를 열면 브라우저가 다시 연결돼요.');return;}
   if(r.status===503){current=null;disableActions();gate.hidden=true;details.hidden=true;status('배포 기능이 구성되지 않았습니다.');return;}
   if(!r.ok)throw Error('UNAVAILABLE');
   const data=await r.json();if(sequence!==readSequence)return;
@@ -308,21 +308,6 @@ async function submitDeployment(payload){
   await reload(feedback);
  }
 }
-async function login(){
- if(unlock.disabled)return;
- const ownerKey=key.value.trim();key.value='';
- if(ownerKey.length!==64||!keyPattern.test(ownerKey)){status('Mac 소유자 확인 코드를 입력해 주세요.');return;}
- unlock.disabled=true;
- try{
-  const r=await fetch(api+'/session',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},
-   body:JSON.stringify({ownerKey})});
-  if(!r.ok){status(r.status===403?'소유자 확인에 실패했습니다.':'배포 기능을 사용할 수 없습니다.');return;}
-  await reload();
- }catch{status('소유자 확인을 완료하지 못했습니다.');}
- finally{unlock.disabled=false;}
-}
-unlock.addEventListener('click',login);
-key.addEventListener('keydown',event=>{if(event.key==='Enter')void login();});
 $('deploy-refresh').addEventListener('click',reload);
 all.addEventListener('click',()=>void deploy('all',all));
 async function openOwnerBrowserSession(){
@@ -335,7 +320,7 @@ async function openOwnerBrowserSession(){
    try{
     await fetch(api+'/session',{method:'POST',credentials:'same-origin',cache:'no-store',
      headers:{'Content-Type':'application/json'},body:JSON.stringify({browserBootstrap:ticket})});
-   }catch{/* Existing manual owner verification remains available. */}
+   }catch{/* The Mac launcher can issue a fresh one-time ticket. */}
   }
  }
  await reload();

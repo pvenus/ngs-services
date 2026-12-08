@@ -5,9 +5,7 @@
 <nav class="ops-tabs" aria-label="OPS 화면"><a href="/requests">요청 상태</a><a href="/services">서비스 상태</a><a href="/alarms">알람</a><a href="/deployments" aria-current="page">배포</a></nav>
 <p id="deploy-status" role="status" aria-live="polite">배포 상태를 확인 중입니다.</p>
 <section id="deploy-gate" hidden>
- <p><label for="deploy-owner-key">Mac 소유자 확인 코드</label>
- <input id="deploy-owner-key" type="password" inputmode="text" autocomplete="off" spellcheck="false" maxlength="64">
- <button id="deploy-unlock" type="button">잠금 해제</button></p>
+ <p><a href="vinus-ops-owner://open">이 Mac에서 코드 없이 열기</a></p>
 </section>
 <section id="deploy-details" hidden aria-label="배포 대상">
  <div class="deploy-summary">

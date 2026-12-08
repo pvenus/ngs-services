@@ -81,7 +81,11 @@ test('running status polls but never claims unmatched last-known deployment duri
  assert.doesNotMatch(app.find(app.of('deploy-groups'),n=>n.className.includes('deploy-comparison')).textContent,/불일치/);
 });
 test('authorization boundary and missing configuration never expose executable buttons',async()=>{
- for(const [response,open,message] of [[401,true,/소유자 확인/],[503,false,/구성되지/]]){
+ const markup=readFileSync(new URL('./deployments.html',import.meta.url),'utf8');
+ assert.match(markup,/href="vinus-ops-owner:\/\/open"/u);
+ assert.doesNotMatch(markup,/type="password"|Mac 소유자 확인 코드/u);
+ assert.doesNotMatch(code,/\bownerKey\b/u);
+ for(const [response,open,message] of [[401,true,/이 Mac에서 OPS를 열면/],[503,false,/구성되지/]]){
   const app=fixtures(async()=>new Response(null,{status:response}));
   await flush();
   assert.equal(app.of('deploy-details').hidden,true);
