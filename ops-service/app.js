@@ -52,7 +52,7 @@ async function load(){
  }catch(error){if(id===request&&error.name!=='AbortError'){$('notice').className='error';$('notice').textContent='공식 요청을 불러오지 못했습니다. 잠시 뒤 새로고침해 주세요.'}}
 }
 let progressSelection=null,progressTimer=null,progressFetch=null;
-const workerNames={file:'파일',document:'문서',image:'이미지',animation:'애니메이션',postprocess:'후처리',audio:'음원'};
+const workerNames={file:'파일',document:'문서',image:'이미지',animation:'애니메이션',postprocess:'후처리',audio:'음원',upscale:'업스케일'};
 const taskNames={audio_generate:'BGM 생성',audio_effect_generate:'효과음 생성',audio_effect_trim:'효과음 앞뒤 무음 제거',audio_separate:'음원 분리',delete:'기존 NPC 폴더 삭제',preset:'프리셋 생성',planning_representative:'대표 기획',
  portrait_representative:'대표 포트레이트',planning_idle:'아이들 기획',portrait_idle_reference:'아이들 기준 포트레이트',
  assembly_metadata:'조립·플레이 메타',map_start:'시작 맵',map_portals:'이동 연결',map_collisions:'충돌 영역',

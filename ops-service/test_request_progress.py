@@ -57,6 +57,18 @@ class ProgressTests(unittest.TestCase):
         self.assertEqual([x['backgroundLayerStage'] for x in rows],['original','far','near','middle'])
         self.assertNotIn('task_input',rows[2])
 
+    def test_upscale_sprite_task_does_not_break_progress_projection(self):
+        with sqlite3.connect(self.db) as db:
+            db.execute('INSERT INTO workflow_tasks VALUES (?,?,?,?,?,?,?,?,?,?)',(
+                'a.up',A,'npc_spritesheet_n_quarter_upscale','npc.animation.spritesheet.upscale',
+                'upscale','pending','a.a',50,'PRIVATE TASK INPUT',None))
+        with started(S.server(0,list_requests=lambda _:self.fail('unexpected upstream'),request_progress=self.reader)) as port:
+            status,body=get(port,ROOT+'?requestId='+A)
+        self.assertEqual(status,200)
+        task=json.loads(body)['tasks'][-1]
+        self.assertEqual((task['workerType'],task['status'],task['dependsOn']),('upscale','pending','preset'))
+        self.assertNotIn(b'PRIVATE',body)
+
     def test_ordered_exact_projection_and_no_storage_writes(self):
         original=self.db.read_bytes()
         mtime=self.db.stat().st_mtime_ns

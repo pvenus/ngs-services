@@ -17,7 +17,7 @@ REQUEST_ID = re.compile(r'request\.official\.[a-f0-9]{64}')
 TASK_LABEL = re.compile(r'[a-z0-9][a-z0-9._-]{0,99}')
 RUN_STATES = {'awaiting_rs', 'planned', 'failed', 'not_claimable'}
 TASK_STATES = {'pending', 'running', 'saving', 'completed', 'failed'}
-WORKERS = {'file', 'document', 'image', 'animation', 'postprocess', 'audio'}
+WORKERS = {'file', 'document', 'image', 'animation', 'postprocess', 'audio', 'upscale'}
 # Upper bound implied by one accepted canonical payload, not a selection cap.
 # A valid motion record always carries the exact keys, at least one byte of
 # preset ID, the shortest pose ("idle"), and all 64 hash digits. Each adds 16
