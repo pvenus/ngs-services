@@ -5,7 +5,7 @@ import {fileURLToPath} from 'node:url';
 import {spaceQueueIdPattern} from './space-intake.mjs';
 
 export const spaceMachineUrl='https://vinus-npcgen.park-venus0518.chatgpt.site/api/space-machine-mcp';
-const protocol='2026-07-28',maxReply=256*1024,maxCredential=4096;
+const protocol='2026-07-28',maxReply=3*1024*1024,maxCredential=4096;
 const sourceRoot=realpathSync(fileURLToPath(new URL('../',import.meta.url)));
 const queueIdPattern=new RegExp(spaceQueueIdPattern);
 const configError=()=>Error('REQUEST_SPACE_RELAY_CONFIGURATION_INVALID');

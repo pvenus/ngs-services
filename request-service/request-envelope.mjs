@@ -26,6 +26,7 @@ import {npcPlanningAddType,npcPlanningAddSchema,validateNPCPlanningAdd} from './
 
 import {audioEffectType,audioEffectSchema,validateAudioEffect} from './audio-effect-envelope.mjs';
 import {audioRequestType,audioSchema,validateAudioGenerate} from './audio-generate-envelope.mjs';
+import {motionFbxType,motionFbxSchema,validateMotionFbx} from './motion-preset-generate.mjs';
 import {motion2DRequestType,motion2DSchema,validateMotion2D} from './motion-preset-convert-2d-envelope.mjs';
 import {audioDeleteType,audioDeleteSchema,validateAudioDelete} from './audio-delete-envelope.mjs';
 import {audioSeparateType,audioSeparateSchema,validateAudioSeparate} from './audio-separate-envelope.mjs';
@@ -77,6 +78,7 @@ const workflowFamilies=new Map([
  [audioRequestType,{schemas:[audioSchema],validate:validateAudioGenerate}],
  [audioDeleteType,{schemas:[audioDeleteSchema],validate:validateAudioDelete}],
  [audioSeparateType,{schemas:[audioSeparateSchema],validate:validateAudioSeparate}],
+ [motionFbxType,{schemas:[motionFbxSchema],validate:validateMotionFbx}],
  [motion2DRequestType,{schemas:[motion2DSchema],validate:validateMotion2D}],
 ]);
 // All SQL fragments derive only from these fixed service constants, never

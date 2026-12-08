@@ -7,6 +7,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {oneStopSchemas,requestType,validateCancel,validateStatusUpdate} from './one-stop-envelope.mjs';
 import {validateOfficialSubmit,validatePlannerLayerSubmit,workflowScopeSql} from './request-envelope.mjs';
 import {conceptCategoryRequestType,conceptCategorySchema} from './concept-category-envelope.mjs';
+import {motionFbxType,motionFbxSchema} from './motion-preset-generate.mjs';
 import {motion2DRequestType,motion2DSchema} from './motion-preset-convert-2d-envelope.mjs';
 import {audioDeleteType,audioDeleteSchema} from './audio-delete-envelope.mjs';
 import {audioSeparateType} from './audio-separate-envelope.mjs';
@@ -60,6 +61,9 @@ export function openOfficialInbox(directory,{now=Date.now,readSpaceRequest,propI
  const targetCategory=db.prepare(`SELECT official_request_id FROM official_requests
   WHERE project_id=? AND request_type=? AND schema_version=? AND state IN ('registered','planned')
   AND json_extract(payload_json,'$.categoryId')=? COLLATE NOCASE LIMIT 1`);
+ const activeMotionFbx=db.prepare(`SELECT 1 FROM official_requests
+  WHERE project_id=? AND request_type=? AND schema_version=? AND state IN ('registered','planned')
+  AND json_extract(payload_json,'$.presetId')=? COLLATE NOCASE LIMIT 1`);
  const motionVariant=db.prepare(`SELECT 1 FROM official_requests
   WHERE project_id=? AND request_type=? AND schema_version=? AND state IN ('registered','planned')
   AND json_extract(payload_json,'$.variantPresetId')=? COLLATE NOCASE LIMIT 1`);
@@ -155,6 +159,8 @@ export function openOfficialInbox(directory,{now=Date.now,readSpaceRequest,propI
      }else if(kind===conceptCategoryRequestType&&targetCategory.get(projectId,conceptCategoryRequestType,conceptCategorySchema,categoryId)){
       throw Error('OFFICIAL_REQUEST_CONCEPT_CATEGORY_ALREADY_REGISTERED');
      }
+     if(kind===motionFbxType&&activeMotionFbx.get(projectId,kind,motionFbxSchema,JSON.parse(payload).presetId))
+      throw Error('OFFICIAL_MOTION_FBX_PRESET_ALREADY_REGISTERED');
      if(kind===motion2DRequestType&&motionVariant.get(projectId,kind,motion2DSchema,JSON.parse(payload).variantPresetId))
       throw Error('OFFICIAL_MOTION_2D_VARIANT_ALREADY_REGISTERED');
      if(kind===audioDeleteType){

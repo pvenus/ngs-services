@@ -4302,6 +4302,18 @@
   "requestRequirements": {"schemaVersion":{"type":"string","const":"ngs.file-update.v1"},"projectId":{"type":"string","const":"binari"}}
 },
 {
+  "id": "motion-preset.generate",
+  "workerId": "file",
+  "description": "단일 바이너리 FBX의 한 모션을 Blender로 8방향 렌더링한다. 파일 워커의 단일 요청으로 실행하며 이미지·영상 모델이나 Codex를 호출하지 않는다. FBX 원본 해시를 확인하고 동일한 프레임과 카메라 규격을 사용한다. PDS가 8개 MP4의 해시·타이밍·해상도를 검증한 뒤 Filex에 모션 프리셋 하나를 신규 게시한다. 기존 프리셋을 덮어쓰지 않는다.",
+  "inputs": ["one hash-bound binary FBX clip", "presetId", "label", "posePreset"],
+  "outputs": ["eight directional MP4 assets", "one verified motion preset publication"],
+  "candidateCount": 1, "modelCalls": 0, "generationKind": "structure",
+  "dependsOn": [], "requires": [], "provides": ["motion-preset.registered"], "selectable": true,
+  "requiredUserFields": ["presetId", "label", "posePreset", "fbxSha256"],
+  "outputPolicy": {"kind":"single-result","count":1,"selection":"none","apply":"authorized-mutation","authorization":"same-authorized-actor-target-and-action-or-fail"},
+  "requestRequirements": {"schemaVersion":{"type":"string","const":"ngs.motion-preset-generate"},"projectId":{"type":"string","const":"binari"}}
+},
+{
   "id": "npc.animation.spritesheet.frame.redraw.render",
   "workerId": "image",
   "description": "선택한 프레임과 직전 프레임을 참조하여 선택 프레임 한 장만 다시 그린다. 순서 및 나머지 프레임은 그대로 보존한다.",
@@ -4951,6 +4963,7 @@
     "assembly.update":{"stageIds":["assembly.update"],"eligibleStageIds":["assembly.update"]},
     "map.generate":{"stageIds":["map.generate"],"eligibleStageIds":["map.generate"]},
     "npc.animation.spritesheet.frame.redraw":{"stageIds":["npc.animation.spritesheet.frame.redraw.render"],"requestContract":{"kind":"npc-spritesheet-frame-redraw"}},
+    "motion-preset.generate":{"stageIds":["motion-preset.generate"],"eligibleStageIds":["motion-preset.generate"]},
     "file.update":{"stageIds":["file.update"],"eligibleStageIds":["file.update","npc.animation.spritesheet.edit"],"spriteSheetAction":"npc.animation.spritesheet.edit","spriteSheetBatchStages":["npc.animation.spritesheet.frames.position", "npc.animation.spritesheet.frames.reorder", "npc.animation.spritesheet.frames.delete-renumber"]},
     "map.update":{"stageIds":["map.update"],"eligibleStageIds":["map.update"]},
   "cinematic.source.generate": {"stageIds":["cinematic.source.generate"],"eligibleStageIds":["cinematic.source.generate"]},

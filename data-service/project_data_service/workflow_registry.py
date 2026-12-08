@@ -10,6 +10,7 @@ def workflows():
     from .workflow_npc_planning_update import PATH as npc_planning_update_path,serve as npc_planning_update
     from .workflow_npc_planning_add import PATH as npc_planning_add_path,serve as npc_planning_add
     from .single_target_delete import PATH as single_delete_path,NPC_STANDALONE_CAPABILITY,NPC_ANIMATION_ITEM_CAPABILITY,NPC_PORTRAIT_GROUP_CAPABILITY,BACKGROUND_CAPABILITY,LAYER_CAPABILITY,PROP_ASSEMBLY_CAPABILITY,MAP_CAPABILITY,ASSEMBLY_CAPABILITY,ACTOR_CAPABILITY,MOTION_CAPABILITY,EFFECT_CAPABILITY,UI_CAPABILITY,TITLE_CAPABILITY,CINEMATIC_CAPABILITY,CINEMATIC_INVENTORY,serve as single_delete
+    from .workflow_motion_fbx import WORKFLOW_ROUTES as MOTION_FBX_ROUTES
     from .workflow_motion_2d import ROUTES as motion_2d_routes,serve as motion_2d
     from .workflow_npc_spritesheet_redraw import ROUTES as npc_sprite_redraw_routes,serve as npc_sprite_redraw
     from .workflow_npc_spritesheet import ROUTES as npc_sprite_routes,serve as npc_sprite
@@ -96,4 +97,4 @@ def workflows():
         ('direction','direction'),('combat','combat-reference'),('combat_direction','combat-direction')):
         path='/v1/npcs/ownership/workflow-portrait-'+suffix
         legacy.append(((path,path+'/read'),partial(workflow_portrait,mode=mode)))
-    return Registry((*WORKFLOW_ROUTES,*ASSEMBLY_PROP_ROUTES,*ADAPTIVE_ROUTES),legacy,legacy_allowed=LEGACY_WORKFLOW_PATHS)
+    return Registry((*WORKFLOW_ROUTES,*ASSEMBLY_PROP_ROUTES,*ADAPTIVE_ROUTES,*MOTION_FBX_ROUTES),legacy,legacy_allowed=LEGACY_WORKFLOW_PATHS)

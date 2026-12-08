@@ -11,6 +11,7 @@ import {storyTypes} from './story-contract.mjs';
 import {actorTypes} from './actor-contract.mjs';
 import {titleType} from './title-contract.mjs';
 import {redrawType} from "./npc-spritesheet-redraw.mjs";
+import {motionFbxType} from './motion-preset-generate.mjs';
 import {fileUpdateType} from './file-update-envelope.mjs';
 import {assemblyTypes} from './assembly-contract.mjs';
 import {mapTypes} from './map-contract.mjs';
@@ -147,6 +148,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${mapTypes[0]}' THEN json_extract(payload_json,'$.graph.title')
    WHEN '${mapTypes[1]}' THEN json_extract(payload_json,'$.graph.title')
    WHEN '${redrawType}' THEN 'NPC SpriteSheet 개별 프레임 재생성'
+   WHEN '${motionFbxType}' THEN '모션 프리셋 · '||json_extract(payload_json,'$.label')
    WHEN '${fileUpdateType}' THEN CASE WHEN json_extract(payload_json,'$.target.kind')='spritesheet' THEN 'NPC SpriteSheet 프레임 위치 수정' ELSE '파일 수정 · '||coalesce(json_extract(payload_json,'$.content.title'),json_extract(payload_json,'$.content.displayName')) END
    WHEN '${propRegenerateType}' THEN '프랍 재생성'
    WHEN '${propScaleType}' THEN '프랍 배율 생성'
@@ -216,8 +218,19 @@ function createPage(db,workflow,{propImageEnabled=false,propGenerateEnabled=fals
   const keys=workflow?commonKeys:[...commonKeys,'sourceId','targetNpcId','targetName'];
   if(!rows.every(r=>int(r.internalRowId,1)&&int(r.registeredAt,0)&&statuses.includes(r.status)&&
      keys.every(k=>typeof r[k]==='string')))throw failed();
-  const more=rows.length>limit;
+  let more=rows.length>limit;
   if(more)rows.pop();
+  if(workflow){
+   // The MCP response is duplicated as text and structure. Bound each page
+   // and advance over only examined rows, without dropping queued requests.
+   let bytes=0,keep=0;
+   for(const row of rows){
+    bytes+=Buffer.byteLength(row.payloadJson??'')+512;
+    if(keep&&bytes>Math.floor(1.35*1024*1024))break;
+    keep++;
+   }
+   if(keep<rows.length){rows.length=keep;more=true;}
+  }
   const last=rows.at(-1);
   let requests;
   if(workflow){

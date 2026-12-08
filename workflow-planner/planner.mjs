@@ -34,6 +34,7 @@ import {audioDeleteType,audioDeleteTaskKey,validateAudioDelete} from './audio-de
 import {audioSeparateType,audioSeparateTaskKey,validateAudioSeparate} from './audio-separate-envelope.mjs';
 import {createWorkflowTasksSql,PORTRAIT_READ_OWNER_COLUMN,RETRY_COUNT_COLUMN,WORKFLOW_TASK_MAX_RETRIES,FAST_RETRY_LIMIT,migrateWorkflowAudioTask,migrateWorkflowRetryPolicy,migrateWorkflowDependencies,migrateWorkflowSaveStage,ADDITIONAL_DEPENDENCY_COLUMNS} from './audio-task-schema.mjs';
 
+import {motionFbxType,validateMotionFbx,buildMotionFbxTask,motionFbxRef} from './motion-preset-generate.mjs';
 import {motion2DRequestType,validateMotion2D} from './motion-preset-convert-2d-envelope.mjs';
 import {buildMotion2DTasks,hasCompleteMotion2DGraph,motion2DCompletionReadLimit} from './motion-preset-convert-2d-plan.mjs';
 
@@ -62,7 +63,7 @@ export function checkRow(row){
  const site=exact(row,[...rowKeys,'sourceId','sourceKey'])&&row.sourceId==='space'&&
   typeof row.sourceKey==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(row.sourceKey)&&
   row.officialRequestId==='request.official.'+sha(canonical(['request.official.v1','space',row.projectId,row.sourceKey]));
- ensure((exact(row,rowKeys)||site)&&typeof row.officialRequestId==='string'&&identity.test(row.officialRequestId)&&!(site&&(row.requestType===adaptiveLayerType||assemblyPropTypes.includes(row.requestType)||row.requestType===layerImageType))&&[adaptiveLayerType,...assemblyPropTypes,...layerTypes,redrawType,spriteType,npcI2vType,'npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,eightType,directionRepairType,audioRequestType,audioEffectType,...ttsTypes,audioDeleteType,fileDeleteType,...npcScaleTypes,fileUpdateType,audioSeparateType,motion2DRequestType,npcAnimationRegenerateType,npcAnimationGenerateType,propImageType,...allCinematicTypes,...uiAssetTypes,...propTypes,...mapTypes,...assemblyTypes,titleType,...actorTypes,...storyTypes].includes(row.requestType)&&row.projectId==='binari'&&
+ ensure((exact(row,rowKeys)||site)&&typeof row.officialRequestId==='string'&&identity.test(row.officialRequestId)&&!(site&&(row.requestType===adaptiveLayerType||assemblyPropTypes.includes(row.requestType)||row.requestType===layerImageType))&&[adaptiveLayerType,...assemblyPropTypes,...layerTypes,redrawType,spriteType,npcI2vType,'npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,eightType,directionRepairType,audioRequestType,audioEffectType,...ttsTypes,audioDeleteType,fileDeleteType,...npcScaleTypes,fileUpdateType,audioSeparateType,motionFbxType,motion2DRequestType,npcAnimationRegenerateType,npcAnimationGenerateType,propImageType,...allCinematicTypes,...uiAssetTypes,...propTypes,...mapTypes,...assemblyTypes,titleType,...actorTypes,...storyTypes].includes(row.requestType)&&row.projectId==='binari'&&
    row.status==='registered'&&Number.isSafeInteger(row.registeredAt)&&row.registeredAt>=0&&
    typeof row.payloadSha256==='string'&&/^[a-f0-9]{64}$/.test(row.payloadSha256),'WORKFLOW_ROW_INVALID');
  if(assemblyPropTypes.includes(row.requestType)){
@@ -117,6 +118,7 @@ export function checkRow(row){
   npcScaleTypes.includes(row.requestType)?((p,project)=>canonicalNpcScale(p,project,row.requestType)):
   row.requestType===npcAnimationGenerateType?validateNpcAnimationGenerate:
   row.requestType===npcAnimationRegenerateType?validateNpcAnimationRegenerate:
+  row.requestType===motionFbxType?validateMotionFbx:
   row.requestType===motion2DRequestType?validateMotion2D:
   row.requestType===fileDeleteType?validateFileDelete:
   row.requestType===fileUpdateType?validateFileUpdate:
@@ -319,6 +321,7 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
   }
   return {payload,tasks};
  }
+ if(row.requestType===motionFbxType)return {payload,tasks:[buildMotionFbxTask(row.officialRequestId,row.payload)]};
  if(row.requestType===motion2DRequestType)return {payload,tasks:buildMotion2DTasks(row)};
  if(row.requestType===audioDeleteType){
   const {officialRequestId}=row.payload;
@@ -585,6 +588,7 @@ const failurePolicies=new Map([
  [cinematicSequenceType,hasExhaustedSingleTask],
  [cinematicPlaybackType,hasExhaustedSingleTask],
  [fileDeleteType,hasExhaustedSingleTask],
+ [motionFbxType,hasExhaustedSingleTask],
  [fileUpdateType,(run,readTasks)=>hasExhaustedSingleTask(run,readTasks)||hasExhaustedRegenerationGraph(run,readTasks)],
  [titleType,hasExhaustedSingleTask],
  ...storyTypes.map(type=>[type,hasExhaustedSingleTask]),
@@ -954,6 +958,10 @@ export class PlannerStore{
      const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,2);
      if(!plan||rows.length!==1||!exactStoredTask(rows[0],plan.tasks[0])||!validPropImageRef(rows[0].result_ref))continue;
     }
+    if(row.request_type===motionFbxType){
+     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,2);
+     if(!plan||rows.length!==1||!exactStoredTask(rows[0],plan.tasks[0])||rows[0].result_ref!==motionFbxRef(plan.tasks[0].input))continue;
+    }
     if(row.request_type===motion2DRequestType){
      let payload;
      try{
@@ -1104,7 +1112,7 @@ export async function pollOnce(store,rs){
       continue;
      }
      if([assemblyPropUnavailable,layerUnavailable,cinematicUnavailable,'WORKFLOW_COMBAT_NOT_SUPPORTED',propImageUnavailable,propGenerateUnavailable,propGenerateMotionUnavailable,propMutationUnavailable].includes(e.message)){unsupported++;continue;}
-     if(![assemblyPropInvalid,layerInvalid,ttsInvalid,audioEffectInvalid,cinematicInvalid,propImageInvalid,propGenerateInvalid,'WORKFLOW_ROW_INVALID','WORKFLOW_PAYLOAD_BINDING_CHANGED','WORKFLOW_REPLAY_CHANGED','NGS_TITLE_PAYLOAD_INVALID','NGS_NPC_SPRITESHEET_PAYLOAD_INVALID','NGS_ONE_STOP_PAYLOAD_INVALID','NGS_CONCEPT_CATEGORY_PAYLOAD_INVALID','NGS_NPC_PLANNING_UPDATE_PAYLOAD_INVALID','NGS_NPC_PLANNING_ADD_PAYLOAD_INVALID','NGS_AUDIO_GENERATE_PAYLOAD_INVALID','NGS_AUDIO_DELETE_PAYLOAD_INVALID','NGS_AUDIO_SEPARATE_PAYLOAD_INVALID','NGS_MOTION_PRESET_CONVERT_2D_PAYLOAD_INVALID','NGS_NPC_ANIMATION_REGENERATE_PAYLOAD_INVALID'].includes(e.message))throw e;
+     if(![assemblyPropInvalid,layerInvalid,ttsInvalid,audioEffectInvalid,cinematicInvalid,propImageInvalid,propGenerateInvalid,'WORKFLOW_ROW_INVALID','WORKFLOW_PAYLOAD_BINDING_CHANGED','WORKFLOW_REPLAY_CHANGED','NGS_TITLE_PAYLOAD_INVALID','NGS_NPC_SPRITESHEET_PAYLOAD_INVALID','NGS_ONE_STOP_PAYLOAD_INVALID','NGS_CONCEPT_CATEGORY_PAYLOAD_INVALID','NGS_NPC_PLANNING_UPDATE_PAYLOAD_INVALID','NGS_NPC_PLANNING_ADD_PAYLOAD_INVALID','NGS_AUDIO_GENERATE_PAYLOAD_INVALID','NGS_AUDIO_DELETE_PAYLOAD_INVALID','NGS_AUDIO_SEPARATE_PAYLOAD_INVALID','NGS_MOTION_PRESET_CONVERT_2D_PAYLOAD_INVALID','NGS_MOTION_PRESET_FBX_INVALID','NGS_NPC_ANIMATION_REGENERATE_PAYLOAD_INVALID'].includes(e.message))throw e;
      invalid++;
     }
    }

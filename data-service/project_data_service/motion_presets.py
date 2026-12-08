@@ -1,4 +1,5 @@
 """PDS mediated Filex motion references. No local path fallback or model prompt override."""
+from contextlib import nullcontext
 import base64,copy,hashlib,json,re,urllib.parse
 from .filex_read import require,digest
 from .filex_writer_binding import writer
@@ -105,9 +106,9 @@ class MotionPresets:
   check=self.snapshot()
   require(check['documents'].get(key)==p,'MOTION_PRESET_READBACK')
   return PREFIX+key
- def register(self,request):
+ def register(self,request,*,guarded_commit=nullcontext,input_hash=None):
   require(isinstance(request,dict)and set(request)=={'requestId','expectedHash','preset','assets'},'MOTION_PRESET_REGISTER_SCHEMA')
-  p=validate(copy.deepcopy(request['preset']));require('variant'not in p,'MOTION_PRESET_VARIANT_WORKFLOW_REQUIRED');key='presets/'+p['presetId']+'.json';ih=digest(request)
+  p=validate(copy.deepcopy(request['preset']));require('variant'not in p,'MOTION_PRESET_VARIANT_WORKFLOW_REQUIRED');key='presets/'+p['presetId']+'.json';ih=input_hash or digest(request)
   require(isinstance(request['requestId'],str)and re.fullmatch(r'[A-Za-z0-9._:-]{8,180}',request['requestId']),'MOTION_PRESET_REQUEST_ID')
   assets=request['assets'];require(isinstance(assets,dict)and set(assets)=={v['assetId']for v in p['directions']},'MOTION_PRESET_REGISTER_ASSETS')
   decoded={}
@@ -124,6 +125,7 @@ class MotionPresets:
      return {**old,'verified':True,'presetId':p['presetId'],'presetHash':digest(p),'sourceVersion':s['sourceVersion']}
    require(actual==request['expectedHash'],'MOTION_PRESET_SOURCE_CHANGED')
    for aid,raw in decoded.items():t.call('POST','/v1/asset',{'assetId':aid,'base64':base64.b64encode(raw).decode()})
-   result=t.call('POST','/v1/batch',{'requestId':request['requestId'],'inputHash':ih,'files':[{'path':PREFIX+key,'body':p,'expectedHash':actual}],'readSet':{PREFIX+key:actual}})
+   with guarded_commit():
+    result=t.call('POST','/v1/batch',{'requestId':request['requestId'],'inputHash':ih,'files':[{'path':PREFIX+key,'body':p,'expectedHash':actual}],'readSet':{PREFIX+key:actual}})
   check=self.snapshot();require(check['documents'].get(key)==p,'MOTION_PRESET_READBACK')
   return {**result,'verified':True,'presetId':p['presetId'],'presetHash':digest(p),'sourceVersion':check['sourceVersion']}

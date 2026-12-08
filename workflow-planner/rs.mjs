@@ -4,7 +4,7 @@ import {exact} from './planner.mjs';
 export const endpoint='http://127.0.0.1:8770/mcp';
 const protocol='2025-06-18';
 const tools=new Set(['request_workflow_list','request_update_status','request_background_layer_submit_image']);
-const maxReply=2*1024*1024;
+const maxReply=4*1024*1024;
 
 // The optional fixture port is for library tests only. The CLI never reads a
 // host, URL, credential, route or port from flags or the environment.

@@ -520,7 +520,7 @@ const conceptExisting=(operation,categoryId='concept.test-fixture')=>({...legacy
 test('exact concept envelopes reject mismatched families, unsafe placement, legacy extras and malformed text',async t=>{
  const {directory,path}=folder(t),{submit,rpc}=await listener(t,directory);
  const schema=(await rpc('tools/list',{})).result.tools[0].inputSchema;
- assert.deepEqual(schema.properties.requestType.enum,['npc.workflow','concept.category.workflow','npc.planning.update','npc.planning.add','npc.portrait.add','npc.portrait.eight-way','npc.portrait.regenerate-direction','audio.generate','audio.effect.generate','audio.delete','audio.separate','motion-preset.convert-2d','npc.animation.regenerate','npc.animation.generate-named','map.generate','map.update','assembly.generate','assembly.update','file.update','title.generate','actor.generate','actor.update','story.generate','story.update','story.revise']);
+ assert.deepEqual(schema.properties.requestType.enum,['npc.workflow','concept.category.workflow','npc.planning.update','npc.planning.add','npc.portrait.add','npc.portrait.eight-way','npc.portrait.regenerate-direction','audio.generate','audio.effect.generate','audio.delete','audio.separate','motion-preset.generate','motion-preset.convert-2d','npc.animation.regenerate','npc.animation.generate-named','map.generate','map.update','assembly.generate','assembly.update','file.update','title.generate','actor.generate','actor.update','story.generate','story.update','story.revise']);
  assert.deepEqual(schema.oneOf[1].properties.payload.required,['schemaVersion','projectId','operation','categoryId','groupId','title','outline','requirements']);
  const expected={error:'NGS_CONCEPT_CATEGORY_PAYLOAD_INVALID',status:400};
  for(const bad of [
@@ -1484,4 +1484,24 @@ test('pre-existing depth creation requests retire in place without feeding the i
  assert.deepEqual(read(path).map(r=>[r.state,r.payload_json]),[['failed',body],['failed',body],['completed',body]]);
  assert.equal(store.db.prepare('SELECT reason FROM workflow_runs WHERE official_request_id=?').get(ids[1]).reason,retiredLayerCreateReason);
  assert.equal(store.db.prepare('SELECT COUNT(*) AS count FROM workflow_tasks WHERE official_request_id=?').get(ids[0]).count,0);
+});
+
+test('FBX attachment crosses actual local MCP and Planner feed bounds without dropping the next request',async t=>{
+ const {directory}=folder(t),{submit,rpc,workflow}=await listener(t,directory);
+ const raw=Buffer.alloc(768*1024);
+ Buffer.from('Kaydara FBX Binary  \0\x1a\0','latin1').copy(raw);
+ const request={sourceId:'local',requestType:'motion-preset.generate',idempotencyKey:'fbx-walk',
+  payload:{schemaVersion:'ngs.motion-preset-generate',projectId:'binari',presetId:'test-fbx-walk',label:'걷기',posePreset:'idle',
+   fbxBase64:raw.toString('base64'),fbxSha256:sha(raw)}};
+ const first=await submit(request),second=await submit({...request,idempotencyKey:'fbx-run',payload:{...request.payload,presetId:'test-fbx-run',label:'달리기'}});
+ assert.equal(first.result?.isError,false,JSON.stringify(first).slice(0,800));
+ assert.equal(second.result?.isError,false,JSON.stringify(second).slice(0,800));
+ assert.equal((await submit({...request,idempotencyKey:'same-target'})).result?.isError,true);
+ const a=(await workflow({limit:8})).result.structuredContent;
+ const b=(await workflow({limit:8,cursor:a.nextCursor})).result.structuredContent;
+ assert.equal(a.requests.length,1);assert.equal(b.requests.length,1);
+ assert.deepEqual([a.requests[0].payload.presetId,b.requests[0].payload.presetId].sort(),['test-fbx-run','test-fbx-walk']);
+ assert.equal(b.nextCursor,null);
+ const largeOther=await rpc('tools/call',{name:'request_submit',arguments:{...request,requestType:'unknown'}});
+ assert.equal(largeOther.error?.code,-32700);
 });

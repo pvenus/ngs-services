@@ -280,9 +280,12 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
     raise ValueError('LAYA_MAP_DOCUMENT_ADAPTER_CONTRACT')
   elif worker=='file':
    mode=action['id']
-   if (mode!='file.update' or action.get('modelCalls')!=0 or action.get('dependsOn')!=[] or
+   schema={'file.update':'ngs.file-update.v1','motion-preset.generate':'ngs.motion-preset-generate'}.get(mode)
+   if (schema is None or action.get('modelCalls')!=0 or action.get('dependsOn')!=[] or
        registry['requestTypes'].get(mode,{}).get('stageIds')!=[mode] or
-       action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','const':'ngs.file-update.v1'} or
+       action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','const':schema} or
+       (mode=='motion-preset.generate' and (action['provides']!=['motion-preset.registered'] or
+          action.get('requiredUserFields')!=['presetId','label','posePreset','fbxSha256'])) or
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_FILE_METADATA_ADAPTER_CONTRACT')

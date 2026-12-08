@@ -25,6 +25,7 @@ import {npcPlanningUpdateType,npcPlanningUpdateSchema,npcPlanningRoles,npcPlanni
 import {npcPlanningAddType,npcPlanningAddSchema,npcPlanningAddIdPattern,npcPlanningAddCategoryIdPattern} from './npc-planning-add-envelope.mjs';
 import {audioEffectType,audioEffectPayload} from './audio-effect-envelope.mjs';
 import {audioRequestType,audioSchema,audioKind,audioTitleLimit,audioBriefLimit,audioVocalTextLimit,audioConceptTextLimit,audioLyricsRequestLimit,audioDirectConcept,audioConceptIdPattern,audioDuration} from './audio-generate-envelope.mjs';
+import {motionFbxType,motionFbxSchema,maxFbxBytes,motionFbxPoses} from './motion-preset-generate.mjs';
 import {motion2DRequestType,motion2DSchema,motionPresetIdPattern,variantPresetIdPattern,motion2DLabelLimit} from './motion-preset-convert-2d-envelope.mjs';
 import {npcAnimationRegenerateType,npcAnimationRegenerateSchemas,npcAnimationOwnerPattern,npcAnimationPortraitIdPattern,npcAnimationGenerateType,npcAnimationFinalSchema} from './npc-animation-regenerate-envelope.mjs';
 import {audioDeleteType,audioDeleteSchema,audioOfficialIdPattern} from './audio-delete-envelope.mjs';
@@ -41,7 +42,7 @@ import {propImageType,propImagePayloadSchema,propImageInvalid,propImageUnavailab
 import {cinematicType,cinematicInvalid,cinematicUnavailable,cinematicSourceMissing,cinematicPayloadSchema,validateCinematic,cinematicSequenceType,cinematicSequencePayloadSchema,validateCinematicSequence,cinematicLegacyRetired,cinematicPlaybackType,cinematicPlaybackStale,cinematicPlaybackRequestPayloadSchema,validateCinematicPlaybackUpdate,backgroundAnimationType,backgroundPixelType,currentBackgroundRequestSchema,validBackgroundAnimationLoop,uiAssetTypes,extraCinematicTypes,extraCinematicRequests,validateExtraCinematic} from './cinematic-envelope.mjs';
 
 const version='2025-06-18';
-const maxBody=96*1024;
+const maxBody=96*1024,maxAttachmentBody=maxFbxBytes*4/3+8192;
 const known={
  [cinematicInvalid]:400,[cinematicUnavailable]:503,[cinematicSourceMissing]:404,[cinematicLegacyRetired]:422,[cinematicPlaybackStale]:409,
  [propGenerateInvalid]:400,[propGenerateUnavailable]:503,[propGenerateMotionUnavailable]:503,[propMutationUnavailable]:503,[propRegenerateRetired]:422,
@@ -202,6 +203,11 @@ const audioSeparatePayload={type:'object',properties:{
  sourceOfficialRequestId:{type:'string',pattern:audioSeparateSourceIdPattern,minLength:81,maxLength:81},
  sourceSha256:{type:'string',pattern:audioSeparateShaPattern,minLength:64,maxLength:64},
  },required:['schemaVersion','projectId','sourceOfficialRequestId','sourceSha256'],additionalProperties:false};
+const motionFbxPayload={type:'object',properties:{
+ schemaVersion:{const:motionFbxSchema},projectId:{const:'binari'},presetId:{pattern:variantPresetIdPattern,type:'string'},
+ label:{type:'string',minLength:1,maxLength:120},posePreset:{enum:motionFbxPoses},
+ fbxBase64:{type:'string',minLength:36,maxLength:maxFbxBytes*4/3},fbxSha256:{type:'string',pattern:'^[0-9a-f]{64}$'},
+ },required:['schemaVersion','projectId','presetId','label','posePreset','fbxBase64','fbxSha256'],additionalProperties:false};
 const motion2DPayload={type:'object',properties:{
  schemaVersion:{const:motion2DSchema},projectId:{const:'binari'},
  sourcePresetId:{type:'string',pattern:motionPresetIdPattern},variantPresetId:{type:'string',pattern:variantPresetIdPattern},
@@ -239,7 +245,7 @@ const placementContent={...exactObject({
 const tool={
  name:submitTool,description:'Register an exact typed NPC, NPC document add/update, concept category, BGM generation, sound-effect generation, BGM removal, BGM separation, 2D motion-preset conversion, selected NPC animation, or local map/assembly/Actor/Story workflow without executing it.',
  inputSchema:{type:'object',properties:{
-  sourceId:{const:'local'},requestType:{enum:['npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,eightType,directionRepairType,audioRequestType,audioEffectType,audioDeleteType,audioSeparateType,motion2DRequestType,npcAnimationRegenerateType,npcAnimationGenerateType,...mapTypes,...assemblyTypes,fileUpdateType,titleType,...actorTypes,...storyTypes]},
+  sourceId:{const:'local'},requestType:{enum:['npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,eightType,directionRepairType,audioRequestType,audioEffectType,audioDeleteType,audioSeparateType,motionFbxType,motion2DRequestType,npcAnimationRegenerateType,npcAnimationGenerateType,...mapTypes,...assemblyTypes,fileUpdateType,titleType,...actorTypes,...storyTypes]},
   idempotencyKey:{type:'string',minLength:1,maxLength:200},payload:{type:'object'},
  },required:['sourceId','requestType','idempotencyKey','payload'],additionalProperties:false,
  oneOf:[{properties:{requestType:{const:'npc.workflow'},payload:{oneOf:[npcLegacyPayload,npcSelectionPayload,npcBasicPayload,npcRepresentativeOnlyPayload]}}},
@@ -263,6 +269,7 @@ const tool={
   {properties:{requestType:{const:audioEffectType},payload:audioEffectPayload}},
   {properties:{requestType:{const:audioDeleteType},payload:audioDeletePayload}},
   {properties:{requestType:{const:audioSeparateType},payload:audioSeparatePayload}},
+  {properties:{requestType:{const:motionFbxType},payload:motionFbxPayload}},
   {properties:{requestType:{const:motion2DRequestType},payload:motion2DPayload}},
   {properties:{requestType:{const:npcAnimationGenerateType},payload:npcAnimationGeneratePayload}},
   {properties:{requestType:{const:npcAnimationRegenerateType},payload:npcAnimationRegeneratePayload}},
@@ -384,7 +391,7 @@ function allowed(req,port){
 }
 async function body(req){
  const len=req.headers['content-length'];
- if(typeof len!=='string'||!/^\d+$/.test(len)||Number(len)>maxBody||Number(len)<1)throw Error();
+ if(typeof len!=='string'||!/^\d+$/.test(len)||Number(len)>maxAttachmentBody||Number(len)<1)throw Error();
  const media=req.headers['content-type'];
  if(typeof media!=='string'||!/^application\/json(?:\s*;|$)/i.test(media))throw Error();
  const chunks=[];let size=0;
@@ -394,7 +401,10 @@ async function body(req){
   chunks.push(chunk);
  }
  if(size!==Number(len))throw Error();
- return JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,size)));
+ const value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,size)));
+ if(size>maxBody&&!(value?.method==='tools/call'&&value.params?.name===submitTool&&
+   value.params.arguments?.requestType===motionFbxType))throw Error();
+ return value;
 }
 function addPropFamily(tool,kind,payload){
  return {...tool,inputSchema:{...tool.inputSchema,properties:{...tool.inputSchema.properties,

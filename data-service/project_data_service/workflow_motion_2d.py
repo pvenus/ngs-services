@@ -351,20 +351,22 @@ def verify_packet(blob,direction,source_hash,row,*,verify_frames):
 
 class FFProbe:
     """Pinned local media metadata reader; no remote or external MOV references."""
-    def __init__(self,executable):
+    def __init__(self,executable,*,require_h264=False):
         path=Path(executable)
         require(path.is_absolute() and path.is_file() and os.access(path,os.X_OK))
         self.path=path.resolve(strict=True)
+        self.require_h264=require_h264
 
     def __call__(self,path):
         result=subprocess.run([str(self.path),'-v','error','-protocol_whitelist','file','-enable_drefs','0',
-             '-f','mov','-show_entries','stream=codec_type,nb_frames,avg_frame_rate,duration,width,height',
+             '-f','mov','-show_entries','stream=codec_type,codec_name,pix_fmt,nb_frames,avg_frame_rate,duration,width,height',
              '-of','json','-i',str(path)],check=False,timeout=15,stdin=subprocess.DEVNULL,
              stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,env={'PATH':'/usr/bin:/bin'})
         require(result.returncode==0 and 0<len(result.stdout)<=16384)
         streams=json.loads(result.stdout)['streams']
         require(type(streams) is list and len(streams)==1 and streams[0].get('codec_type')=='video')
         s=streams[0]
+        if self.require_h264:require(s.get('codec_name')=='h264' and s.get('pix_fmt')=='yuv420p')
         return {'frames':int(s['nb_frames']),'fps':float(Fraction(s['avg_frame_rate'])),
                 'duration':float(s['duration']),'width':s['width'],'height':s['height']}
 
