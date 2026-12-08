@@ -520,7 +520,7 @@ const conceptExisting=(operation,categoryId='concept.test-fixture')=>({...legacy
 test('exact concept envelopes reject mismatched families, unsafe placement, legacy extras and malformed text',async t=>{
  const {directory,path}=folder(t),{submit,rpc}=await listener(t,directory);
  const schema=(await rpc('tools/list',{})).result.tools[0].inputSchema;
- assert.deepEqual(schema.properties.requestType.enum,['npc.workflow','concept.category.workflow','npc.planning.update','npc.planning.add','npc.portrait.add','npc.portrait.eight-way','npc.portrait.regenerate-direction','audio.generate','audio.effect.generate','audio.delete','audio.separate','motion-preset.generate','motion-preset.convert-2d','npc.animation.regenerate','npc.animation.generate-named','map.generate','map.update','assembly.generate','assembly.update','file.update','title.generate','actor.generate','actor.update','story.generate','story.update','story.revise']);
+ assert.deepEqual(schema.properties.requestType.enum,['npc.workflow','concept.category.workflow','npc.planning.update','npc.planning.add','npc.portrait.add','npc.portrait.eight-way','npc.portrait.regenerate-direction','audio.generate','audio.effect.generate','audio.delete','audio.separate','motion-preset.generate','npc.animation.regenerate','npc.animation.generate-named','map.generate','map.update','assembly.generate','assembly.update','file.update','title.generate','actor.generate','actor.update','story.generate','story.update','story.revise']);
  assert.deepEqual(schema.oneOf[1].properties.payload.required,['schemaVersion','projectId','operation','categoryId','groupId','title','outline','requirements']);
  const expected={error:'NGS_CONCEPT_CATEGORY_PAYLOAD_INVALID',status:400};
  for(const bad of [
@@ -628,42 +628,6 @@ test('historical exact add without section list remains replayable, listable and
  assert.equal((await out(update({officialRequestId:id,status:'completed'}))).status,'completed');
 });
 
-test('2D motion request registration is typed, retains original and guards separate active result IDs',async t=>{
- const {directory,path}=folder(t),{submit,list,workflow,cancel,rpc}=await listener(t,directory);
- const requestType='motion-preset.convert-2d';
- const args={sourceId:'local',requestType,idempotencyKey:'motion-plan',payload:{schemaVersion:'ngs.motion-preset-convert-2d.v1',
-  projectId:'binari',sourcePresetId:'Walk.3D',variantPresetId:'walk-sprite-2d',label:'걷기 2D'}};
- const bad=[
-  {sourcePresetId:'../walk'},{sourcePresetId:'Walk-Sprite-2D'},{variantPresetId:'Walk-2d'},{variantPresetId:'w'},
-  {variantPresetId:'a'.repeat(65)},{variantPresetId:'walk.2d'},{label:'한\n줄'},{label:'two\u2028lines'},{label:' 과한 '},
-  {label:'\ud800'},{label:'🎶'.repeat(121)},{projectId:'other'},{schemaVersion:'wrong'},{outputPath:'/tmp/motion'},
- ];
- for(const overrides of bad){
-  const res=(await submit({...args,payload:{...args.payload,...overrides}})).result;
-  assert.equal(res.isError,true);
-  assert.deepEqual(res.structuredContent,{error:'NGS_MOTION_PRESET_CONVERT_2D_PAYLOAD_INVALID',status:400});
- }
- assert.deepEqual(read(path),[]);
- const tools=(await rpc('tools/list',{})).result.tools;
- const advertised=tools.find(tool=>tool.name==='request_submit').inputSchema.oneOf.find(option=>option.properties.requestType.const===requestType);
- assert.equal(advertised.properties.payload.properties.variantPresetId.pattern,'^[a-z][a-z0-9-]{1,63}$');
- const registered=(await submit(args)).result.structuredContent;
- assert.equal(registered.status,'registered');
- assert.deepEqual((await submit(args)).result.structuredContent,registered);
- assert.deepEqual((await submit({...args,payload:{...args.payload,label:'변경'}})).result.structuredContent,
-  {error:'OFFICIAL_REQUEST_IDEMPOTENCY_CONFLICT',status:409});
- assert.deepEqual((await submit({...args,idempotencyKey:'different',payload:{...args.payload,sourcePresetId:'run'}})).result.structuredContent,
-  {error:'OFFICIAL_MOTION_2D_VARIANT_ALREADY_REGISTERED',status:409});
- const summary=(await list({})).result.structuredContent.requests[0];
- assert.equal(summary.targetNpcId,args.payload.variantPresetId);assert.equal(summary.targetName,args.payload.label);
- const actual=(await workflow({})).result.structuredContent.requests[0];
- assert.equal(actual.officialRequestId,registered.officialRequestId);
- assert.equal(actual.payloadSha256,sha(canonical(args.payload)));assert.deepEqual(actual.payload,args.payload);
- assert.deepEqual((await cancel({officialRequestId:registered.officialRequestId})).result.structuredContent,
-  {officialRequestId:registered.officialRequestId,status:'cancelled'});
- assert.equal((await submit({...args,idempotencyKey:'after-cancel',payload:{...args.payload,label:'🎶'.repeat(120)}})).result.structuredContent.status,'registered');
-});
-
 test('only correctly bound registered unknown types, obsolete schemas and canonical unsupported combat retire only on paged intake',async t=>{
  const {directory,path}=folder(t);
  openOfficialInbox(directory).close();
@@ -683,7 +647,7 @@ test('only correctly bound registered unknown types, obsolete schemas and canoni
  const spaceKnown=add('old-space-combat',{source:'space',body:{...payload,character:{...payload.character,npcId:'npc.space',slug:'spacem'},
   includeCombat:true,combatMotionPresets:['strike']}});
  const legit=add('supported-pending',{body:replacement()});
- const motion=add('supported-motion',{type:'motion-preset.convert-2d',body:{schemaVersion:'ngs.motion-preset-convert-2d.v1',
+ const motion=add('retired-motion',{type:'motion-preset.convert-2d',body:{schemaVersion:'ngs.motion-preset-convert-2d.v1',
   projectId:'binari',sourcePresetId:'walk',variantPresetId:'walk-2d',label:'걷기 2D'}});
  const uiImport={schemaVersion:'ngs.ui-asset-import.v1',projectId:'binari',kind:'logo',title:'기존 로고',sha256:'a'.repeat(64)};
  const pendingImport=add('old-ui-import-pending',{type:'ui.asset.import',body:uiImport});
@@ -701,11 +665,11 @@ test('only correctly bound registered unknown types, obsolete schemas and canoni
   const insert=db.prepare('INSERT INTO official_requests VALUES(?,?,?,?,?,?,?,?,?,?)');
   cases.forEach((r,i)=>insert.run(r.id,r.source,r.project,r.key,r.type,r.schema,r.raw,r.digest,r.state,i));
  }finally{db.close();}
- const marked=[unknown,obsolete,spaceKnown,pendingImport];
+ const marked=[unknown,obsolete,spaceKnown,pendingImport,motion];
  const app=openOfficialInbox(directory);
  try{
   assert.equal(read(path,'SELECT * FROM official_request_terminal_reasons').length,0);
-  assert.equal(read(path).filter(x=>marked.includes(x.official_request_id)&&x.state==='registered').length,4);
+  assert.equal(read(path).filter(x=>marked.includes(x.official_request_id)&&x.state==='registered').length,5);
   assert.throws(()=>app.updateStatus({officialRequestId:legit,status:'completed'}),/OFFICIAL_REQUEST_STATUS_CONFLICT/);
   let cursor=null;const emitted=[];
   do{
@@ -713,7 +677,7 @@ test('only correctly bound registered unknown types, obsolete schemas and canoni
    emitted.push(...page.requests);
    cursor=page.nextCursor;
   }while(cursor!==null);
-  assert.deepEqual(emitted.map(x=>x.officialRequestId),[motion,legit]);
+  assert.deepEqual(emitted.map(x=>x.officialRequestId),[legit]);
  }finally{app.close();}
  openOfficialInbox(directory).close(); // Restart does not rescan or clear reasons.
  assert.deepEqual(officialSchema(),beforeSchema);
@@ -1504,4 +1468,11 @@ test('FBX attachment crosses actual local MCP and Planner feed bounds without dr
  assert.equal(b.nextCursor,null);
  const largeOther=await rpc('tools/call',{name:'request_submit',arguments:{...request,requestType:'unknown'}});
  assert.equal(largeOther.error?.code,-32700);
+});
+
+test('retired 2D motion conversion cannot submit even with valid historical inputs',async t=>{
+ const {directory,path}=folder(t),{submit}=await listener(t,directory);
+ const r=await submit({sourceId:'local',requestType:'motion-preset.convert-2d',idempotencyKey:'old-motion',
+  payload:{schemaVersion:'ngs.motion-preset-convert-2d.v1',projectId:'binari',sourcePresetId:'walk',variantPresetId:'walk-2d',label:'걷기'}});
+ assert.equal(r.result.isError,true);assert.deepEqual(read(path),[]);
 });

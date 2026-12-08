@@ -59,7 +59,8 @@ export const exact=(value,keys)=>value!==null&&typeof value==='object'&&!Array.i
 const identity=/^request\.official\.[a-f0-9]{64}$/;
 const ensure=(v,code)=>{if(!v)throw Error(code);};
 
-export function checkRow(row){
+export function checkRow(row,{historical=false}={}){
+ if(row?.requestType===motion2DRequestType&&!historical)throw Error('WORKFLOW_ROW_INVALID');
  const site=exact(row,[...rowKeys,'sourceId','sourceKey'])&&row.sourceId==='space'&&
   typeof row.sourceKey==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(row.sourceKey)&&
   row.officialRequestId==='request.official.'+sha(canonical(['request.official.v1','space',row.projectId,row.sourceKey]));
@@ -143,7 +144,7 @@ const retiredNamedReason='WORKFLOW_NAMED_PORTRAIT_SCHEMA_RETIRED';
 
 export function buildPlan(row,{pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true,legacyBackgroundBatch=false,historical=false}={}){
  if(!historical&&row.requestType===namedPortraitType&&retiredNamedSchema(row.schemaVersion))throw Error(retiredNamedReason);
- return materializePlan(row,checkRow(row),pixelPortraits,multiDependencies,splitPropScales,replacePropScales,trimEffect,legacyBackgroundBatch);
+ return materializePlan(row,checkRow(row,{historical}),pixelPortraits,multiDependencies,splitPropScales,replacePropScales,trimEffect,legacyBackgroundBatch);
 }
 
 function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true,legacyBackgroundBatch=false){

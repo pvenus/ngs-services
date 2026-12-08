@@ -15,7 +15,7 @@ const setCompleted=s=>s.db.prepare("UPDATE workflow_tasks SET status='completed'
 const ref=(type,direction,letter)=>'motion.2d.'+type+'.'+(direction?direction+'.':'')+letter.repeat(64);
 
 test('formal motion split matches immutable golden rows and unchanged request envelope',()=>{
- const {row,tasks:golden}=fixture,{payload,tasks}=buildPlan(row);
+ const {row,tasks:golden}=fixture,{payload,tasks}=buildPlan(row,{historical:true});
  assert.deepEqual(row,historical.row);
  assert.deepEqual(tasks,golden);assert.equal(payload,canonical(row.payload));
  const [image,...rest]=tasks,final=rest.pop();
@@ -36,68 +36,11 @@ test('formal motion split matches immutable golden rows and unchanged request en
  assert.equal(new Set(tasks.map(t=>t.id)).size,18);
 });
 
-test('each CPU direction becomes eligible with only its own finished GPU lane',t=>{
+test('retired conversion cannot be planned or staged from a known legacy registration',t=>{
  const s=setup(t),{row}=fixture;
- s.stage(row);
- const runnable=s.db.prepare(`SELECT t.task_key FROM workflow_tasks t JOIN workflow_runs r USING(official_request_id)
-  JOIN workflow_tasks parent ON parent.official_request_id=t.official_request_id AND parent.task_id=t.depends_on_task_id
-  WHERE t.worker_type='postprocess' AND t.task_type='motion-preset.convert-2d.encode'
-  AND r.state='planned' AND t.status='pending' AND parent.status='completed' ORDER BY t.task_key`);
- const keys=()=>runnable.all().map(t=>t.task_key),complete=setCompleted(s);
- complete.run(ref('image',null,'1'),'motion_2d_image');
- assert.deepEqual(keys(),[]);
- complete.run(ref('frames','e','2'),'motion_2d_frames_e');
- assert.deepEqual(keys(),[]); // Still awaiting RS acknowledgement.
- s.acknowledge(row.officialRequestId);
- assert.deepEqual(keys(),['motion_2d_encode_e']);
- complete.run(ref('frames','nw','3'),'motion_2d_frames_nw');
- assert.deepEqual(keys(),['motion_2d_encode_e','motion_2d_encode_nw']);
- assert.equal(stages(s).motion_2d_frames_n.status,'pending');
- assert.equal(stages(s).motion_2d_finalize.status,'pending');
-});
-
-test('planning stages 18 rows atomically and aggregates only the exact eight encoded receipts',async t=>{
- const s=setup(t);
- const {row,tasks:golden}=fixture;
- const invalid={...row,officialRequestId:invalidId,payload:{...row.payload,variantPresetId:row.payload.sourcePresetId}};
- invalid.payloadSha256=sha(canonical(invalid.payload));
- const acks=[];
- const rs={async call(tool,input){
-  if(tool==='request_workflow_list')return {requests:[invalid,row],nextCursor:null};
-  acks.push(input);
-  if(input.status==='planned')assert.equal(s.db.prepare('SELECT state FROM workflow_runs').get().state,'awaiting_rs');
-  return input;
- }};
- const summary=await pollOnce(s,rs);
- assert.equal(summary.invalid,1);assert.equal(summary.staged,1);assert.equal(summary.acknowledged,1);
- assert.deepEqual(acks,[{officialRequestId:row.officialRequestId,status:'planned'}]);
- assert.equal(s.stage(row),false);
- assert.deepEqual(rows(s).map(t=>({id:t.task_id,key:t.task_key,type:t.task_type,workerType:t.worker_type,
-  dependsOn:t.depends_on_task_id,input:JSON.parse(t.task_input)})),golden);
- const complete=setCompleted(s);
- complete.run(ref('image',null,'1'),'motion_2d_image');
- for(const d of directions)complete.run(ref('frames',d,'2'),'motion_2d_frames_'+d);
- for(const d of directions.slice(0,7))complete.run(ref('clip',d,'3'),'motion_2d_encode_'+d);
- complete.run(ref('published',null,'4'),'motion_2d_finalize');
- assert.deepEqual(s.terminalReady(),[]);
- complete.run(ref('clip','sw','3'),'motion_2d_encode_nw');
- assert.deepEqual(s.terminalReady(),[]); // Right type, wrong direction.
- complete.run(ref('clip','nw','3'),'motion_2d_encode_nw');
- complete.run(ref('clip','nw','2'),'motion_2d_frames_nw');
- assert.deepEqual(s.terminalReady(),[]); // MP4 is not a PNG bundle receipt.
- complete.run(ref('frames','nw','2'),'motion_2d_frames_nw');
- const final=stages(s).motion_2d_finalize;
- const patch=s.db.prepare('UPDATE workflow_tasks SET task_input=? WHERE task_id=?');
- patch.run(canonical({...golden.at(-1).input,dependsOnTaskIds:golden.at(-1).input.dependsOnTaskIds.toReversed()}),final.task_id);
- assert.deepEqual(s.terminalReady(),[]);
- patch.run(final.task_input,final.task_id);
- s.db.prepare(`INSERT INTO workflow_tasks
-  (task_id,official_request_id,task_key,task_type,worker_type,task_input,updated_at,status)
-  VALUES ('extra',?,'extra','extra','image','{}',0,'completed')`).run(row.officialRequestId);
- assert.deepEqual(s.terminalReady(),[]); // Row read limit must not hide extra tasks.
- s.db.prepare("DELETE FROM workflow_tasks WHERE task_id='extra'").run();
- assert.equal((await pollOnce(s,rs)).completed,1);
- assert.deepEqual(acks.at(-1),{officialRequestId:row.officialRequestId,status:'completed'});
+ assert.throws(()=>buildPlan(row),/WORKFLOW_ROW_INVALID/);
+ assert.throws(()=>s.stage(row),/WORKFLOW_ROW_INVALID/);
+ assert.deepEqual(rows(s),[]);
 });
 
 test('persisted historical v1 graph is not rewritten on replay and exact receipts still project completion',t=>{
@@ -111,7 +54,7 @@ test('persisted historical v1 graph is not rewritten on replay and exact receipt
   canonical(task.input),task.dependsOn);
  s.db.prepare("UPDATE workflow_tasks SET status='running',updated_at=99 WHERE task_key='motion_2d_n'").run();
  const before=rows(s);
- assert.equal(s.stage(row),false);
+ assert.throws(()=>s.stage(row),/WORKFLOW_ROW_INVALID/);
  assert.deepEqual(rows(s),before);
  assert.deepEqual(s.terminalReady(),[]);
  const complete=setCompleted(s);

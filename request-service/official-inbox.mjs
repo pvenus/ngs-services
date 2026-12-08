@@ -8,7 +8,6 @@ import {oneStopSchemas,requestType,validateCancel,validateStatusUpdate} from './
 import {validateOfficialSubmit,validatePlannerLayerSubmit,workflowScopeSql} from './request-envelope.mjs';
 import {conceptCategoryRequestType,conceptCategorySchema} from './concept-category-envelope.mjs';
 import {motionFbxType,motionFbxSchema} from './motion-preset-generate.mjs';
-import {motion2DRequestType,motion2DSchema} from './motion-preset-convert-2d-envelope.mjs';
 import {audioDeleteType,audioDeleteSchema} from './audio-delete-envelope.mjs';
 import {audioSeparateType} from './audio-separate-envelope.mjs';
 import {npcAnimationRegenerateType,npcAnimationRegenerateSchemas} from './npc-animation-regenerate-envelope.mjs';
@@ -64,9 +63,6 @@ export function openOfficialInbox(directory,{now=Date.now,readSpaceRequest,propI
  const activeMotionFbx=db.prepare(`SELECT 1 FROM official_requests
   WHERE project_id=? AND request_type=? AND schema_version=? AND state IN ('registered','planned')
   AND json_extract(payload_json,'$.presetId')=? COLLATE NOCASE LIMIT 1`);
- const motionVariant=db.prepare(`SELECT 1 FROM official_requests
-  WHERE project_id=? AND request_type=? AND schema_version=? AND state IN ('registered','planned')
-  AND json_extract(payload_json,'$.variantPresetId')=? COLLATE NOCASE LIMIT 1`);
  const audioSource=db.prepare(`SELECT 1 FROM official_requests
    WHERE official_request_id=? AND ${allowedWorkflowSourceSql} AND project_id=? AND request_type=? AND schema_version=? AND state='completed'
     AND json_extract(payload_json,'$.kind')='bgm'`);
@@ -161,8 +157,6 @@ export function openOfficialInbox(directory,{now=Date.now,readSpaceRequest,propI
      }
      if(kind===motionFbxType&&activeMotionFbx.get(projectId,kind,motionFbxSchema,JSON.parse(payload).presetId))
       throw Error('OFFICIAL_MOTION_FBX_PRESET_ALREADY_REGISTERED');
-     if(kind===motion2DRequestType&&motionVariant.get(projectId,kind,motion2DSchema,JSON.parse(payload).variantPresetId))
-      throw Error('OFFICIAL_MOTION_2D_VARIANT_ALREADY_REGISTERED');
      if(kind===audioDeleteType){
       const audioId=JSON.parse(payload).officialRequestId;
       if(!audioSource.get(audioId,projectId,audioRequestType,audioSchema))throw Error('OFFICIAL_AUDIO_DELETE_TARGET_NOT_COMPLETED');

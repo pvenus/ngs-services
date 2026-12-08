@@ -101,6 +101,14 @@ s.serve_forever()
         service=m.WorkflowMotion2D(self.motion,PrivatePlannerClaim(str(self.db),s.st_dev,s.st_ino),
                                     self.root/'temp-stage',lambda p:self.media)
         class QuietHandler(Handler):
+            # Only this isolated historical fixture binds the removed handler;
+            # the actual service registry no longer exposes it.
+            def do_GET(self):
+                if self.path in m.ROUTES:return m.serve(self)
+                return super().do_GET()
+            def do_POST(self):
+                if self.path in m.ROUTES:return m.serve(self)
+                return super().do_POST()
             def log_message(self,*_):pass
         server=ThreadingHTTPServer(('127.0.0.1',0),QuietHandler)
         server.workflow_motion_2d=service
@@ -224,7 +232,7 @@ s.serve_forever()
         probe.write_text('not executed by startup')
         probe.chmod(0o500)
         args=(self.service.verifier,self.root,'127.0.0.1')
-        with patch.object(m,'CONFIG',fixture),patch.object(m,'FFPROBE',probe):
+        with patch.object(m,'scope_config',return_value=json.loads(fixture.read_bytes())),patch.object(m,'FFPROBE',probe):
             self.assertIsInstance(m.configured(*args,'auto'),m.WorkflowMotion2D)
             self.assertIsNone(m.configured(*args,'0'))
             self.assertIsNone(m.configured(None,self.root,'127.0.0.1','auto'))

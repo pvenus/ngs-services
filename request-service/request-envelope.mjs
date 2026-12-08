@@ -27,7 +27,6 @@ import {npcPlanningAddType,npcPlanningAddSchema,validateNPCPlanningAdd} from './
 import {audioEffectType,audioEffectSchema,validateAudioEffect} from './audio-effect-envelope.mjs';
 import {audioRequestType,audioSchema,validateAudioGenerate} from './audio-generate-envelope.mjs';
 import {motionFbxType,motionFbxSchema,validateMotionFbx} from './motion-preset-generate.mjs';
-import {motion2DRequestType,motion2DSchema,validateMotion2D} from './motion-preset-convert-2d-envelope.mjs';
 import {audioDeleteType,audioDeleteSchema,validateAudioDelete} from './audio-delete-envelope.mjs';
 import {audioSeparateType,audioSeparateSchema,validateAudioSeparate} from './audio-separate-envelope.mjs';
 
@@ -79,7 +78,6 @@ const workflowFamilies=new Map([
  [audioDeleteType,{schemas:[audioDeleteSchema],validate:validateAudioDelete}],
  [audioSeparateType,{schemas:[audioSeparateSchema],validate:validateAudioSeparate}],
  [motionFbxType,{schemas:[motionFbxSchema],validate:validateMotionFbx}],
- [motion2DRequestType,{schemas:[motion2DSchema],validate:validateMotion2D}],
 ]);
 // All SQL fragments derive only from these fixed service constants, never
 // the caller's type, schema or target. Bind every request value separately.
@@ -115,12 +113,14 @@ function validateSubmit(value,sourceId,allowedType){
 }
 
 export const validateOfficialSubmit=value=>{
+ if(value?.requestType==='motion-preset.convert-2d')throw Error('NGS_MOTION_PRESET_CONVERT_2D_RETIRED');
  if(npcScaleTypes.includes(value?.requestType))throw Error('NGS_NPC_ANIMATION_SCALE_RETIRED');
  return validateSubmit(value,'local',type=>type!==layerImageType);
 };
 export const validatePlannerLayerSubmit=value=>validateSubmit(value,'local',type=>type===layerImageType);
 // This entry point receives only snapshots re-fetched by the configured Site reader.
 export const validateVerifiedSpaceSubmit=value=>{
+ if(value?.requestType==='motion-preset.convert-2d')throw Error('NGS_MOTION_PRESET_CONVERT_2D_RETIRED');
  const p=value?.payload,type=value?.requestType;
  if(type===eightType&&p?.schemaVersion!==sixExpansionSchema||
     type===directionRepairType&&[p?.target?.direction,p?.reference?.direction].some(d=>d==='e'||d==='w'))

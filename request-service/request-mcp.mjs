@@ -26,7 +26,6 @@ import {npcPlanningAddType,npcPlanningAddSchema,npcPlanningAddIdPattern,npcPlann
 import {audioEffectType,audioEffectPayload} from './audio-effect-envelope.mjs';
 import {audioRequestType,audioSchema,audioKind,audioTitleLimit,audioBriefLimit,audioVocalTextLimit,audioConceptTextLimit,audioLyricsRequestLimit,audioDirectConcept,audioConceptIdPattern,audioDuration} from './audio-generate-envelope.mjs';
 import {motionFbxType,motionFbxSchema,maxFbxBytes,motionFbxPoses} from './motion-preset-generate.mjs';
-import {motion2DRequestType,motion2DSchema,motionPresetIdPattern,variantPresetIdPattern,motion2DLabelLimit} from './motion-preset-convert-2d-envelope.mjs';
 import {npcAnimationRegenerateType,npcAnimationRegenerateSchemas,npcAnimationOwnerPattern,npcAnimationPortraitIdPattern,npcAnimationGenerateType,npcAnimationFinalSchema} from './npc-animation-regenerate-envelope.mjs';
 import {audioDeleteType,audioDeleteSchema,audioOfficialIdPattern} from './audio-delete-envelope.mjs';
 import {audioSeparateType,audioSeparateSchema,audioSeparateSourceIdPattern,audioSeparateShaPattern} from './audio-separate-envelope.mjs';
@@ -53,7 +52,8 @@ const known={
  NGS_NPC_PLANNING_UPDATE_PAYLOAD_INVALID:400,NGS_NPC_PLANNING_ADD_PAYLOAD_INVALID:400,NGS_AUDIO_GENERATE_PAYLOAD_INVALID:400,NGS_AUDIO_EFFECT_PAYLOAD_INVALID:400,NGS_AUDIO_TTS_PAYLOAD_INVALID:400,NGS_AUDIO_TTS_UNAVAILABLE:503,NGS_AUDIO_DELETE_PAYLOAD_INVALID:400,
  NGS_NPC_I2V_UNAVAILABLE:503,NGS_NPC_I2V_PAYLOAD_INVALID:400,NGS_NPC_PORTRAIT_SIX_WAY_REQUIRED:410,NGS_NPC_ANIMATION_SCALE_RETIRED:410,NGS_NPC_ANIMATION_GENERATE_VERSION_RETIRED:410,NGS_NPC_ANIMATION_GENERATE_PAYLOAD_INVALID:400,
 
- NGS_NPC_ANIMATION_REGENERATE_PAYLOAD_INVALID:400,NGS_MOTION_PRESET_CONVERT_2D_PAYLOAD_INVALID:400,OFFICIAL_MOTION_2D_VARIANT_ALREADY_REGISTERED:409,
+ NGS_NPC_ANIMATION_REGENERATE_PAYLOAD_INVALID:400,
+ NGS_MOTION_PRESET_CONVERT_2D_RETIRED:410,NGS_MOTION_PRESET_FBX_INVALID:400,OFFICIAL_MOTION_FBX_PRESET_ALREADY_REGISTERED:409,
  OFFICIAL_AUDIO_DELETE_TARGET_NOT_COMPLETED:404,OFFICIAL_AUDIO_DELETE_ALREADY_REGISTERED:409,
  NGS_AUDIO_SEPARATE_PAYLOAD_INVALID:400,OFFICIAL_AUDIO_SEPARATE_SOURCE_NOT_COMPLETED:404,
  OFFICIAL_REQUEST_IDEMPOTENCY_CONFLICT:409,OFFICIAL_REQUEST_NPC_ALREADY_REGISTERED:409,
@@ -204,15 +204,10 @@ const audioSeparatePayload={type:'object',properties:{
  sourceSha256:{type:'string',pattern:audioSeparateShaPattern,minLength:64,maxLength:64},
  },required:['schemaVersion','projectId','sourceOfficialRequestId','sourceSha256'],additionalProperties:false};
 const motionFbxPayload={type:'object',properties:{
- schemaVersion:{const:motionFbxSchema},projectId:{const:'binari'},presetId:{pattern:variantPresetIdPattern,type:'string'},
+ schemaVersion:{const:motionFbxSchema},projectId:{const:'binari'},presetId:{pattern:'^[a-z][a-z0-9-]{1,63}$',type:'string'},
  label:{type:'string',minLength:1,maxLength:120},posePreset:{enum:motionFbxPoses},
  fbxBase64:{type:'string',minLength:36,maxLength:maxFbxBytes*4/3},fbxSha256:{type:'string',pattern:'^[0-9a-f]{64}$'},
  },required:['schemaVersion','projectId','presetId','label','posePreset','fbxBase64','fbxSha256'],additionalProperties:false};
-const motion2DPayload={type:'object',properties:{
- schemaVersion:{const:motion2DSchema},projectId:{const:'binari'},
- sourcePresetId:{type:'string',pattern:motionPresetIdPattern},variantPresetId:{type:'string',pattern:variantPresetIdPattern},
- label:{type:'string',minLength:1,maxLength:motion2DLabelLimit},
- },required:['schemaVersion','projectId','sourcePresetId','variantPresetId','label'],additionalProperties:false};
 const metadataId={type:'string',pattern:'^request\\.official\\.[a-f0-9]{64}$'};
 const exactObject=properties=>({type:'object',additionalProperties:false,required:Object.keys(properties),properties});
 const typedFileUpdatePayload=(root,content,path=metadataId)=>exactObject({
@@ -245,7 +240,7 @@ const placementContent={...exactObject({
 const tool={
  name:submitTool,description:'Register an exact typed NPC, NPC document add/update, concept category, BGM generation, sound-effect generation, BGM removal, BGM separation, 2D motion-preset conversion, selected NPC animation, or local map/assembly/Actor/Story workflow without executing it.',
  inputSchema:{type:'object',properties:{
-  sourceId:{const:'local'},requestType:{enum:['npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,eightType,directionRepairType,audioRequestType,audioEffectType,audioDeleteType,audioSeparateType,motionFbxType,motion2DRequestType,npcAnimationRegenerateType,npcAnimationGenerateType,...mapTypes,...assemblyTypes,fileUpdateType,titleType,...actorTypes,...storyTypes]},
+  sourceId:{const:'local'},requestType:{enum:['npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,eightType,directionRepairType,audioRequestType,audioEffectType,audioDeleteType,audioSeparateType,motionFbxType,npcAnimationRegenerateType,npcAnimationGenerateType,...mapTypes,...assemblyTypes,fileUpdateType,titleType,...actorTypes,...storyTypes]},
   idempotencyKey:{type:'string',minLength:1,maxLength:200},payload:{type:'object'},
  },required:['sourceId','requestType','idempotencyKey','payload'],additionalProperties:false,
  oneOf:[{properties:{requestType:{const:'npc.workflow'},payload:{oneOf:[npcLegacyPayload,npcSelectionPayload,npcBasicPayload,npcRepresentativeOnlyPayload]}}},
@@ -270,7 +265,6 @@ const tool={
   {properties:{requestType:{const:audioDeleteType},payload:audioDeletePayload}},
   {properties:{requestType:{const:audioSeparateType},payload:audioSeparatePayload}},
   {properties:{requestType:{const:motionFbxType},payload:motionFbxPayload}},
-  {properties:{requestType:{const:motion2DRequestType},payload:motion2DPayload}},
   {properties:{requestType:{const:npcAnimationGenerateType},payload:npcAnimationGeneratePayload}},
   {properties:{requestType:{const:npcAnimationRegenerateType},payload:npcAnimationRegeneratePayload}},
   ...storyPayloadSchemas.map((payload,i)=>({properties:{requestType:{const:storyTypes[i]},payload}})),

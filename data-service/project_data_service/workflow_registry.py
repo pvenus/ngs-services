@@ -11,7 +11,6 @@ def workflows():
     from .workflow_npc_planning_add import PATH as npc_planning_add_path,serve as npc_planning_add
     from .single_target_delete import PATH as single_delete_path,NPC_STANDALONE_CAPABILITY,NPC_ANIMATION_ITEM_CAPABILITY,NPC_PORTRAIT_GROUP_CAPABILITY,BACKGROUND_CAPABILITY,LAYER_CAPABILITY,PROP_ASSEMBLY_CAPABILITY,MAP_CAPABILITY,ASSEMBLY_CAPABILITY,ACTOR_CAPABILITY,MOTION_CAPABILITY,EFFECT_CAPABILITY,UI_CAPABILITY,TITLE_CAPABILITY,CINEMATIC_CAPABILITY,CINEMATIC_INVENTORY,serve as single_delete
     from .workflow_motion_fbx import WORKFLOW_ROUTES as MOTION_FBX_ROUTES
-    from .workflow_motion_2d import ROUTES as motion_2d_routes,serve as motion_2d
     from .workflow_npc_spritesheet_redraw import ROUTES as npc_sprite_redraw_routes,serve as npc_sprite_redraw
     from .workflow_npc_spritesheet import ROUTES as npc_sprite_routes,serve as npc_sprite
     from .workflow_npc_i2v import ROUTES as npc_i2v_routes,serve as npc_i2v
@@ -51,7 +50,6 @@ def workflows():
         ((npc_planning_update_path,npc_planning_update_path+'/read'),npc_planning_update),
         ((npc_planning_add_path,npc_planning_add_path+'/read'),npc_planning_add),
         ((single_delete_path,NPC_STANDALONE_CAPABILITY,NPC_ANIMATION_ITEM_CAPABILITY,NPC_PORTRAIT_GROUP_CAPABILITY,BACKGROUND_CAPABILITY,LAYER_CAPABILITY,PROP_ASSEMBLY_CAPABILITY,MAP_CAPABILITY,ASSEMBLY_CAPABILITY,ACTOR_CAPABILITY,MOTION_CAPABILITY,EFFECT_CAPABILITY,UI_CAPABILITY,TITLE_CAPABILITY,CINEMATIC_CAPABILITY,CINEMATIC_INVENTORY),single_delete),
-        (motion_2d_routes,motion_2d),
         (npc_sprite_redraw_routes,npc_sprite_redraw),
         (npc_sprite_routes,npc_sprite),
         (npc_i2v_routes,npc_i2v),

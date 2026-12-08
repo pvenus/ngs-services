@@ -4,16 +4,20 @@ import binascii
 from contextlib import contextmanager
 import json
 import math
+import os
+import stat
 from pathlib import Path
 import re
 import subprocess
 import tempfile
 
 from .filex_read import canonical, digest
-from .motion_presets import DIRECTION_ORDER, PREFIX, validate
-from .workflow_delete_claim import ClaimDenied
+from .motion_presets import DIRECTION_ORDER, PREFIX, MotionPresets, validate
+from .workflow_delete_claim import ClaimDenied, PrivatePlannerClaim
+from .filex_cas_transport import FilexCASTransport
+from .filex_writer_binding import scope_config
 from .workflow_framework import Route
-from .workflow_motion_2d import FFProbe, OFFICIAL, CLAIM, HASH, require, match, sha, task_id
+from .workflow_motion_2d import FFProbe, FFPROBE, OFFICIAL, CLAIM, HASH, require, match, sha, task_id
 from .workflow_save_reservation import save_handoff
 
 PATH='/v1/workflow/motion-preset-fbx'
@@ -145,6 +149,13 @@ WORKFLOW_ROUTES=(
     ((PATH+'/publish',),Route('workflow_motion_fbx','POST','MOTION_FBX',limit=8*4*((MAX_CLIP+2)//3)+8192,action=MotionFbx.publish)),
 )
 
-def configured(existing):
-    if existing is None:return None
-    return MotionFbx(existing.motion,existing.verifier,FFProbe(existing.probe.path,require_h264=True))
+def configured(planner,host):
+    if host!='127.0.0.1' or not isinstance(planner,PrivatePlannerClaim):return None
+    try:
+        st=FFPROBE.resolve(strict=True).lstat()
+        require(stat.S_ISREG(st.st_mode) and st.st_uid in (0,os.getuid()) and st.st_nlink==1 and not st.st_mode&0o022)
+        with FilexCASTransport(scope_config('motion')):pass
+        motion=MotionPresets(lambda:FilexCASTransport(scope_config('motion')))
+        return MotionFbx(motion,planner,FFProbe(FFPROBE,require_h264=True))
+    except (OSError,ValueError,KeyError,TypeError):
+        return None

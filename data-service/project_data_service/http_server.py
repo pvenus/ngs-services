@@ -578,12 +578,8 @@ def serve(storage_root: Path, host: str, port: int):
         from .workflow_concept_category import CategoryWorkflow
         if not hasattr(server,'workflow_delete'):raise ValueError('CONCEPT_WORKFLOW_PLANNER_PIN_REQUIRED')
         server.workflow_concept_category=CategoryWorkflow(app.concept,planner)
-    from .workflow_motion_2d import configured as configure_motion_2d
-    server.workflow_motion_2d=configure_motion_2d(
-        planner if hasattr(server,'workflow_delete') else None,storage_root,host,
-        os.environ.get('PDS_WORKFLOW_MOTION_2D','auto'))
     from .workflow_motion_fbx import configured as configure_motion_fbx
-    server.workflow_motion_fbx=configure_motion_fbx(server.workflow_motion_2d)
+    server.workflow_motion_fbx=configure_motion_fbx(planner if hasattr(server,'workflow_delete') else None,host)
     planning_update=os.environ.get('PDS_WORKFLOW_NPC_PLANNING_UPDATE','0')
     if planning_update not in ('0','1'):raise ValueError('NPC_PLANNING_UPDATE_OPT_IN')
     if planning_update=='1':
