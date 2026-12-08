@@ -3,7 +3,7 @@ import base64,hashlib,re,time
 from .title_contract import MAX_REV as TITLE_MAX_REV,result_ref as title_ref,title_meta,state as title_state
 from .workflow_title import storage as title_storage
 from .workflow_save_reservation import save_handoff
-from .workflow_framework import PLACEMENT_WRITER,background_placement_writer
+from .workflow_framework import PLACEMENT_WRITER,MAP_START_WRITER,background_placement_writer
 from .filex_read import canonical,digest
 from .workflow_cinematic import WorkflowCinematic,CinematicConflict,need,keys,match,serve as serve_workflow
 from .workflow_cinematic_sequence import exact_claim,strict_json,OFFICIAL,SAFE_INT
@@ -310,7 +310,34 @@ class BackgroundPlacement:
                 result.get('projectId')=='binari' and result.get('bundleId')==bid and result.get('revision')==rev and
                 result.get('officialRequestId')==oid and result.get('content')==content)
 
-ADAPTERS={MAP_ROOT:MapMetadata(),ASSEMBLY_ROOT:AssemblyMetadata(),TITLE_ROOT:TitleMetadata(),SPRITE_ROOT:SpriteSheet(),PLACEMENT_ROOT:BackgroundPlacement()}
+MAP_START_ROOT='canonical-files/binari/cinematics/map-start'
+
+class MapStartMetadata:
+    def accepts_id(self,path): return path=='placement'
+    def validate(self,v):
+        need(keys(v,('layers','start')) and type(v['layers']) is list and len(v['layers'])<=24)
+        ids=set()
+        for row in v['layers']:
+            need(keys(row,('bundleId','placementRevision','placementOfficialRequestId')) and
+                 match(row['bundleId'],r'background[.]layers[.][a-f0-9]{64}') and row['bundleId'] not in ids and
+                 type(row['placementRevision']) is int and 0<row['placementRevision']<SAFE_INT and match(row['placementOfficialRequestId'],OFFICIAL))
+            ids.add(row['bundleId'])
+        start=v['start']
+        need(start is None if not ids else keys(start,('bundleId','x','y')) and type(start['bundleId']) is str and
+             start['bundleId'] in ids and all(type(start[k]) is int and 0<=start[k]<=1000 for k in ('x','y')))
+    def result_ref(self,path,rev):return 'binari/cinematics/map-start/placement.json'
+    def read(self,provider,path,rev):
+        route=MAP_START_WRITER+'/revision'
+        with background_placement_writer(route):
+            return provider.storage(route,{'revision':rev})
+    def write(self,provider,oid,p):
+        route=MAP_START_WRITER+'/metadata-update'
+        with background_placement_writer(route):
+            return provider.storage(route,{'expected':p['expected'],'officialRequestId':oid,'content':p['content']})
+    def matches(self,result,oid,path,rev,content,*,provider=None):
+        return type(result) is dict and result.get('schemaVersion')=='ngs.map-start-placement' and result.get('projectId')=='binari' and result.get('revision')==rev and result.get('officialRequestId')==oid and result.get('content')==content
+
+ADAPTERS={MAP_START_ROOT:MapStartMetadata(),MAP_ROOT:MapMetadata(),ASSEMBLY_ROOT:AssemblyMetadata(),TITLE_ROOT:TitleMetadata(),SPRITE_ROOT:SpriteSheet(),PLACEMENT_ROOT:BackgroundPlacement()}
 
 def planned(db,oid,taskid=None):
     need(match(oid,OFFICIAL))
@@ -323,7 +350,9 @@ def planned(db,oid,taskid=None):
          p['schemaVersion']==SCHEMA and p['projectId']=='binari' and hashlib.sha256(raw).hexdigest()==run['payload_sha256'])
     target=p['target']
     need(keys(target,('root','path','kind')) and type(target['root']) is str and target['root'] in ADAPTERS and
-         target['kind']==('spritesheet' if target['root']==SPRITE_ROOT else 'metadata') and target['path']!=oid and valid_pin(p['expected']))
+         target['kind']==('spritesheet' if target['root']==SPRITE_ROOT else 'metadata') and target['path']!=oid and (valid_pin(p['expected']) or
+         target['root']==MAP_START_ROOT and keys(p['expected'],('revision','officialRequestId')) and
+         type(p['expected']['revision']) is int and p['expected']['revision']==0 and p['expected']['officialRequestId'] is None))
     adapter=ADAPTERS[target['root']]
     is_title=target['root']==TITLE_ROOT
     need(is_title or canonical(p)==raw and digest(p)==run['payload_sha256'])

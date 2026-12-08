@@ -1,3 +1,4 @@
+import {mapStartRoot,mapStartTarget} from './map-start-contract.mjs';
 import {requestType as adaptiveLayerType, schemaVersion as adaptiveLayerSchema, validateAdaptiveRequest,adaptiveRequestJsonSchema} from '../workflow-planner/adaptive-background-plan.mjs';
 import {assemblyPropTypes,assemblyPropJsonSchemas,assemblyPropInvalid,assemblyPropUnavailable} from './prop-assembly-envelope.mjs';
 import {layerPublicTypes,layerTypes,layerUpdateType,layerImageType,layerJsonSchemas,layerPlannerSubmitTool,layerPlannerToolSchema,layerInvalid,layerUnavailable,layerChildUnauthorized} from './background-layer-envelope.mjs';
@@ -273,6 +274,16 @@ const tool={
     typedFileUpdatePayload(mapUpdateRoot,mapPayloadSchemas[1].properties.graph),typedFileUpdatePayload(assemblyUpdateRoot,assemblyContentSchema),
     typedFileUpdatePayload(titleUpdateRoot,titleMetaPayloadSchema),
     typedFileUpdatePayload(backgroundPlacementRoot,placementContent,placementBundle),
+    exactObject({schemaVersion:{const:fileUpdateSchema},projectId:{const:'binari'},
+     target:exactObject({root:{const:mapStartRoot},path:{const:mapStartTarget},kind:{const:'metadata'}}),
+     expected:{oneOf:[exactObject({revision:{const:0},officialRequestId:{const:null}}),
+      exactObject({revision:pixel(1,Number.MAX_SAFE_INTEGER-1),officialRequestId:metadataId})]},
+     content:exactObject({
+      layers:{type:'array',maxItems:24,items:exactObject({bundleId:placementBundle,
+       placementRevision:pixel(1,Number.MAX_SAFE_INTEGER-1),placementOfficialRequestId:metadataId})},
+      start:{oneOf:[{type:'null'},exactObject({bundleId:placementBundle,x:pixel(0,1000),y:pixel(0,1000)})]},
+     })}),
+
     exactObject({schemaVersion:{const:fileUpdateSchema},projectId:{const:'binari'},target:exactObject({
       root:{const:spriteUpdateRoot},path:{type:'string',pattern:spriteTargetPattern},kind:{const:'spritesheet'}}),
       expected:exactObject({revision:{type:'integer',minimum:1,maximum:Number.MAX_SAFE_INTEGER-1},officialRequestId:metadataId}),

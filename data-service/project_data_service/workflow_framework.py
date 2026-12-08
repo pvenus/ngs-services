@@ -17,7 +17,8 @@ _ACTIVE_ARTIFACT_ROUTE = ContextVar('pds_workflow_artifact_route',default=None)
 _ACTIVE_SERVICE = ContextVar('pds_workflow_service',default=None)
 LOG=logging.getLogger(__name__)
 PLACEMENT_WRITER='/v1/workflow/background-placements'
-PLACEMENT_FILEX_POSTS=frozenset(PLACEMENT_WRITER+'/'+op for op in ('metadata-update','revision'))
+MAP_START_WRITER='/v1/workflow/map-start'
+PLACEMENT_FILEX_POSTS=frozenset(base+'/'+op for base in (PLACEMENT_WRITER,MAP_START_WRITER) for op in ('metadata-update','revision'))
 
 
 @contextmanager

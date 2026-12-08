@@ -628,6 +628,10 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                     if url.path.startswith(PLACEMENTS+'/') and hasattr(store,'cinematic_source_generate'):
                         routes.update({PLACEMENTS+'/'+op:(lambda p,op=op:placement_call(store,op,p))
                                        for op in ('revision','metadata-update')})
+                    from map_start_store import ROUTE as MAP_START,call as map_start_call
+                    if url.path.startswith(MAP_START+'/') and hasattr(store,'cinematic_source_generate'):
+                        routes.update({MAP_START+'/'+op:(lambda p,op=op:map_start_call(store,op,p))
+                                       for op in ('revision','metadata-update')})
                     AP='/v1/workflow/assembly-props'
                     if url.path.startswith(AP+'/') and hasattr(store,'cinematic_source_generate'):
                         from assembly_prop_store import call as assembly_prop_call
@@ -641,7 +645,7 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                     n=self.headers.get('Content-Length','')
                     if (url.query or self.headers.get('Origin') is not None or self.headers.get('Transfer-Encoding') is not None or
                         self.headers.get('Content-Type')!='application/json' or not n.isascii() or not n.isdecimal() or
-                        len(n)>9 or not 0<int(n)<=(ADAPTIVE_BODY_MAX if url.path==ADAPTIVE_ROUTE else BACKGROUND_BODY if url.path in (BACKGROUND_ROUTE,LAYERS+'/publish',AP+'/publish') else 64*1024 if url.path.startswith((LAYERS+'/',AP+'/')) else CINEMATIC_BODY if url.path in (CINEMATIC_ROUTE,SOURCE_ROUTE) else BACKGROUND_BODY if url.path==SEQUENCE_ROUTE+'/frame' else 64*1024 if url.path in (SEQUENCE_ROUTE,PLAYBACK_ROUTE,PLAYBACK_ROUTE+'/result',MAP_ROUTE,MAP_ROUTE+'/metadata-update',ASSEMBLY,ASSEMBLY+'/metadata-update',ACTOR,STORY) else 4096)):
+                        len(n)>9 or not 0<int(n)<=(ADAPTIVE_BODY_MAX if url.path==ADAPTIVE_ROUTE else BACKGROUND_BODY if url.path in (BACKGROUND_ROUTE,LAYERS+'/publish',AP+'/publish') else 64*1024 if url.path.startswith((LAYERS+'/',AP+'/',MAP_START+'/')) else CINEMATIC_BODY if url.path in (CINEMATIC_ROUTE,SOURCE_ROUTE) else BACKGROUND_BODY if url.path==SEQUENCE_ROUTE+'/frame' else 64*1024 if url.path in (SEQUENCE_ROUTE,PLAYBACK_ROUTE,PLAYBACK_ROUTE+'/result',MAP_ROUTE,MAP_ROUTE+'/metadata-update',ASSEMBLY,ASSEMBLY+'/metadata-update',ACTOR,STORY) else 4096)):
                         raise ValueError('cinematic transport')
                     def distinct(values):
                         out=dict(values)

@@ -1,0 +1,157 @@
+from copy import deepcopy
+from http.server import ThreadingHTTPServer
+from threading import Thread
+import json
+import os
+import subprocess
+from test_scope_registry import UnifiedFixture
+from project_data_service.filex_cas_transport import FilexCASTransport
+from project_data_service.http_server import Handler
+from project_data_service.workflow_delete_claim import PrivatePlannerClaim
+from project_data_service.workflow_file_update import WorkflowFileUpdate
+from pathlib import Path
+import struct
+from tempfile import TemporaryDirectory
+import unittest
+
+from background_layer_store import BASE,CATALOG,CATALOG_SCHEMA,asset_path,dump,load,placement_receipt_path,sha,wire
+from map_start_store import ASSETS,META,call
+from media_store import CinematicProjectStore
+from server import Conflict
+
+def oid(c):return 'request.official.'+c*64
+
+class StartMapTests(unittest.TestCase):
+    def setUp(self):
+        tmp=TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.seed(CinematicProjectStore(Path(tmp.name).resolve()))
+
+    def seed(self,store):
+        self.store=store
+        self.bid=bid='background.layers.'+'b'*64
+        ids=('sky','distant-scenery','whole-ground','scene-props','left-foreground-props','right-foreground-props')
+        art=[]; layout=[]
+        for i,name in enumerate(ids):
+            raw=b'\x89PNG\r\n\x1a\n'+struct.pack('>I4sII',13,b'IHDR',300,200)+name.encode()
+            digest=sha(raw)
+            self.store.write(self.store.layout_path(asset_path(bid,digest)),raw)
+            art.append({'id':name,'sha256':digest,'bytes':len(raw),'width':300,'height':200})
+            layout.append({'id':name,'sha256':digest,'sourceBundleId':bid,'x':i*10,'y':25,'scale':100,'visible':True})
+        row={'id':bid,'title':'폐가 입구','revision':1,'officialRequestId':oid('c'),'depthGroup':'detail-prop-sheet',
+             'assets':art[:2],'placementAssets':art[2:]}
+        pin={'revision':1,'officialRequestId':oid('c'),'sha256':sha(wire(row))}
+        dump(self.store,f'{BASE}/{bid}/source.json',row)
+        dump(self.store,CATALOG,{'schemaVersion':CATALOG_SCHEMA,'itemIds':[bid],'entries':{bid:pin}})
+        self.old={'schemaVersion':'ngs.background-layer-placement.v1','projectId':'binari','bundleId':bid,
+                  'revision':2,'officialRequestId':oid('d'),'updatedAt':10,'source':{'bundleId':bid,**pin},
+                  'content':{'canvas':{'width':2560,'height':1440},'assets':layout,'hillZones':{'left':[],'right':[]}}}
+        dump(self.store,placement_receipt_path(bid),self.old)
+        self.content={'layers':[{'bundleId':bid,'placementRevision':2,'placementOfficialRequestId':oid('d')}],
+                      'start':{'bundleId':bid,'x':450,'y':800}}
+
+    def save(self,salt='a',revision=0,writer=None,content=None):
+        return call(self.store,'metadata-update',{'expected':{'revision':revision,'officialRequestId':writer},
+                    'officialRequestId':oid(salt),'content':self.content if content is None else content})
+
+    def test_saved_members_and_single_start_share_one_head_without_modifying_the_source(self):
+        state=self.save()
+        self.assertEqual(load(self.store,META),state)
+        self.assertEqual(self.save(),state)
+        self.assertEqual(call(self.store,'revision',{'revision':1}),state)
+        for p in state['snapshots'][self.bid]['set']['assets']:
+            self.assertEqual(sha(self.store.layout_path(f'{ASSETS}/{p["sha256"]}.png').read_bytes()),p['sha256'])
+        self.assertEqual(load(self.store,placement_receipt_path(self.bid)),self.old)
+        newer=deepcopy(self.old);newer.update(revision=3,officialRequestId=oid('f'))
+        newer['content']['assets'][2]['x']=200
+        dump(self.store,placement_receipt_path(self.bid),newer)
+        self.content['start']['x']=160
+        changed=self.save('b',1,oid('a'))
+        self.assertEqual(changed['snapshots'],state['snapshots'])
+        self.assertEqual(changed['content']['start']['x'],160)
+        with self.assertRaises(FileNotFoundError):
+            call(self.store,'revision',{'revision':1})
+        self.assertEqual(self.save('e',2,oid('b'),{'layers':[],'start':None})['snapshots'],{})
+        self.assertEqual(load(self.store,placement_receipt_path(self.bid)),newer)
+
+    def test_missing_start_stale_pin_and_cas_do_not_alter_head(self):
+        with self.assertRaisesRegex(ValueError,'MAP_START_INVALID'):
+            self.save('b',content={**self.content,'start':None})
+        with self.assertRaisesRegex(Conflict,'MAP_START_PLACEMENT_STALE'):
+            self.save('b',content={**self.content,'layers':[{**self.content['layers'][0],'placementRevision':4}]})
+        self.assertIsNone(load(self.store,META))
+        first=self.save()
+        with self.assertRaisesRegex(Conflict,'FILE_UPDATE_REVISION_CONFLICT'):
+            self.save('b')
+        self.assertEqual(load(self.store,META),first)
+
+
+class MapStartWorkflow(UnifiedFixture):
+    def test_real_official_inbox_planner_worker_pds_and_canonical_readback(self):
+        StartMapTests.seed(self, CinematicProjectStore(self.data/'cinematics'))
+        repo = Path(__file__).resolve().parents[1]
+        worker = Path(os.environ.get('MAP_START_TEST_WORKERS', repo.parent/'workers'))
+        db = self.root/'planner.sqlite'
+        db.touch(mode=0o600)
+        subprocess.check_call(["node","--input-type=module","-e",
+            "import { PlannerStore } from './workflow-planner/planner.mjs'; new PlannerStore(process.argv[1]).close();",
+            str(db)],cwd=repo)
+        st = db.stat()
+        planner = PrivatePlannerClaim(str(db), st.st_dev, st.st_ino)
+        def factory():
+            return FilexCASTransport({'schemaVersion':'pds-filex-cas.v1','projectId':'binari','enabled':True,
+                'endpoint':self.origin,'tokenFile':str(self.secret/'media'/'writer_token'),'writerScope':'cinematics'})
+        app = ThreadingHTTPServer(('127.0.0.1',0),Handler)
+        app.workflow_file_update = WorkflowFileUpdate(planner,writer_factory=factory)
+        thread = Thread(target=app.serve_forever,daemon=True)
+        thread.start()
+        def stop():
+            app.shutdown();app.server_close();thread.join()
+        self.addCleanup(stop)
+        payload = {'schemaVersion':'ngs.file-update.v1','projectId':'binari',
+                   'target':{'root':'canonical-files/binari/cinematics/map-start','path':'placement','kind':'metadata'},
+                   'expected':{'revision':0,'officialRequestId':None},'content':self.content}
+        script = r"""
+import {PlannerStore,pollOnce} from './workflow-planner/planner.mjs';
+import {openOfficialInbox} from './request-service/official-inbox.mjs';
+import {fileUpdateRef} from './workflow-planner/file-update-envelope.mjs';
+import assert from 'node:assert/strict';
+const [db,inboxDb,url,workerPath,raw]=process.argv.slice(1), payload=JSON.parse(raw);
+const {runManifestMutationFromPath}=await import(workerPath);
+const inbox=openOfficialInbox(inboxDb);
+const reg=inbox.register({sourceId:'local',requestType:'file.update',idempotencyKey:'placement-fixture',payload});
+assert.equal(reg.status,'registered');
+const store=new PlannerStore(db);
+const rs={call:async(tool,v)=>{
+ if(tool==='request_workflow_list')return inbox.workflowList(v);
+ if(tool==='request_update_status')return inbox.updateStatus(v);
+ throw Error(tool);
+}};
+const accepted=await pollOnce(store,rs);
+assert.equal(accepted.pollError,false);
+const task=store.db.prepare('SELECT task_id,worker_type FROM workflow_tasks WHERE official_request_id=?').get(reg.officialRequestId);
+assert.equal(task?.worker_type,'file');
+async function call(path, body){
+ const r=await fetch(url+path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const data=await r.json();
+ assert.equal(r.status,200,JSON.stringify(data));
+ return data;
+}
+const result=await runManifestMutationFromPath({dbPath:db,officialRequestId:reg.officialRequestId,taskId:task.task_id,
+ operation:'file.update',pds:{updateExactMetadata:claim=>call('',{claim})}});
+assert.equal(result.state,'completed',JSON.stringify(result));
+assert.equal(result.resultRef,fileUpdateRef(payload));
+const receipt=await call('/result',{officialRequestId:reg.officialRequestId});
+assert.deepEqual(receipt,{ok:true,resultRef:fileUpdateRef(payload)});
+console.log(JSON.stringify(reg));
+store.close();
+"""
+        registered=json.loads(subprocess.check_output(['node','--input-type=module','-e',script,
+             str(db),str(self.root/'inbox.sqlite'),f'http://127.0.0.1:{app.server_port}/v1/storage/workflow-file-update',
+             (worker/'workflow-production/file/cinematic-playback-worker.mjs').resolve().as_uri(),
+             json.dumps(payload)],cwd=repo))
+        receipt=json.loads(self.call('/v1/scopes/cinematics/workflow/map-start/revision','media',{'revision':1}))
+        self.assertEqual(receipt['officialRequestId'],registered['officialRequestId'])
+        self.assertEqual(receipt['content'],self.content)
+        self.assertEqual(receipt,load(self.store,META))
+        self.assertEqual(load(self.store,placement_receipt_path(self.bid)),self.old)
