@@ -267,7 +267,11 @@ test('owner-refetched Space map and assembly tickets use exact Local contracts a
   ['file.delete',deletion('canonical-files/binari/cinematics','sequences/'+assemblyId,{sourceSha256:'a'.repeat(64)})],
   ['file.delete',deletion('canonical-files/binari/motion-presets','sword-attack-flat-2d',{presetSha256:'a'.repeat(64)})],
   ['file.delete',deletion('canonical-files/binari/ui/assets',mapId,{sha256:'a'.repeat(64)})],
-  ['file.delete',deletion('canonical-files/binari/ui/titles',assemblyId,{sha256:'b'.repeat(64)})]];
+  ['file.delete',deletion('canonical-files/binari/ui/titles',assemblyId,{sha256:'b'.repeat(64)})],
+  ['file.delete',deletion('canonical-files/binari/npcs/animation-items','character.fixture/'+mapId,{officialRequestId:mapId,sha256:'a'.repeat(64)})],
+  ['file.delete',deletion('canonical-files/binari/npcs/portrait-groups','character.fixture/standard-idle',{sourceSha256:'a'.repeat(64)})],
+  ['file.delete',deletion('canonical-files/binari/effect',mapId,{sha256:'a'.repeat(64)})],
+  ['file.delete',deletion('canonical-files/binari/cinematics/assembly-props','prop.assembly.'+'a'.repeat(64))]];
  const snapshots=new Map(records.map(([type,payload],i)=>['space-parity-'+i,spaceQueue('space-parity-'+i,type,payload)]));
  let ready=false,reads=0,probed=[];
  const {call}=await fixture(t,async id=>{reads++;return snapshots.get(id);},{fileDeleteReadiness:async root=>{
