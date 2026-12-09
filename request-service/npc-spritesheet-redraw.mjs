@@ -3,7 +3,7 @@ import {spriteUpdateRoot} from './file-update-envelope.mjs';
 export const redrawType='npc.animation.spritesheet.frame.redraw',redrawSchema='ngs.npc-spritesheet-frame-redraw.v1';
 export const redrawTask=redrawType+'.render',redrawKey='npc_spritesheet_frame_redraw_render';
 export const redrawPds='/v1/npcs/ownership/workflow-spritesheet-frame-redraw';
-const path=/^(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}\/spritesheets\/request\.official\.[a-f0-9]{64}\/(?:n|ne|e|se|s|sw|w|nw)\/(?:quarter\/frames\/raw|pixel\/frames\/pixel)-(?:[0-9]|1[0-5])\.png$/u;
+const path=/^(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}\/spritesheets\/request\.official\.[a-f0-9]{64}\/(?:n|ne|e|se|s|sw|w|nw)\/(?:(?:quarter|source)\/frames\/raw|pixel\/frames\/pixel)-(?:[0-9]|1[0-5])\.png$/u;
 const hash=v=>typeof v==='string'&&/^[a-f0-9]{64}$/u.test(v);
 export const redrawRef=p=>'binari/npcs/'+p.target.path;
 export function validateRedraw(p,project='binari'){

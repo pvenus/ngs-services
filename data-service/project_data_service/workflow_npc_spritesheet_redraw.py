@@ -17,7 +17,7 @@ TASK=TYPE+'.render'
 SCHEMA='ngs.npc-spritesheet-frame-redraw.v1'
 KEY='npc_spritesheet_frame_redraw_render'
 HASH=r'[a-f0-9]{64}'
-TARGET=re.compile(r'((?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120})/spritesheets/(request\.official\.[a-f0-9]{64})/(n|ne|e|se|s|sw|w|nw)/(?:(quarter)/frames/raw|(pixel)/frames/pixel)-([0-9]|1[0-5])\.png')
+TARGET=re.compile(r'((?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120})/spritesheets/(request\.official\.[a-f0-9]{64})/(n|ne|e|se|s|sw|w|nw)/(?:(quarter|source)/frames/raw|(pixel)/frames/pixel)-([0-9]|1[0-5])\.png')
 
 def validate(p):
     need(keys(p,('schemaVersion','projectId','target','expected','content')) and p['schemaVersion']==SCHEMA and p['projectId']=='binari')

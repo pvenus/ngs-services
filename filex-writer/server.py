@@ -236,13 +236,13 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                                 '/v1/workflow/npc-spritesheet/redraw-publish','/v1/workflow/npc-spritesheet/redraw-inspect',
                                 '/v1/workflow/npc-spritesheet/redraw-recover','/v1/workflow/npc-spritesheet/redraw-proof',
                                 '/v1/workflow/npc-spritesheet/upscale-source','/v1/workflow/npc-spritesheet/upscale-asset',
-                                '/v1/workflow/npc-spritesheet/upscale-publish','/v1/workflow/npc-spritesheet/upscale-result'):
+                                '/v1/workflow/npc-spritesheet/upscale-publish','/v1/workflow/npc-spritesheet/upscale-result','/v1/workflow/npc-spritesheet/materialize-source'):
                     if not hasattr(store,'owner_lock') or self.command!='POST':return self.reply(404,{'error':'NOT_FOUND'})
                     from npc_i2v_store import sprite_call
                     n=self.headers.get('Content-Length','')
                     if (url.query or self.headers.get('Origin') is not None or self.headers.get('Transfer-Encoding') is not None or
                         self.headers.get_all('Content-Length')!=[n] or self.headers.get('Content-Type')!='application/json' or
-                        not n.isascii() or not n.isdecimal() or len(n)>9 or not 0<int(n)<=(108 if url.path.endswith(('/publish','/upscale-publish')) else 96 if url.path.endswith('/sequence-position') else 16)*1024*1024):
+                        not n.isascii() or not n.isdecimal() or len(n)>9 or not 0<int(n)<=(108 if url.path.endswith(('/publish','/upscale-publish','/materialize-source')) else 96 if url.path.endswith('/sequence-position') else 16)*1024*1024):
                         raise ValueError('NPC SpriteSheet transport')
                     self.connection.settimeout(20)
                     body=self.rfile.read(int(n))

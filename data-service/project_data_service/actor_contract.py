@@ -37,7 +37,7 @@ def valid_folder(v,npc):
     p=v.split('/')
     if len(p)!=7 or p[0]!='npcs' or p[1]!=npc or not all(match(x,r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}') for x in p):return False
     if p[2]=='spritesheets':
-        return match(p[3],OFFICIAL) and p[4] in DIRECTIONS and p[5] in ('quarter','pixel') and p[6]=='frames'
+        return match(p[3],OFFICIAL) and p[4] in DIRECTIONS and p[5] in ('quarter','pixel','source') and p[6]=='frames'
     if p[6] not in DIRECTIONS:return False
     if p[2]=='animation-items':return match(p[3],r'animation\.[a-f0-9]{64}') and p[4:6]==['assets','raw']
     return p[2]=='assets' and p[3] in ('animation-sequences','animation-alpha','animation-processed-directions','animation-frames') and p[4] in ('idle','combat','representative')

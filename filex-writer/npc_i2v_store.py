@@ -204,6 +204,7 @@ def _new_sprite_handler():
  POSE=r'(?:standard-(?:idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})'
  DIR=('n','ne','e','se','s','sw','w','nw')
  EDITION=('quarter','pixel')
+ PUBLISHED_EDITION=(*EDITION,'source')
  REQUEST='schemaVersion projectId npcId name portraitName variants motionPrompt direction'
  MAX_PNG=5*1024*1024
  PNG=b'\x89PNG\r\n\x1a\n'
@@ -332,7 +333,7 @@ def _new_sprite_handler():
   return data
 
  def frame_name(variant,i):
-  return 'frames/'+('raw' if variant=='quarter' else 'pixel')+'-'+str(i)+'.png'
+  return 'frames/'+('pixel' if variant=='pixel' else 'raw')+'-'+str(i)+'.png'
 
  frame_layouts=((448,352,3,3,9),(448,448,4,3,12))
  def frame_layout(a,*,edited=False):
@@ -349,7 +350,7 @@ def _new_sprite_handler():
   sw,sh=a.get('sourceWidth'),a.get('sourceHeight')
   factor=a.get('upscaleFactor',1)
   need(type(factor)is int and (factor==1 if 'upscaleFactor' not in a else (factor==4 and 0<w<=1024 and 0<h<=1024 or factor==2 and (sw,sh,w,h)==(2048,2048,1024,1024))))
-  need(((c,r,n)==(4,4,16) or factor==1 and (sw,sh)==(2048,2048) and (c,r,n) in ((4,3,12),(3,3,9))) and type(sw)is int and type(sh)is int and 4<=sw<=4096 and 4<=sh<=4096 and
+  need(((c,r,n)==(4,4,16) or factor==1 and (sw,sh) in ((1024,1024),(2048,2048)) and (c,r,n) in ((4,3,12),(3,3,9))) and type(sw)is int and type(sh)is int and 4<=sw<=4096 and 4<=sh<=4096 and
        sw*sh<=8_388_608 and w==sw//c*factor and h==sh//r*factor)
   return g
 
@@ -360,7 +361,7 @@ def _new_sprite_handler():
   need(len(raw)==a['bytes'] and sha(raw)==a['sha256'])
   return raw
 
- def verified_artifacts(artifacts,variants,*,from_v2v=False,explicit_upscale=False,v2v_count=16,require_source=False):
+ def verified_artifacts(artifacts,variants,*,from_v2v=False,explicit_upscale=False,v2v_count=16,require_source=False,allow_source_frames=False):
   need(type(artifacts)is list and len(artifacts)==len(variants))
   content={}; details={}
   for variant,a in zip(variants,artifacts):
@@ -374,12 +375,20 @@ def _new_sprite_handler():
     extra=' sourceWidth sourceHeight' if from_v2v or a.get('frameCount')==16 else ''
     if explicit_upscale:extra+=' upscaleFactor'
     paired='sourceSheet' in a
+    materialized='sourceFrames' in a
+    need(not materialized or paired and allow_source_frames)
     need((not require_source or paired) and (not paired or from_v2v and not explicit_upscale)
-         and keys(a,'variant frames width height columns rows frameCount'+extra+(' sourceSheet' if paired else '')) and a['variant']==variant)
+         and keys(a,'variant frames width height columns rows frameCount'+extra+(' sourceSheet' if paired else '')+(' sourceFrames' if materialized else '')) and a['variant']==variant)
     if paired:
      base=a['sourceSheet']
      need(keys(base,'width height base64 bytes sha256') and (base['width'],base['height'])==(1024,1024))
      content['source-sheet']=verified_frame({k:base[k] for k in ('bytes','sha256','base64')},(1024,1024))
+
+    if materialized:
+     c,r={9:(3,3),12:(4,3),16:(4,4)}[v2v_count]
+     grid=(1024//c,1024//r,c,r,v2v_count)
+     need(type(a['sourceFrames']) is list and len(a['sourceFrames'])==v2v_count)
+     content['source']=[verified_frame(frame,grid) for frame in a['sourceFrames']]
 
     g=frame_layout(a)
     need(type(a['frames'])is list and len(a['frames'])==g[-1])
@@ -496,7 +505,7 @@ def _new_sprite_handler():
   need(type(record)is dict and record.get('schemaVersion')==RESULT and record.get('npcId')==npc
        and record.get('officialRequestId')==oid and record.get('direction')==direction and record.get('fps')==16)
   variants=record['variants']
-  need(type(variants)is list and 1<=len(variants)<=2 and all(v in EDITION for v in variants) and (variant is None or variants==[variant])
+  need(type(variants)is list and 1<=len(variants)<=2 and all(v in PUBLISHED_EDITION for v in variants) and (variant is None or variants==[variant])
        and type(record['artifacts'])is dict and set(record['artifacts'])==set(variants))
   for variant in variants:
    meta=record['artifacts'][variant]
@@ -528,11 +537,29 @@ def _new_sprite_handler():
    need(meta['bytes']==len(raw) and meta['sha256']==sha(raw))
   return record
 
+ def install_source(store,npc,oid,d,published,source_frames):
+  # Callers hold the NPC owner lock. This is create-only, even on replay.
+  base_folder=store.safe(f'{npc}/spritesheets/{oid}/{d}/source')
+  paired=published['artifacts']['quarter']
+  base=paired['sourceSheet']
+  if base_folder.exists():
+   prior=read_one(store,npc,oid,d,'source')
+   if prior.get('sourceRenderSha256')!=base['sha256']:
+    raise Conflict('SpriteSheet source edition already has a different render pin')
+   return prior
+  c,r=paired['columns'],paired['rows']
+  spec=dict(width=1024//c,height=1024//r,columns=c,rows=r,frameCount=c*r,sourceWidth=1024,sourceHeight=1024,
+     frames=[{'sha256':sha(raw),'bytes':len(raw)} for raw in source_frames])
+  record={**published,'v2vFrameCount':c*r,'variants':['source'],'artifacts':{'source':spec},'sourceRenderSha256':base['sha256'],
+     'generationArtifactSha256':sha(canonical({'source':spec}))}
+  atomic_direction(store,base_folder,{'source':source_frames},record)
+  return record
+
  def sequence(store,op,p,root):
   extras={'sequence-context':'','sequence-asset':' index','sequence-position':' artifact','sequence-reorder':'','sequence-delete-renumber':'','sequence-result':''}
   need(op in extras and keys(p,'npcId officialRequestId direction variant editRequestId expected content'+extras[op]))
   npc,oid,d,v,edit_id,expected,c=(p[k] for k in ('npcId','officialRequestId','direction','variant','editRequestId','expected','content'))
-  need(d in DIR and v in EDITION and matches(OID,edit_id) and edit_id!=oid and keys(expected,'revision officialRequestId') and
+  need(d in DIR and v in PUBLISHED_EDITION and matches(OID,edit_id) and edit_id!=oid and keys(expected,'revision officialRequestId') and
        type(expected['revision'])is int and 1<=expected['revision']<2**53-1 and matches(OID,expected['officialRequestId']) and
        keys(c,'basis frames') and type(c['basis'])is list and 1<=len(c['basis'])<=16 and all(matches(HASH,x) for x in c['basis']) and
        type(c['frames'])is list and 1<=len(c['frames'])<=len(c['basis']))
@@ -625,7 +652,7 @@ def _new_sprite_handler():
    return receipt
 
  from npc_spritesheet_redraw_store import make_redraw,OPS as redraw_ops
- redraw=make_redraw(OID,HASH,DIR,EDITION,need,keys,matches,sha,canonical,Conflict,frame_name,frame_layout,checked_png,verified_frame)
+ redraw=make_redraw(OID,HASH,DIR,PUBLISHED_EDITION,need,keys,matches,sha,canonical,Conflict,frame_name,frame_layout,checked_png,verified_frame)
 
  def call(store,op,p):
   need(type(p)is dict and matches(ID,p.get('npcId')))
@@ -650,12 +677,25 @@ def _new_sprite_handler():
   oid=p.get('officialRequestId');need(matches(OID,oid))
   root=f'{npc}/spritesheets/{oid}'
   if op in ('upscale-source','upscale-asset','upscale-publish','upscale-result'):return upscale_storage(store,op,p,root,npc,oid)
+  if op=='materialize-source':
+   need(keys(p,'npcId officialRequestId direction sourceSha256 frames') and p['direction'] in DIR and matches(HASH,p['sourceSha256']))
+   d=p['direction']
+   with store.owner_lock(npc),store.lock():
+    published=read_one(store,npc,oid,d,'quarter')
+    paired=published['artifacts']['quarter']
+    count=published.get('v2vFrameCount',16)
+    need(count in (9,12,16) and paired.get('sourceSheet',{}).get('sha256')==p['sourceSha256'])
+    c,r={9:(3,3),12:(4,3),16:(4,4)}[count]
+    need((paired['columns'],paired['rows'])==(c,r) and type(p['frames']) is list and len(p['frames'])==count)
+    frames=[verified_frame(entry,(1024//c,1024//r)) for entry in p['frames']]
+    result=install_source(store,npc,oid,d,published,frames)
+    return {'officialRequestId':oid,'direction':d,'sourceSha256':result['sourceRenderSha256'],'variant':'source'}
   if op.startswith('sequence-'):return sequence(store,op,p,root)
   if op in redraw_ops:return redraw(store,root,op,p)
   if op in ('edit','edit-read','edit-source'):
    need(keys(p,'npcId officialRequestId direction variant frame editRequestId expected content'+(' artifact' if op=='edit' else '')))
    d,v,i,edit_id,expected,c=(p[k] for k in ('direction','variant','frame','editRequestId','expected','content'))
-   need(d in DIR and v in EDITION and type(i)is int and 0<=i<16 and matches(OID,edit_id) and edit_id!=oid and
+   need(d in DIR and v in PUBLISHED_EDITION and type(i)is int and 0<=i<16 and matches(OID,edit_id) and edit_id!=oid and
         keys(expected,'revision officialRequestId') and type(expected['revision'])is int and 1<=expected['revision']<2**53-1 and
         matches(OID,expected['officialRequestId']) and keys(c,'sha256 x y') and matches(HASH,c['sha256']) and
         type(c['x'])is int and type(c['y'])is int and abs(c['x'])<=1024 and abs(c['y'])<=1024 and (c['x'] or c['y']))
@@ -745,6 +785,10 @@ def _new_sprite_handler():
     data=content[v]
     need(type(data) is list)
     entry=details[v]; seq=spec.get('sequenceEdit',{'revision':1})
+    # This request selected the 2048 edition. Its provider input is not
+    # the prior published 1024 edition and cannot replace that artwork.
+    if 'sourceSheet' in spec:entry['sourceSheet']=spec['sourceSheet']
+    else:entry.pop('sourceSheet',None)
     entry['sequenceEdit']={'revision':seq['revision']+1,'officialRequestId':oid}
     for i,f in enumerate(entry['frames']):
      basis=before[i].get('edit',{'revision':1}) if i<len(before) else {'revision':1}
@@ -753,7 +797,6 @@ def _new_sprite_handler():
     if 'v2vFrameCount' in req:old['v2vFrameCount']=req['v2vFrameCount']
     old['reference']=reference;old['artifacts']={v:entry}
     writes={folder+'/'+frame_name(v,i):raw for i,raw in enumerate(data)}
-    if 'source-sheet' in content:writes[folder+'/source-sheet.png']=content['source-sheet']
     writes[folder+'/metadata.json']=canonical(old)
     removes=[folder+'/'+frame_name(v,i) for i in range(len(data),len(before))]
     receipt={'status':'committed','target':target,'candidateSha256':fingerprint}
@@ -771,7 +814,7 @@ def _new_sprite_handler():
   direction=request['direction']
   need(request['npcId']==npc and matches(HASH,p['referenceSha256']))
   from_v2v='v2vItemId' in request
-  content,details=verified_artifacts(p['artifacts'],request['variants'],from_v2v=from_v2v,v2v_count=request.get('v2vFrameCount',16),require_source='v2vFrameCount' in request)
+  content,details=verified_artifacts(p['artifacts'],request['variants'],from_v2v=from_v2v,v2v_count=request.get('v2vFrameCount',16),require_source='v2vFrameCount' in request,allow_source_frames=True)
   need(len(request['variants'])==1)
   variant=request['variants'][0]
   folder=store.safe(root+'/'+direction+'/'+variant)
@@ -779,10 +822,12 @@ def _new_sprite_handler():
    with store.lock():pass
    # Exact replay succeeds without reading a mutable portrait again.
    skeleton={**request,'schemaVersion':RESULT,'officialRequestId':oid,'artifacts':details,'fps':16}
+   source_frames=content.pop('source',None)
    if folder.exists():
     prior=read_one(store,npc,oid,direction,variant)
     if any(prior.get(k)!=v for k,v in skeleton.items() if k!='artifacts') or prior.get('generationArtifactSha256',sha(canonical(prior['artifacts'])))!=sha(canonical(details)) or prior['reference']['sha256']!=p['referenceSha256']:
      raise Conflict('NPC SpriteSheet direction already published with different bytes')
+    if source_frames is not None:install_source(store,npc,oid,direction,prior,source_frames)
     return prior
    if from_v2v:
     reference,_=original_portrait(store,npc,v2v_metadata(store,npc),request['portraitName'],captured_sha=p['referenceSha256'])
@@ -791,6 +836,7 @@ def _new_sprite_handler():
    now=datetime.datetime.now(datetime.timezone.utc).isoformat()
    record={**skeleton,'reference':reference,'publishedAt':now,'generationArtifactSha256':sha(canonical(details))}
    atomic_direction(store,folder,content,record)
+   if source_frames is not None:install_source(store,npc,oid,direction,record,source_frames)
    return record
 
  return call

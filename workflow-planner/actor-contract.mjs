@@ -18,7 +18,7 @@ function validFolder(v,npc){
  if(typeof v!=='string'||v.length>700)return false;
  const p=v.split('/');
  if(p.length!==7||!p.every(x=>component.test(x))||p[0]!=='npcs'||p[1]!==npc)return false;
- if(p[2]==='spritesheets')return official.test(p[3])&&actorDirections.includes(p[4])&&['quarter','pixel'].includes(p[5])&&p[6]==='frames';
+ if(p[2]==='spritesheets')return official.test(p[3])&&actorDirections.includes(p[4])&&['quarter','pixel','source'].includes(p[5])&&p[6]==='frames';
  if(!actorDirections.includes(p[6]))return false;
  if(p[2]==='animation-items')return /^animation\.[a-f0-9]{64}$/u.test(p[3])&&p[4]==='assets'&&p[5]==='raw';
  return p[2]==='assets'&&['animation-sequences','animation-alpha','animation-processed-directions','animation-frames'].includes(p[3])&&

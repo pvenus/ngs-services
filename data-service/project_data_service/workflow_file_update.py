@@ -23,7 +23,7 @@ ASSEMBLY_ROOT='canonical-files/binari/cinematics/assemblies'
 TITLE_ROOT='canonical-files/binari/ui/titles'
 SPRITE_ROOT='canonical-files/binari/npcs'
 PLACEMENT_ROOT='canonical-files/binari/cinematics/background-layer-sets'
-SPRITE_BATCH=r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}/spritesheets/request\.official\.[a-f0-9]{64}/(?:n|ne|e|se|s|sw|w|nw)/(?:quarter|pixel)/frames'
+SPRITE_BATCH=r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}/spritesheets/request\.official\.[a-f0-9]{64}/(?:n|ne|e|se|s|sw|w|nw)/(?:quarter|pixel|source)/frames'
 SPRITE_STAGES=('position','reorder','delete-renumber')
 def stage_key(stage):return 'sprite_frames_'+stage.replace('-','_')
 def private_ref(oid,stage):return 'ngs-private:npc-spritesheet/'+oid+'/'+stage
@@ -195,7 +195,7 @@ def sprite_transform_changed(f):
 
 class SpriteSheet:
     def accepts_id(self,mid):
-        return match(mid,SPRITE_BATCH) or type(mid)is str and re.fullmatch(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}/spritesheets/request\.official\.[a-f0-9]{64}/(?:n|ne|e|se|s|sw|w|nw)/(?:quarter/frames/raw|pixel/frames/pixel)-(?:[0-9]|1[0-5])\.png',mid) is not None
+        return match(mid,SPRITE_BATCH) or type(mid)is str and re.fullmatch(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}/spritesheets/request\.official\.[a-f0-9]{64}/(?:n|ne|e|se|s|sw|w|nw)/(?:(?:quarter|source)/frames/raw|pixel/frames/pixel)-(?:[0-9]|1[0-5])\.png',mid) is not None
     def validate(self,content,*,batch=False):
         if batch:
             need(keys(content,('basis','frames')) and type(content['basis'])is list and 1<=len(content['basis'])<=16 and

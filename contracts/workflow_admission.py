@@ -297,7 +297,7 @@ def validate_route_request(request, contract):
   oid=r'request\.official\.[a-f0-9]{64}'
   if (not exact(request,'schemaVersion projectId target expected content') or request['schemaVersion']!='ngs.npc-spritesheet-frame-redraw.v1' or
       not exact(target,'root path kind') or target['root']!='canonical-files/binari/npcs' or target['kind']!='spritesheet' or
-      not matches(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}/spritesheets/'+oid+r'/(?:n|ne|e|se|s|sw|w|nw)/(?:quarter/frames/raw|pixel/frames/pixel)-(?:[0-9]|1[0-5])\.png',target['path']) or
+      not matches(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}/spritesheets/'+oid+r'/(?:n|ne|e|se|s|sw|w|nw)/(?:(?:quarter|source)/frames/raw|pixel/frames/pixel)-(?:[0-9]|1[0-5])\.png',target['path']) or
       not exact(expected,'revision officialRequestId') or type(expected['revision'])is not int or not 1<=expected['revision']<2**53-1 or not matches(oid,expected['officialRequestId']) or
       not exact(content,'sha256 previousSha256 motionPrompt') or not matches(r'[a-f0-9]{64}',content['sha256']) or
       not (content['previousSha256'] is None if target['path'].endswith('-0.png') else matches(r'[a-f0-9]{64}',content['previousSha256']))):fail()
