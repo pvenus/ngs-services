@@ -139,3 +139,21 @@ unchanged predecessor Backend Stack selector and verifies both. Stopped old
 containers/images are retained as rollback assets, not active services. No
 canonical files, image tags, volumes, or old release artifacts are deleted.
 Unproved rollback retains the journal for owner reconciliation, not retry.
+
+### Background detail prop atlas
+
+The background layer Planner registers `background.prop-sheet.upscale` as an
+internal stage, not an independently callable request. It applies to
+`detail-prop-sheet` creation and prop-only replacement, never far replacement.
+The task uses the dedicated upscale resident and depends on the exact
+`prop-sheet` render task. The image resident saves the transparent QHD sheet
+with its own version-scoped receipt; the upscale resident can retry just that
+sheet from the same verified receipt. No task is added per prop.
+
+PDS accepts only a claim bound to that graph and matching Filex receipt.
+Filex accepts the 5120 × 2880 transparent atlas and splits it at the exact
+doubled native cut bounds when publishing the set or replacing its prop
+section. Props have logical placement dimensions and `textureScale:2` for
+their 2× image bytes. Collider coordinates, placement, whole-ground geometry
+and other layer outputs are not doubled. The map-start snapshot carries the
+same scale metadata and verifies physical PNG size separately.

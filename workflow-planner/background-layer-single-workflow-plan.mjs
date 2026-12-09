@@ -62,3 +62,15 @@ export function backgroundDetailJobs(payload,requestId,images,{legacyBatch=false
  return parts.map(([id,role,last],index)=>({id:ids[index],key:'background_layer_render_'+index,
   workerType:'image',dependsOn:ids[index-1]??null,input:{index,id,role,batch:true},resultPath:images[last].image.outputPath}));
 }
+
+export const propAtlasUpscale='background.prop-sheet.upscale';
+export function withPropAtlasUpscale(payload,requestId,jobs){
+ if(payload.depthGroup!=='detail-prop-sheet'||!jobs)return jobs;
+ const at=jobs.findIndex(job=>job.input.id==='prop-sheet');
+ if(at<0)return jobs;
+ const render=jobs[at];
+ return [...jobs.slice(0,at),{...render,resultPath:render.resultPath.replace(/\.json$/u,'-rendered.json')},
+  {id:'workflow.task.'+hash([requestId,propAtlasUpscale,3,'prop-sheet']),key:'background_prop_sheet_upscale',
+   type:propAtlasUpscale,workerType:'upscale',dependsOn:render.id,input:render.input,resultPath:render.resultPath},
+  ...jobs.slice(at+1)];
+}

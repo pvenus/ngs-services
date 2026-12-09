@@ -19,7 +19,7 @@ from project_data_service.workflow_delete_claim import PrivatePlannerClaim
 from test_scope_registry import UnifiedFixture
 
 REPO=Path(__file__).resolve().parents[1]
-WORKERS=REPO.parent/'workers'
+WORKERS=Path(os.environ.get('NGS_LAYER_TEST_WORKERS', REPO.parent/'workers'))
 NODE=('node','--input-type=module','-e')
 MAIN="""
 import {PlannerStore,pollOnce} from './workflow-planner/planner.mjs';
@@ -63,6 +63,14 @@ const rs={call:async(tool,v)=>{
  throw Error(tool);
 }};
 const {runBackgroundLayerImage,nextBackgroundLayerImage}=await import(workerPath);
+const {runBackgroundPropAtlas,backgroundPropAtlasPorts}=await import(new URL('../upscale/background-prop-atlas-worker.mjs',workerPath));
+const upscale=async (officialRequestId,taskId,native,refined)=>{
+ const receipt=await runBackgroundPropAtlas({dbPath,officialRequestId,taskId,signal:new AbortController().signal,ports:backgroundPropAtlasPorts((path,{body})=>call(path,body)),render:async raw=>{
+  assert.deepEqual(raw,readFileSync(fixtureDir+'/'+native+'.png'));
+  return readFileSync(fixtureDir+'/'+refined+'.png');
+ }});
+ assert.equal(receipt.state,'completed',JSON.stringify(receipt));
+};
 let count=0;
 const pds={
  readBackgroundLayer:claim=>call(parentPath+'/read',{claim}),
@@ -87,7 +95,7 @@ async function drive(requestType,payload) {
  const accepted=await pollOnce(store,rs);
  assert.equal(accepted.pollError,false);
  const roles=['original',...payload.layers.map(l=>l.role)];
- const tasks=store.db.prepare('SELECT task_id,task_key,depends_on_task_id FROM workflow_tasks WHERE official_request_id=? ORDER BY length(task_key),task_key').all(parent.officialRequestId);
+ const tasks=store.db.prepare('SELECT task_id,task_key,depends_on_task_id FROM workflow_tasks WHERE official_request_id=? AND worker_type=? ORDER BY length(task_key),task_key').all(parent.officialRequestId,'image');
  assert.equal(tasks.length,roles.length);
  assert.deepEqual(tasks.map(t=>t.depends_on_task_id),[null,...tasks.slice(0,-1).map(t=>(whole||sheet)?tasks[0].task_id:t.task_id)]);
  let original=payload.reference?.sha256,renderCalls=0;
@@ -195,6 +203,13 @@ async function drive(requestType,payload) {
    }});
   assert.equal(output.state,'completed',JSON.stringify(output));
   assert.equal(state().save_started_at,null);
+  if(sheet&&index===3){
+   const task=store.db.prepare("SELECT task_id,depends_on_task_id FROM workflow_tasks WHERE official_request_id=? AND worker_type='upscale'").get(parent.officialRequestId);
+   assert.equal(task.depends_on_task_id,tasks[3].task_id);
+   assert.equal((await pollOnce(store,rs)).pollError,false);
+   assert.equal(inbox.list({status:'completed'}).requests.some(x=>x.officialRequestId===parent.officialRequestId),false);
+   await upscale(parent.officialRequestId,task.task_id,47,55);
+  }
   const checked=await pollOnce(store,rs);
   assert.equal(checked.pollError,false);
   assert.equal(inbox.list({status:'completed'}).requests.some(x=>x.officialRequestId===parent.officialRequestId),index===roles.length-1);
@@ -242,7 +257,7 @@ try{
    const parent=inbox.register({sourceId:'local',requestType:layerUpdateType,idempotencyKey:'fixture-replace-'+section,payload:replace});
    assert.equal(parent.status,'registered');
    assert.equal((await pollOnce(store,rs)).pollError,false);
-   const tasks=store.db.prepare('SELECT task_id,task_input,depends_on_task_id FROM workflow_tasks WHERE official_request_id=? ORDER BY task_key').all(parent.officialRequestId);
+   const tasks=store.db.prepare('SELECT task_id,task_input,depends_on_task_id FROM workflow_tasks WHERE official_request_id=? AND worker_type=? ORDER BY task_key').all(parent.officialRequestId,'image');
    assert.deepEqual(tasks.map(x=>JSON.parse(x.task_input).index),indices);
    assert.ok(tasks.every(x=>x.depends_on_task_id===null));
    for(const [i,task] of tasks.entries()){
@@ -256,6 +271,9 @@ try{
      }});
     assert.equal(output.state,'completed',JSON.stringify(output));
    }
+   const up=store.db.prepare("SELECT task_id,depends_on_task_id FROM workflow_tasks WHERE official_request_id=? AND worker_type='upscale'").get(parent.officialRequestId);
+   assert.equal(Boolean(up),section==='props');
+   if(up){assert.equal(up.depends_on_task_id,tasks[0].task_id);await upscale(parent.officialRequestId,up.task_id,54,56);}
    assert.equal((await pollOnce(store,rs)).pollError,false);
    assert.ok(inbox.list({status:'completed'}).requests.some(x=>x.officialRequestId===parent.officialRequestId));
    const receipt=await ports.publishSet({officialRequestId:parent.officialRequestId});
@@ -513,7 +531,7 @@ class BackgroundLayerFixture(UnifiedFixture):
                     i=slot['index']
                     job=max(0,(i-1)//2) if group=='detail-three' else i
                     row=conn.execute('SELECT status,save_started_at FROM workflow_tasks WHERE official_request_id=? AND task_key=?',
-                                     (slot['parentId'],'background_layer_render_'+str(job))).fetchone()
+                                     (slot['parentId'],'background_prop_sheet_upscale' if slot.get('atlasStage')=='upscale' else 'background_layer_render_'+str(job))).fetchone()
                 live_writer_checks.append(row)
                 self.assertIsNotNone(row)
                 self.assertEqual(row[0],'running')
@@ -541,10 +559,18 @@ class BackgroundLayerFixture(UnifiedFixture):
                 rows.append(b'\0'+line)
             atlas=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(b''.join(rows)))+chunk(b'IEND',b'')
             (self.root/'47.png').write_bytes(atlas)
+            def atlas2(rows):
+                packed=[]
+                for row in rows:
+                    line=b'\0'+b''.join(row[i:i+4]*2 for i in range(1,len(row),4))
+                    packed.extend((line,line))
+                return b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',2*w,2*h,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(b''.join(packed)))+chunk(b'IEND',b'')
+            (self.root/'55.png').write_bytes(atlas2(rows))
             if replace_sheet:
                 (self.root/'52.png').write_bytes(png(52,False))
                 (self.root/'53.png').write_bytes(png(53,True))
                 recolor=b''.join(rows).replace(b'\x80\x40\x20\xff',b'\x81\x41\x21\xff').replace(b'\x40\x50\x30\xff',b'\x41\x51\x31\xff')
+                (self.root/'56.png').write_bytes(atlas2([recolor[y*(4*w+1):(y+1)*(4*w+1)] for y in range(h)]))
                 (self.root/'54.png').write_bytes(b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,6,0,0,0))+chunk(b'IDAT',zlib.compress(recolor))+chunk(b'IEND',b''))
         if detail_mid:
             (self.root/'24.png').write_bytes(png(24,True))
@@ -564,7 +590,7 @@ class BackgroundLayerFixture(UnifiedFixture):
             self.assertEqual(json.loads(result.stdout),{'retired':True})
             self.assertEqual(live_writer_checks,[])
             return
-        self.assertEqual(len(live_writer_checks),(19 if replace_sheet else 16 if prop_sheet else 8 if continuation or two_plate else (17 if detail_mid else 15) if depth_tabs else (20 if vision else 12 if seven else 11) if split_only else 15)-(4 if legacy_seed else 0))
+        self.assertEqual(len(live_writer_checks),(21 if replace_sheet else 17 if prop_sheet else 8 if continuation or two_plate else (17 if detail_mid else 15) if depth_tabs else (20 if vision else 12 if seven else 11) if split_only else 15)-(4 if legacy_seed else 0))
         continuation=continuation or two_plate
         summary=json.loads(result.stdout)
         target=summary['target'];root=self.data/'cinematics'/'background-layer-sets'
@@ -592,6 +618,9 @@ class BackgroundLayerFixture(UnifiedFixture):
                 for layer in detail['placementAssets']:
                     raw=(root/summary['detail']/(layer['sha256']+'.png')).read_bytes()
                     self.assertEqual(hashlib.sha256(raw).hexdigest(),layer['sha256'])
+                    scale=layer.get('textureScale',1)
+                    self.assertEqual(scale,1 if layer['id']=='whole-ground' else 2)
+                    self.assertEqual(struct.unpack_from('>II',raw,16),(layer['width']*scale,layer['height']*scale))
                 self.assertEqual([x['id'] for x in detail['assets']],['original','sky','distant-scenery','prop-sheet'])
                 self.assertEqual(detail['assets'][0]['sha256'],later['assets'][0]['sha256'])
                 if replace_sheet:
@@ -599,7 +628,7 @@ class BackgroundLayerFixture(UnifiedFixture):
                     self.assertEqual([r['count'] for r in summary['replaceReceipts']],[2,1])
                     for asset,fixture in zip(detail['assets'][1:],(52,53,54)):
                         self.assertEqual(asset['sha256'],hashlib.sha256((self.root/f'{fixture}.png').read_bytes()).hexdigest())
-                    for fixture in (17,21,47):
+                    for fixture in (17,21,55):
                         retired=hashlib.sha256((self.root/f'{fixture}.png').read_bytes()).hexdigest()
                         self.assertFalse((root/summary['detail']/(retired+'.png')).exists())
             return

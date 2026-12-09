@@ -42,7 +42,7 @@ test('each later task waits only for the verified original, irrespective of sibl
 });
 
 test('detail replacements only plan and claim their semantic slots',async()=>{
- const {backgroundDetailJobs}=await import('./background-layer-single-workflow-plan.mjs');
+ const {backgroundDetailJobs,withPropAtlasUpscale,propAtlasUpscale}=await import('./background-layer-single-workflow-plan.mjs');
  const {validateLayer,layerUpdateType,layerUpdateSchema,layerCreateType}=await import('./background-layer-envelope.mjs');
  const base={schemaVersion:layerUpdateSchema,projectId:'binari',title:'폐가',scene:'대상만 교체',
   depthGroup:'detail-prop-sheet',expectedRevision:2,targetId:'background.layers.'+'c'.repeat(64),
@@ -55,6 +55,17 @@ test('detail replacements only plan and claim their semantic slots',async()=>{
   const jobs=backgroundDetailJobs(payload,official,images);
   assert.deepEqual(jobs.map(x=>x.input.index),indices);
   assert.ok(jobs.every(j=>j.dependsOn===null&&j.resultPath.includes(payload.targetId)));
+  const planned=withPropAtlasUpscale(payload,official,jobs);
+  if(replaceSection==='far')assert.deepEqual(planned,jobs);
+  else {
+   assert.equal(planned.length,2);
+   assert.equal(planned[0].resultPath,jobs[0].resultPath.replace('.json','-rendered.json'));
+   assert.equal(planned[1].dependsOn,planned[0].id);
+   assert.equal(planned[1].type,propAtlasUpscale);
+   assert.equal(planned[1].workerType,'upscale');
+   assert.equal(planned[1].resultPath,jobs[0].resultPath);
+   assert.deepEqual(planned[1].input,jobs[0].input);
+  }
  }
  for(const payload of [base,{...base,replaceSection:'ground'},{...base,replaceSection:'far',targetId:base.reference.bundleId}])
   assert.throws(()=>validateLayer(layerUpdateType,payload),/BACKGROUND_LAYER_REQUEST_INVALID/);

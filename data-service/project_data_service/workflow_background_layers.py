@@ -5,7 +5,7 @@ from hashlib import sha256
 import json
 import re
 
-from .background_layer_png import inspect_background_layer_png,MAX_BYTES,valid_layer_geometry
+from .background_layer_png import inspect_background_layer_png,MAX_BYTES,PROP_ATLAS_MAX_BYTES,valid_layer_geometry
 from .filex_writer_binding import writer as connect
 from .workflow_framework import Artifact, Route, require_workflow_entry, strict_json
 from .workflow_cinematic_sequence import exact_claim
@@ -26,6 +26,9 @@ MASTER_TITLES={MASTER:'배경(레이어) 디자인 설계',VISION_MASTER:'영안
 VISION_GROUPS=('vision-six','vision-seven')
 ROLES=('original','far','middle','near','occluder')
 TASK='background_layer_render'
+ATLAS_TASK='background.prop-sheet.upscale'
+ATLAS_KEY='background_prop_sheet_upscale'
+ATLAS_STAGE='atlasStage'
 MAX_BODY=4*((MAX_BYTES+2)//3)+16*1024
 FRESH_SLOTS=(('far','far'),('middle','middle'),('near','near'),('sky','far'),
              ('distant-scenery','middle'),('near-backdrop','middle'),('middle-path','middle'),
@@ -88,7 +91,9 @@ def digest(v):return sha256(wire(v)).hexdigest()
 def child_key(parent,index):return 'background.layer.'+digest([CREATE,parent,index])
 def child_id(parent,index):return 'request.official.'+digest(['request.official.v1','local','binari',child_key(parent,index)])
 def bundle_id(parent):return 'background.layers.'+digest([CREATE,parent])
-def result_ref(p):return f'binari/cinematics/background-layer-sets/{p["bundleId"]}/versions/{p["parentId"]}/{p["index"]:02d}-{p["id"]}.json'
+def checkpoint_suffix(p):return '-rendered' if p.get(ATLAS_STAGE)=='render' else ''
+def staged_slot(p):return {k:p[k] for k in (*SLOT_KEYS,ATLAS_STAGE) if k in p}
+def result_ref(p):return f'binari/cinematics/background-layer-sets/{p["bundleId"]}/versions/{p["parentId"]}/{p["index"]:02d}-{p["id"]}{checkpoint_suffix(p)}.json'
 
 
 def planned(db,request_id,types):
@@ -117,7 +122,7 @@ def checked_image(db,request_id):
     return r,t,p
 
 
-def single_graph(db,request_id):
+def single_graph(db,request_id,*,include_atlas_render=False):
     run,parent=planned(db,request_id,(CREATE,UPDATE))
     rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 13',(request_id,)).fetchall()
     desired=[{'id':'original','role':'original','direction':parent['scene']},*parent['layers']]
@@ -134,7 +139,10 @@ def single_graph(db,request_id):
     jobs=(('far','far',2),('middle','middle',4),('near','near',6)) if group=='detail-three' else (
           ('far','far',2),('middle-path','middle',3),('middle-background','middle',4),('middle-props','middle',5),('near','near',7)
           ) if group=='detail-middle-three' and not independent else ()
-    need(len(rows)==(len(replacement) if replacement else len(jobs) if jobs else len(desired)))
+    atlas=[r for r in rows if r['task_type']==ATLAS_TASK]
+    has_atlas=bool(atlas)
+    if has_atlas:need(len(atlas)==1 and group=='detail-prop-sheet' and replacement!=(1,2))
+    need(len(rows)==(len(replacement) if replacement else len(jobs) if jobs else len(desired))+int(has_atlas))
     by_id={r['task_id']:r for r in rows}
     graph=[]
     for i,layer in enumerate(desired):
@@ -155,10 +163,19 @@ def single_graph(db,request_id):
              t['task_input']==wire(input_).decode() and
              t['depends_on_task_id']==predecessor and
              all(t[k] is None for k in t.keys() if k.startswith('depends_on_task_id_')))
-        graph.append((t,{**layer,'index':i,'schemaVersion':SCHEMA[IMAGE],'parentId':request_id,
+        original_task=t
+        is_atlas=has_atlas and i==3
+        if is_atlas:
+            tid_up='workflow.task.'+digest([request_id,ATLAS_TASK,3,'prop-sheet'])
+            t=by_id.get(tid_up)
+            need(t is atlas[0] and t['task_key']==ATLAS_KEY and t['worker_type']=='upscale' and
+                 t['task_input']==wire(input_).decode() and t['depends_on_task_id']==tid and
+                 all(t[k] is None for k in t.keys() if k.startswith('depends_on_task_id_')))
+        graph.append((t,{**layer,**({ATLAS_STAGE:'upscale'} if is_atlas else {}),'index':i,'schemaVersion':SCHEMA[IMAGE],'parentId':request_id,
                       'bundleId':parent.get('targetId',bundle_id(request_id)), 'projectId':'binari',
                       'masterConceptId':VISION_MASTER if parent.get('depthGroup') in VISION_GROUPS else MASTER,'title':parent['title'],
                       **({'aspectRatio':parent['aspectRatio']} if i and 'aspectRatio' in parent else {})}))
+        if is_atlas and include_atlas_render:graph.append((original_task,{**graph[-1][1],ATLAS_STAGE:'render'}))
     return run,graph
 
 
@@ -225,7 +242,7 @@ class WorkflowBackgroundLayers:
             need(design==self.current_pin(request_id))
             return design
 
-    def single_inputs(self,request_id,index):
+    def single_inputs(self,request_id,index,atlas_stage=None):
         with self.planner.snapshot() as db:
             _,graph=single_graph(db,request_id)
             _,parent=planned(db,request_id,(CREATE,UPDATE))
@@ -235,7 +252,7 @@ class WorkflowBackgroundLayers:
             slot=next((x for _,x in graph if x['index']==index),None)
             need(slot is not None)
             pinned=subset[split_source_index('detail-eight' if len(graph)==9 else parent['depthGroup'],index)][1]['sha256'] if index else None
-            return {**slot,'masterSha256':master,'originalSha256':pinned,'previousSha256':pinned,**({'splitGroupInternal':'detail-eight'} if len(graph)==9 else {})}
+            return {**slot,**({ATLAS_STAGE:atlas_stage} if atlas_stage else {}),'masterSha256':master,'originalSha256':pinned,'previousSha256':pinned,**({'splitGroupInternal':'detail-eight'} if len(graph)==9 else {})}
         if is_ground_prop(parent) and index:
             src,proof=self.prior(request_id,0)
             return {**graph[index][1],'masterSha256':master,'originalSha256':proof['sha256'],'previousSha256':proof['sha256']}
@@ -282,7 +299,7 @@ class WorkflowBackgroundLayers:
         return proofs
 
     def reference_bytes(self,source,proof):
-        raw=self.store('source',{k:source[k] for k in SLOT_KEYS})
+        raw=self.store('source',staged_slot(source))
         digest_value=proof['sha256']
         need(raw['receipt']==proof and sha256(base64.b64decode(raw['base64'],validate=True)).hexdigest()==digest_value)
         return {'sha256':digest_value,'assetId':digest_value+'.png','base64':raw['base64']}
@@ -305,7 +322,7 @@ class WorkflowBackgroundLayers:
         return alpha==('opaque' if p['role'] in ('original','far') else 'transparency')
 
     def image_proof(self,p):
-        saved=self.store('result',{k:p[k] for k in SLOT_KEYS},missing=True)
+        saved=self.store('result',staged_slot(p),missing=True)
         if saved is None:raise FileNotFoundError('BACKGROUND_LAYER_RESULT_MISSING')
         m=saved.get('receipt')
         if isinstance(m,dict) and m.get('status')=='skipped':
@@ -319,7 +336,7 @@ class WorkflowBackgroundLayers:
              m['schemaVersion']=='ngs.background-layer-published.v1' and m['status']=='published' and
              m['childKey']==child_key(p['parentId'],p['index']) and all(m[k]==p[k] for k in ('parentId','bundleId','index','masterSha256','originalSha256')) and
              m['path']==result_ref(p) and hs(m['sha256']) and m['sha256']!=p['originalSha256'] and
-             valid_layer_geometry(m['width'],m['height'],p.get('aspectRatio'),native_far=p.get('nativeFar') is True) and self.valid_alpha(p,m['alpha']))
+             valid_layer_geometry(m['width'],m['height'],p.get('aspectRatio'),native_far=p.get('nativeFar') is True,prop_atlas=p.get(ATLAS_STAGE)=='upscale') and self.valid_alpha(p,m['alpha']))
         return m
 
     def prior(self,parent_id,index):
@@ -439,8 +456,16 @@ class WorkflowBackgroundLayers:
                 if op=='reconcile':return {'receipts':[self.image_proof(x) for x in slots]}
                 raise ValueError('BACKGROUND_LAYER_BATCH_OPERATION_INVALID')
             if op=='read':
-                out={'input':{k:v for k,v in inp.items() if k not in ('nativeFar','splitGroupInternal')},'design':self.current_pin(inp['parentId'])}
-                if inp['index']:
+                out={'input':{k:v for k,v in inp.items() if k not in ('nativeFar','splitGroupInternal',ATLAS_STAGE)},'design':self.current_pin(inp['parentId'])}
+                if inp.get(ATLAS_STAGE)=='upscale':
+                    with self.planner.snapshot() as db:
+                        _,graph=single_graph(db,request_id,include_atlas_render=True)
+                        task,slot=next((t,x) for t,x in graph if x.get(ATLAS_STAGE)=='render')
+                    draft={**inp,ATLAS_STAGE:'render'}
+                    need(task['status']=='completed' and task['result_ref']==result_ref(draft))
+                    proof=self.image_proof(draft)
+                    out['reference']={**self.reference_bytes(draft,proof),'width':proof['width'],'height':proof['height']}
+                elif inp['index']:
                     _,owner=self.parent(inp['parentId'])
                     if owner.get('depthGroup') in SPLIT_GROUPS:
                         slot,proof=self.split_source_proofs(owner)[split_source_index(inp.get('splitGroupInternal',owner['depthGroup']),inp['index'])]
@@ -472,7 +497,7 @@ class WorkflowBackgroundLayers:
         def graph(db,request_id):
             row=db.execute('SELECT request_type FROM workflow_runs WHERE official_request_id=?',(request_id,)).fetchone()
             if row is None or row['request_type']==IMAGE:return checked_image(db,request_id)
-            run,tasks=single_graph(db,request_id)
+            run,tasks=single_graph(db,request_id,include_atlas_render=True)
             if run['request_type']==CREATE:
                 parent=strict_json(run['payload'].encode())
                 need('depthGroup' in parent or is_ground_prop(parent))
@@ -488,7 +513,7 @@ class WorkflowBackgroundLayers:
                 yield claim,(request_id,[self.single_inputs(request_id,x['index']) for x in inp],None)
                 return
             if inp['parentId']==request_id:
-                inp=self.single_inputs(request_id,inp['index'])
+                inp=self.single_inputs(request_id,inp['index'],inp.get(ATLAS_STAGE))
                 if inp['index']==0:
                     _,parent=self.parent(request_id)
                     if 'reference' in parent:reuse=parent
@@ -527,7 +552,7 @@ class WorkflowBackgroundLayers:
             slot={k:inp[k] for k in (*SLOT_KEYS,'role','masterSha256','originalSha256')}
             return (slot if inp['id']=='whole-props' else {**slot,'splitReference':parent['reference'],'splitGroup':'detail-eight'}),inp,data
         need(exact(data,('base64','sha256')) and hs(data['sha256']) and
-            type(data['base64'])is str and 0<len(data['base64'])<=4*((MAX_BYTES+2)//3))
+            type(data['base64'])is str and 0<len(data['base64'])<=4*(((PROP_ATLAS_MAX_BYTES if inp.get(ATLAS_STAGE)=='upscale' else MAX_BYTES)+2)//3))
         raw=base64.b64decode(data['base64'],validate=True)
         stage_source=self.parent(inp['parentId'])[1].get('sceneReference') if inp['index']==0 and not reuse else None
         need(sha256(raw).hexdigest()==data['sha256'] and data['sha256']!=inp['originalSha256'] and
@@ -535,9 +560,9 @@ class WorkflowBackgroundLayers:
              (not reuse or self.shared_reference(reuse)['sha256']==data['sha256']))
         if inp['index'] in (2,3) and any(f(self.parent(inp['parentId'])[1]) for f in (is_fresh,is_staged)):
             need(all(data['sha256']!=self.prior(inp['parentId'],j)[1]['sha256'] for j in range(1,inp['index'])))
-        if not self.valid_alpha(inp, inspect_background_layer_png(raw,inp.get('aspectRatio'),native_far=inp.get('nativeFar') is True)['alpha']):
+        if not self.valid_alpha(inp, inspect_background_layer_png(raw,inp.get('aspectRatio'),native_far=inp.get('nativeFar') is True,prop_atlas=inp.get(ATLAS_STAGE)=='upscale')['alpha']):
             raise ValueError('BACKGROUND_LAYER_ALPHA_MISMATCH')
-        slot={k:inp[k] for k in (*SLOT_KEYS,'role','masterSha256','originalSha256','aspectRatio') if k in inp}
+        slot={k:inp[k] for k in (*SLOT_KEYS,'role','masterSha256','originalSha256','aspectRatio',ATLAS_STAGE) if k in inp}
         if inp['index']:
             _,parent=self.parent(inp['parentId'])
             if is_fresh(parent) and inp['index']>=4:
@@ -583,7 +608,7 @@ WORKFLOW_ROUTES=(
         {'capability':CAP,'createEnabled':bool(ready),'updateEnabled':bool(ready),
          **({'regenerateEnabled':True,'detailSplitEnabled':True,'replaceEnabled':True} if ready else {}),
          **({'visionEnabled':True} if ready and ready['visionEnabled'] else {})})),
-    ((PATH+'/publish',),Route(_SERVICE,'POST',_ERRORS,limit=2*MAX_BODY,
+    ((PATH+'/publish',),Route(_SERVICE,'POST',_ERRORS,limit=max(2*MAX_BODY,4*((PROP_ATLAS_MAX_BYTES+2)//3)+16*1024),
         artifact=Artifact(WRITER+'/publish',WorkflowBackgroundLayers.publication_claim,
                           WorkflowBackgroundLayers.prepare_publication,
                           WorkflowBackgroundLayers.persist_publication,

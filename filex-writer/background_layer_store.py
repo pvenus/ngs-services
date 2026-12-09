@@ -8,7 +8,7 @@ import time
 
 import struct
 from media_validation import _png
-from background_layer_png import inspect_background_layer_png, MAX_BYTES, RATIO_WIDTH, verify_adaptive_pixels, split_background_prop_sheet
+from background_layer_png import inspect_background_layer_png, MAX_BYTES, PROP_ATLAS_MAX_BYTES, RATIO_WIDTH, verify_adaptive_pixels, split_background_prop_sheet, verify_prop_atlas_alpha
 from server import Conflict
 
 ROUTE = '/v1/workflow/background-layers'
@@ -59,7 +59,19 @@ def layer_id(v):
 
 
 def slot_path(v):
-    return f'{BASE}/{v["bundleId"]}/versions/{v["parentId"]}/{v["index"]:02d}-{v["id"]}.json'
+    suffix='-rendered' if v.get('atlasStage')=='render' else ''
+    return f'{BASE}/{v["bundleId"]}/versions/{v["parentId"]}/{v["index"]:02d}-{v["id"]}{suffix}.json'
+
+def rendered_path(slot):
+    return slot_path({**slot,'atlasStage':'render'}).removesuffix('.json')+'.png'
+
+def detail_prop_pieces(store,bundle,parent,digest_value):
+    slot={'bundleId':bundle,'parentId':parent,'index':3,'id':'prop-sheet'}
+    saved,atlas=read_image(store,slot)
+    need(saved['receipt']['sha256']==digest_value)
+    upscale=saved.get('atlasStage')=='upscale'
+    native=read_image(store,{**slot,'atlasStage':'render'})[1] if upscale else None
+    return upscale,list(split_background_prop_sheet(atlas,native=native))
 
 
 def asset_path(bundle_id, digest_value):
@@ -98,7 +110,7 @@ def save_immutable(store, rel, value):
 
 
 def read_asset(store, bundle_id, digest_value):
-    raw = store._read(store.layout_path(asset_path(bundle_id, digest_value)), MAX_BYTES)
+    raw = store._read(store.layout_path(asset_path(bundle_id, digest_value)), PROP_ATLAS_MAX_BYTES)
     need(sha(raw) == digest_value)
     return raw
 
@@ -110,10 +122,10 @@ def valid_pin(row):
             0 < len(row['markdown'].encode()) <= 24000 and sha(row['markdown'].encode()) == row['sha256'])
 
 
-def decode_png(b64):
-    need(type(b64) is str and 0 < len(b64) <= 4*((MAX_BYTES+2)//3))
+def decode_png(b64,limit=MAX_BYTES):
+    need(type(b64) is str and 0 < len(b64) <= 4*((limit+2)//3))
     raw = base64.b64decode(b64, validate=True)
-    need(len(raw) <= MAX_BYTES)
+    need(len(raw) <= limit)
     return raw
 
 
@@ -149,8 +161,14 @@ def read_image(store, slot):
          receipt['index'] == slot['index'] and receipt['bundleId'] == slot['bundleId'] and
          receipt['parentId'] == slot['parentId'] and digest(receipt['sha256']) and
          receipt['childKey'] == child_key(slot['parentId'], slot['index']))
-    raw = read_asset(store, slot['bundleId'], receipt['sha256'])
-    info = inspect_background_layer_png(raw,saved.get('aspectRatio'),native_far=saved.get('nativeFar') is True)
+    stage=saved.get('atlasStage')
+    need(slot.get('atlasStage',stage)==stage)
+    if stage=='render':
+        raw=store._read(store.layout_path(rendered_path(slot)),MAX_BYTES)
+        need(sha(raw)==receipt['sha256'])
+    else:
+        raw = read_asset(store, slot['bundleId'], receipt['sha256'])
+    info = inspect_background_layer_png(raw,saved.get('aspectRatio'),native_far=saved.get('nativeFar') is True,prop_atlas=stage=='upscale')
     need(slot.get('aspectRatio',saved.get('aspectRatio'))==saved.get('aspectRatio'))
     need(saved['bytes'] == len(raw) and exact(info, ('width', 'height', 'alpha', 'hasVisiblePixels')) and
          all(info[k] == receipt[k] for k in ('width', 'height', 'alpha')))
@@ -258,6 +276,8 @@ def publish_image(store, packet):
     if source_slot is not None:keys=(*keys,'sourceSlot')
     native_far=type(slot) is dict and 'nativeFar' in slot
     if native_far:keys=(*keys,'nativeFar')
+    stage=slot.get('atlasStage') if type(slot) is dict else None
+    if stage is not None:keys=(*keys,'atlasStage')
     skipped=exact(packet,('slot','skipped')) and packet['skipped'] in ('no_architecture','no_nature','no_props')
     need((skipped or exact(packet, ('slot','base64'))) and slot_valid(slot) and
          exact(slot,(*keys,'aspectRatio') if ratio is not None else keys) and
@@ -265,6 +285,9 @@ def publish_image(store, packet):
          slot['role'] in ROLES and digest(slot['masterSha256']) and
          (slot['id']=='original' and slot['role']=='original' and slot['originalSha256'] is None if slot['index']==0
           else slot['id']!='original' and slot['role']!='original' and digest(slot['originalSha256'])))
+    if stage is not None:
+        need(stage in ('render','upscale') and group=='detail-prop-sheet' and (slot['index'],slot['id'],slot['role'])==(3,'prop-sheet','near')
+             and not skipped and ratio is None and not native_far and source_slot is None)
     need(not native_far or (slot['nativeFar'] is True and type(source_slot) is int and source_slot==1 and
          not split and ratio is None and slot['index'] in (4,5,6) and
          (slot['id'],slot['role'])==FRESH_SLOTS[slot['index']-1]))
@@ -309,21 +332,28 @@ def publish_image(store, packet):
         saved={'receipt':receipt,'role':slot['role']}
         save_immutable(store,slot_path(slot),saved)
         return saved
-    raw = decode_png(packet['base64'])
-    info = inspect_background_layer_png(raw,ratio,native_far=native_far)
+    raw = decode_png(packet['base64'],PROP_ATLAS_MAX_BYTES if stage=='upscale' else MAX_BYTES)
+    info = inspect_background_layer_png(raw,ratio,native_far=native_far,prop_atlas=stage=='upscale')
+    if stage=='render':
+        tuple(split_background_prop_sheet(raw,validate_only=True))
+    if stage=='upscale':
+        checkpoint,native=read_image(store,{**slot,'atlasStage':'render'})
+        need(checkpoint['receipt']['originalSha256']==slot['originalSha256'] and
+             checkpoint['receipt']['masterSha256']==slot['masterSha256'])
+        verify_prop_atlas_alpha(native,raw)
     flex_alpha=slot['id']=='middle-props' and slot['role']=='middle' and group not in ('vision-six','vision-seven') and (split or source_slot==2)
     expected_alpha=('opaque','transparency') if flex_alpha else (('opaque',) if slot['role'] in ('original','far') else ('transparency',))
     need(info['alpha'] in expected_alpha)
     receipt = receipt_for(slot, raw, info)
     need(receipt['sha256'] != slot['originalSha256'])
     saved = {'receipt':receipt,'bytes':len(raw),'role':slot['role'],**({'aspectRatio':ratio} if ratio is not None else {}),
-             **({'nativeFar':True} if native_far else {}), **({'replaceSection':section} if replacement else {})}
-    path = asset_path(slot['bundleId'], receipt['sha256'])
+             **({'nativeFar':True} if native_far else {}), **({'replaceSection':section} if replacement else {}),**({'atlasStage':stage} if stage else {})}
+    path = rendered_path(slot) if stage=='render' else asset_path(slot['bundleId'], receipt['sha256'])
     prior = load(store, slot_path(slot), 4096)
     if prior is not None and prior != saved:
         raise Conflict('BACKGROUND_LAYER_IMMUTABLE_CONFLICT')
     try:
-        need(read_asset(store,slot['bundleId'],receipt['sha256'])==raw)
+        need(store._read(store.layout_path(path),PROP_ATLAS_MAX_BYTES)==raw)
     except FileNotFoundError:
         store.write(store.layout_path(path),raw)
     save_immutable(store, slot_path(slot), saved)
@@ -409,9 +439,9 @@ def publish_set(store,packet):
         elif split_pins and group!='detail-prop-sheet':row['sourceDepthSha256']=dict(zip(('far','middle','near'),split_pins[1:]))
         if group=='detail-prop-sheet':
             ground = read_asset(store, reference['bundleId'], split_pins[2])
-            atlas = read_asset(store, row['id'], assets[-1]['sha256'])
+            upscaled,prop_pieces=detail_prop_pieces(store,row['id'],packet['parentId'],assets[-1]['sha256'])
             gw, gh = struct.unpack_from('>II', ground, 16)
-            pieces = [('whole-ground', ground, gw, gh), *split_background_prop_sheet(atlas)]
+            pieces = [('whole-ground', ground, gw, gh), *prop_pieces]
             row['placementAssets'] = []
             for name, image, width, height in pieces:
                 md = sha(image)
@@ -419,7 +449,7 @@ def publish_set(store,packet):
                     need(read_asset(store, row['id'], md) == image)
                 except FileNotFoundError:
                     store.write(store.layout_path(asset_path(row['id'], md)), image)
-                row['placementAssets'].append({'id':name,'sha256':md,'bytes':len(image),'width':width,'height':height})
+                row['placementAssets'].append({'id':name,'sha256':md,'bytes':len(image),'width':width,'height':height,**({'textureScale':2} if upscaled and name!='whole-ground' else {})})
         if group=='split-seven-far':
             # Archive the common far source in this bundle but never make it a renderable slot.
             # This stays available even if the upstream set is subsequently archived.
@@ -587,7 +617,10 @@ def call(store, operation, packet):
                 assert_bundle_live(store,slot.get('bundleId'))
             return publish_image(store,packet)
         if operation in ('result','source'):
-            need(exact(packet,('bundleId','parentId','index','id')) and slot_valid(packet))
+            keys=('bundleId','parentId','index','id')
+            stage=packet.get('atlasStage')
+            need(exact(packet,(*keys,'atlasStage') if stage else keys) and slot_valid(packet) and
+                 (stage is None or stage in ('render','upscale') and (packet['index'],packet['id'])==(3,'prop-sheet')))
             row,raw=read_image(store,packet)
             if operation=='result':return row
             if raw is None:raise FileNotFoundError('BACKGROUND_LAYER_RESULT_MISSING')
@@ -790,7 +823,7 @@ def _placement_verify_assets(store, row, assets):
         _placement_need(len(raw) == member['bytes'])
         if 'heightBand' in asset:
             b=asset['heightBand']
-            width,height=struct.unpack_from('>II',raw,16)
+            width,height=member['width'],member['height']
             _placement_need(b['end']<=height and b.get('right',width)<=width)
 
 
@@ -979,8 +1012,7 @@ def publish_detail_replacement(store,packet):
         old={previous_assets[a]['sha256'] for a in replacements}
         placement=current['placementAssets']
         if section=='props':
-            raw=read_asset(store,bid,replacements['prop-sheet']['sha256'])
-            pieces=list(split_background_prop_sheet(raw))
+            upscaled,pieces=detail_prop_pieces(store,bid,parent,replacements['prop-sheet']['sha256'])
             need({k for k,_,_,_ in pieces}==set(REPLACEMENT_PROPS) and len(pieces)==len(REPLACEMENT_PROPS))
             updated={}
             for name,image,width,height in pieces:
@@ -989,7 +1021,7 @@ def publish_detail_replacement(store,packet):
                     need(read_asset(store,bid,md)==image)
                 except FileNotFoundError:
                     store.write(store.layout_path(asset_path(bid,md)),image)
-                updated[name]={'id':name,'sha256':md,'bytes':len(image),'width':width,'height':height}
+                updated[name]={'id':name,'sha256':md,'bytes':len(image),'width':width,'height':height,**({'textureScale':2} if upscaled else {})}
             old.update(previous_placement[k]['sha256'] for k in REPLACEMENT_PROPS)
             placement=[updated.get(a['id'],a) for a in current['placementAssets']]
         by_direction={a['id']:a for a in layers}
@@ -1095,7 +1127,7 @@ def map_start_capture(store, pin):
         map_start_need(f and a['sha256']==f['sha256'])
         raw=read_asset(store,bid,f['sha256'])
         width=int.from_bytes(raw[16:20],'big');height=int.from_bytes(raw[20:24],'big')
-        map_start_need(raw[:8]==b'\x89PNG\r\n\x1a\n' and width==f['width'] and height==f['height'] and len(raw)==f['bytes'])
+        map_start_need(raw[:8]==b'\x89PNG\r\n\x1a\n' and width==f['width']*f.get('textureScale',1) and height==f['height']*f.get('textureScale',1) and len(raw)==f['bytes'])
         dst=store.layout_path(f"{MAP_START_ASSETS}/{f['sha256']}.png")
         try:
             old=store._read(dst,f['bytes'])
@@ -1103,7 +1135,7 @@ def map_start_capture(store, pin):
             store.write(dst,raw)
         else:
             map_start_need(sha(old)==f['sha256'])
-        files.append({k:f[k] for k in ('id','sha256','width','height','bytes')})
+        files.append({k:f[k] for k in ('id','sha256','width','height','bytes','textureScale') if k in f})
     return {'binding':pin,'placement':head,'set':{**{k:row[k] for k in ('id','revision','officialRequestId','depthGroup')},
            'assets':files,'placementAssets':[]},'title':row['title']}
 

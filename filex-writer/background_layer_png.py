@@ -9,12 +9,14 @@ from media_validation import _png
 QHD = (2560, 1440)
 RATIO_WIDTH = {"2:1":2,"3:1":3,"4:1":4}
 
-def valid_layer_geometry(width,height,aspect_ratio=None,*,native_far=False):
+def valid_layer_geometry(width,height,aspect_ratio=None,*,native_far=False,prop_atlas=False):
+    if prop_atlas:return aspect_ratio is None and not native_far and (width,height)==(5120,2880)
     if native_far:
         return aspect_ratio is None and 128<=width<=4096 and 64<=height<=2160 and width>=height and width*height<=8388608
     if aspect_ratio is None:return (width,height)==QHD
     return aspect_ratio in RATIO_WIDTH and 128<=width<=4096 and 64<=height<=2160 and width==RATIO_WIDTH[aspect_ratio]*height
 MAX_BYTES = 16 * 1024 * 1024
+PROP_ATLAS_MAX_BYTES = 64 * 1024 * 1024
 INVALID = 'BACKGROUND_LAYER_PUBLISH_PNG_INVALID'
 
 
@@ -50,12 +52,12 @@ def _alpha_state(rows, width, height):
     return 'invalid' if translucent else 'opaque'
 
 
-def inspect_background_layer_png(data,aspect_ratio=None,*,native_far=False):
+def inspect_background_layer_png(data,aspect_ratio=None,*,native_far=False,prop_atlas=False):
     """Use decoded samples: require a visible image and (for layers) real empty coverage."""
     try:
-        if type(data) is not bytes or not 57 <= len(data) <= MAX_BYTES:
+        if type(data) is not bytes or not 57 <= len(data) <= (PROP_ATLAS_MAX_BYTES if prop_atlas else MAX_BYTES):
             raise ValueError(INVALID)
-        if not valid_layer_geometry(*struct.unpack_from('>II', data, 16),aspect_ratio,native_far=native_far):
+        if not valid_layer_geometry(*struct.unpack_from('>II', data, 16),aspect_ratio,native_far=native_far,prop_atlas=prop_atlas):
             raise ValueError(INVALID)
         width, height, depth, color, chunks, raw = _png(data, with_scanlines=True)
         if depth != 8 or color not in (2, 6) or any(k in chunks for k in (b'tRNS', b'acTL', b'fcTL', b'fdAT')):
@@ -140,9 +142,26 @@ def verify_adaptive_pixels(value,read):
 PROP_PART_IDS = ('scene-props', 'left-foreground-props', 'right-foreground-props')
 
 
-def split_background_prop_sheet(data):
-    width, height, rows = decode_adaptive_pixels(data)
-    alpha = [row[3::4] for row in rows]
+def verify_prop_atlas_alpha(native,upscaled):
+    width,height,source=decode_adaptive_pixels(native)
+    w,h,target=decode_adaptive_pixels(upscaled)
+    if (w,h)!=(2*width,2*height):
+        raise ValueError('BACKGROUND_PROP_SHEET_GEOMETRY')
+    for y,row in enumerate(source):
+        mask=row[3::4]
+        doubled=bytearray(2*width)
+        doubled[0::2]=doubled[1::2]=mask
+        if target[2*y][3::4]!=doubled or target[2*y+1][3::4]!=doubled:
+            raise ValueError('BACKGROUND_PROP_SHEET_ALPHA_GEOMETRY')
+
+
+def split_background_prop_sheet(data,*,native=None,validate_only=False):
+    actual_width, actual_height, rows = decode_adaptive_pixels(data)
+    width, height, layout = decode_adaptive_pixels(native) if native is not None else (actual_width, actual_height, rows)
+    scale = 2 if native is not None else 1
+    if (actual_width,actual_height)!=(width*scale,height*scale):
+        raise ValueError('BACKGROUND_PROP_SHEET_GEOMETRY')
+    alpha = [row[3::4] for row in layout]
 
     def gutter(occupied):
         left = occupied.index(True)
@@ -194,9 +213,10 @@ def split_background_prop_sheet(data):
         w, h = right - left, bottom - top
         if min(w, h) < 8:
             raise ValueError('BACKGROUND_PROP_SHEET_CLUSTER_MISSING')
-        raw = b''.join(b'\0' + row[4 * left:4 * right] for row in rows[top:bottom])
-        png = data[:8] + pack(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 6, 0, 0, 0)) + b''.join(color_chunks) + pack(b'IDAT', zlib.compress(raw)) + pack(b'IEND', b'')
-        if len(png) > MAX_BYTES:
+        if validate_only:continue
+        raw = b''.join(b'\0' + row[4 * left * scale:4 * right * scale] for row in rows[top * scale:bottom * scale])
+        png = data[:8] + pack(b'IHDR', struct.pack('>IIBBBBB', w*scale, h*scale, 8, 6, 0, 0, 0)) + b''.join(color_chunks) + pack(b'IDAT', zlib.compress(raw)) + pack(b'IEND', b'')
+        if len(png) > (PROP_ATLAS_MAX_BYTES if native is not None else MAX_BYTES):
             raise ValueError('BACKGROUND_PROP_SHEET_PART_SIZE')
         yield part, png, w, h
 
