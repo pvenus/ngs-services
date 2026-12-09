@@ -212,7 +212,7 @@ s.acknowledge(oid);s.close();"""
   self.call('/v1/scopes/concept/workflow/npc-spritesheet/result','concept',{'npcId':who,'officialRequestId':oid},status=404)
 
 
- def test_v2v_claim_samples_both_endpoints_and_publishes_only_after_both_same_direction_halves(self):
+ def test_v2v_claim_samples_both_endpoints_and_publishes_only_after_same_direction_upscale(self):
   who='npc.v2v-fixture'; oid='request.official.'+'1'*64; iid='animation.'+'2'*64
   rid=self.data/'npcs'/who
   plate=png(b'\x03\x08\x18\xff',8,12)
@@ -272,26 +272,29 @@ s.acknowledge(oid);s.close();"""
     with self.assertRaises(ValueError):svc.operate('asset',{'claim':c,'frameIndex':1})
    final=claim(d,'assemble')
    request_pngs=[png(bytes([i,20,33,255]),512,512) for i in range(16)]
-   artifact={'variant':'quarter','width':512,'height':512,'columns':4,'rows':4,'frameCount':16,'sourceWidth':2048,'sourceHeight':2048,
+   base_sheet=png(b'\x11\x16\x21\xff',1024,1024)
+   artifact={'sourceSheet':{'width':1024,'height':1024,**frame(base_sheet)},'variant':'quarter','width':512,'height':512,'columns':4,'rows':4,'frameCount':16,'sourceWidth':2048,'sourceHeight':2048,
              'frames':[frame(data) for data in request_pngs]}
    command={'claim':final,'referenceSha256':sha(plate),'artifacts':[artifact]}
    with self.assertRaises(ValueError):svc.operate('publish',command)
    complete(c,'sprite.transient.'+'f'*64)
-   front=claim(d,'front')
+   front=claim(d,'render-sheet')
    with self.assertRaises(ValueError):svc.operate('read',{'claim':front})
    complete(front,'sprite.transient.'+'a'*64)
    with self.assertRaises(ValueError):svc.operate('publish',command)
    if d=='nw':
     with sqlite3.connect(db) as conn:
-     other=conn.execute("SELECT task_id FROM workflow_tasks WHERE task_key='npc_spritesheet_n_quarter_back'").fetchone()[0]
-     exact=conn.execute('SELECT depends_on_task_id_2 FROM workflow_tasks WHERE task_id=?',(final['taskId'],)).fetchone()[0]
-     conn.execute('UPDATE workflow_tasks SET depends_on_task_id_2=? WHERE task_id=?',(other,final['taskId']))
+     other=conn.execute("SELECT task_id FROM workflow_tasks WHERE task_key='npc_spritesheet_n_quarter_upscale-sheet'").fetchone()[0]
+     exact=conn.execute('SELECT depends_on_task_id FROM workflow_tasks WHERE task_id=?',(final['taskId'],)).fetchone()[0]
+     conn.execute('UPDATE workflow_tasks SET depends_on_task_id=? WHERE task_id=?',(other,final['taskId']))
     with self.assertRaises(ValueError):svc.operate('publish',command)
-    with sqlite3.connect(db) as conn:conn.execute('UPDATE workflow_tasks SET depends_on_task_id_2=? WHERE task_id=?',(exact,final['taskId']))
-   complete(claim(d,'back'),'sprite.transient.'+'b'*64)
+    with sqlite3.connect(db) as conn:conn.execute('UPDATE workflow_tasks SET depends_on_task_id=? WHERE task_id=?',(exact,final['taskId']))
+   complete(claim(d,'upscale-sheet'),'sprite.transient.'+'b'*64)
    result=svc.operate('publish',command)
    m=json.loads((rid/f'spritesheets/{oid}/{d}/quarter/metadata.json').read_bytes())
    self.assertEqual(m['v2vItemId'],iid)
+   self.assertEqual(m['artifacts']['quarter']['sourceSheet']['sha256'],sha(base_sheet))
+   self.assertEqual((rid/f'spritesheets/{oid}/{d}/quarter/source-sheet.png').read_bytes(),base_sheet)
    self.assertNotIn('motionPrompt',m)
    self.assertNotIn('upscaleFactor',m['artifacts']['quarter'])
    self.assertNotIn('scaleLevels',m['artifacts']['quarter'])
@@ -320,17 +323,19 @@ s.acknowledge(oid);s.close();"""
   c=scoped_claim('prepare')
   self.assertEqual(svc.operate('read',{'claim':c})['v2vItemId'],iid)
   complete(c,'sprite.transient.'+'f'*64)
-  complete(scoped_claim('front'),'sprite.transient.'+'a'*64)
-  complete(scoped_claim('back'),'sprite.transient.'+'b'*64)
+  complete(scoped_claim('render-sheet'),'sprite.transient.'+'a'*64)
+  complete(scoped_claim('upscale-sheet'),'sprite.transient.'+'b'*64)
   final=scoped_claim('assemble')
   new_frames=[png(bytes([i,55,33,255]),512,512) for i in range(16)]
-  cmd={'claim':final,'referenceSha256':sha(plate),'artifacts':[{**artifact,'frames':[frame(b) for b in new_frames]}]}
+  new_base=png(b'\x19\x24\x30\xff',1024,1024)
+  cmd={'claim':final,'referenceSha256':sha(plate),'artifacts':[{**artifact,'sourceSheet':{'width':1024,'height':1024,**frame(new_base)},'frames':[frame(b) for b in new_frames]}]}
   expected={'ok':True,'resultRef':resultref(original_oid,who,d,'quarter')}
   self.assertEqual(svc.operate('publish',cmd),expected)
   self.assertEqual(svc.operate('publish',cmd),expected)
   complete(final,expected['resultRef'])
   self.assertEqual(svc.operate('result',{'officialRequestId':oid}),{'ok':True,'resultRef':resultref(original_oid,who)})
   self.assertEqual((target/'frames/raw-0.png').read_bytes(),new_frames[0])
+  self.assertEqual((target/'source-sheet.png').read_bytes(),new_base)
   self.assertEqual((other/'metadata.json').read_bytes(),neighbor)
   self.assertFalse((rid/f'spritesheets/{oid}').exists())
   stale_target={'itemId':original_oid,'direction':d,'variant':'quarter','basis':scoped['expectedFrameSha256']}
@@ -347,6 +352,9 @@ s.acknowledge(oid);s.close();"""
   source=rid/f'spritesheets/{oid}/{d}/quarter'
   meta=source/'metadata.json'
   original=json.loads(meta.read_bytes())
+  # Model an already-published historical sheet, the sole source allowed for the separate upgrade.
+  original['artifacts']['quarter'].pop('sourceSheet')
+  (source/'source-sheet.png').unlink()
   edited=png(bytes([11,17,20,255]),512,512)
   (source/'frames'/'raw-0.png').write_bytes(edited)
   original['artifacts']['quarter']['frames'][0]={'bytes':len(edited),'sha256':sha(edited),
@@ -384,6 +392,7 @@ s.acknowledge(oid);s.close();"""
   meta.write_bytes(source_before)
   output=png(bytes([31,29,27,255]),1024,1024)
   new_artifact=dict(artifact,frames=[frame(output)]*16,width=1024,height=1024,upscaleFactor=2)
+  new_artifact.pop("sourceSheet")
   pub=up.operate('publish',{**args,'artifact':new_artifact})
   new=rid/f'spritesheets/{upscale_oid}/{d}/quarter'
   self.assertEqual(meta.read_bytes(),source_before)

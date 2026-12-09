@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {canonical,sha} from './envelope.mjs';
 import {buildPlan,PlannerStore} from './planner.mjs';
 import {validateOfficialSubmit,validateVerifiedSpaceSubmit} from '../request-service/request-envelope.mjs';
-import {spriteType,spriteSchema,spriteTask,spriteFinish,spritePixel,spriteUpscale,spritePrepare,spriteHalf,spriteAssemble,spriteKey,spriteDirections,spriteResultRef,spriteUpscaleType,spriteUpscaleSchema,spriteUpscaleKey} from './npc-spritesheet-contract.mjs';
+import {spriteType,spriteSchema,spriteTask,spriteFinish,spritePixel,spriteUpscale,spritePrepare,spriteSheet,spriteSheetUpscale,spriteAssemble,spriteKey,spriteDirections,spriteResultRef,spriteUpscaleType,spriteUpscaleSchema,spriteUpscaleKey} from './npc-spritesheet-contract.mjs';
 const payload={schemaVersion:spriteSchema,projectId:'binari',npcId:'npc.fixture',name:'달리는 서진',portraitName:'named-combat',variants:['quarter','pixel'],motionPrompt:'Move once.\nFixed camera.'};
 const cmd={sourceId:'local',requestType:spriteType,idempotencyKey:'sprite-fixture',payload};
 const officialRequestId='request.official.'+'a'.repeat(64);
@@ -106,25 +106,25 @@ test('formal V2V planning yields eight independent four-task lanes',()=>{
  const complete=(id,ref)=>store.db.prepare("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE task_id=?").run(ref,id);
  const privateRef='sprite.transient.'+'f'.repeat(64);
  for(const [i,d] of spriteDirections.entries()){
-  const [prep,front,back,finish]=jobs.slice(i*4,i*4+4);
+  const [prep,render,upscale,finish]=jobs.slice(i*4,i*4+4);
   const input={...v2v,direction:d,variant:'quarter'};
-  assert.deepEqual([prep,front,back,finish].map(t=>t.key),['prepare','front','back','assemble'].map(stage=>spriteKey(d,'quarter',stage)));
-  assert.deepEqual([prep,front,back,finish].map(t=>t.type),[spritePrepare,spriteHalf,spriteHalf,spriteAssemble]);
-  assert.deepEqual([prep,front,back,finish].map(t=>t.workerType),['postprocess','image','image','postprocess']);
-  assert.deepEqual([prep,front,back,finish].map(t=>t.input),[input,{...input,motionHalf:'front'},{...input,motionHalf:'back'},input]);
-  assert.deepEqual([prep,front,back,finish].map(t=>t.dependsOn),[null,prep.id,prep.id,front.id]);
-  assert.deepEqual(finish.additionalDependencies,[back.id]);
-  assert.equal(store.db.prepare('SELECT depends_on_task_id_2 id FROM workflow_tasks WHERE task_id=?').get(finish.id).id,back.id);
-  complete(prep.id,privateRef);complete(front.id,privateRef);
+  assert.deepEqual([prep,render,upscale,finish].map(t=>t.key),['prepare','render-sheet','upscale-sheet','assemble'].map(stage=>spriteKey(d,'quarter',stage)));
+  assert.deepEqual([prep,render,upscale,finish].map(t=>t.type),[spritePrepare,spriteSheet,spriteSheetUpscale,spriteAssemble]);
+  assert.deepEqual([prep,render,upscale,finish].map(t=>t.workerType),['postprocess','image','upscale','postprocess']);
+  assert.deepEqual([prep,render,upscale,finish].map(t=>t.input),[input,input,input,input]);
+  assert.deepEqual([prep,render,upscale,finish].map(t=>t.dependsOn),[null,prep.id,render.id,upscale.id]);
+  assert.deepEqual(finish.additionalDependencies,undefined);
+  assert.equal(store.db.prepare('SELECT depends_on_task_id_2 id FROM workflow_tasks WHERE task_id=?').get(finish.id).id,null);
+  complete(prep.id,privateRef);complete(render.id,privateRef);
   if(d==='nw'){
-   store.db.prepare("UPDATE workflow_tasks SET status='failed',retry_count=retry_limit WHERE task_id=?").run(back.id);
+   store.db.prepare("UPDATE workflow_tasks SET status='failed',retry_count=retry_limit WHERE task_id=?").run(upscale.id);
    assert.equal(store.terminalReady().length,0);
    assert.equal(store.terminalFailures().length,1);
-   store.db.prepare("UPDATE workflow_tasks SET status='pending',retry_count=0 WHERE task_id=?").run(back.id);
-   assert.equal(store.db.prepare('SELECT status FROM workflow_tasks WHERE task_id=?').get(front.id).status,'completed');
+   store.db.prepare("UPDATE workflow_tasks SET status='pending',retry_count=0 WHERE task_id=?").run(upscale.id);
+   assert.equal(store.db.prepare('SELECT status FROM workflow_tasks WHERE task_id=?').get(render.id).status,'completed');
    assert.equal(store.terminalFailures().length,0);
   }
-  complete(back.id,privateRef);
+  complete(upscale.id,privateRef);
   complete(finish.id,spriteResultRef(v2v.npcId,officialRequestId,d,'quarter'));
  }
  assert.equal(store.terminalReady().length,1);
@@ -220,5 +220,20 @@ test('one official request is the exact same directional subgraph for portrait a
   assert.deepEqual(plan(selected),plan(full).filter(t=>t.input.direction==='nw'));
   assert.equal(plan(selected).length,full.v2vItemId?4:2);
   for(const selectedDirection of [null,'bad',['n','s']])assert.throws(()=>validateOfficialSubmit({...cmd,payload:{...full,selectedDirection}}),/INVALID/);
+ }
+});
+
+test('V2V sampling selectors use one admitted chain in all supported layouts',()=>{
+ const {variants,motionPrompt,...common}=payload;
+ for(const v2vFrameCount of [16,12,9]){
+  const v2v={...common,portraitName:'standard-representative',v2vItemId:'animation.'+'b'.repeat(64),v2vFrameCount};
+  assert.equal(validateOfficialSubmit({...cmd,payload:v2v}).payload,canonical(v2v));
+  assert.equal(validateVerifiedSpaceSubmit({...cmd,sourceId:'space',payload:v2v}).payload,canonical(v2v));
+  const taskList=buildPlan({...row,payload:v2v,payloadSha256:sha(canonical(v2v))}).tasks;
+  assert.equal(taskList.length,32);
+  for(const worker of ['image','upscale'])
+   assert.equal(taskList.filter(t=>t.workerType===worker).length,8);
+  assert.ok(taskList.every(t=>t.input.v2vFrameCount===v2vFrameCount));
+  assert.throws(()=>validateOfficialSubmit({...cmd,payload:{...v2v,v2vFrameCount:8}}),/INVALID/);
  }
 });

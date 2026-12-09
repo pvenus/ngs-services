@@ -57,11 +57,11 @@ def checked_graph(db,oid,*,allow_published_legacy=False):
        1<=len(basis)<=16 and all(match(h,HASH) for h in basis)) or not any(k in p for k in routing))
  item_id=replacement or oid
  scope=(p.get('selectedDirection'),) if selected else DIRECTIONS
- need((not selected or scope[0] in DIRECTIONS) and sha(raw)==run['payload_sha256'] and canonical(p)==raw and keys(production,V2V_FIELDS if from_v2v else FIELDS)
+ need((not selected or scope[0] in DIRECTIONS) and sha(raw)==run['payload_sha256'] and canonical(p)==raw and keys(production,V2V_FIELDS+(('v2vFrameCount',) if 'v2vFrameCount' in p else ()) if from_v2v else FIELDS)
       and p['schemaVersion']==SCHEMA and p['projectId']=='binari'
       and match(p['npcId'],r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}'))
  if from_v2v:
-  need(match(p['v2vItemId'],V2V_ID) and match(p['portraitName'],r'(?:standard-representative|named-[a-z0-9][a-z0-9_-]{0,47})'))
+  need(type(p.get('v2vFrameCount',16)) is int and p.get('v2vFrameCount',16) in (9,12,16) and match(p['v2vItemId'],V2V_ID) and match(p['portraitName'],r'(?:standard-representative|named-[a-z0-9][a-z0-9_-]{0,47})'))
   variants=['quarter']
  else:
   variants=p['variants']
@@ -79,17 +79,23 @@ def checked_graph(db,oid,*,allow_published_legacy=False):
  for direction in scope:
   for variant in variants:
    if staged:
-    keys_by_stage={stage:f'npc_spritesheet_{direction}_{variant}_{stage}' for stage in ('prepare','front','back','assemble')}
+    archived=allow_published_legacy and run['reason']=='RS_COMPLETED' and any(r['task_type']==FAMILY+'.render-half' for r in rows)
+    stage_keys=('prepare','front','back','assemble') if archived else ('prepare','render-sheet','upscale-sheet','assemble')
+    keys_by_stage={stage:f'npc_spritesheet_{direction}_{variant}_{stage}' for stage in stage_keys}
     ids={stage:'workflow.task.'+sha(canonical([oid,key])) for stage,key in keys_by_stage.items()}
-    for stage,key in keys_by_stage.items():
+    for index,(stage,key) in enumerate(keys_by_stage.items()):
      row=by_id.get(ids[stage])
      half=stage in ('front','back')
-     primary=ids['prepare'] if half else ids['front'] if stage=='assemble' else None
-     second=ids['back'] if stage=='assemble' else None
+     if archived:
+      primary=ids['prepare'] if half else ids['front'] if stage=='assemble' else None
+      second=ids['back'] if stage=='assemble' else None
+     else:
+      primary=ids[stage_keys[index-1]] if index else None
+      second=None
+     worker=('image' if half or stage=='render-sheet' else 'upscale' if stage=='upscale-sheet' else 'postprocess')
      task_input={**production,'direction':direction,'variant':variant,**({'motionHalf':stage} if half else {})}
      need(row is not None and row['task_key']==key and row['task_type']==FAMILY+'.'+('render-half' if half else stage)
-          and row['worker_type']==('image' if half else 'postprocess')
-          and row['depends_on_task_id']==primary and row['depends_on_task_id_2']==second
+          and row['worker_type']==worker and row['depends_on_task_id']==primary and row['depends_on_task_id_2']==second
           and all(row[col] is None for col in row.keys() if col.startswith('depends_on_task_id_') and col!='depends_on_task_id_2')
           and row['task_input']==canonical(task_input).decode())
      if row['status']=='completed':
@@ -135,7 +141,7 @@ class WorkflowNpcSprite:
  def checked_source(self,p,frame_index=None):
   v2v='v2vItemId' in p
   request={k:p[k] for k in ('npcId','portraitName','direction','variants')}
-  if v2v:request['v2vItemId']=p['v2vItemId']
+  if v2v:request.update({k:p[k] for k in ('v2vItemId','v2vFrameCount') if k in p})
   if frame_index is not None:
    need(v2v and type(frame_index)is int and 0<=frame_index<=999)
    request['frameIndex']=frame_index
@@ -158,7 +164,7 @@ class WorkflowNpcSprite:
   if frame_index is not None:return None,raw,None
   frames=a.get('v2vFrames')
   if v2v:
-   need(type(frames)is list and len(frames)==16 and all(keys(frame,('index','sha256','width','height'))
+   need(type(frames)is list and len(frames)==p.get('v2vFrameCount',16) and all(keys(frame,('index','sha256','width','height'))
         and type(frame['index'])is int and match(frame['sha256'],HASH)
         and all(type(frame[k])is int and 0<frame[k]<=4096 for k in ('width','height')) for frame in frames))
    indexes=[frame['index'] for frame in frames]

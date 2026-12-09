@@ -1,12 +1,29 @@
-# Local NPC SpriteSheet workflow
+# NPC SpriteSheet workflow
 
-Local `npc.animation.spritesheet` uses the structured `ngs.npc-animation-spritesheet.v1` request with a stable portrait ID and one or both editions. The family is local-only. Laya registers ImageGen and postprocess as separate stages. For each requested direction × edition, Planner creates one image task with no dependency and one postprocess task that depends only on that image task. One motion with both editions is 16 image jobs and 16 postprocess jobs; a single edition uses eight of each. Worker slot availability, not dependency ordering, controls concurrent execution.
+The same official request is used by Local, Space and Viewer. A V2V
+request chooses 16 (4×4), 12 (4×3) or 9 (3×3) sampled frames and uses the
+original representative portrait for design only. Portrait-plus-motion
+requests use their own existing render/pixel/split route.
 
-The image worker makes one Codex CLI ImageGen call for its own edition, with fixed 3×3 and sizing directions from worker code. The input portrait is pinned by SHA-256 and reverified by Filex at final publish; E/W can use the nearest diagonal source when needed, while rendering the requested target direction. The raw output goes to a private hash-bound transient checkpoint, never the published NPC tree.
+For each V2V direction the planner creates four linear tasks:
+1. Postprocess pins the portrait and builds a 1024×1024 transparent guide
+   using corresponding source poses, including the first and last.
+2. Image renders one 1024×1024 atlas. The matching V2V cell, not the
+   portrait or another cell, controls dimensions, pose and foot placement.
+3. The upscale worker applies its standard 2× pipeline once to the
+   entire atlas, producing 2048×2048. Retrying upscale reuses the pinned
+   rendered atlas.
+4. Postprocess cuts the 2048 atlas and publishes the generated 1024 atlas
+   plus the upscaled frame files under one direction manifest, together.
+   No resampling occurs during slicing.
 
-The existing postprocess worker validates and packs the RGBA sheet into exactly 1344×1056, 9 frames in 448×352 cells. Quarter requires no pixel correction; pixel uses the same V2V final palette implementation and preserves the alpha mask. Each result publishes independently and atomically with its own metadata at `npcs/<npcId>/spritesheets/<requestId>/<direction>/<edition>/`. Consuming the raw checkpoint does not depend on any other direction or edition. The finished checkpoint is removed after the publish receipt is committed. Local NGS reads both previously published flat direction manifests and new split edition manifests. Parent completion requires every pair and exact Filex readback; partial published results stay visible.
-
-Deploy the active local Filex/PDS and Planner contract, image and postprocess workers, and Local NGS reader together. Do not deploy Space/Viewer for this local-only workflow.
+NGS displays the original and upscaled products as separate list entries.
+The original entry reads its own hash-bound atlas. The upscaled entry
+uses the published frame files and can be edited or selected for Actors.
+It cannot be upscaled again from this workflow. A direction replacement
+preserves its pinned frame grid and updates both products atomically.
+Previously published split sheets and separately upscaled artifacts
+remain readable; the two-half render workflow is not offered to new requests.
 
 ### Batch frame editing
 

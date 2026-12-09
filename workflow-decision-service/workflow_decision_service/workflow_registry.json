@@ -194,13 +194,13 @@
   "candidateCount": 1,
   "modelCalls": 0,
   "dependsOn": [],
-  "description": "Full and single-direction requests reuse this stage; the planner scopes the direction before scheduling. Pin the selected portrait and sample the 16 V2V frames including both endpoints; normalize per frame and split into two ordered 8-frame guides per direction.",
+  "description": "Sample 9, 12 or 16 ordered V2V frames including both endpoints. Pin the original portrait and build one transparent square motion guide per direction.",
   "inputs": [
     "v2vItemId",
     "portraitName"
   ],
   "outputs": [
-    "private pinned portrait and two 2×4 motion guides per direction"
+    "one private 1024×1024 guide and the pinned original portrait"
   ],
   "requires": [],
   "provides": [
@@ -233,26 +233,73 @@
   }
 },
 {
-  "id": "npc.animation.spritesheet.render-half",
+  "id": "npc.animation.spritesheet.render-sheet",
   "workerId": "image",
   "candidateCount": 1,
-  "modelCalls": 16,
+  "modelCalls": 8,
   "dependsOn": [
     "npc.animation.spritesheet.prepare"
   ],
-  "description": "Full and single-direction requests reuse this stage; the planner scopes the direction before scheduling. Two independent ImageGen calls per direction. Front and back each render their own 8 frames; retrying one never reruns its sibling.",
+  "description": "One 1024×1024 ImageGen call per direction. Use matching reference cells to preserve size, pose and foot position. Accept only the selected 4×4, 4×3 or 3×3 grid.",
   "inputs": [
-    "private pinned portrait",
-    "this direction and half’s motion guide"
+    "private motion guide",
+    "pinned original portrait"
   ],
   "outputs": [
-    "private 2×4 raw PNG for each direction and half"
+    "private 1024×1024 RGBA sheet"
   ],
   "requires": [
     "npc.animation.spritesheet.guides"
   ],
   "provides": [
-    "npc.animation.spritesheet.rendered-halves"
+    "npc.animation.spritesheet.rendered-sheet"
+  ],
+  "generationKind": "generative",
+  "variations": [],
+  "requiredUserFields": [
+    "npcId",
+    "name",
+    "portraitName",
+    "v2vItemId"
+  ],
+  "requestRequirements": {
+    "schemaVersion": {
+      "type": "string",
+      "const": "ngs.npc-animation-spritesheet.v1"
+    },
+    "projectId": {
+      "type": "string",
+      "const": "binari"
+    }
+  },
+  "outputPolicy": {
+    "kind": "single-result",
+    "count": 1,
+    "selection": "none",
+    "apply": "authorized-mutation",
+    "authorization": "same-authorized-actor-target-and-action-or-fail"
+  }
+},
+{
+  "id": "npc.animation.spritesheet.upscale-sheet",
+  "workerId": "upscale",
+  "candidateCount": 1,
+  "modelCalls": 8,
+  "dependsOn": [
+    "npc.animation.spritesheet.render-sheet"
+  ],
+  "description": "Use the standard upscale worker exactly once on the whole 1024×1024 sheet; return a hash-bound 2048×2048 atlas.",
+  "inputs": [
+    "private 1024×1024 RGBA sheet"
+  ],
+  "outputs": [
+    "private 2048×2048 RGBA sheet"
+  ],
+  "requires": [
+    "npc.animation.spritesheet.rendered-sheet"
+  ],
+  "provides": [
+    "npc.animation.spritesheet.upscaled-sheet"
   ],
   "generationKind": "generative",
   "variations": [],
@@ -286,18 +333,17 @@
   "candidateCount": 1,
   "modelCalls": 0,
   "dependsOn": [
-    "npc.animation.spritesheet.render-half"
+    "npc.animation.spritesheet.upscale-sheet"
   ],
-  "description": "Full and single-direction requests reuse this stage; the planner scopes the direction before scheduling. Wait for both halves of the same direction, assemble 16 ordered frames in one 2048×2048 sheet and publish without automatic upscale.",
+  "description": "Validate the 2048×2048 atlas, split cells in order and publish one completed direction. No extra upscale pass.",
   "inputs": [
-    "both matching raw half checkpoints",
-    "private pinned alignment guide"
+    "private 2048×2048 RGBA sheet"
   ],
   "outputs": [
-    "sixteen ordered published 512×512 PNG frames with a stable frame folder"
+    "9, 12 or 16 ordered published frames"
   ],
   "requires": [
-    "npc.animation.spritesheet.rendered-halves"
+    "npc.animation.spritesheet.upscaled-sheet"
   ],
   "provides": [
     "npc.animation.spritesheet.published"
@@ -5221,7 +5267,7 @@
     "story.revise":{"stageIds":["story.revise"],"eligibleStageIds":["story.revise"],"requestContract":{"kind":"story.revise"}},
     "actor.generate":{"stageIds":["actor.generate"],"eligibleStageIds":["actor.generate"],"requestContract":{"kind":"actor.generate"}},
     "actor.update":{"stageIds":["actor.update"],"eligibleStageIds":["actor.update"],"requestContract":{"kind":"actor.update"}},
-    "npc.animation.spritesheet":{"stageIds":["npc.animation.spritesheet.render","npc.animation.spritesheet.pixel","npc.animation.spritesheet.split"],"eligibleStageIds":["npc.animation.spritesheet.render","npc.animation.spritesheet.pixel","npc.animation.spritesheet.split","npc.animation.spritesheet.prepare","npc.animation.spritesheet.render-half","npc.animation.spritesheet.assemble"],"v2vStages":["npc.animation.spritesheet.prepare","npc.animation.spritesheet.render-half","npc.animation.spritesheet.assemble"]},
+    "npc.animation.spritesheet":{"stageIds":["npc.animation.spritesheet.render","npc.animation.spritesheet.pixel","npc.animation.spritesheet.split"],"eligibleStageIds":["npc.animation.spritesheet.render","npc.animation.spritesheet.pixel","npc.animation.spritesheet.split","npc.animation.spritesheet.prepare","npc.animation.spritesheet.render-sheet","npc.animation.spritesheet.upscale-sheet","npc.animation.spritesheet.assemble"],"v2vStages":["npc.animation.spritesheet.prepare","npc.animation.spritesheet.render-sheet","npc.animation.spritesheet.upscale-sheet","npc.animation.spritesheet.assemble"]},
     "npc.animation.spritesheet.upscale":{"stageIds":["npc.animation.spritesheet.upscale"],"eligibleStageIds":["npc.animation.spritesheet.upscale"],"requestContract":{"kind":"npc-spritesheet-upscale"}},
     "npc.animation.i2v":{"stageIds":["npc.animation.i2v.render"],"eligibleStageIds":["npc.animation.i2v.render"]},
     "npc.animation.upscale": {"stageIds": ["npc.animation.scale-up"], "eligibleStageIds": ["npc.animation.scale-up"], "requestContract": {"kind": "npc-animation-scale-up"}},

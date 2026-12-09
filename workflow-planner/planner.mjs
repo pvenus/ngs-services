@@ -6,7 +6,7 @@ import {coordinateBackgroundLayers} from './background-layer-coordinator.mjs';
 import {storyTypes,storyTask,storyRef,validateStory} from './story-contract.mjs';
 import {actorTypes,actorTask,actorRef,validateActor} from './actor-contract.mjs';
 import {redrawType,redrawTask,redrawKey,redrawRef,validateRedraw} from "./npc-spritesheet-redraw.mjs";
-import {spriteType,spriteTask,spriteFinish,spritePixel,spriteUpscale,spritePrepare,spriteHalf,spriteAssemble,spriteDirections,spriteKey,spriteResultRef,validateSprite,spriteUpscaleType,spriteUpscaleKey,validateSpriteUpscale} from './npc-spritesheet-contract.mjs';
+import {spriteType,spriteTask,spriteFinish,spritePixel,spriteUpscale,spritePrepare,spriteSheet,spriteSheetUpscale,spriteAssemble,spriteDirections,spriteKey,spriteResultRef,validateSprite,spriteUpscaleType,spriteUpscaleKey,validateSpriteUpscale} from './npc-spritesheet-contract.mjs';
 import {npcI2vType,npcI2vKey,npcI2vTask,npcI2vResultRef,validateNpcI2v} from './npc-i2v-contract.mjs';
 import {ttsTypes,ttsSchema,ttsTask,ttsRef,ttsInvalid,validateTts,buildTtsPlan} from './audio-tts-envelope.mjs';
 import {npcScaleTypes,npcScaleDirections,canonicalNpcScale} from './npc-animation-scale-envelope.mjs';
@@ -175,11 +175,12 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
   const tasks=(selectedDirection?[selectedDirection]:spriteDirections).flatMap(direction=>(production.v2vItemId?['quarter']:production.variants).flatMap(variant=>{
    const input={...production,direction,variant},key=spriteKey(direction,variant),finish=spriteKey(direction,variant,true);
    if(row.payload.v2vItemId&&!historicalV2vGraph){
-    const [prep,front,back,assemble]=['prepare','front','back','assemble'].map(stage=>spriteKey(direction,variant,stage));
+    const [prep,render,upscale,publish]=['prepare','render-sheet','upscale-sheet','assemble'].map(stage=>spriteKey(direction,variant,stage));
     return [
      {id:id(prep),key:prep,type:spritePrepare,workerType:'postprocess',dependsOn:null,input},
-     ...[[front,'front'],[back,'back']].map(([key,motionHalf])=>({id:id(key),key,type:spriteHalf,workerType:'image',dependsOn:id(prep),input:{...input,motionHalf}})),
-     {id:id(assemble),key:assemble,type:spriteAssemble,workerType:'postprocess',dependsOn:id(front),additionalDependencies:[id(back)],input},
+     {id:id(render),key:render,type:spriteSheet,workerType:'image',dependsOn:id(prep),input},
+     {id:id(upscale),key:upscale,type:spriteSheetUpscale,workerType:'upscale',dependsOn:id(render),input},
+     {id:id(publish),key:publish,type:spriteAssemble,workerType:'postprocess',dependsOn:id(upscale),input},
     ];
    }
    return [{id:id(key),key,type:spriteTask,workerType:'image',dependsOn:null,input},
@@ -820,7 +821,7 @@ export class PlannerStore{
      if(rows.length!==tasks.length)continue;
      const keyed=new Map(rows.map(r=>[r.task_id,r]));
      const itemId=JSON.parse(row.payload).replaceItemId??row.official_request_id;
-     if(tasks.every(t=>exactStoredTask(keyed.get(t.id),t)&&([spriteTask,spritePixel,spritePrepare,spriteHalf].includes(t.type)?/^sprite\.transient\.[a-f0-9]{64}$/u.test(keyed.get(t.id).result_ref):keyed.get(t.id).result_ref===spriteResultRef(t.input.npcId,itemId,t.input.direction,t.input.variant))))
+     if(tasks.every(t=>exactStoredTask(keyed.get(t.id),t)&&([spriteTask,spritePixel,spritePrepare,spriteSheet,spriteSheetUpscale].includes(t.type)?/^sprite\.transient\.[a-f0-9]{64}$/u.test(keyed.get(t.id).result_ref):keyed.get(t.id).result_ref===spriteResultRef(t.input.npcId,itemId,t.input.direction,t.input.variant))))
       result.push({official_request_id:row.official_request_id,publication:{family:spriteType,officialRequestId:row.official_request_id,resultRef:spriteResultRef(plan.tasks[0].input.npcId,itemId)}});
      continue;
     }

@@ -221,7 +221,7 @@ def _new_sprite_handler():
 
  def validate(r):
   from_v2v=type(r)is dict and 'v2vItemId' in r
-  need(keys(r,REQUEST.replace('motionPrompt','v2vItemId') if from_v2v else REQUEST)
+  need(keys(r,(REQUEST.replace('motionPrompt','v2vItemId')+(' v2vFrameCount' if 'v2vFrameCount' in r else '')) if from_v2v else REQUEST)
        and r['schemaVersion']==SCHEMA and r['projectId']=='binari' and matches(ID,r['npcId'])
        and matches(V2V_POSE if from_v2v else POSE,r['portraitName']) and r['direction'] in DIR)
   name=r['name']; variants=r['variants']
@@ -229,7 +229,7 @@ def _new_sprite_handler():
        and type(name)is str and name and name.strip()==name and len(name.encode('utf-16-le'))<=180
        and not re.search(r'[\x00-\x1f\x7f-\x9f\u2028\u2029]',name))
   if from_v2v:
-   need(matches(V2V,r['v2vItemId']) and variants==['quarter'])
+   need(matches(V2V,r['v2vItemId']) and variants==['quarter'] and type(r.get('v2vFrameCount',16)) is int and r.get('v2vFrameCount',16) in (9,12,16))
   else:
    prompt=r['motionPrompt']
    need(type(prompt)is str and prompt and prompt.strip()==prompt and len(prompt.encode('utf-16-le'))<=2000 and len(prompt.encode())<=2000
@@ -264,7 +264,7 @@ def _new_sprite_handler():
   if captured_sha is not None and digest!=captured_sha:raise Conflict('NPC SpriteSheet original portrait changed')
   return {'referencePath':'npcs/'+relative,'sha256':digest,'direction':'center','stage':'original'},raw
 
- def v2v_source(store,npc,meta,item_id,direction,frame_index=None):
+ def v2v_source(store,npc,meta,item_id,direction,frame_index=None,requested_count=16):
   need(matches(V2V,item_id) and direction in DIR)
   item_root=f'{npc}/animation-items/{item_id}'
   item=json.loads(checked_bytes(store.safe(item_root+'/metadata.json'),128*1024))
@@ -279,7 +279,9 @@ def _new_sprite_handler():
        and manifest.get('generationId')==item.get('generationId') and manifest.get('direction')==direction
        and manifest.get('presetId')==item.get('motion') and type(count)is int and 16<=count<=1000
        and type(frames)is list and len(frames)==count and all(type(v)is int and 0<v<=4096 for v in (w,h)))
-  indexes=[(i*(count-1)+7)//15 for i in range(16)]
+  need(type(requested_count)is int and requested_count in (9,12,16))
+  step=requested_count-1
+  indexes=[(i*(count-1)+step//2)//step for i in range(requested_count)]
   def frame(i):
    spec=frames[i]
    need(type(spec)is dict and spec.get('index')==i and matches(HASH,spec.get('sha256'))
@@ -347,8 +349,8 @@ def _new_sprite_handler():
   sw,sh=a.get('sourceWidth'),a.get('sourceHeight')
   factor=a.get('upscaleFactor',1)
   need(type(factor)is int and (factor==1 if 'upscaleFactor' not in a else (factor==4 and 0<w<=1024 and 0<h<=1024 or factor==2 and (sw,sh,w,h)==(2048,2048,1024,1024))))
-  need((c,r,n)==(4,4,16) and type(sw)is int and type(sh)is int and 4<=sw<=4096 and 4<=sh<=4096 and
-       sw*sh<=8_388_608 and w==sw//4*factor and h==sh//4*factor)
+  need(((c,r,n)==(4,4,16) or factor==1 and (sw,sh)==(2048,2048) and (c,r,n) in ((4,3,12),(3,3,9))) and type(sw)is int and type(sh)is int and 4<=sw<=4096 and 4<=sh<=4096 and
+       sw*sh<=8_388_608 and w==sw//c*factor and h==sh//r*factor)
   return g
 
  def verified_frame(a,geometry):
@@ -358,23 +360,32 @@ def _new_sprite_handler():
   need(len(raw)==a['bytes'] and sha(raw)==a['sha256'])
   return raw
 
- def verified_artifacts(artifacts,variants,*,from_v2v=False,explicit_upscale=False):
+ def verified_artifacts(artifacts,variants,*,from_v2v=False,explicit_upscale=False,v2v_count=16,require_source=False):
   need(type(artifacts)is list and len(artifacts)==len(variants))
   content={}; details={}
   for variant,a in zip(variants,artifacts):
    if from_v2v or explicit_upscale:
+    c,r={9:(3,3),12:(4,3),16:(4,4)}[v2v_count]
     need(type(a)is dict and tuple(a.get(k) for k in geometry_fields)==
-         ((1024,1024,4,4,16) if explicit_upscale else (512,512,4,4,16))
+         ((1024,1024,4,4,16) if explicit_upscale else (2048//c,2048//r,c,r,v2v_count))
          and (a.get('sourceWidth'),a.get('sourceHeight'))==(2048,2048) and 'frames' in a
          and (a.get('upscaleFactor')==2 if explicit_upscale else 'upscaleFactor' not in a))
    if type(a)is dict and 'frames' in a:
-    extra=' sourceWidth sourceHeight' if a.get('frameCount')==16 else ''
+    extra=' sourceWidth sourceHeight' if from_v2v or a.get('frameCount')==16 else ''
     if explicit_upscale:extra+=' upscaleFactor'
-    need(keys(a,'variant frames width height columns rows frameCount'+extra) and a['variant']==variant)
+    paired='sourceSheet' in a
+    need((not require_source or paired) and (not paired or from_v2v and not explicit_upscale)
+         and keys(a,'variant frames width height columns rows frameCount'+extra+(' sourceSheet' if paired else '')) and a['variant']==variant)
+    if paired:
+     base=a['sourceSheet']
+     need(keys(base,'width height base64 bytes sha256') and (base['width'],base['height'])==(1024,1024))
+     content['source-sheet']=verified_frame({k:base[k] for k in ('bytes','sha256','base64')},(1024,1024))
+
     g=frame_layout(a)
     need(type(a['frames'])is list and len(a['frames'])==g[-1])
     content[variant]=[verified_frame(frame,g) for frame in a['frames']]
     details[variant]={k:a[k] for k in (*geometry_fields,*extra.split())}
+    if paired:details[variant]['sourceSheet']={k:base[k] for k in ('width','height','bytes','sha256')}
     details[variant]['frames']=[{'sha256':f['sha256'],'bytes':f['bytes']} for f in a['frames']]
     continue
    need(keys(a,'variant base64 sha256 bytes width height columns rows frameCount') and a['variant']==variant
@@ -427,7 +438,7 @@ def _new_sprite_handler():
    need(record.get('schemaVersion')==RESULT and record.get('projectId')=='binari'
         and record.get('npcId')==npc and record.get('officialRequestId')==src and record.get('direction')==d
         and record.get('variants')==[v] and matches(V2V,record.get('v2vItemId'))
-        and not record.get('upscaleSource'))
+        and not record.get('upscaleSource') and 'v2vFrameCount' not in record and 'sourceSheet' not in record.get('artifacts',{}).get(v,{}))
    spec=record['artifacts'][v]
    need(frame_layout(spec,edited=True)==(512,512,4,4,16) and spec['frameCount']==16
         and (spec.get('sourceWidth'),spec.get('sourceHeight'))==(2048,2048)
@@ -496,6 +507,11 @@ def _new_sprite_handler():
    if 'frames' in meta:
     geometry=frame_layout(meta,edited=True)
     need(type(meta['frames'])is list and len(meta['frames'])==meta['frameCount'])
+    if 'sourceSheet' in meta:
+     source=meta['sourceSheet']
+     need(keys(source,'sha256 bytes width height') and (source['width'],source['height'])==(1024,1024))
+     original=checked_png(checked_bytes(store.safe(root+'/source-sheet.png'),MAX_PNG),(1024,1024))
+     need(source['bytes']==len(original) and source['sha256']==sha(original))
     for i,f in enumerate(meta['frames']):
      path=store.safe(root+'/'+frame_name(variant,i))
      need(path.is_file() and 0<path.stat().st_size<=MAX_PNG)
@@ -616,14 +632,15 @@ def _new_sprite_handler():
   npc=p['npcId']
   if op=='source':
    if 'v2vItemId' in p:
-    need((keys(p,V2V_SOURCE) or keys(p,V2V_SOURCE+' frameIndex') and type(p['frameIndex'])is int)
+    src_fields=V2V_SOURCE+(' v2vFrameCount' if 'v2vFrameCount' in p else '')
+    need((keys(p,src_fields) or keys(p,src_fields+' frameIndex') and type(p['frameIndex'])is int)
          and p['variants']==['quarter'] and matches(V2V_POSE,p['portraitName']))
     with store.owner_lock(npc):
      with store.lock():pass
      meta=v2v_metadata(store,npc)
-     if 'frameIndex' in p:return v2v_source(store,npc,meta,p['v2vItemId'],p['direction'],p['frameIndex'])
+     if 'frameIndex' in p:return v2v_source(store,npc,meta,p['v2vItemId'],p['direction'],p['frameIndex'],p.get('v2vFrameCount',16))
      reference,raw=original_portrait(store,npc,meta,p['portraitName'])
-     frames=v2v_source(store,npc,meta,p['v2vItemId'],p['direction'])
+     frames=v2v_source(store,npc,meta,p['v2vItemId'],p['direction'],requested_count=p.get('v2vFrameCount',16))
     return {'reference':reference,'base64':base64.b64encode(raw).decode('ascii'),'v2vFrames':frames}
    need(keys(p,'npcId portraitName direction') or
         (keys(p,'npcId portraitName direction variants') and type(p['variants'])is list and
@@ -707,13 +724,13 @@ def _new_sprite_handler():
     need(keys(p,'npcId officialRequestId request referenceSha256 artifacts replacement'))
     req=validate(p['request'])
     need(req['npcId']==npc and req['direction']==d and req['variants']==[v] and matches(HASH,p['referenceSha256']))
-    content,details=verified_artifacts(p['artifacts'],[v],from_v2v='v2vItemId' in req)
+    content,details=verified_artifacts(p['artifacts'],[v],from_v2v='v2vItemId' in req,v2v_count=req.get('v2vFrameCount',16),require_source='v2vFrameCount' in req)
     fingerprint=sha(canonical([req,p['referenceSha256'],details]))
     if prior:
      if prior.get('candidateSha256')!=fingerprint:raise Conflict('SpriteSheet direction replacement replay changed')
      return prior
     old=read_one(store,npc,item,d,v)
-    if any(old.get(k)!=value for k,value in req.items() if k!='schemaVersion') or old.get('upscaleSource'):
+    if any(old.get(k,16 if k=='v2vFrameCount' else None)!=value for k,value in req.items() if k!='schemaVersion') or old.get('upscaleSource'):
      raise Conflict('SpriteSheet direction source recipe changed')
     spec=old['artifacts'][v]
     before=spec.get('frames')
@@ -733,8 +750,10 @@ def _new_sprite_handler():
      basis=before[i].get('edit',{'revision':1}) if i<len(before) else {'revision':1}
      f['edit']={'revision':basis['revision']+1,'officialRequestId':oid}
     old.setdefault('generationArtifactSha256',sha(canonical(old['artifacts'])))
+    if 'v2vFrameCount' in req:old['v2vFrameCount']=req['v2vFrameCount']
     old['reference']=reference;old['artifacts']={v:entry}
     writes={folder+'/'+frame_name(v,i):raw for i,raw in enumerate(data)}
+    if 'source-sheet' in content:writes[folder+'/source-sheet.png']=content['source-sheet']
     writes[folder+'/metadata.json']=canonical(old)
     removes=[folder+'/'+frame_name(v,i) for i in range(len(data),len(before))]
     receipt={'status':'committed','target':target,'candidateSha256':fingerprint}
@@ -752,7 +771,7 @@ def _new_sprite_handler():
   direction=request['direction']
   need(request['npcId']==npc and matches(HASH,p['referenceSha256']))
   from_v2v='v2vItemId' in request
-  content,details=verified_artifacts(p['artifacts'],request['variants'],from_v2v=from_v2v)
+  content,details=verified_artifacts(p['artifacts'],request['variants'],from_v2v=from_v2v,v2v_count=request.get('v2vFrameCount',16),require_source='v2vFrameCount' in request)
   need(len(request['variants'])==1)
   variant=request['variants'][0]
   folder=store.safe(root+'/'+direction+'/'+variant)

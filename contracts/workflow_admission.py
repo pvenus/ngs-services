@@ -54,7 +54,7 @@ def validate_aggregate(request,request_type):
   pose=request.get('portraitName')
   from_v2v='v2vItemId' in request
   if from_v2v:
-   branch=(set(request)==core|{'v2vItemId'} and match(r'animation\.[a-f0-9]{64}',request['v2vItemId'])
+   branch=(set(request)==core|{'v2vItemId'}|({'v2vFrameCount'} if 'v2vFrameCount' in request else set()) and type(request.get('v2vFrameCount',16)) is int and request.get('v2vFrameCount',16) in (9,12,16) and match(r'animation\.[a-f0-9]{64}',request['v2vItemId'])
            and match(r'(?:standard-representative|named-[a-z0-9][a-z0-9_-]{0,47})',pose))
   else:
    branch=(set(request)==core|{'variants','motionPrompt'} and match(r'(?:standard-(?:idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})',pose)
