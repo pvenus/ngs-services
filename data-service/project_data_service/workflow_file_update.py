@@ -297,8 +297,8 @@ class BackgroundPlacement:
             if 'heightBand' in a:
                 b=a['heightBand']
                 angle=('angle',) if type(b) is dict and 'angle' in b else ()
-                need(a['id'].endswith('-props') and type(b) is dict and all(type(n) is int for n in b.values()) and abs(b.get('angle',0))<=180 and (keys(b,('start','end',*angle)) or keys(b,('start','end','left','right',*angle)) and 0<=b['left']<b['right']<=4096) and
-                     0<=b['start']<b['end']<=4096)
+                need(a['id'].endswith('-props') and type(b) is dict and all(type(n) is int for n in b.values()) and abs(b.get('angle',0))<=180 and (keys(b,('start','end',*angle)) or keys(b,('start','end','left','right',*angle)) and 0<=b['left']<b['right']<=5120) and
+                     0<=b['start']<b['end']<=2880)
             seen.add(a['id'])
     def result_ref(self,bid,rev):
         return f'binari/cinematics/background-layer-sets/{bid}/placement.json'

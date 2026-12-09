@@ -230,7 +230,7 @@ const placementContent={...exactObject({
   id:{enum:['sky','distant-scenery','whole-ground','scene-props','left-foreground-props','right-foreground-props']},
   sourceBundleId:placementBundle,sha256:placementHash,
   x:pixel(-16384),y:pixel(-16384),scale:pixel(1,400),visible:{type:'boolean'},
-  heightBand:{...exactObject({start:pixel(0,4096),end:pixel(1,4096),left:pixel(0,4096),right:pixel(1,4096),angle:pixel(-180,180)}),required:['start','end']},
+  heightBand:{...exactObject({start:pixel(0,2880),end:pixel(1,2880),left:pixel(0,5120),right:pixel(1,5120),angle:pixel(-180,180)}),required:['start','end']},
  }),required:['id','sourceBundleId','sha256','x','y','scale','visible']}},
  collisionOverrides:exactObject({clearances:placementRegions,extra:placementRegions}),
  actorPerspective:exactObject({start:placementEndpoint,end:placementEndpoint}),

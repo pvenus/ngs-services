@@ -33,11 +33,11 @@ class StartMapTests(unittest.TestCase):
         ids=('sky','distant-scenery','whole-ground','scene-props','left-foreground-props','right-foreground-props')
         art=[]; layout=[]
         for i,name in enumerate(ids):
-            n=2 if scaled_prop and name=='scene-props' else 1
-            raw=b'\x89PNG\r\n\x1a\n'+struct.pack('>I4sII',13,b'IHDR',300*n,200*n)+name.encode()
+            size=(4480,1040) if scaled_prop and name=='scene-props' else (300,200)
+            raw=b'\x89PNG\r\n\x1a\n'+struct.pack('>I4sII',13,b'IHDR',*size)+name.encode()
             digest=sha(raw)
             self.store.write(self.store.layout_path(asset_path(bid,digest)),raw)
-            art.append({'id':name,'sha256':digest,'bytes':len(raw),'width':300,'height':200,**({'textureScale':2} if n==2 else {})})
+            art.append({'id':name,'sha256':digest,'bytes':len(raw),'width':size[0],'height':size[1]})
             layout.append({'id':name,'sha256':digest,'sourceBundleId':bid,'x':i*10,'y':25,'scale':100,'visible':True})
         row={'id':bid,'title':'폐가 입구','revision':1,'officialRequestId':oid('c'),'depthGroup':'detail-prop-sheet',
              'assets':art[:2],'placementAssets':art[2:]}
@@ -75,13 +75,25 @@ class StartMapTests(unittest.TestCase):
         self.assertEqual(self.save('e',2,oid('b'),{'layers':[],'start':None})['snapshots'],{})
         self.assertEqual(load(self.store,placement_receipt_path(self.bid)),newer)
 
-    def test_upscaled_prop_snapshot_preserves_logical_size(self):
+    def test_upscaled_prop_snapshot_uses_native_size(self):
         self.seed(self.store,scaled_prop=True)
+        from background_layer_store import _placement_valid_content, _placement_verify_assets
+        row=load(self.store,f'{BASE}/{self.bid}/source.json')
+        placed=next(a for a in self.old['content']['assets'] if a['id']=='scene-props')
+        placed['heightBand']={'start':100,'end':1040,'left':4100,'right':4480}
+        _placement_valid_content(self.old['content'],self.bid)
+        _placement_verify_assets(self.store,row,self.old['content']['assets'])
+        placed['heightBand']['right']=4481
+        with self.assertRaises(ValueError):
+            _placement_verify_assets(self.store,row,self.old['content']['assets'])
+        placed['heightBand']['right']=4480
+        dump(self.store,placement_receipt_path(self.bid),self.old)
         state=self.save()
         props=next(p for p in state['snapshots'][self.bid]['set']['assets'] if p['id']=='scene-props')
-        self.assertEqual((props['width'],props['height'],props['textureScale']),(300,200,2))
+        self.assertEqual((props['width'],props['height']),(4480,1040))
+        self.assertNotIn('textureScale',props)
         raw=self.store.layout_path(f'{ASSETS}/{props["sha256"]}.png').read_bytes()
-        self.assertEqual(struct.unpack_from('>II',raw,16),(600,400))
+        self.assertEqual(struct.unpack_from('>II',raw,16),(4480,1040))
 
     def test_missing_start_stale_pin_and_cas_do_not_alter_head(self):
         with self.assertRaisesRegex(ValueError,'MAP_START_INVALID'):

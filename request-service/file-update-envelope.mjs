@@ -32,9 +32,9 @@ const placementCoordinate=v=>Number.isInteger(v)&&Math.abs(v)<=16384;
 const placementAssetFields=['id','sourceBundleId','sha256','x','y','scale','visible'];
 const placementAsset=a=>mapFields(a,placementAssetFields)||
  mapFields(a,[...placementAssetFields,'heightBand'])&&typeof a.id==='string'&&a.id.endsWith('-props')&&a.heightBand&&typeof a.heightBand==='object'&&(!Object.hasOwn(a.heightBand,'angle')||Number.isSafeInteger(a.heightBand.angle)&&Math.abs(a.heightBand.angle)<=180)&&(mapFields(a.heightBand,['start','end',...('angle' in a.heightBand?['angle']:[])])||mapFields(a.heightBand,['start','end','left','right',...('angle' in a.heightBand?['angle']:[])])&&
- Number.isSafeInteger(a.heightBand.left)&&Number.isSafeInteger(a.heightBand.right)&&0<=a.heightBand.left&&a.heightBand.left<a.heightBand.right&&a.heightBand.right<=4096)&&
+ Number.isSafeInteger(a.heightBand.left)&&Number.isSafeInteger(a.heightBand.right)&&0<=a.heightBand.left&&a.heightBand.left<a.heightBand.right&&a.heightBand.right<=5120)&&
  Number.isSafeInteger(a.heightBand.start)&&Number.isSafeInteger(a.heightBand.end)&&a.heightBand.start>=0&&
- a.heightBand.start<a.heightBand.end&&a.heightBand.end<=4096;
+ a.heightBand.start<a.heightBand.end&&a.heightBand.end<=2880;
 const placementCollisionOverrides=v=>mapFields(v,['clearances','extra'])&&[v.clearances,v.extra].every(list=>Array.isArray(list)&&list.length<=16&&
  Array.from(list).every(r=>(mapFields(r,['x','y','width','height'])||
  mapFields(r,['x','y','width','height','angle'])&&r.angle>=-180&&r.angle<=180)&&Object.values(r).every(Number.isSafeInteger)&&

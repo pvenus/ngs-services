@@ -71,7 +71,7 @@ def detail_prop_pieces(store,bundle,parent,digest_value):
     need(saved['receipt']['sha256']==digest_value)
     upscale=saved.get('atlasStage')=='upscale'
     native=read_image(store,{**slot,'atlasStage':'render'})[1] if upscale else None
-    return upscale,list(split_background_prop_sheet(atlas,native=native))
+    return list(split_background_prop_sheet(atlas,native=native))
 
 
 def asset_path(bundle_id, digest_value):
@@ -439,7 +439,7 @@ def publish_set(store,packet):
         elif split_pins and group!='detail-prop-sheet':row['sourceDepthSha256']=dict(zip(('far','middle','near'),split_pins[1:]))
         if group=='detail-prop-sheet':
             ground = read_asset(store, reference['bundleId'], split_pins[2])
-            upscaled,prop_pieces=detail_prop_pieces(store,row['id'],packet['parentId'],assets[-1]['sha256'])
+            prop_pieces=detail_prop_pieces(store,row['id'],packet['parentId'],assets[-1]['sha256'])
             gw, gh = struct.unpack_from('>II', ground, 16)
             pieces = [('whole-ground', ground, gw, gh), *prop_pieces]
             row['placementAssets'] = []
@@ -449,7 +449,7 @@ def publish_set(store,packet):
                     need(read_asset(store, row['id'], md) == image)
                 except FileNotFoundError:
                     store.write(store.layout_path(asset_path(row['id'], md)), image)
-                row['placementAssets'].append({'id':name,'sha256':md,'bytes':len(image),'width':width,'height':height,**({'textureScale':2} if upscaled and name!='whole-ground' else {})})
+                row['placementAssets'].append({'id':name,'sha256':md,'bytes':len(image),'width':width,'height':height})
         if group=='split-seven-far':
             # Archive the common far source in this bundle but never make it a renderable slot.
             # This stays available even if the upstream set is subsequently archived.
@@ -787,8 +787,8 @@ def _placement_valid_content(content, bid):
         if 'heightBand' in asset:
             b=asset['heightBand']
             angle=('angle',) if type(b) is dict and 'angle' in b else ()
-            _placement_need(key.endswith('-props') and type(b) is dict and all(type(n) is int for n in b.values()) and abs(b.get('angle',0))<=180 and (exact(b,('start','end',*angle)) or exact(b,('start','end','left','right',*angle)) and 0<=b['left']<b['right']<=4096) and
-                            0<=b['start']<b['end']<=4096)
+            _placement_need(key.endswith('-props') and type(b) is dict and all(type(n) is int for n in b.values()) and abs(b.get('angle',0))<=180 and (exact(b,('start','end',*angle)) or exact(b,('start','end','left','right',*angle)) and 0<=b['left']<b['right']<=5120) and
+                            0<=b['start']<b['end']<=2880)
         seen.add(key)
     return content
 
@@ -820,7 +820,11 @@ def _placement_verify_assets(store, row, assets):
             raw = read_asset(store, row['id'], member['sha256'])
         except FileNotFoundError:
             raise Conflict('BACKGROUND_PLACEMENT_ASSET_MISSING') from None
-        _placement_need(len(raw) == member['bytes'])
+        _placement_need(len(raw)==member['bytes'])
+        if asset['id'] in REPLACEMENT_PROPS:
+            _placement_need(len(raw)>=24 and raw[:8]==b'\x89PNG\r\n\x1a\n')
+            w,h=struct.unpack_from('>II',raw,16)
+            _placement_need((w,h)==(member['width'],member['height']) and 0<w<=5120 and 0<h<=2880)
         if 'heightBand' in asset:
             b=asset['heightBand']
             width,height=member['width'],member['height']
@@ -1014,7 +1018,7 @@ def publish_detail_replacement(store,packet):
         old={previous_assets[a]['sha256'] for a in replacements}
         placement=current['placementAssets']
         if section=='props':
-            upscaled,pieces=detail_prop_pieces(store,bid,parent,replacements['prop-sheet']['sha256'])
+            pieces=detail_prop_pieces(store,bid,parent,replacements['prop-sheet']['sha256'])
             need({k for k,_,_,_ in pieces}==set(REPLACEMENT_PROPS) and len(pieces)==len(REPLACEMENT_PROPS))
             updated={}
             for name,image,width,height in pieces:
@@ -1023,7 +1027,7 @@ def publish_detail_replacement(store,packet):
                     need(read_asset(store,bid,md)==image)
                 except FileNotFoundError:
                     store.write(store.layout_path(asset_path(bid,md)),image)
-                updated[name]={'id':name,'sha256':md,'bytes':len(image),'width':width,'height':height,**({'textureScale':2} if upscaled else {})}
+                updated[name]={'id':name,'sha256':md,'bytes':len(image),'width':width,'height':height}
             old.update(previous_placement[k]['sha256'] for k in REPLACEMENT_PROPS)
             placement=[updated.get(a['id'],a) for a in current['placementAssets']]
         by_direction={a['id']:a for a in layers}
@@ -1129,7 +1133,7 @@ def map_start_capture(store, pin):
         map_start_need(f and a['sha256']==f['sha256'])
         raw=read_asset(store,bid,f['sha256'])
         width=int.from_bytes(raw[16:20],'big');height=int.from_bytes(raw[20:24],'big')
-        map_start_need(raw[:8]==b'\x89PNG\r\n\x1a\n' and width==f['width']*f.get('textureScale',1) and height==f['height']*f.get('textureScale',1) and len(raw)==f['bytes'])
+        map_start_need(raw[:8]==b'\x89PNG\r\n\x1a\n' and width==f['width'] and height==f['height'] and len(raw)==f['bytes'])
         dst=store.layout_path(f"{MAP_START_ASSETS}/{f['sha256']}.png")
         try:
             old=store._read(dst,f['bytes'])
@@ -1137,7 +1141,7 @@ def map_start_capture(store, pin):
             store.write(dst,raw)
         else:
             map_start_need(sha(old)==f['sha256'])
-        files.append({k:f[k] for k in ('id','sha256','width','height','bytes','textureScale') if k in f})
+        files.append({k:f[k] for k in ('id','sha256','width','height','bytes')})
     return {'binding':pin,'placement':head,'set':{**{k:row[k] for k in ('id','revision','officialRequestId','depthGroup')},
            'assets':files,'placementAssets':[]},'title':row['title']}
 

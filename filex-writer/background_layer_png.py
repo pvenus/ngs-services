@@ -218,7 +218,7 @@ def split_background_prop_sheet(data,*,native=None,validate_only=False):
         png = data[:8] + pack(b'IHDR', struct.pack('>IIBBBBB', w*scale, h*scale, 8, 6, 0, 0, 0)) + b''.join(color_chunks) + pack(b'IDAT', zlib.compress(raw)) + pack(b'IEND', b'')
         if len(png) > (PROP_ATLAS_MAX_BYTES if native is not None else MAX_BYTES):
             raise ValueError('BACKGROUND_PROP_SHEET_PART_SIZE')
-        yield part, png, w, h
+        yield part, png, w*scale, h*scale
 
 
 _VISIBLE = bytes(int(i > 2) for i in range(256))

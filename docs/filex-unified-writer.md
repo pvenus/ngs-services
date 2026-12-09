@@ -153,7 +153,7 @@ sheet from the same verified receipt. No task is added per prop.
 PDS accepts only a claim bound to that graph and matching Filex receipt.
 Filex accepts the 5120 × 2880 transparent atlas and splits it at the exact
 doubled native cut bounds when publishing the set or replacing its prop
-section. Props have logical placement dimensions and `textureScale:2` for
-their 2× image bytes. Collider coordinates, placement, whole-ground geometry
-and other layer outputs are not doubled. The map-start snapshot carries the
-same scale metadata and verifies physical PNG size separately.
+section. Each prop stores its native PNG dimensions: 100% displays at
+that size and 200% doubles it. Placement centers and saved percentages are
+preserved; collision bands are native PNG pixels. Whole-ground and other
+layer outputs do not change. Map-start snapshots verify native PNG dimensions.

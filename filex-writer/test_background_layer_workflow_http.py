@@ -618,9 +618,9 @@ class BackgroundLayerFixture(UnifiedFixture):
                 for layer in detail['placementAssets']:
                     raw=(root/summary['detail']/(layer['sha256']+'.png')).read_bytes()
                     self.assertEqual(hashlib.sha256(raw).hexdigest(),layer['sha256'])
-                    scale=layer.get('textureScale',1)
-                    self.assertEqual(scale,1 if layer['id']=='whole-ground' else 2)
-                    self.assertEqual(struct.unpack_from('>II',raw,16),(layer['width']*scale,layer['height']*scale))
+                    self.assertNotIn('textureScale',layer)
+                    self.assertEqual(struct.unpack_from('>II',raw,16),(layer['width'],layer['height']))
+                    if layer['id']=='scene-props':self.assertEqual((layer['width'],layer['height']),(4480,1040))
                 self.assertEqual([x['id'] for x in detail['assets']],['original','sky','distant-scenery','prop-sheet'])
                 self.assertEqual(detail['assets'][0]['sha256'],later['assets'][0]['sha256'])
                 if replace_sheet:
