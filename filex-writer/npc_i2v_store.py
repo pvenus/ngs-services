@@ -688,11 +688,64 @@ def _new_sprite_handler():
     # Resuming a source fetch after a partial write should reconcile before retrying.
     if op=='edit-source':raise Conflict('Sprite frame edit already committed')
     return done
+  if op in ('result','publish') and 'replacement' in p:
+   target=p['replacement']
+   need(keys(target,'itemId direction variant basis') and matches(OID,target['itemId']) and target['itemId']!=oid
+        and target['direction'] in DIR and target['variant'] in EDITION and type(target['basis']) is list
+        and 1<=len(target['basis'])<=16 and all(matches(HASH,h) for h in target['basis']))
+   item,d,v=target['itemId'],target['direction'],target['variant']
+   rec_id='spritesheet-direction-replacement:'+oid
+   folder=f'{npc}/spritesheets/{item}/{d}/{v}'
+   with store.owner_lock(npc),store.lock():
+    proof=store.receipt_path(rec_id)
+    prior=json.loads(proof.read_bytes()) if proof.exists() else None
+    if prior and prior.get('target')!=target:raise Conflict('SpriteSheet direction replacement target changed')
+    if op=='result':
+     need(keys(p,'npcId officialRequestId replacement'))
+     if prior is None:raise FileNotFoundError('SpriteSheet direction replacement receipt')
+     return prior
+    need(keys(p,'npcId officialRequestId request referenceSha256 artifacts replacement'))
+    req=validate(p['request'])
+    need(req['npcId']==npc and req['direction']==d and req['variants']==[v] and matches(HASH,p['referenceSha256']))
+    content,details=verified_artifacts(p['artifacts'],[v],from_v2v='v2vItemId' in req)
+    fingerprint=sha(canonical([req,p['referenceSha256'],details]))
+    if prior:
+     if prior.get('candidateSha256')!=fingerprint:raise Conflict('SpriteSheet direction replacement replay changed')
+     return prior
+    old=read_one(store,npc,item,d,v)
+    if any(old.get(k)!=value for k,value in req.items() if k!='schemaVersion') or old.get('upscaleSource'):
+     raise Conflict('SpriteSheet direction source recipe changed')
+    spec=old['artifacts'][v]
+    before=spec.get('frames')
+    if type(before) is not list or [x['sha256'] for x in before]!=target['basis']:
+     raise Conflict('SpriteSheet direction frames changed')
+    geometry=frame_layout(spec,edited=True)
+    need(all(sha(checked_png(store.safe(folder+'/'+frame_name(v,i)).read_bytes(),geometry[:2]))==h
+             for i,h in enumerate(target['basis'])))
+    if 'v2vItemId' in req:
+     reference,_=original_portrait(store,npc,v2v_metadata(store,npc),req['portraitName'],captured_sha=p['referenceSha256'])
+    else:reference,_=origin(store,npc,req['portraitName'],d,[v],captured_sha=p['referenceSha256'])
+    data=content[v]
+    need(type(data) is list)
+    entry=details[v]; seq=spec.get('sequenceEdit',{'revision':1})
+    entry['sequenceEdit']={'revision':seq['revision']+1,'officialRequestId':oid}
+    for i,f in enumerate(entry['frames']):
+     basis=before[i].get('edit',{'revision':1}) if i<len(before) else {'revision':1}
+     f['edit']={'revision':basis['revision']+1,'officialRequestId':oid}
+    old.setdefault('generationArtifactSha256',sha(canonical(old['artifacts'])))
+    old['reference']=reference;old['artifacts']={v:entry}
+    writes={folder+'/'+frame_name(v,i):raw for i,raw in enumerate(data)}
+    writes[folder+'/metadata.json']=canonical(old)
+    removes=[folder+'/'+frame_name(v,i) for i in range(len(data),len(before))]
+    receipt={'status':'committed','target':target,'candidateSha256':fingerprint}
+    store.commit_owned(rec_id,receipt,writes,removes=removes)
+    return receipt
   if op=='result':
-   need(keys(p,'npcId officialRequestId variants') and type(p['variants'])is list and 1<=len(p['variants'])<=2 and all(v in EDITION for v in p['variants']) and len(set(p['variants']))==len(p['variants']))
+   need(keys(p,'npcId officialRequestId variants'+(' direction' if 'direction' in p else '')) and
+        ('direction' not in p or p['direction'] in DIR) and type(p['variants'])is list and 1<=len(p['variants'])<=2 and all(v in EDITION for v in p['variants']) and len(set(p['variants']))==len(p['variants']))
    with store.owner_lock(npc):
     with store.lock():pass
-    results=[read_one(store,npc,oid,d,v) for d in DIR for v in p['variants']]
+    results=[read_one(store,npc,oid,d,v) for d in ((p['direction'],) if 'direction' in p else DIR) for v in p['variants']]
    return {'directions':results}
   need(op=='publish' and keys(p,'npcId officialRequestId request referenceSha256 artifacts'))
   request=validate(p['request'])

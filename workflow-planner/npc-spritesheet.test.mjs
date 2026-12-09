@@ -209,3 +209,16 @@ test('explicit V2V upscale accepts both channels, pins edited frame order, and p
  assert.deepEqual(store.terminalReady(),[{official_request_id:officialRequestId,publication:{family:spriteUpscaleType,officialRequestId,resultRef}}]);
  store.close();
 });
+
+test('one official request is the exact same directional subgraph for portrait and V2V',()=>{
+ const {variants,motionPrompt,...base}=payload;
+ for(const full of [{...payload,variants:['quarter']},{...base,portraitName:'standard-representative',v2vItemId:'animation.'+'9'.repeat(64)}]){
+  const selected={...full,selectedDirection:'nw',replaceItemId:'request.official.'+'6'.repeat(64),expectedFrameSha256:['b'.repeat(64)]};
+  assert.equal(validateOfficialSubmit({...cmd,payload:selected}).payload,canonical(selected));
+  assert.equal(validateVerifiedSpaceSubmit({...cmd,sourceId:'space',payload:selected}).payload,canonical(selected));
+  const plan=p=>buildPlan({...row,payload:p,payloadSha256:sha(canonical(p))}).tasks;
+  assert.deepEqual(plan(selected),plan(full).filter(t=>t.input.direction==='nw'));
+  assert.equal(plan(selected).length,full.v2vItemId?4:2);
+  for(const selectedDirection of [null,'bad',['n','s']])assert.throws(()=>validateOfficialSubmit({...cmd,payload:{...full,selectedDirection}}),/INVALID/);
+ }
+});

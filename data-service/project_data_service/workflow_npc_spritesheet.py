@@ -49,7 +49,15 @@ def checked_graph(db,oid,*,allow_published_legacy=False):
  raw=run['payload'].encode()
  p=strict_json(raw)
  from_v2v='v2vItemId' in p
- need(sha(raw)==run['payload_sha256'] and canonical(p)==raw and keys(p,V2V_FIELDS if from_v2v else FIELDS)
+ selected='selectedDirection' in p
+ routing=('selectedDirection','replaceItemId','expectedFrameSha256')
+ production={k:v for k,v in p.items() if k not in routing}
+ replacement=p.get('replaceItemId');basis=p.get('expectedFrameSha256')
+ need((selected and match(replacement,OFFICIAL) and replacement!=oid and type(basis)is list and
+       1<=len(basis)<=16 and all(match(h,HASH) for h in basis)) or not any(k in p for k in routing))
+ item_id=replacement or oid
+ scope=(p.get('selectedDirection'),) if selected else DIRECTIONS
+ need((not selected or scope[0] in DIRECTIONS) and sha(raw)==run['payload_sha256'] and canonical(p)==raw and keys(production,V2V_FIELDS if from_v2v else FIELDS)
       and p['schemaVersion']==SCHEMA and p['projectId']=='binari'
       and match(p['npcId'],r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}'))
  if from_v2v:
@@ -58,17 +66,17 @@ def checked_graph(db,oid,*,allow_published_legacy=False):
  else:
   variants=p['variants']
   need(match(p['portraitName'],r'(?:standard-(?:idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})')
-       and type(variants)is list and 1<=len(variants)<=2 and all(v in ('quarter','pixel') for v in variants) and len(set(variants))==len(variants))
+       and type(variants)is list and 1<=len(variants)<=2 and all(v in ('quarter','pixel') for v in variants) and len(set(variants))==len(variants) and (not selected or len(variants)==1))
  rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 41',(oid,)).fetchall()
  staged=from_v2v and any(r['task_type']==FAMILY+'.prepare' for r in rows)
  published_legacy=allow_published_legacy and from_v2v and all(r['status']=='completed' for r in rows) and any(r['task_type']==FAMILY+'.upscale' for r in rows)
  legacy=any(r['task_type']==FAMILY+'.postprocess' for r in rows)
  need(not (from_v2v and legacy))
  need(not from_v2v or staged or allow_published_legacy and all(r['status']=='completed' for r in rows))
- need(len(rows)==(32 if staged else 16*len(variants)+(0 if legacy or 'pixel' not in variants else 8)))
+ need(len(rows)==len(scope)*(4 if staged else 2*len(variants)+(0 if legacy or 'pixel' not in variants else 1)))
  by_id={r['task_id']:r for r in rows}
  mapped={}
- for direction in DIRECTIONS:
+ for direction in scope:
   for variant in variants:
    if staged:
     keys_by_stage={stage:f'npc_spritesheet_{direction}_{variant}_{stage}' for stage in ('prepare','front','back','assemble')}
@@ -78,14 +86,14 @@ def checked_graph(db,oid,*,allow_published_legacy=False):
      half=stage in ('front','back')
      primary=ids['prepare'] if half else ids['front'] if stage=='assemble' else None
      second=ids['back'] if stage=='assemble' else None
-     task_input={**p,'direction':direction,'variant':variant,**({'motionHalf':stage} if half else {})}
+     task_input={**production,'direction':direction,'variant':variant,**({'motionHalf':stage} if half else {})}
      need(row is not None and row['task_key']==key and row['task_type']==FAMILY+'.'+('render-half' if half else stage)
           and row['worker_type']==('image' if half else 'postprocess')
           and row['depends_on_task_id']==primary and row['depends_on_task_id_2']==second
           and all(row[col] is None for col in row.keys() if col.startswith('depends_on_task_id_') and col!='depends_on_task_id_2')
           and row['task_input']==canonical(task_input).decode())
      if row['status']=='completed':
-      need(row['result_ref']==resultref(oid,p['npcId'],direction,variant) if stage=='assemble' else
+      need(row['result_ref']==resultref(item_id,p['npcId'],direction,variant) if stage=='assemble' else
            match(row['result_ref'],r'sprite\.transient\.[a-f0-9]{64}'))
      mapped[ids[stage]]=(row,task_input)
     continue
@@ -95,13 +103,13 @@ def checked_graph(db,oid,*,allow_published_legacy=False):
     key=f'npc_spritesheet_{direction}_{variant}'+('' if stage=='render' else '_'+stage)
     task_id='workflow.task.'+sha(canonical([oid,key]))
     row=by_id.get(task_id)
-    task_input={**p,'direction':direction,'variant':variant}
+    task_input={**production,'direction':direction,'variant':variant}
     need(row is not None and row['task_key']==key and row['task_type']==(FAMILY+'.'+stage)
          and row['worker_type']==('image' if stage=='render' else 'upscale' if stage=='upscale' else 'postprocess') and row['depends_on_task_id']==prior
          and row['task_input']==canonical(task_input).decode()
          and all(row[c] is None for c in row.keys() if c.startswith('depends_on_task_id_')))
     if row['status']=='completed':
-     need(row['result_ref']==resultref(oid,p['npcId'],direction,variant) if finish else
+     need(row['result_ref']==resultref(item_id,p['npcId'],direction,variant) if finish else
           match(row['result_ref'],r'sprite\.transient\.[a-f0-9]{64}'))
     mapped[task_id]=(row,task_input)
     prior=task_id
@@ -164,12 +172,18 @@ class WorkflowNpcSprite:
     _,mapped,p=checked_graph(db,oid,allow_published_legacy=True)
     need(all(row['status']=='completed' for row,_ in mapped.values()))
    variants=['quarter'] if 'v2vItemId' in p else p['variants']
-   summary=self.call('result',{'officialRequestId':oid,'npcId':p['npcId'],'variants':variants})['directions']
-   directions=[(d,v) for d in DIRECTIONS for v in variants]
+   if 'replaceItemId' in p:
+    target={'itemId':p['replaceItemId'],'direction':p['selectedDirection'],'variant':variants[0],'basis':p['expectedFrameSha256']}
+    receipt=self.call('result',{'officialRequestId':oid,'npcId':p['npcId'],'replacement':target})
+    need(receipt.get('status')=='committed' and receipt.get('target')==target)
+    return {'ok':True,'resultRef':resultref(target['itemId'],p['npcId'])}
+   summary=self.call('result',{'officialRequestId':oid,'npcId':p['npcId'],'variants':variants,
+     **({'direction':p['selectedDirection']} if 'selectedDirection' in p else {})})['directions']
+   directions=[(d,v) for d in ((p['selectedDirection'],) if 'selectedDirection' in p else DIRECTIONS) for v in variants]
    need(type(summary)is list and len(summary)==len(directions))
    for (direction,variant),m in zip(directions,summary):
     need(m['officialRequestId']==oid and m['direction']==direction and m['variants']==[variant]
-         and all(m[k]==p[k] for k in p if k not in ('schemaVersion','variants')))
+         and all(m[k]==p[k] for k in p if k not in ('schemaVersion','variants','selectedDirection')))
    return {'ok':True,'resultRef':resultref(oid,p['npcId'])}
   need(op in ('read','asset','publish') and keys(packet,('claim','referenceSha256','artifacts') if op=='publish' else ('claim',)) or
        (op=='asset' and keys(packet,('claim','frameIndex')) and type(packet['frameIndex'])is int))
@@ -178,7 +192,7 @@ class WorkflowNpcSprite:
       and type(c['claimStamp'])is int and 0<c['claimStamp']<=SAFE_INT)
   oid=c['officialRequestId']
   with self.planner.snapshot() as db:
-   run,mapped,_=checked_graph(db,oid)
+   run,mapped,official=checked_graph(db,oid)
    need(c['taskId'] in mapped)
    row,p=mapped[c['taskId']]
    parents=[row[k] for k in row.keys() if k.startswith('depends_on_task_id') and row[k] is not None]
@@ -196,10 +210,13 @@ class WorkflowNpcSprite:
   need(row['task_type'] in tuple(FAMILY+stage for stage in stages) and match(packet['referenceSha256'],HASH))
   need(all(('frames' in a)==(row['task_type']!=FAMILY+'.postprocess') for a in packet['artifacts']))
   try:
+   target=({'itemId':official['replaceItemId'],'direction':p['direction'],'variant':variant,'basis':official['expectedFrameSha256']}
+           if 'replaceItemId' in official else None)
    with optionally_save(self.planner,c,True,continuation=True):
     value=self.call('publish',{'npcId':p['npcId'],'officialRequestId':oid,'request':p,
-     'referenceSha256':packet['referenceSha256'],'artifacts':packet['artifacts']})
-    need(value['officialRequestId']==oid and value['direction']==p['direction'] and value['reference']['sha256']==packet['referenceSha256'])
+     'referenceSha256':packet['referenceSha256'],'artifacts':packet['artifacts'],**({'replacement':target} if target else {})})
+    if target:need(value.get('status')=='committed' and value.get('target')==target)
+    else:need(value['officialRequestId']==oid and value['direction']==p['direction'] and value['reference']['sha256']==packet['referenceSha256'])
   except SpriteFilexRefusal as exc:
    LOG.warning('sprite publish rejected: task=%s reason=%s',c['taskId'],exc)
    raise CinematicConflict(str(exc)) from exc
@@ -209,7 +226,7 @@ class WorkflowNpcSprite:
    if not re.fullmatch(r'FILEX_CAS_(?:HTTP_[1-5][0-9]{2}|HTTP_ERROR|RESPONSE_LIMIT|REDIRECT_DENIED)',code):code='STORAGE_OR_RECEIPT_UNCONFIRMED'
    LOG.warning('sprite publish unconfirmed: task=%s reason=%s',c['taskId'],code)
    raise ValueError('WORKFLOW_SPRITESHEET_STORAGE_UNCONFIRMED') from exc
-  return {'ok':True,'resultRef':resultref(oid,p['npcId'],p['direction'],variant)}
+  return {'ok':True,'resultRef':resultref(official.get('replaceItemId',oid),p['npcId'],p['direction'],variant)}
 
 def checked_upscale(db,oid):
  need(match(oid,OFFICIAL))

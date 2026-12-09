@@ -298,6 +298,47 @@ s.acknowledge(oid);s.close();"""
    complete(final,result['resultRef'])
   self.assertEqual(svc.operate('result',{'officialRequestId':oid}),{'ok':True,'resultRef':resultref(oid,who)})
 
+  # Regenerate the south variant in place through the very same four jobs.
+  original_oid,original_sha=oid,request_sha
+  d='s'; oid='request.official.'+'3'*64
+  target=rid/f'spritesheets/{original_oid}/{d}/quarter'
+  other=rid/f'spritesheets/{original_oid}/nw/quarter'
+  neighbor=(other/'metadata.json').read_bytes()
+  before=json.loads((target/'metadata.json').read_bytes())
+  scoped={**request,'selectedDirection':d,'replaceItemId':original_oid,
+    'expectedFrameSha256':[f['sha256'] for f in before['artifacts']['quarter']['frames']]}
+  subprocess.run(['node','--input-type=module','-e',js,str(db),oid,json.dumps(scoped)],cwd=Path(__file__).resolve().parents[1],capture_output=True,check=True)
+  request_sha=sha(json.dumps(scoped,ensure_ascii=False,sort_keys=True,separators=(',',':')).encode())
+  with sqlite3.connect(db) as conn:
+   self.assertEqual(conn.execute('SELECT count(*) FROM workflow_tasks WHERE official_request_id=?',(oid,)).fetchone(),(4,))
+  def scoped_claim(stage):
+   with sqlite3.connect(db) as c:
+    task=c.execute('SELECT task_id FROM workflow_tasks WHERE official_request_id=? AND task_key=?',
+      (oid,f'npc_spritesheet_{d}_quarter_{stage}')).fetchone()[0]
+    c.execute("UPDATE workflow_tasks SET status='running',updated_at=10 WHERE task_id=?",(task,))
+   return dict(officialRequestId=oid,projectId='binari',taskId=task,claimStamp=10,payloadSha256=request_sha)
+  c=scoped_claim('prepare')
+  self.assertEqual(svc.operate('read',{'claim':c})['v2vItemId'],iid)
+  complete(c,'sprite.transient.'+'f'*64)
+  complete(scoped_claim('front'),'sprite.transient.'+'a'*64)
+  complete(scoped_claim('back'),'sprite.transient.'+'b'*64)
+  final=scoped_claim('assemble')
+  new_frames=[png(bytes([i,55,33,255]),512,512) for i in range(16)]
+  cmd={'claim':final,'referenceSha256':sha(plate),'artifacts':[{**artifact,'frames':[frame(b) for b in new_frames]}]}
+  expected={'ok':True,'resultRef':resultref(original_oid,who,d,'quarter')}
+  self.assertEqual(svc.operate('publish',cmd),expected)
+  self.assertEqual(svc.operate('publish',cmd),expected)
+  complete(final,expected['resultRef'])
+  self.assertEqual(svc.operate('result',{'officialRequestId':oid}),{'ok':True,'resultRef':resultref(original_oid,who)})
+  self.assertEqual((target/'frames/raw-0.png').read_bytes(),new_frames[0])
+  self.assertEqual((other/'metadata.json').read_bytes(),neighbor)
+  self.assertFalse((rid/f'spritesheets/{oid}').exists())
+  stale_target={'itemId':original_oid,'direction':d,'variant':'quarter','basis':scoped['expectedFrameSha256']}
+  self.call('/v1/scopes/npc/workflow/npc-spritesheet/publish','npc',
+   {'npcId':who,'officialRequestId':'request.official.'+'4'*64,'request':{**request,'direction':d,'variants':['quarter']},
+    'replacement':stale_target,'referenceSha256':sha(plate),'artifacts':cmd['artifacts']},status=409)
+  self.assertEqual((target/'frames/raw-0.png').read_bytes(),new_frames[0])
+  oid,request_sha=original_oid,original_sha
   # Explicit upscale binds one source direction, including completed edits.
   up=WorkflowNpcSpriteUpscale(verifier,writer_factory=factory)
   self.assertTrue(up.ready())

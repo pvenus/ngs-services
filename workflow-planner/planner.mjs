@@ -171,8 +171,9 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
  }
  if(row.requestType===spriteType){
   const id=key=>'workflow.task.'+sha(canonical([row.officialRequestId,key]));
-  const tasks=spriteDirections.flatMap(direction=>(row.payload.v2vItemId?['quarter']:row.payload.variants).flatMap(variant=>{
-   const input={...row.payload,direction,variant},key=spriteKey(direction,variant),finish=spriteKey(direction,variant,true);
+  const {selectedDirection,replaceItemId,expectedFrameSha256,...production}=row.payload;
+  const tasks=(selectedDirection?[selectedDirection]:spriteDirections).flatMap(direction=>(production.v2vItemId?['quarter']:production.variants).flatMap(variant=>{
+   const input={...production,direction,variant},key=spriteKey(direction,variant),finish=spriteKey(direction,variant,true);
    if(row.payload.v2vItemId&&!historicalV2vGraph){
     const [prep,front,back,assemble]=['prepare','front','back','assemble'].map(stage=>spriteKey(direction,variant,stage));
     return [
@@ -818,8 +819,9 @@ export class PlannerStore{
      }):plan.tasks;
      if(rows.length!==tasks.length)continue;
      const keyed=new Map(rows.map(r=>[r.task_id,r]));
-     if(tasks.every(t=>exactStoredTask(keyed.get(t.id),t)&&([spriteTask,spritePixel,spritePrepare,spriteHalf].includes(t.type)?/^sprite\.transient\.[a-f0-9]{64}$/u.test(keyed.get(t.id).result_ref):keyed.get(t.id).result_ref===spriteResultRef(t.input.npcId,row.official_request_id,t.input.direction,t.input.variant))))
-      result.push({official_request_id:row.official_request_id,publication:{family:spriteType,officialRequestId:row.official_request_id,resultRef:spriteResultRef(plan.tasks[0].input.npcId,row.official_request_id)}});
+     const itemId=JSON.parse(row.payload).replaceItemId??row.official_request_id;
+     if(tasks.every(t=>exactStoredTask(keyed.get(t.id),t)&&([spriteTask,spritePixel,spritePrepare,spriteHalf].includes(t.type)?/^sprite\.transient\.[a-f0-9]{64}$/u.test(keyed.get(t.id).result_ref):keyed.get(t.id).result_ref===spriteResultRef(t.input.npcId,itemId,t.input.direction,t.input.variant))))
+      result.push({official_request_id:row.official_request_id,publication:{family:spriteType,officialRequestId:row.official_request_id,resultRef:spriteResultRef(plan.tasks[0].input.npcId,itemId)}});
      continue;
     }
     if(row.request_type===npcI2vType){
