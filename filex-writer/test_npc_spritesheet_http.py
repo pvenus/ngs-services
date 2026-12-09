@@ -213,6 +213,18 @@ s.acknowledge(oid);s.close();"""
 
 
  def test_v2v_claim_samples_both_endpoints_and_publishes_only_after_same_direction_upscale(self):
+  self._verify_full_v2v_square_frames(16)
+
+ def test_v2v_12_publishes_rectangular_atlases_with_square_frames(self):
+  self._verify_full_v2v_square_frames(12)
+
+ def test_v2v_9_uses_exact_square_cells_without_atlas_remainder(self):
+  self._verify_full_v2v_square_frames(9)
+
+ def _verify_full_v2v_square_frames(self,count):
+  columns,rows,base_side={9:(3,3,341),12:(4,3,295),16:(4,4,256)}[count]
+  side=base_side*2
+  width,height=columns*base_side,rows*base_side
   who='npc.v2v-fixture'; oid='request.official.'+'1'*64; iid='animation.'+'2'*64
   rid=self.data/'npcs'/who
   plate=png(b'\x03\x08\x18\xff',8,12)
@@ -236,6 +248,7 @@ s.acknowledge(oid);s.close();"""
   put('metadata.json',{'id':who,'animationItems':{iid:item},'portraitSets':{'representative':{'portraitAssetId':sha(plate)+'.png'}}})
   request=dict(schemaVersion='ngs.npc-animation-spritesheet.v1',projectId='binari',npcId=who,
                name='걷기',portraitName='standard-representative',v2vItemId=iid)
+  if count!=16:request['v2vFrameCount']=count
   db=self.root/'v2v.sqlite'
   js="""import {PlannerStore} from './workflow-planner/planner.mjs';
 import {canonical,sha} from './workflow-planner/envelope.mjs';
@@ -265,18 +278,18 @@ s.acknowledge(oid);s.close();"""
    self.assertEqual(r['reference']['stage'],'original')
    self.assertEqual(r['v2vItemId'],iid)
    self.assertEqual(svc.operate('asset',{'claim':c}),plate)
-   self.assertEqual([f['index'] for f in r['v2vFrames']],[0,2,3,5,6,8,10,11,13,14,16,18,19,21,22,24])
+   self.assertEqual([f['index'] for f in r['v2vFrames']],[round(i*24/(count-1)) for i in range(count)])
    for f in r['v2vFrames']:
     self.assertEqual(sha(svc.operate('asset',{'claim':c,'frameIndex':f['index']})),f['sha256'])
    if d=='nw':
     with self.assertRaises(ValueError):svc.operate('asset',{'claim':c,'frameIndex':1})
    final=claim(d,'assemble')
-   request_pngs=[png(bytes([i,20,33,255]),512,512) for i in range(16)]
-   base_sheet=png(b'\x11\x16\x21\xff',1024,1024)
-   artifact={'sourceSheet':{'width':1024,'height':1024,**frame(base_sheet)},'variant':'quarter','width':512,'height':512,'columns':4,'rows':4,'frameCount':16,'sourceWidth':2048,'sourceHeight':2048,
+   request_pngs=[png(bytes([i,20,33,255]),side,side) for i in range(count)]
+   base_sheet=png(b'\x11\x16\x21\xff',width,height)
+   artifact={'sourceSheet':{'width':width,'height':height,**frame(base_sheet)},'variant':'quarter','width':side,'height':side,'columns':columns,'rows':rows,'frameCount':count,'sourceWidth':width*2,'sourceHeight':height*2,
              'frames':[frame(data) for data in request_pngs]}
-   base_frame=png(b'\x11\x16\x21\xff',256,256)
-   if d!='nw':artifact['sourceFrames']=[frame(base_frame)]*16
+   base_frame=png(b'\x11\x16\x21\xff',base_side,base_side)
+   if d!='nw':artifact['sourceFrames']=[frame(base_frame)]*count
    command={'claim':final,'referenceSha256':sha(plate),'artifacts':[artifact]}
    with self.assertRaises(ValueError):svc.operate('publish',command)
    complete(c,'sprite.transient.'+'f'*64)
@@ -292,16 +305,22 @@ s.acknowledge(oid);s.close();"""
     with self.assertRaises(ValueError):svc.operate('publish',command)
     with sqlite3.connect(db) as conn:conn.execute('UPDATE workflow_tasks SET depends_on_task_id=? WHERE task_id=?',(exact,final['taskId']))
    complete(claim(d,'upscale-sheet'),'sprite.transient.'+'b'*64)
+   if d=='n' and count!=16:
+    malformed={**artifact,'sourceWidth':2048,'sourceHeight':2048}
+    self.call('/v1/scopes/npc/workflow/npc-spritesheet/publish','npc',
+     {'npcId':who,'officialRequestId':oid,'request':{**request,'direction':d,'variants':['quarter']},
+      'referenceSha256':sha(plate),'artifacts':[malformed]},status=400)
    result=svc.operate('publish',command)
    m=json.loads((rid/f'spritesheets/{oid}/{d}/quarter/metadata.json').read_bytes())
    self.assertEqual(m['v2vItemId'],iid)
    self.assertEqual(m['artifacts']['quarter']['sourceSheet']['sha256'],sha(base_sheet))
+   self.assertEqual((m['artifacts']['quarter']['width'],m['artifacts']['quarter']['height']),(side,side))
    self.assertEqual((rid/f'spritesheets/{oid}/{d}/quarter/source-sheet.png').read_bytes(),base_sheet)
    self.assertNotIn('motionPrompt',m)
    self.assertNotIn('upscaleFactor',m['artifacts']['quarter'])
    self.assertNotIn('scaleLevels',m['artifacts']['quarter'])
    independent=rid/f'spritesheets/{oid}/{d}/source'
-   migrate={'npcId':who,'officialRequestId':oid,'direction':d,'sourceSha256':sha(base_sheet),'frames':[frame(base_frame)]*16}
+   migrate={'npcId':who,'officialRequestId':oid,'direction':d,'sourceSha256':sha(base_sheet),'frames':[frame(base_frame)]*count}
    if d=='nw':
     self.assertFalse(independent.exists())
     self.call('/v1/scopes/npc/workflow/npc-spritesheet/materialize-source','npc',{**migrate,'sourceSha256':'1'*64},status=400)
@@ -309,22 +328,22 @@ s.acknowledge(oid);s.close();"""
     receipt=json.loads(self.call('/v1/scopes/npc/workflow/npc-spritesheet/materialize-source','npc',migrate))
     self.assertEqual(receipt['variant'],'source')
    base_meta=json.loads((independent/'metadata.json').read_bytes())
-   self.assertEqual(base_meta['artifacts']['source']['width'],256)
+   self.assertEqual((base_meta['artifacts']['source']['width'],base_meta['artifacts']['source']['height']),(base_side,base_side))
    self.assertEqual((independent/'frames/raw-0.png').read_bytes(),base_frame)
    if d=='s':
     command_base='/v1/scopes/npc/workflow/npc-spritesheet/sequence-'
     p={'npcId':who,'officialRequestId':oid,'direction':d,'variant':'source',
        'editRequestId':'request.official.'+'b'*64,'expected':{'revision':1,'officialRequestId':oid},
-       'content':{'basis':[sha(base_frame)]*16,'frames':[{'index':i,'x':0,'y':0} for i in range(1,16)]}}
+       'content':{'basis':[sha(base_frame)]*count,'frames':[{'index':i,'x':0,'y':0} for i in range(1,count)]}}
     self.call(command_base+'position','npc',{**p,'artifact':{'frames':[]}})
     self.call(command_base+'reorder','npc',p)
     self.call(command_base+'delete-renumber','npc',p)
-    self.assertEqual(json.loads((independent/'metadata.json').read_bytes())['artifacts']['source']['frameCount'],15)
+    self.assertEqual(json.loads((independent/'metadata.json').read_bytes())['artifacts']['source']['frameCount'],count-1)
     self.assertEqual(json.loads((rid/f'spritesheets/{oid}/{d}/quarter/metadata.json').read_bytes()),m)
     self.assertEqual((rid/f'spritesheets/{oid}/{d}/quarter/frames/raw-0.png').read_bytes(),request_pngs[0])
     # Source materialization is idempotent and must not reset a live edit.
     self.call('/v1/scopes/npc/workflow/npc-spritesheet/materialize-source','npc',migrate)
-    self.assertEqual(json.loads((independent/'metadata.json').read_bytes())['artifacts']['source']['frameCount'],15)
+    self.assertEqual(json.loads((independent/'metadata.json').read_bytes())['artifacts']['source']['frameCount'],count-1)
 
    complete(final,result['resultRef'])
   self.assertEqual(svc.operate('result',{'officialRequestId':oid}),{'ok':True,'resultRef':resultref(oid,who)})
@@ -340,7 +359,7 @@ s.acknowledge(oid);s.close();"""
   base_before=(target/'source-sheet.png').read_bytes()
   edited_base=target.parent/'source'
   source_before={str(path.relative_to(edited_base)):path.read_bytes() for path in edited_base.rglob('*') if path.is_file()}
-  self.assertEqual(len(source_before),16) # 15 editable frames plus metadata
+  self.assertEqual(len(source_before),count) # One deletion; metadata remains
 
   scoped={**request,'selectedDirection':d,'replaceItemId':original_oid,
     'expectedFrameSha256':[f['sha256'] for f in before['artifacts']['quarter']['frames']]}
@@ -360,14 +379,14 @@ s.acknowledge(oid);s.close();"""
   complete(scoped_claim('render-sheet'),'sprite.transient.'+'a'*64)
   complete(scoped_claim('upscale-sheet'),'sprite.transient.'+'b'*64)
   final=scoped_claim('assemble')
-  new_frames=[png(bytes([i,55,33,255]),512,512) for i in range(16)]
-  new_base=png(b'\x19\x24\x30\xff',1024,1024)
-  cmd={'claim':final,'referenceSha256':sha(plate),'artifacts':[{**artifact,'sourceSheet':{'width':1024,'height':1024,**frame(new_base)},'frames':[frame(b) for b in new_frames]}]}
+  new_frames=[png(bytes([i,55,33,255]),side,side) for i in range(count)]
+  new_base=png(b'\x19\x24\x30\xff',width,height)
+  cmd={'claim':final,'referenceSha256':sha(plate),'artifacts':[{**artifact,'sourceSheet':{'width':width,'height':height,**frame(new_base)},'frames':[frame(b) for b in new_frames]}]}
   stale_target={'itemId':original_oid,'direction':d,'variant':'quarter','basis':scoped['expectedFrameSha256']}
   self.call('/v1/scopes/npc/workflow/npc-spritesheet/publish','npc',
     {'npcId':who,'officialRequestId':oid,'request':{**request,'direction':d,'variants':['quarter']},
     'replacement':stale_target,'referenceSha256':sha(plate),
-    'artifacts':[{**cmd['artifacts'][0],'sourceFrames':[frame(base_frame)]*16}]},status=400)
+    'artifacts':[{**cmd['artifacts'][0],'sourceFrames':[frame(base_frame)]*count}]},status=400)
   expected={'ok':True,'resultRef':resultref(original_oid,who,d,'quarter')}
   self.assertEqual(svc.operate('publish',cmd),expected)
   self.assertEqual(svc.operate('publish',cmd),expected)
@@ -384,6 +403,7 @@ s.acknowledge(oid);s.close();"""
     'replacement':stale_target,'referenceSha256':sha(plate),'artifacts':cmd['artifacts']},status=409)
   self.assertEqual((target/'frames/raw-0.png').read_bytes(),new_frames[0])
   oid,request_sha=original_oid,original_sha
+  if count!=16:return
   # Explicit upscale binds one source direction, including completed edits.
   up=WorkflowNpcSpriteUpscale(verifier,writer_factory=factory)
   self.assertTrue(up.ready())

@@ -336,6 +336,28 @@ def _new_sprite_handler():
   return 'frames/'+('pixel' if variant=='pixel' else 'raw')+'-'+str(i)+'.png'
 
  frame_layouts=((448,352,3,3,9),(448,448,4,3,12))
+ # (columns, rows, square cell edge), used for every new paired publication.
+ v2v_grids={9:(3,3,341),12:(4,3,295),16:(4,4,256)}
+
+ def v2v_atlas(count,scale):
+  c,r,side=v2v_grids[count]
+  return (c*side*scale,r*side*scale)
+
+ def v2v_frame_grid(count,scale):
+  c,r,side=v2v_grids[count]
+  return (side*scale,side*scale,c,r,count)
+
+ def source_layout(paired):
+  c,r=paired['columns'],paired['rows']
+  base=paired['sourceSheet']
+  sw,sh=base['width'],base['height']
+  if (sw,sh)==v2v_atlas(c*r,1):
+   return v2v_frame_grid(c*r,1)
+  need((sw,sh)==(1024,1024))
+  w,h=sw//c,sh//r
+  if paired['width']==paired['height']:w=h=max(w,h)
+  return (w,h,c,r,c*r)
+
  def frame_layout(a,*,edited=False):
   g=tuple(a.get(k) for k in geometry_fields)
   need(all(type(n)is int for n in g))
@@ -350,8 +372,12 @@ def _new_sprite_handler():
   sw,sh=a.get('sourceWidth'),a.get('sourceHeight')
   factor=a.get('upscaleFactor',1)
   need(type(factor)is int and (factor==1 if 'upscaleFactor' not in a else (factor==4 and 0<w<=1024 and 0<h<=1024 or factor==2 and (sw,sh,w,h)==(2048,2048,1024,1024))))
+  if factor==1 and n in v2v_grids and any((sw,sh)==v2v_atlas(n,x) and g==v2v_frame_grid(n,x) for x in (1,2)):
+   return g
   need(((c,r,n)==(4,4,16) or factor==1 and (sw,sh) in ((1024,1024),(2048,2048)) and (c,r,n) in ((4,3,12),(3,3,9))) and type(sw)is int and type(sh)is int and 4<=sw<=4096 and 4<=sh<=4096 and
-       sw*sh<=8_388_608 and w==sw//c*factor and h==sh//r*factor)
+       sw*sh<=8_388_608 and ((w,h)==(sw//c*factor,sh//r*factor) or
+        factor==1 and (sw,sh,c,r,n) in ((1024,1024,4,3,12),(2048,2048,4,3,12)) and
+        w==h==max(sw//c,sh//r)))
   return g
 
  def verified_frame(a,geometry):
@@ -366,10 +392,9 @@ def _new_sprite_handler():
   content={}; details={}
   for variant,a in zip(variants,artifacts):
    if from_v2v or explicit_upscale:
-    c,r={9:(3,3),12:(4,3),16:(4,4)}[v2v_count]
     need(type(a)is dict and tuple(a.get(k) for k in geometry_fields)==
-         ((1024,1024,4,4,16) if explicit_upscale else (2048//c,2048//r,c,r,v2v_count))
-         and (a.get('sourceWidth'),a.get('sourceHeight'))==(2048,2048) and 'frames' in a
+         ((1024,1024,4,4,16) if explicit_upscale else v2v_frame_grid(v2v_count,2))
+         and (a.get('sourceWidth'),a.get('sourceHeight'))==((2048,2048) if explicit_upscale else v2v_atlas(v2v_count,2)) and 'frames' in a
          and (a.get('upscaleFactor')==2 if explicit_upscale else 'upscaleFactor' not in a))
    if type(a)is dict and 'frames' in a:
     extra=' sourceWidth sourceHeight' if from_v2v or a.get('frameCount')==16 else ''
@@ -381,12 +406,12 @@ def _new_sprite_handler():
          and keys(a,'variant frames width height columns rows frameCount'+extra+(' sourceSheet' if paired else '')+(' sourceFrames' if materialized else '')) and a['variant']==variant)
     if paired:
      base=a['sourceSheet']
-     need(keys(base,'width height base64 bytes sha256') and (base['width'],base['height'])==(1024,1024))
-     content['source-sheet']=verified_frame({k:base[k] for k in ('bytes','sha256','base64')},(1024,1024))
+     atlas=v2v_atlas(v2v_count,1)
+     need(keys(base,'width height base64 bytes sha256') and (base['width'],base['height'])==atlas)
+     content['source-sheet']=verified_frame({k:base[k] for k in ('bytes','sha256','base64')},atlas)
 
     if materialized:
-     c,r={9:(3,3),12:(4,3),16:(4,4)}[v2v_count]
-     grid=(1024//c,1024//r,c,r,v2v_count)
+     grid=v2v_frame_grid(v2v_count,1)
      need(type(a['sourceFrames']) is list and len(a['sourceFrames'])==v2v_count)
      content['source']=[verified_frame(frame,grid) for frame in a['sourceFrames']]
 
@@ -518,8 +543,10 @@ def _new_sprite_handler():
     need(type(meta['frames'])is list and len(meta['frames'])==meta['frameCount'])
     if 'sourceSheet' in meta:
      source=meta['sourceSheet']
-     need(keys(source,'sha256 bytes width height') and (source['width'],source['height'])==(1024,1024))
-     original=checked_png(checked_bytes(store.safe(root+'/source-sheet.png'),MAX_PNG),(1024,1024))
+     need(keys(source,'sha256 bytes width height') and geometry[-1] in v2v_grids)
+     atlas=(source['width'],source['height'])
+     need(atlas in ((1024,1024),v2v_atlas(geometry[-1],1)))
+     original=checked_png(checked_bytes(store.safe(root+'/source-sheet.png'),MAX_PNG),atlas)
      need(source['bytes']==len(original) and source['sha256']==sha(original))
     for i,f in enumerate(meta['frames']):
      path=store.safe(root+'/'+frame_name(variant,i))
@@ -547,8 +574,8 @@ def _new_sprite_handler():
    if prior.get('sourceRenderSha256')!=base['sha256']:
     raise Conflict('SpriteSheet source edition already has a different render pin')
    return prior
-  c,r=paired['columns'],paired['rows']
-  spec=dict(width=1024//c,height=1024//r,columns=c,rows=r,frameCount=c*r,sourceWidth=1024,sourceHeight=1024,
+  w,h,c,r,count=source_layout(paired)
+  spec=dict(width=w,height=h,columns=c,rows=r,frameCount=count,sourceWidth=base['width'],sourceHeight=base['height'],
      frames=[{'sha256':sha(raw),'bytes':len(raw)} for raw in source_frames])
   record={**published,'v2vFrameCount':c*r,'variants':['source'],'artifacts':{'source':spec},'sourceRenderSha256':base['sha256'],
      'generationArtifactSha256':sha(canonical({'source':spec}))}
@@ -687,7 +714,8 @@ def _new_sprite_handler():
     need(count in (9,12,16) and paired.get('sourceSheet',{}).get('sha256')==p['sourceSha256'])
     c,r={9:(3,3),12:(4,3),16:(4,4)}[count]
     need((paired['columns'],paired['rows'])==(c,r) and type(p['frames']) is list and len(p['frames'])==count)
-    frames=[verified_frame(entry,(1024//c,1024//r)) for entry in p['frames']]
+    grid=source_layout(paired)
+    frames=[verified_frame(entry,grid) for entry in p['frames']]
     result=install_source(store,npc,oid,d,published,frames)
     return {'officialRequestId':oid,'direction':d,'sourceSha256':result['sourceRenderSha256'],'variant':'source'}
   if op.startswith('sequence-'):return sequence(store,op,p,root)
