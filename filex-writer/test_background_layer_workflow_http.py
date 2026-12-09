@@ -523,7 +523,17 @@ class BackgroundLayerFixture(UnifiedFixture):
         with urlopen(origin+PATH+'/readiness') as r:self.assertEqual(json.load(r).get('createEnabled'),True)
         live_writer_checks=[]
         original_store=app.workflow_background_layers.store
+        moved_fixture_legacy=False
         def guarded_store(op,p,**kwargs):
+            nonlocal moved_fixture_legacy
+            if op=='set' and p.get('replaceSection')=='props' and not moved_fixture_legacy:
+                # Represent an intact pre-upgrade 1x asset at the old location.
+                bundle=self.data/'cinematics'/'background-layer-sets'/p['bundleId']
+                first=next(d for d in (bundle/'.prop-atlas-sources').iterdir() if d.name!=p['parentId'])
+                for file in first.iterdir():
+                    file.rename(bundle/'versions'/first.name/file.name)
+                first.rmdir()
+                moved_fixture_legacy=True
             if op=='publish':
                 slot=p['slot']
                 with sqlite3.connect(db) as conn:
@@ -621,6 +631,21 @@ class BackgroundLayerFixture(UnifiedFixture):
                     self.assertNotIn('textureScale',layer)
                     self.assertEqual(struct.unpack_from('>II',raw,16),(layer['width'],layer['height']))
                     if layer['id']=='scene-props':self.assertEqual((layer['width'],layer['height']),(4480,1040))
+                bundle=root/summary['detail']
+                archive=bundle/'.prop-atlas-sources'
+                self.assertEqual(len(list(archive.iterdir())),2 if replace_sheet else 1)
+                originals=[]
+                with bind() as transport:
+                    for src in archive.iterdir():
+                        slot={'bundleId':summary['detail'],'parentId':src.name,'index':3,'id':'prop-sheet','atlasStage':'render'}
+                        raw=transport.call('POST','/v1/workflow/background-layers/source',slot)
+                        content=base64.b64decode(raw['base64'])
+                        self.assertEqual(raw['receipt']['sha256'],hashlib.sha256(content).hexdigest())
+                        self.assertEqual(struct.unpack_from('>II',content,16),(2560,1440))
+                        self.assertFalse((bundle/(raw['receipt']['sha256']+'.png')).exists())
+                        self.assertFalse((bundle/'versions'/src.name/'03-prop-sheet-rendered.png').exists())
+                        originals.append(content)
+                self.assertCountEqual(originals,[(self.root/f'{i}.png').read_bytes() for i in ((47,54) if replace_sheet else (47,))])
                 self.assertEqual([x['id'] for x in detail['assets']],['original','sky','distant-scenery','prop-sheet'])
                 self.assertEqual(detail['assets'][0]['sha256'],later['assets'][0]['sha256'])
                 if replace_sheet:

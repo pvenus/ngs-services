@@ -62,8 +62,20 @@ def slot_path(v):
     suffix='-rendered' if v.get('atlasStage')=='render' else ''
     return f'{BASE}/{v["bundleId"]}/versions/{v["parentId"]}/{v["index"]:02d}-{v["id"]}{suffix}.json'
 
-def rendered_path(slot):
-    return slot_path({**slot,'atlasStage':'render'}).removesuffix('.json')+'.png'
+def rendered_archive_path(slot):
+    return f'{BASE}/{slot["bundleId"]}/.prop-atlas-sources/{slot["parentId"]}/03-prop-sheet-rendered'
+
+def rendered_legacy_path(slot):
+    return slot_path({**slot,'atlasStage':'render'}).removesuffix('.json')
+
+def store_rendered_source(store,slot,saved,raw):
+    prefix=rendered_archive_path(slot)
+    path=store.layout_path(prefix+'.png')
+    try:
+        need(store._read(path,MAX_BYTES)==raw)
+    except FileNotFoundError:
+        store.write(path,raw)
+    save_immutable(store,prefix+'.json',saved)
 
 def detail_prop_pieces(store,bundle,parent,digest_value):
     slot={'bundleId':bundle,'parentId':parent,'index':3,'id':'prop-sheet'}
@@ -143,7 +155,15 @@ def receipt_for(slot, png, proof):
 
 
 def read_image(store, slot):
-    saved = load(store, slot_path(slot), 4096)
+    staged=slot.get('atlasStage')=='render'
+    if staged:
+        prefix=rendered_archive_path(slot)
+        saved=load(store,prefix+'.json',4096)
+        if saved is None:
+            prefix=rendered_legacy_path(slot)
+            saved=load(store,prefix+'.json',4096)
+    else:
+        saved=load(store,slot_path(slot),4096)
     if saved is None:
         raise FileNotFoundError('BACKGROUND_LAYER_RESULT_MISSING')
     receipt = saved['receipt']
@@ -164,7 +184,8 @@ def read_image(store, slot):
     stage=saved.get('atlasStage')
     need(slot.get('atlasStage',stage)==stage)
     if stage=='render':
-        raw=store._read(store.layout_path(rendered_path(slot)),MAX_BYTES)
+        need(staged)
+        raw=store._read(store.layout_path(prefix+'.png'),MAX_BYTES)
         need(sha(raw)==receipt['sha256'])
     else:
         raw = read_asset(store, slot['bundleId'], receipt['sha256'])
@@ -348,10 +369,13 @@ def publish_image(store, packet):
     need(receipt['sha256'] != slot['originalSha256'])
     saved = {'receipt':receipt,'bytes':len(raw),'role':slot['role'],**({'aspectRatio':ratio} if ratio is not None else {}),
              **({'nativeFar':True} if native_far else {}), **({'replaceSection':section} if replacement else {}),**({'atlasStage':stage} if stage else {})}
-    path = rendered_path(slot) if stage=='render' else asset_path(slot['bundleId'], receipt['sha256'])
     prior = load(store, slot_path(slot), 4096)
     if prior is not None and prior != saved:
         raise Conflict('BACKGROUND_LAYER_IMMUTABLE_CONFLICT')
+    if stage=='render':
+        store_rendered_source(store,slot,saved,raw)
+        return saved
+    path=asset_path(slot['bundleId'], receipt['sha256'])
     try:
         need(store._read(store.layout_path(path),PROP_ATLAS_MAX_BYTES)==raw)
     except FileNotFoundError:
@@ -916,7 +940,12 @@ def _retire_replaced_files(store,bid,parent,section,retired,previous_parent):
                 if historical and (folder.name==previous_parent or h in retired):
                     remove.append(path)
                     if leaf=='03-prop-sheet.json' and saved.get('atlasStage')=='upscale':
-                        remove.extend(prefix+'/03-prop-sheet-rendered'+ext for ext in ('.json','.png'))
+                        slot={'bundleId':bid,'parentId':folder.name,'index':3,'id':'prop-sheet','atlasStage':'render'}
+                        legacy=rendered_legacy_path(slot)
+                        if load(store,legacy+'.json',4096) is not None:
+                            checkpoint,raw=read_image(store,slot)
+                            store_rendered_source(store,slot,checkpoint,raw)
+                            remove.extend(legacy+ext for ext in ('.json','.png'))
                 elif not historical:
                     # A competing in-flight generation may have identical bytes.
                     retired.discard(h)

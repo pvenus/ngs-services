@@ -157,3 +157,12 @@ section. Each prop stores its native PNG dimensions: 100% displays at
 that size and 200% doubles it. Placement centers and saved percentages are
 preserved; collision bands are native PNG pixels. Whole-ground and other
 layer outputs do not change. Map-start snapshots verify native PNG dimensions.
+
+The intact 1× QHD input atlas and its verified receipt are retained separately
+per official render request under the private `.prop-atlas-sources` directory
+within its bundle. This is not the 10-day `.versions` archive or an asset in
+the active catalog. The fenced Filex `background-layers/source` operation
+resolves an exact `atlasStage:render` slot, including after another prop
+replacement. Canonical prop-replacement retirement first moves any older
+1× receipts and bytes out of the previous version directory before removing
+its obsolete active 2× assets. No 1× individual prop files are generated.
