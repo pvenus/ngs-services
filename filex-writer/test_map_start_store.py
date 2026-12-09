@@ -27,16 +27,17 @@ class StartMapTests(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.seed(CinematicProjectStore(Path(tmp.name).resolve()))
 
-    def seed(self,store):
+    def seed(self,store,*,scaled_prop=False):
         self.store=store
         self.bid=bid='background.layers.'+'b'*64
         ids=('sky','distant-scenery','whole-ground','scene-props','left-foreground-props','right-foreground-props')
         art=[]; layout=[]
         for i,name in enumerate(ids):
-            raw=b'\x89PNG\r\n\x1a\n'+struct.pack('>I4sII',13,b'IHDR',300,200)+name.encode()
+            n=2 if scaled_prop and name=='scene-props' else 1
+            raw=b'\x89PNG\r\n\x1a\n'+struct.pack('>I4sII',13,b'IHDR',300*n,200*n)+name.encode()
             digest=sha(raw)
             self.store.write(self.store.layout_path(asset_path(bid,digest)),raw)
-            art.append({'id':name,'sha256':digest,'bytes':len(raw),'width':300,'height':200})
+            art.append({'id':name,'sha256':digest,'bytes':len(raw),'width':300,'height':200,**({'textureScale':2} if n==2 else {})})
             layout.append({'id':name,'sha256':digest,'sourceBundleId':bid,'x':i*10,'y':25,'scale':100,'visible':True})
         row={'id':bid,'title':'폐가 입구','revision':1,'officialRequestId':oid('c'),'depthGroup':'detail-prop-sheet',
              'assets':art[:2],'placementAssets':art[2:]}
@@ -73,6 +74,14 @@ class StartMapTests(unittest.TestCase):
             call(self.store,'revision',{'revision':1})
         self.assertEqual(self.save('e',2,oid('b'),{'layers':[],'start':None})['snapshots'],{})
         self.assertEqual(load(self.store,placement_receipt_path(self.bid)),newer)
+
+    def test_upscaled_prop_snapshot_preserves_logical_size(self):
+        self.seed(self.store,scaled_prop=True)
+        state=self.save()
+        props=next(p for p in state['snapshots'][self.bid]['set']['assets'] if p['id']=='scene-props')
+        self.assertEqual((props['width'],props['height'],props['textureScale']),(300,200,2))
+        raw=self.store.layout_path(f'{ASSETS}/{props["sha256"]}.png').read_bytes()
+        self.assertEqual(struct.unpack_from('>II',raw,16),(600,400))
 
     def test_missing_start_stale_pin_and_cas_do_not_alter_head(self):
         with self.assertRaisesRegex(ValueError,'MAP_START_INVALID'):

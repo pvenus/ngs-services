@@ -911,6 +911,8 @@ def _retire_replaced_files(store,bid,parent,section,retired,previous_parent):
                 h=saved['receipt'].get('sha256')
                 if historical and (folder.name==previous_parent or h in retired):
                     remove.append(path)
+                    if leaf=='03-prop-sheet.json' and saved.get('atlasStage')=='upscale':
+                        remove.extend(prefix+'/03-prop-sheet-rendered'+ext for ext in ('.json','.png'))
                 elif not historical:
                     # A competing in-flight generation may have identical bytes.
                     retired.discard(h)
