@@ -126,6 +126,60 @@ class Cycle(unittest.TestCase):
         self.assertEqual(self.hits,[(target,A)])
         self.assertEqual(self.target(cycle,target)['state'],'current')
 
+    def test_upscale_unload_timeout_retries_exact_candidate_after_live_recovery_only(self):
+        target='worker-upscale'
+        folder=self.stage(target)
+        old=C.optional(folder/'observed.json')
+        status_path=self.root/'ops-candidate-preparation-status.json'
+        failure_path=folder/'last-result.json'
+        live=False
+        probes=[]
+        def recover(home,pin,sha,finished_at):
+            probes.append((pin,sha,finished_at))
+            return live
+        cycle=self.cycle(runner=self.receipt,upscale_recovery_probe=recover)
+        cycle._terminal(target,{'sha':A},'failed',old,C.UPSCALE_UNLOAD_TIMEOUT)
+        failure_bytes=failure_path.read_bytes()
+        C.persist(status_path,{'schemaVersion':C.PREPARATION,'checkedAt':C.now(),'targets':{
+            target:{'state':'blocked','sha':A,'code':'WORKER_ATTEMPT_FAILED'}}})
+        row=self.target(cycle,target)
+        self.assertEqual(row['state'],'failed')
+        self.assertTrue(row['canDeploy'])
+        self.assertFalse(row['ready'])
+        self.assertEqual(probes,[]) # Status polls never probe or run the worker.
+        proof=row['targetRetry']
+        with self.assertRaises(Rejected):
+            cycle.retry_target(target,A,proof['failureSha256'])
+        self.assertEqual(self.hits,[])
+        self.assertEqual(failure_path.read_bytes(),failure_bytes)
+        live=True
+        with self.assertRaises(Rejected):
+            cycle.retry_target(target,A,'d'*64)
+        cycle.retry_target(target,A,proof['failureSha256']); self.drain(cycle)
+        self.assertEqual(self.hits,[(target,A)])
+        self.assertGreaterEqual(len(probes),3)
+        self.assertEqual({p[1] for p in probes},{old['sha']})
+        self.assertEqual(next((folder/'manual-retries').glob('*.previous.json')).read_bytes(),failure_bytes)
+
+    def test_upscale_timeout_rejects_changed_selector_stale_preparation_and_other_target(self):
+        for target,case in [('worker-upscale','selector'),('worker-upscale','stale'),
+                            ('worker-upscale','different-failure'),('worker-image-2','other-target')]:
+            with self.subTest(case=case):
+                folder=self.stage(target)
+                old=C.optional(folder/'observed.json')
+                cycle=self.cycle(runner=self.receipt,upscale_recovery_probe=lambda *_:True)
+                failure=C.UPSCALE_UNLOAD_TIMEOUT if case!='different-failure' else {
+                    **C.UPSCALE_UNLOAD_TIMEOUT,'code':'TARGET_UNLOAD_FAILED'}
+                cycle._terminal(target,{'sha':A},'failed',old,failure)
+                C.persist(self.root/'ops-candidate-preparation-status.json',{
+                    'schemaVersion':C.PREPARATION,'checkedAt':STAMP if case=='stale' else C.now(),
+                    'targets':{target:{'state':'blocked','sha':A,'code':'WORKER_ATTEMPT_FAILED'}}})
+                if case=='selector':
+                    path=self.root/'Library/LaunchAgents'/(SELECTORS[target]+'.plist')
+                    C.persist(path,{'replacedSelector':target})
+                self.assertFalse(self.target(cycle,target)['canDeploy'])
+                self.assertEqual(self.hits,[])
+
     def test_upscale_first_install_observation_is_current_not_deployable(self):
         worker='worker-upscale'
         folder=self.stage(worker,A,worker_proof=False)

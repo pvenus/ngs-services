@@ -430,6 +430,36 @@ def image_retry_baseline(home,target,selector_sha,observed_sha,finished_at,*,hos
         return False
 
 
+def upscale_retry_baseline(home,selector_sha,observed_sha,finished_at,*,host=None,heartbeat=None,clock=None):
+    """Prove the exact previously deployed upscale worker is now healthy and idle."""
+    if not valid(DIGEST,selector_sha) or not valid(SHA,observed_sha):
+        return False
+    target='worker-upscale'
+    label='com.vinus.workflow.upscale-worker'
+    host=ReadonlyHost() if host is None else host
+    heartbeat=image_heartbeat if heartbeat is None else heartbeat
+    clock=(lambda: datetime.now(UTC)) if clock is None else clock
+    home=Path(home)
+    try:
+        path=home/'Library/LaunchAgents'/(label+'.plist')
+        raw=read_private(path,65536)
+        if sha(raw)!=selector_sha:return False
+        selector=plistlib.loads(raw)
+        entry=Path(selector['ProgramArguments'][1])
+        expected=home/'Workspaces/Workers/code/releases'/('workflows-github-'+observed_sha)/'upscale/upscale-cli.mjs'
+        if entry!=expected or entry.resolve(strict=True)!=entry or not entry.is_file():return False
+        deps=SimpleNamespace(target_specs={target:SimpleNamespace(label=label)},loaded_selector=loaded_image_selector)
+        cutoff=max(datetime.fromisoformat(finished_at),datetime.fromtimestamp(path.stat().st_mtime,UTC))
+        rows=[row for row in heartbeat() if row.get('serverName')=='upscale-worker']
+        if len(rows)!=1 or rows[0].get('state')!='connected':return False
+        beat=datetime.fromisoformat(rows[0]['lastReceivedAt'])
+        current=clock()
+        return (cutoff<=beat<=current and (current-beat).total_seconds()<=125
+                and worker_idle(deps,home,host,target,selector_sha) and read_private(path,65536)==raw)
+    except (OSError,ValueError,KeyError,IndexError,TypeError,AttributeError,http.client.HTTPException):
+        return False
+
+
 def row(state, *, head=None, code=None):
     out = {'state':state if state in STATES else 'failed'}
     if valid(SHA, head):

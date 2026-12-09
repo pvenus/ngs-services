@@ -16,7 +16,7 @@ import uuid
 from deploy_control import KEY, bounded_private, is_sha, reject, secure_directory, stamp
 from release_equivalence import actual_selector_sha, equivalent_release
 from deploy.prepare_ops_candidates_once import image_retry_baseline
-from deploy.prepare_ops_candidates_once import current_worker_idle
+from deploy.prepare_ops_candidates_once import current_worker_idle, upscale_retry_baseline
 
 
 TARGETS=(
@@ -392,13 +392,22 @@ def backend_companion_live(home, sha, selector):
             and [line for line in lines if line.startswith('\tworking directory = ')]==expected_wd)
 
 
+UPSCALE_UNLOAD_TIMEOUT = {'phase':'unload','code':'TARGET_UNLOAD_TIMEOUT','rollback':'not_attempted'}
+
+
+def is_upscale_unload_recovery(target,last,initial):
+    return (target=='worker-upscale' and bool(initial) and initial['sha']!=last.get('attemptedSha')
+            and last.get('observed')==initial and last.get('failure')==UPSCALE_UNLOAD_TIMEOUT)
+
+
 class DeploymentCycle:
-    def __init__(self,root,*,runner=fixed_runner,retry_probe=image_retry_baseline,worker_probe=current_worker_idle,backend_probe=backend_companion_live,home=None):
+    def __init__(self,root,*,runner=fixed_runner,retry_probe=image_retry_baseline,worker_probe=current_worker_idle,backend_probe=backend_companion_live,upscale_recovery_probe=upscale_retry_baseline,home=None):
         self.root=Path(root)
         self.runner=runner
         self.retry_probe=retry_probe
         self.worker_probe=worker_probe
         self.backend_probe=backend_probe
+        self.upscale_recovery_probe=upscale_recovery_probe
         self.home=Path.home() if home is None else Path(home)
         self.guard=threading.RLock()
         self.active=None
@@ -710,7 +719,8 @@ class DeploymentCycle:
                 known=(target==IMAGE_RETRY and exact(last,'schemaVersion','target','attemptedSha',
                     'state','finishedAt','observed') and last.get('observed')==initial and
                     initial and initial['sha']!=record['sha'])
-            if not known and not self._fresh_retry_baseline(target,path,record,initial):
+            upscale_recovery=is_upscale_unload_recovery(target,last,initial)
+            if not known and not upscale_recovery and not self._fresh_retry_baseline(target,path,record,initial):
                 return None
             # Older image 1 receipts lost the runner's typed diagnostic. Only
             # the authenticated retry path can re-prove its exact old runtime.
@@ -722,7 +732,7 @@ class DeploymentCycle:
             # unexpired candidate and unchanged selector remain independently
             # required, plus a live idle check at execution. Never change a receipt.
             prep_code=('WORKER_RETRY_BASELINE_UNPROVEN' if target==IMAGE_RETRY
-                       else 'WORKER_ATTEMPT_FAILED') if legacy or drain else None
+                       else 'WORKER_ATTEMPT_FAILED') if legacy or drain or upscale_recovery else None
             if self._service_preparation(target,record,initial,'ready')!='ready' and not prep_code:
                 return None
             if target in WORKER_IDS and self._worker_decision(path,target,record,initial,
@@ -837,6 +847,11 @@ class DeploymentCycle:
         if target in WORKER_IDS:
             pin=actual_selector_sha(target,home=self.home)
             check(self.worker_probe(self.home,target,pin) is True,'OPS_WORKER_LIVE_BASELINE_UNPROVEN')
+            if retry is not None and target=='worker-upscale':
+                last=json.loads(manual[1],object_pairs_hook=unique_pairs)
+                if is_upscale_unload_recovery(target,last,observed):
+                    check(self.upscale_recovery_probe(self.home,pin,observed['sha'],last['finishedAt']) is True,
+                          'OPS_WORKER_RETRY_UNVERIFIED')
             if retry is not None and target==IMAGE_RETRY:
                 last=json.loads(manual[1],object_pairs_hook=unique_pairs)
                 if 'failure' not in last and not self._fresh_retry_baseline(target,self.root/'targets'/target,current,observed):

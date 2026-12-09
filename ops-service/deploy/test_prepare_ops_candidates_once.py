@@ -1,3 +1,4 @@
+from datetime import UTC, datetime, timedelta
 import json
 import os
 from pathlib import Path
@@ -24,6 +25,32 @@ class CoordinatorTest(unittest.TestCase):
         self.control.mkdir(mode=0o700)
         self.calls = []
         self.heads = {p.SERVICES:A,p.WORKERS:B}
+
+    def test_upscale_recovery_requires_exact_selector_post_failure_heartbeat_and_idle(self):
+        root=self.home/'Workspaces/Workers/code/releases'
+        entry=root/('workflows-github-'+A)/'upscale/upscale-cli.mjs'
+        entry.parent.mkdir(parents=True); entry.write_text('// test fixture')
+        label='com.vinus.workflow.upscale-worker'
+        selector=self.home/'Library/LaunchAgents'/(label+'.plist')
+        selector.parent.mkdir(parents=True)
+        selector.write_bytes(plistlib.dumps({'Label':label,'ProgramArguments':['/node',str(entry)]}))
+        selector.chmod(0o600)
+        pin=p.sha(selector.read_bytes())
+        now=datetime.now(UTC)+timedelta(seconds=2)
+        failure=(now-timedelta(seconds=1)).isoformat()
+        received=now
+        def hb():
+            return [{'serverName':'upscale-worker','lastReceivedAt':received.isoformat(),'state':'connected'}]
+        args={'heartbeat':hb,'clock':lambda:now,'host':object()}
+        with patch.object(p,'worker_idle',return_value=True) as idle:
+            self.assertTrue(p.upscale_retry_baseline(self.home,pin,A,failure,**args))
+            self.assertFalse(p.upscale_retry_baseline(self.home,pin,B,failure,**args))
+            self.assertFalse(p.upscale_retry_baseline(self.home,'f'*64,A,failure,**args))
+            received=now-timedelta(seconds=3)
+            self.assertFalse(p.upscale_retry_baseline(self.home,pin,A,failure,**args))
+            received=now
+            idle.return_value=False
+            self.assertFalse(p.upscale_retry_baseline(self.home,pin,A,failure,**args))
 
     def deps(self):
         def main(repo):
