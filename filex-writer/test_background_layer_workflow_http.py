@@ -626,7 +626,7 @@ class BackgroundLayerFixture(UnifiedFixture):
                 if replace_sheet:
                     self.assertEqual(detail['revision'],3)
                     self.assertEqual([r['count'] for r in summary['replaceReceipts']],[2,1])
-                    for asset,fixture in zip(detail['assets'][1:],(52,53,54)):
+                    for asset,fixture in zip(detail['assets'][1:],(52,53,56)):
                         self.assertEqual(asset['sha256'],hashlib.sha256((self.root/f'{fixture}.png').read_bytes()).hexdigest())
                     for fixture in (17,21,55):
                         retired=hashlib.sha256((self.root/f'{fixture}.png').read_bytes()).hexdigest()
