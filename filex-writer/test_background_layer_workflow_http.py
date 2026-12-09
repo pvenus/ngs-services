@@ -638,7 +638,11 @@ class BackgroundLayerFixture(UnifiedFixture):
                 with bind() as transport:
                     for src in archive.iterdir():
                         slot={'bundleId':summary['detail'],'parentId':src.name,'index':3,'id':'prop-sheet','atlasStage':'render'}
-                        raw=transport.call('POST','/v1/workflow/background-layers/source',slot)
+                        req=Request(transport.request_url('/v1/workflow/background-layers/source'),
+                                    data=json.dumps(slot).encode(),method='POST',
+                                    headers={'Authorization':'Bearer '+transport.token,'Content-Type':'application/json'})
+                        with urlopen(req) as response:
+                            raw=json.load(response)
                         content=base64.b64decode(raw['base64'])
                         self.assertEqual(raw['receipt']['sha256'],hashlib.sha256(content).hexdigest())
                         self.assertEqual(struct.unpack_from('>II',content,16),(2560,1440))
