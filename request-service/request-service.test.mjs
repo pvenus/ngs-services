@@ -900,64 +900,24 @@ test('standalone NPC deletion capability is separate from pinned props',async t=
  assert.equal(read(path).length,1);
 });
 
-test('local map request contracts are discoverable and the valid queued payload reaches planner intake',async t=>{
+test('local map generation accepts exact published layout pins, not prompts or start and portal fields',async t=>{
  const {directory}=folder(t),api=await listener(t,directory);
  const advertised=(await api.rpc('tools/list',{})).result.tools.find(v=>v.name==='request_submit').inputSchema;
- for(const [type,schema] of [['map.generate','ngs.map-generate.v1'],['map.update','ngs.map-update.v1']]){
-  assert.ok(advertised.properties.requestType.enum.includes(type));
-  assert.equal(advertised.oneOf.find(x=>x.properties.requestType.const===type).properties.payload.properties.schemaVersion.const,schema);
- }
- const graph={title:'Ritual yard',startRegionId:'first',
-  regions:['first','second'].map((id,i)=>({id,name:id,description:'Area',backgroundId:'background.'+String(i+1).repeat(64),imageSha256:'a'.repeat(64)})),
-  connections:[{id:'route',from:'first',to:'second',hit:null,spawn:null,label:'Next'}]};
- const map={sourceId:'local',requestType:'map.generate',idempotencyKey:'map-queued-fixture',
-  payload:{schemaVersion:'ngs.map-generate.v1',projectId:'binari',graph,intent:'Find visible pathways.'}};
- assert.deepEqual((await api.submit({...map,payload:{...map.payload,intent:''}})).result.structuredContent,
-  {error:'NGS_MAP_PAYLOAD_INVALID',status:400});
+ const offered=advertised.oneOf.filter(x=>x.properties.requestType.const==='map.generate');
+ assert.equal(offered.length,1);
+ assert.equal(offered[0].properties.payload.properties.schemaVersion.const,'ngs.map-generate');
+ const graph={title:'굴 · 3D',mode:'3d',layers:[{bundleId:'background.layers.'+'b'.repeat(64),placementRevision:7,
+  placementOfficialRequestId:'request.official.'+'a'.repeat(64)}]};
+ const map={sourceId:'local',requestType:'map.generate',idempotencyKey:'map-layout-fixture',
+  payload:{schemaVersion:'ngs.map-generate',projectId:'binari',graph}};
+ for(const payload of [{...map.payload,schemaVersion:'ngs.map-generate.v3'},{...map.payload,intent:'old'},
+  {...map.payload,graph:{...graph,startPoint:{x:3,y:5}}},{...map.payload,graph:{...graph,connections:[]}}])
+  assert.equal((await api.submit({...map,payload})).result.structuredContent.error,'NGS_MAP_PAYLOAD_INVALID');
  const out=(await api.submit(map)).result.structuredContent;
  assert.equal(out.status,'registered');
  assert.equal((await api.submit(map)).result.structuredContent.officialRequestId,out.officialRequestId);
- const operation=await api.list({limit:1});
- const row=operation.result.structuredContent.requests[0];
- assert.equal(row.requestType,'map.generate');
- assert.equal(row.targetNpcId,out.officialRequestId);
- assert.equal(row.targetName,graph.title);
- assert.ok((await api.workflow({limit:10})).result.structuredContent.requests.some(x=>x.officialRequestId===out.officialRequestId));
- const v2Schema=advertised.oneOf.find(x=>x.properties?.payload?.properties?.schemaVersion?.const==='ngs.map-generate.v2');
- assert.deepEqual(v2Schema.properties.payload.properties.design.properties.collisionMode.enum,['suggest','none']);
- const v2={...map,idempotencyKey:'map-v2-fixture',payload:{...map.payload,schemaVersion:'ngs.map-generate.v2',
-  design:{startNotes:'Follow gate',portalNotes:'',collisionNotes:'',collisionMode:'suggest'}}};
- const v2Registered=(await api.submit(v2)).result.structuredContent;
- assert.equal(v2Registered.status,'registered');
- assert.ok((await api.workflow({limit:10})).result.structuredContent.requests.some(x=>
-  x.officialRequestId===v2Registered.officialRequestId&&x.schemaVersion===v2.payload.schemaVersion));
- for(const design of [{...v2.payload.design,startNotes:' trailing '},{...v2.payload.design,collisionMode:'bad'},
-                      {...v2.payload.design,portalNotes:'a'.repeat(1001)},{...v2.payload.design,extra:''}]){
-  const bad=(await api.submit({...v2,payload:{...v2.payload,design}})).result.structuredContent;
-  assert.equal(bad.error,'NGS_MAP_PAYLOAD_INVALID');
- }
- const prop={propId:'lantern',revision:1,sha256:'d'.repeat(64)};
- const decorationDesign={mode:'suggest',notes:'',candidates:[{prop,visibility:'both'}]};
- const v3={...v2,idempotencyKey:'map-v3-decorate',payload:{...v2.payload,schemaVersion:'ngs.map-generate.v3',decorationDesign}};
- assert.ok(advertised.oneOf.some(x=>x.properties?.payload?.properties?.schemaVersion?.const==='ngs.map-generate.v3'));
- for(const body of [
-  {...v3.payload,decorationDesign:{...decorationDesign,mode:'none'}},
-  {...v3.payload,decorationDesign:{...decorationDesign,candidates:[]}},
-  {...v3.payload,decorationDesign:{...decorationDesign,candidates:[...decorationDesign.candidates,...decorationDesign.candidates]}},
-  {...v3.payload,graph:{...v3.payload.graph,decorations:[]}},
- ])assert.equal((await api.submit({...v3,payload:body})).result.structuredContent.error,'NGS_MAP_PAYLOAD_INVALID');
- assert.equal((await api.submit(v3)).result.structuredContent.status,'registered');
- const none={...v3,idempotencyKey:'map-v3-none',payload:{...v3.payload,decorationDesign:{mode:'none',notes:'',candidates:[]}}};
- assert.equal((await api.submit(none)).result.structuredContent.status,'registered');
- const {buildPlan}=await import('../workflow-planner/planner.mjs');
- const rows=(await api.workflow({limit:10})).result.structuredContent.requests.filter(r=>r.schemaVersion==='ngs.map-generate.v3');
- for(const r of rows){
-  const tasks=buildPlan(r).tasks;
-  assert.equal(tasks.length,r.payload.decorationDesign.mode==='suggest'?4:3);
-  assert.equal(tasks.at(-1).key,r.payload.decorationDesign.mode==='suggest'?'map_decorations':'map_collisions');
-  assert.equal(tasks.at(-1).dependsOn,tasks.at(-2).id);
- }
-
+ const row=(await api.workflow({limit:10})).result.structuredContent.requests.find(x=>x.officialRequestId===out.officialRequestId);
+ assert.deepEqual(row.payload,map.payload);
 });
 
 for(const folderKind of ['maps','assemblies'])

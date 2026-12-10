@@ -10,13 +10,13 @@ from .workflow_cinematic_sequence import exact_claim,strict_json,OFFICIAL,SAFE_I
 PATH='/v1/maps/ownership/workflow-map'
 WRITER='/v1/workflow/maps'
 CAP='workflow.map-metadata.v1'
-ROUTES=(PATH,PATH+'/read',PATH+'/image',PATH+'/result')
+ROUTES=(PATH,PATH+'/read',PATH+'/result')
 V2='ngs.map-generate.v2'
 V3='ngs.map-generate.v3'
 DECOR_STAGE='map_decorations'
 VISIBILITY=('both','pixel','cinematic')
 STAGES=('map_start','map_portals','map_collisions')
-TYPES={'map.generate':('ngs.map-generate.v1',V2,V3),'map.update':('ngs.map-update.v1',)}
+TYPES={'map.generate':('ngs.map-generate',),'map.update':('ngs.map-update.v1',)}
 BG=r'background\.[a-f0-9]{64}'
 
 def text(v,n):return type(v)is str and 0<len(v)<=n and v==v.strip() and not any(ord(c)<32 and c not in '\n\r\t' or ord(c)==127 for c in v)
@@ -115,90 +115,39 @@ def graph_valid(v,partial=False):
              c['id'] not in collider_ids and type(c['regionId'])is str and c['regionId'] in bg and rect(c['rect']))
         collider_ids.add(c['id'])
     return v
+def layout_valid(graph):
+    need(keys(graph,('title','mode','layers')) and text(graph['title'],100) and graph['mode'] in ('2d','3d') and
+         type(graph['layers']) is list and 1<=len(graph['layers'])<=24)
+    ids=set()
+    for row in graph['layers']:
+        need(keys(row,('bundleId','placementRevision','placementOfficialRequestId')) and
+             match(row['bundleId'],r'background[.]layers[.][a-f0-9]{64}') and row['bundleId'] not in ids and
+             type(row['placementRevision']) is int and 1<=row['placementRevision']<SAFE_INT and match(row['placementOfficialRequestId'],OFFICIAL))
+        ids.add(row['bundleId'])
+
 def graph(db,oid,task_id=None):
     need(match(oid,OFFICIAL))
     r=db.execute('SELECT * FROM workflow_runs WHERE official_request_id=?',(oid,)).fetchone()
     need(r is not None and r['request_type'] in TYPES and r['schema_version'] in TYPES[r['request_type']] and
          r['project_id']=='binari' and r['state']=='planned' and r['reason'] in (None,'RS_COMPLETED'))
     p=strict_json(r['payload'].encode()); gen=r['request_type']=='map.generate'
-    v3=r['schema_version']==V3
-    staged=r['schema_version'] in (V2,V3)
-    need(keys(p,('schemaVersion','projectId','graph',*(('intent',) if gen else ('mapId','expectedRevision')),
-                 *(('design',) if staged else ()),*(('decorationDesign',) if v3 else ()))) and
+    need(keys(p,('schemaVersion','projectId','graph',*(() if gen else ('mapId','expectedRevision')))) and
          p['schemaVersion']==r['schema_version'] and p['projectId']=='binari' and digest(p)==r['payload_sha256'])
-    graph_valid(p['graph'],gen)
-    need((2<=len(p['graph']['regions'])<=12 and p['graph']['connections'] and not p['graph'].get('colliders') and
-          all(e['hit'] is None and e['spawn'] is None for e in p['graph']['connections']) and text(p['intent'],2000)) if gen else match(p['mapId'],OFFICIAL) and
+    (layout_valid if gen else graph_valid)(p['graph'])
+    need(True if gen else match(p['mapId'],OFFICIAL) and
          type(p['expectedRevision'])is int and 1<=p['expectedRevision']<SAFE_INT)
-    if staged:
-        design=p['design']
-        need(keys(design,('startNotes','portalNotes','collisionNotes','collisionMode')) and
-             design['collisionMode'] in ('suggest','none') and
-             all(notes(design[k]) for k in ('startNotes','portalNotes','collisionNotes')))
-    if v3:decoration_design(p['decorationDesign'])
-    has_decor=v3 and p['decorationDesign']['mode']=='suggest'
-    stages=(*STAGES,DECOR_STAGE) if has_decor else STAGES if staged else ('map_metadata',)
-    ids=['workflow.task.'+digest([oid,key]) for key in stages]
-    rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 5',(oid,)).fetchall()
-    by_id={t['task_id']:t for t in rows}
-    need(len(rows)==len(ids) and set(by_id)==set(ids) and (task_id is None or task_id in by_id))
-    idx=ids.index(task_id) if task_id else len(ids)-1
-    prior={}
-    for i,key in enumerate(stages):
-        t=by_id[ids[i]]
-        need(t['task_key']==key and t['task_type']==r['request_type'] and t['worker_type']=='document' and
-             t['depends_on_task_id']==(ids[i-1] if i else None) and
-             all(t[col] is None for col in t.keys() if col.startswith('depends_on_task_id_')) and
-             strict_json(t['task_input'].encode())==p)
-        if i<idx:
-            need(t['status']=='completed' and type(t['map_part_json']) is str)
-            raw=t['map_part_json'];v=strict_json(raw.encode())
-            need(canonical(v).decode()==raw and t['result_ref']=='workflow.map-stage.'+digest(v))
-            if key=='map_start':
-                need(keys(v,('startRegionId','startPoint')) and v['startRegionId']==p['graph']['startRegionId'] and point(v['startPoint']))
-            if key=='map_portals':match_coordinates(p['graph'],v)
-            if key=='map_collisions':
-                need(keys(v,('colliders',)) and (p['design']['collisionMode']!='none' or not v['colliders']))
-                # Reuse graph validation with the already proven portal/start output.
-                mapped=match_coordinates(p['graph'],{'coordinates':prior['coordinates']})
-                graph_valid({**p['graph'],'startPoint':prior['startPoint'],'colliders':v['colliders'],
-                    'connections':[{**e,'hit':mapped[e['id']]['hit'],'spawn':mapped[e['id']]['spawn']} for e in p['graph']['connections']]})
-            prior.update(v)
-    return r,by_id[ids[idx]],(p,stages[idx],prior)
-def match_coordinates(source,value):
-    need(keys(value,('coordinates',)) and type(value['coordinates']) is list and len(value['coordinates'])==len(source['connections']))
-    points={}
-    for e in value['coordinates']:
-        need(keys(e,('id','hit','spawn')) and type(e['id']) is str and e['id'] not in points and rect(e['hit']) and point(e['spawn']))
-        points[e['id']]=e
-    need(set(points)=={e['id'] for e in source['connections']})
-    return points
+    expected='workflow.task.'+digest([oid,'map_metadata'])
+    rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 2',(oid,)).fetchall()
+    need(len(rows)==1 and task_id in (None,expected))
+    t=rows[0]
+    need(t['task_id']==expected and t['task_key']=='map_metadata' and t['task_type']==r['request_type'] and
+         t['worker_type']=='document' and t['depends_on_task_id'] is None and
+         all(t[col] is None for col in t.keys() if col.startswith('depends_on_task_id_')) and
+         strict_json(t['task_input'].encode())==p)
+    return r,t,(p,'map_metadata',{})
 def graph_matches(basis,value,prior):
-    graph_valid(value)
-    source=basis['graph']
-    if 'intent' not in basis:
-        need(source==value)
-        return
-    need(len(source['connections'])==len(value['connections']))
-    masked={**value,'connections':[{**e,'hit':None,'spawn':None} for e in value['connections']]}
-    if basis['schemaVersion'] not in (V2,V3):
-        need(masked==source)
-        return
-    if basis['schemaVersion']==V3:
-        design=basis['decorationDesign'];d=value.get('decorations')
-        if design['mode']=='none':need(d==[])
-        else:
-            possible={c['prop']['propId']:c for c in design['candidates']}
-            need(type(d)is list and len(d)>0 and value.get('colliders')==prior['colliders'] and
-                 all(possible.get(x['prop']['propId'])=={'prop':x['prop'],'visibility':x['visibility']} for x in d))
-    else:need('decorations' not in value)
-    decorations={'colliders','startPoint','decorations'}
-    need({k:v for k,v in masked.items() if k not in decorations}==
-         {k:v for k,v in source.items() if k not in decorations} and
-         'colliders' in value and (basis['design']['collisionMode']!='none' or not value['colliders']) and
-         value['startRegionId']==prior['startRegionId'] and value.get('startPoint')==prior['startPoint'])
-    points=match_coordinates(source,{'coordinates':prior['coordinates']})
-    need(all({k:e[k] for k in ('id','hit','spawn')}==points[e['id']] for e in value['connections']))
+    (layout_valid if basis['schemaVersion']=='ngs.map-generate' else graph_valid)(value)
+    need(basis['graph']==value)
 def identity(oid,p):return p.get('mapId',oid),p.get('expectedRevision',0)+1
 def ref(mid,rev):return f'binari/cinematics/maps/{mid}/{rev}.json'
 
@@ -240,14 +189,16 @@ class WorkflowMap(WorkflowCinematic):
             need(result.get('officialRequestId')==oid)
             graph_matches(b,result['graph'],prior)
             return {'ok':True,'resultRef':ref(mid,rev)}
-        need(op in ('read','publish','image') and keys(p,('claim',) if op=='read' else ('claim','imageSha256') if op=='image' else ('claim','graph')))
+        need(op in ('read','publish') and keys(p,('claim',) if op=='read' else ('claim','graph')))
         with exact_claim(self.planner,p['claim'],lambda db,oid:graph(db,oid,p['claim']['taskId'])) as (oid,(b,stage,prior)), optionally_save(self.planner,p['claim'],op=='publish'):
-            if op=='image':
-                need('intent' in b and match(p['imageSha256'],r'[a-f0-9]{64}') and
-                     p['imageSha256'] in {r['imageSha256'] for r in b['graph']['regions']})
-                with self.writer_factory() as tx:
-                    return tx.call('POST','/v1/workflow/cinematics-background/asset',{'sourceSha256':p['imageSha256']})
-            if op=='publish' and 'intent' not in b:
+            if b['schemaVersion']=='ngs.map-generate':
+                if op=='read':return {'layers':b['graph']['layers']}
+                graph_matches(b,p['graph'],prior)
+                result=self.call_map('',{'schemaVersion':'ngs.map-metadata.v1','projectId':'binari',
+                    'mapId':oid,'revision':1,'updatedAt':int(time.time()*1000),'officialRequestId':oid,'graph':p['graph']})
+                need(result.get('officialRequestId')==oid and result.get('graph')==p['graph'])
+                return {'ok':True,'resultRef':ref(oid,1)}
+            if op=='publish' and 'mapId' in b:
                 # On a lost response, this exact claimed update may already
                 # be active while its predecessor has intentionally been removed.
                 mid,rev=identity(oid,b)
@@ -263,14 +214,11 @@ class WorkflowMap(WorkflowCinematic):
             refs=self.call_map('/context',{'backgroundIds':ids}) if ids else {'backgrounds':[]}
             by_id={r['id']:r['sha256'] for r in refs['backgrounds']}
             need(all(by_id.get(r['backgroundId'])==r['imageSha256'] for r in b['graph']['regions']))
-            suggest=b.get('decorationDesign',{}).get('mode')=='suggest'
-            if op=='read':
-                if stage==DECOR_STAGE:self.verify_props(b['decorationDesign']['candidates'])
-                return refs
-            need(stage==DECOR_STAGE if suggest else stage in ('map_metadata','map_collisions'))
+            if op=='read':return refs
+            need(stage=='map_metadata')
             graph_matches(b,p['graph'],prior)
             mid,rev=identity(oid,b)
-            if 'intent' not in b:
+            if 'mapId' in b:
                 previous=self.call_map('/revision',{'mapId':mid,'revision':rev-1})['graph']
                 if 'decorations' in previous and 'decorations' not in p['graph']:
                     raise CinematicConflict('MAP_DECORATIONS_REQUIRED_FOR_UPDATE')

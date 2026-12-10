@@ -37,7 +37,7 @@ class BackgroundPlacementStore(unittest.TestCase):
             data = b'\x89PNG\r\n\x1a\n' + struct.pack('>I4sII', 13, b'IHDR', 300, 200) + key.encode()
             checksum = sha(data)
             self.store.write(self.store.layout_path(asset_path(bid, checksum)), data)
-            return {'id': key, 'sha256': checksum, 'bytes':len(data)}
+            return {'id': key, 'sha256': checksum, 'bytes':len(data), 'width':300, 'height':200}
         ground_assets = [art(self.ground_id, k) for k in ('original', 'whole-ground')]
         detail_assets = [art(self.detail_id, k) for k in ('sky', 'distant-scenery', 'prop-sheet')]
         source = {'id': self.ground_id, 'revision': 3, 'officialRequestId': self.ground_oid, 'assets': ground_assets}

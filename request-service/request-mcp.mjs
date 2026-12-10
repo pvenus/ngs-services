@@ -314,7 +314,7 @@ const tool={
       content:exactObject({sha256:{type:'string',pattern:'^[a-f0-9]{64}$'},offsets:{type:'array',minItems:9,maxItems:9,items:exactObject({
         x:{type:'integer',minimum:-448,maximum:448},y:{type:'integer',minimum:-352,maximum:352}})}})}),
   ]}}},
-  ...[...mapTypes,mapTypes[0],mapTypes[0]].map((type,i)=>({properties:{requestType:{const:type},payload:mapPayloadSchemas[i]}}))]},
+  ...mapTypes.map((type,i)=>({properties:{requestType:{const:type},payload:mapPayloadSchemas[i]}}))]},
  outputSchema:{type:'object',properties:{officialRequestId:{type:'string',pattern:'^request\\.official\\.[a-f0-9]{64}$'},
   status:{const:'registered'}},required:['officialRequestId','status'],additionalProperties:false},
  annotations:{readOnlyHint:false,destructiveHint:false,idempotentHint:true,openWorldHint:false},

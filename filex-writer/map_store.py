@@ -181,12 +181,47 @@ def read_group(store,base,n,state):
     state={k:state[k] for k in METADATA}
     return {**state,'schemaVersion':MAP_SCHEMA,'graph':graph}
 
+def validate_layout(g):
+    need(type(g) is dict and set(g)=={'title','mode','layers'} and type(g['title']) is str and
+         0<len(g['title'])<=100 and g['title'].strip()==g['title'] and g['mode'] in ('2d','3d') and
+         type(g['layers']) is list and 1<=len(g['layers'])<=24)
+    seen=set()
+    for x in g['layers']:
+        need(type(x) is dict and set(x)=={'bundleId','placementRevision','placementOfficialRequestId'} and
+             match(x['bundleId'],re.compile(r'background[.]layers[.][a-f0-9]{64}')) and x['bundleId'] not in seen and
+             type(x['placementRevision']) is int and 1<=x['placementRevision']<2**53 and match(x['placementOfficialRequestId'],OID))
+        seen.add(x['bundleId'])
+
+def write_layout(store,p,base,expected):
+    from server import Conflict
+    from background_layer_store import load, placement_receipt_path, replacement_pending_path, _placement_published
+    g=p['graph'];validate_layout(g)
+    need(expected is None and p['revision']==1 and p['mapId']==p['officialRequestId'] and len(encode(p))<65536)
+    with store.lock():
+        if deletion_marker(store,p['mapId']).exists():raise Conflict('map retired')
+        target=base/'1.json';need(not target.is_symlink())
+        if target.exists():
+            old=read_revision(store,base,1)
+            if old['officialRequestId']==p['officialRequestId'] and old['graph']==g:return old
+            raise Conflict('map revision changed')
+        for pin in g['layers']:
+            bid=pin['bundleId']
+            if load(store,replacement_pending_path(bid)):raise Conflict('BACKGROUND_LAYER_PUBLICATION_IN_FLIGHT')
+            head=load(store,placement_receipt_path(bid))
+            _,source=_placement_published(store,bid)
+            if not head or head.get('source')!=source or head.get('revision')!=pin['placementRevision'] or head.get('officialRequestId')!=pin['placementOfficialRequestId']:
+                raise Conflict('MAP_LAYOUT_PLACEMENT_STALE')
+        with updating(store,'maps',p['mapId']):store.write(target,encode(p))
+        return read_revision(store,base,1)
+
 def read_revision(store,base,n):
     p=base/(str(n)+'.json')
     need(not p.is_symlink())
     state=json.loads(store._read(p,65536))
     need(type(state)is dict and state.get('revision')==n and state.get('mapId')==base.name)
     if state.get('schemaVersion')==GROUP_SCHEMA:state=read_group(store,base,n,state)
+    if type(state.get('graph')) is dict and 'layers' in state['graph']:
+        validate_layout(state['graph']);return state
     validate_colliders(state.get('graph')); validate_start(state['graph']);validate_decorations(state['graph']);validate_perspective(state['graph']);validate_background_playback(state['graph'])
     return state
 def map_context(store,p):
@@ -232,7 +267,9 @@ def map_revision(store,p,write=False,expected=None):
             return read_revision(store,base,n)
     need(set(p)=={'schemaVersion','projectId','mapId','revision','updatedAt','officialRequestId','graph'} and
          p['schemaVersion']=='ngs.map-metadata.v1' and p['projectId']=='binari' and match(p['officialRequestId'],OID))
-    graph=p['graph']; validate_colliders(graph); validate_start(graph);validate_decorations(graph);validate_perspective(graph);validate_background_playback(graph)
+    graph=p['graph']
+    if type(graph) is dict and 'layers' in graph:return write_layout(store,p,base,expected)
+    validate_colliders(graph); validate_start(graph);validate_decorations(graph);validate_perspective(graph);validate_background_playback(graph)
     required={'title','regions','startRegionId','connections'}
     need(required<=set(graph)<=required|{'colliders','startPoint','decorations'} and len(encode(p))<65536)
     part_bytes={part:encode({field:graph[field]} if field in graph else {}) for part,field in PARTS.items()}
