@@ -1,3 +1,4 @@
+import {puzzleRecipeTarget} from './puzzle-production-contract.mjs';
 import {ritualAssemblyTarget,ritualAssemblyType} from './ritual-assembly-contract.mjs';
 import {mapStartRoot,mapStartTarget,mapPortalTarget} from './map-start-contract.mjs';
 import {requestType as adaptiveLayerType, schemaVersion as adaptiveLayerSchema, validateAdaptiveRequest,adaptiveRequestJsonSchema} from '../workflow-planner/adaptive-background-plan.mjs';
@@ -276,11 +277,16 @@ const tool={
     typedFileUpdatePayload(titleUpdateRoot,titleMetaPayloadSchema),
     typedFileUpdatePayload(backgroundPlacementRoot,placementContent,placementBundle),
     exactObject({schemaVersion:{const:fileUpdateSchema},projectId:{const:'binari'},
+     target:exactObject({root:{const:mapStartRoot},path:{const:puzzleRecipeTarget},kind:{const:'metadata'}}),
+     expected:{oneOf:[exactObject({revision:{const:0},officialRequestId:{const:null}}),
+      exactObject({revision:pixel(1,Number.MAX_SAFE_INTEGER-1),officialRequestId:metadataId})]},
+     content:exactObject({recipes:{type:'array',items:{type:'object'}}})}),
+    exactObject({schemaVersion:{const:fileUpdateSchema},projectId:{const:'binari'},
      target:exactObject({root:{const:mapStartRoot},path:{const:ritualAssemblyTarget},kind:{const:'metadata'}}),
      expected:{oneOf:[exactObject({revision:{const:0},officialRequestId:{const:null}}),
       exactObject({revision:pixel(1,Number.MAX_SAFE_INTEGER-1),officialRequestId:metadataId})]},
      content:exactObject({type:{const:ritualAssemblyType},mapStart:{type:'object'},portals:{type:'object'},
-      puzzles:{type:'array',minItems:1,items:{type:'object'}},effects:{type:'array',items:{type:'object'}}})}),
+      puzzles:{type:'array',minItems:1,items:{type:'object'}},effects:{type:'array',items:{type:'object'}},production:{type:'object'}})}),
     exactObject({schemaVersion:{const:fileUpdateSchema},projectId:{const:'binari'},
      target:exactObject({root:{const:mapStartRoot},path:{const:mapPortalTarget},kind:{const:'metadata'}}),
      expected:{oneOf:[exactObject({revision:{const:0},officialRequestId:{const:null}}),

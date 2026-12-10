@@ -1,6 +1,7 @@
 """Typed placement/patch graph shared by the workflow and Filex boundaries."""
 import math
 import re
+from .puzzle_production_contract import production as valid_production, graphics_match
 
 TYPE = 'binari.ritual-assembly'
 PUZZLE = 'binari.ritual-resonance'
@@ -87,7 +88,7 @@ def valid(v, start=None, portals=None):
 
 
 def _valid(v, start, portals):
-    if (not exact(v, ('type', 'mapStart', 'portals', 'puzzles', 'effects')) or v['type'] != TYPE or
+    if (not exact(v, ('type', 'mapStart', 'portals', 'puzzles', 'effects', *(('production',) if type(v) is dict and 'production' in v else ()))) or v['type'] != TYPE or ('production' in v and not valid_production(v['production'])) or
         not pin(v['mapStart']) or not pin(v['portals']) or type(v['puzzles']) is not list or
         not v['puzzles'] or type(v['effects']) is not list):
         return False
@@ -184,4 +185,4 @@ def _valid(v, start, portals):
                 return False
             seen.add((src['puzzle'],src['goal']))
             dependencies[src['puzzle']].add(e['targetPuzzle'])
-    return acyclic(dependencies)
+    return acyclic(dependencies) and graphics_match(v)

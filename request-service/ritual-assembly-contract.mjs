@@ -1,3 +1,4 @@
+import {validPuzzleProduction,recipeGraphicsMatch} from './puzzle-production-contract.mjs';
 import {mapPortalsMatchStart,validMapStartPin,mapStartExpected} from './map-start-contract.mjs';
 export const ritualAssemblyTarget='ritual-assembly';
 export const ritualAssemblyRef='binari/cinematics/map-start/ritual-assembly.json';
@@ -37,7 +38,7 @@ function acyclic(map){
  return [...map.keys()].every(visit);
 }
 export function validRitualAssembly(draft,start=null,portals=null){
- if(!fields(draft,['type','mapStart','portals','puzzles','effects'])||draft.type!==ritualAssemblyType||
+ if(!fields(draft,['type','mapStart','portals','puzzles','effects',...(draft?.production?['production']:[])])||draft.type!==ritualAssemblyType||draft.production&&!validPuzzleProduction(draft.production)||
   !officialPin(draft.mapStart)||!officialPin(draft.portals)||!Array.isArray(draft.puzzles)||!draft.puzzles.length||!Array.isArray(draft.effects)||
   (start||portals)&&(!same(draft.mapStart,start)||!same(draft.portals,portals)||!mapPortalsMatchStart(portals?.content,start)))return false;
  const byPuzzle=new Map(), dependencies=new Map(), targets=new Set();
@@ -104,5 +105,5 @@ export function validRitualAssembly(draft,start=null,portals=null){
    seen.add(s.puzzle+':'+s.goal);dependencies.get(s.puzzle).add(e.targetPuzzle);
   }
  }
- return acyclic(dependencies);
+ return acyclic(dependencies)&&recipeGraphicsMatch(draft);
 }

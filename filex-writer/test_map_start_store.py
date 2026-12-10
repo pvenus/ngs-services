@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 from test_scope_registry import UnifiedFixture
+from test_prop_package_http import make
 from project_data_service.filex_cas_transport import FilexCASTransport
 from project_data_service.http_server import Handler
 from project_data_service.workflow_delete_claim import PrivatePlannerClaim
@@ -115,8 +116,22 @@ class StartMapTests(unittest.TestCase):
                 'point':{'x':500,'y':700},'arrival':{'x':350,'y':430},'range':75}
         return {'startMap':{k:start[k] for k in ('revision','officialRequestId')},'portals':[portal]}
 
+    def recipe_fixture(self):
+        if hasattr(self,'origin'):
+            e=make('3')
+            self.call('/v1/scopes/props/workflow/props','concept',{k:e[k] for k in ('candidate','manifest','media')})
+            asset={'propId':e['manifest']['propId'],'revision':1,'sha256':e['candidate']['manifestSha256']}
+        else:
+            asset={'propId':'fixture-prop','revision':1,'sha256':'a'*64}
+        recipe={'id':'test-production','title':'울림 제작 테스트','design':{'id':'binari.resonance-prologue','revision':1},
+                'resources':{k:{'on':None if k=='relay' else asset,'off':None} for k in ('bell','candle','relay','blocker','goal')}}
+        return {'recipes':[recipe]}
+
     def ritual_fixture(self):
         start=StartMapTests.save(self)
+        catalog_content=StartMapTests.recipe_fixture(self)
+        catalog=call(self.store,'metadata-update',{'target':'puzzle-recipes','expected':{'revision':0,'officialRequestId':None},'officialRequestId':oid('7'),'content':catalog_content})
+        production={'catalog':{k:catalog[k] for k in ('officialRequestId','revision')},'recipe':catalog_content['recipes'][0]}
         portal=call(self.store,'metadata-update',{'target':'portals','expected':{'revision':0,'officialRequestId':None},
                     'officialRequestId':oid('8'),'content':{'startMap':{k:start[k] for k in ('revision','officialRequestId')},'portals':[]}})
         a={k:start[k] for k in ('revision','officialRequestId')}
@@ -128,7 +143,8 @@ class StartMapTests(unittest.TestCase):
           'pieces':[piece('bell','bell',heading=0,spread=360,strength=100,range=6),
                     piece('goal','goal',required=100),piece('shade','blocker',bottom=0,radius=1,propId='',transmission=.4)],
           'modifiers':[{'from':'shade','to':'bell'}],'graphics':[]}
-        return {'type':'binari.ritual-assembly','mapStart':a,'portals':b,
+        design['graphics']=[{'node':n['id'],**production['recipe']['resources'][n['kind']]} for n in design['pieces']]
+        return {'type':'binari.ritual-assembly','mapStart':a,'portals':b,'production':production,
           'puzzles':[{'id':'yard','type':design['type'],'required':True,'placement':design},
                      {'id':'dodge','type':'binari.puzzle-result','runtimeId':'dodge-minigame','required':False}],
           'effects':[{'sources':[{'puzzle':'dodge','goal':None}],'mode':'all','targetPuzzle':'yard','target':'shade','active':False}]}
@@ -177,7 +193,10 @@ class MapStartWorkflow(UnifiedFixture):
     def test_ritual_assembly_uses_the_same_official_save_pipeline(self):
         self.run_chain(False,ritual=True)
 
-    def run_chain(self,portals,ritual=False):
+    def test_production_catalog_uses_the_same_official_pipeline_without_a_map(self):
+        self.run_chain(False,recipes=True)
+
+    def run_chain(self,portals,ritual=False,recipes=False):
         StartMapTests.seed(self, CinematicProjectStore(self.data/'cinematics'))
         repo = Path(__file__).resolve().parents[1]
         worker = Path(os.environ.get('MAP_START_TEST_WORKERS', repo.parent/'workers'))
@@ -188,11 +207,13 @@ class MapStartWorkflow(UnifiedFixture):
             str(db)],cwd=repo)
         st = db.stat()
         planner = PrivatePlannerClaim(str(db), st.st_dev, st.st_ino)
-        def factory():
+        def for_scope(key,scope):
             return FilexCASTransport({'schemaVersion':'pds-filex-cas.v1','projectId':'binari','enabled':True,
-                'endpoint':self.origin,'tokenFile':str(self.secret/'media'/'writer_token'),'writerScope':'cinematics'})
+                'endpoint':self.origin,'tokenFile':str(self.secret/key/'writer_token'),'writerScope':scope})
+        def factory():return for_scope('media','cinematics')
+        def prop_factory():return for_scope('concept','props')
         app = ThreadingHTTPServer(('127.0.0.1',0),Handler)
-        app.workflow_file_update = WorkflowFileUpdate(planner,writer_factory=factory)
+        app.workflow_file_update = WorkflowFileUpdate(planner,writer_factory=factory,prop_factory=prop_factory)
         thread = Thread(target=app.serve_forever,daemon=True)
         thread.start()
         def stop():
@@ -201,6 +222,9 @@ class MapStartWorkflow(UnifiedFixture):
         payload = {'schemaVersion':'ngs.file-update.v1','projectId':'binari',
                    'target':{'root':'canonical-files/binari/cinematics/map-start','path':'placement','kind':'metadata'},
                    'expected':{'revision':0,'officialRequestId':None},'content':self.content}
+        if recipes:
+            payload['target']['path']='puzzle-recipes'
+            payload['content']=StartMapTests.recipe_fixture(self)
         if ritual:
             payload['target']['path']='ritual-assembly'
             payload['content']=StartMapTests.ritual_fixture(self)
@@ -247,8 +271,8 @@ store.close();
              str(db),str(self.root/'inbox.sqlite'),f'http://127.0.0.1:{app.server_port}/v1/storage/workflow-file-update',
              (worker/'workflow-production/file/cinematic-playback-worker.mjs').resolve().as_uri(),
              json.dumps(payload)],cwd=repo))
-        receipt=json.loads(self.call('/v1/scopes/cinematics/workflow/map-start/revision','media',{'revision':1,**({'target':'ritual-assembly'} if ritual else {'target':'portals'} if portals else {})}))
+        receipt=json.loads(self.call('/v1/scopes/cinematics/workflow/map-start/revision','media',{'revision':1,**({'target':payload['target']['path']} if payload['target']['path']!='placement' else {})}))
         self.assertEqual(receipt['officialRequestId'],registered['officialRequestId'])
         self.assertEqual(receipt['content'],payload['content'])
-        self.assertEqual(receipt,load(self.store,'map-start/ritual-assembly.json' if ritual else PORTALS if portals else META))
+        self.assertEqual(receipt,load(self.store,'map-start/'+payload['target']['path']+'.json'))
         self.assertEqual(load(self.store,placement_receipt_path(self.bid)),self.old)

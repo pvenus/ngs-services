@@ -1205,8 +1205,36 @@ def map_portal_call(store, op, packet):
         dump(store,MAP_PORTAL_META,state)
         return state
 
+def puzzle_recipe_call(store,op,packet):
+    from puzzle_production_contract import TARGET, SCHEMA, catalogue
+    path = 'map-start/'+TARGET+'.json'
+    with store.lock():
+        head=load(store,path,MAP_START_LIMIT)
+        if op=='revision':
+            map_start_need(exact(packet,('target','revision')) and type(packet['revision']) is int and packet['revision']>0)
+            if not head or head['revision']!=packet['revision']:
+                raise FileNotFoundError('PUZZLE_RECIPE_REVISION_NOT_FOUND')
+            return head
+        map_start_need(op=='metadata-update' and exact(packet,('target','expected','officialRequestId','content'))
+                       and map_start_valid_expected(packet['expected']) and oid(packet['officialRequestId'])
+                       and catalogue(packet['content']))
+        expected,official,content=packet['expected'],packet['officialRequestId'],packet['content']
+        revision=expected['revision']+1
+        if head and head['officialRequestId']==official:
+            if head['revision']==revision and head['content']==content:
+                return head
+            raise Conflict('FILE_UPDATE_REVISION_CONFLICT')
+        current={k:head[k] for k in ('revision','officialRequestId')} if head else {'revision':0,'officialRequestId':None}
+        if current!=expected:
+            raise Conflict('FILE_UPDATE_REVISION_CONFLICT')
+        state={'schemaVersion':SCHEMA,'projectId':'binari','revision':revision,'officialRequestId':official,'content':content}
+        map_start_need(len(wire(state))<=64*1024)
+        dump(store,path,state)
+        return state
+
 def ritual_assembly_call(store, op, packet):
     from ritual_assembly_contract import TARGET, SCHEMA, valid
+    from puzzle_production_contract import matches
     path = 'map-start/'+TARGET+'.json'
     with store.lock():
         head = load(store, path, MAP_START_LIMIT)
@@ -1217,7 +1245,7 @@ def ritual_assembly_call(store, op, packet):
             return head
         map_start_need(op=='metadata-update' and exact(packet,('target','expected','officialRequestId','content'))
                        and map_start_valid_expected(packet['expected']) and oid(packet['officialRequestId'])
-                       and valid(packet['content']))
+                       and valid(packet['content']) and 'production' in packet['content'])
         expected, official, content = packet['expected'], packet['officialRequestId'], packet['content']
         revision = expected['revision']+1
         if head and head['officialRequestId']==official:
@@ -1230,6 +1258,10 @@ def ritual_assembly_call(store, op, packet):
         start, portals = load(store, MAP_START_META, MAP_START_LIMIT), load(store, MAP_PORTAL_META, MAP_START_LIMIT)
         if not start or not portals or not valid(content,start,portals):
             raise Conflict('RITUAL_MAP_OR_PORTAL_CHANGED')
+        prior=(head or {}).get('content',{}).get('production')
+        catalog=load(store,'map-start/puzzle-recipes.json',MAP_START_LIMIT)
+        if prior!=content['production'] and not matches(content['production'],catalog):
+            raise Conflict('PUZZLE_PRODUCTION_CHANGED')
         snapshots = {}
         for puzzle in content['puzzles']:
             if 'placement' not in puzzle:
@@ -1254,6 +1286,8 @@ def ritual_assembly_call(store, op, packet):
 
 def map_start_call(store, op, packet):
     map_start_need(type(packet) is dict)
+    if packet.get('target')=='puzzle-recipes':
+        return puzzle_recipe_call(store,op,packet)
     if packet.get('target')=='ritual-assembly':
         return ritual_assembly_call(store,op,packet)
     if packet.get('target')=='portals':
