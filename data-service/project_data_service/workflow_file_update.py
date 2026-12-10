@@ -346,13 +346,24 @@ def _puzzle_asset(v):
            _puzzle_safe_revision(v['revision']) and type(v['sha256']) is str and re.fullmatch(r'[a-f0-9]{64}',v['sha256']) is not None)
 
 
+def _puzzle_role(recipe):
+    key = recipe['design']['id']
+    return next((r for r in _puzzle_ROLES if key == 'binari.resonance-' + r), None)
+
+
 def _puzzle_recipe(v):
-    return (_puzzle_exact(v,('id','title','design','resources')) and _puzzle_id_valid(v['id']) and type(v['title']) is str and
+    if not (_puzzle_exact(v,('id','title','design','resources')) and _puzzle_id_valid(v['id']) and type(v['title']) is str and
             1<=len(v['title'].encode('utf-16-le'))//2<=80 and v['title'].strip()==v['title'] and
-            not re.search(r'[\x00-\x1f\x7f]',v['title']) and
-            _puzzle_exact(v['design'],('id','revision')) and type(v['design']['revision']) is int and v['design']==_puzzle_DESIGN and
-            _puzzle_exact(v['resources'],_puzzle_ROLES) and all(_puzzle_exact(s,('on','off')) and _puzzle_asset(s['on']) and _puzzle_asset(s['off']) and
-            (r not in _puzzle_REQUIRED or s['on'] is not None) for r,s in v['resources'].items()))
+            not re.search(r'[\x00-\x1f\x7f]',v['title']) and _puzzle_exact(v['design'],('id','revision')) and
+            type(v['design']['id']) is str and type(v['design']['revision']) is int and v['design']['revision']==1):
+        return False
+    role=_puzzle_role(v)
+    if not role and v['design']!=_puzzle_DESIGN:
+        return False
+    return _puzzle_exact(v['resources'],_puzzle_ROLES) and all(
+        _puzzle_exact(s,('on','off')) and _puzzle_asset(s['on']) and _puzzle_asset(s['off']) and
+        (r not in ((role,) if role else _puzzle_REQUIRED) or s['on'] is not None) and
+        (not role or r==role or s['on'] is None and s['off'] is None) for r,s in v['resources'].items())
 
 
 def _puzzle_catalogue(v):
@@ -361,33 +372,56 @@ def _puzzle_catalogue(v):
 
 
 def _puzzle_production(v):
-    return (_puzzle_exact(v,('catalog','recipe')) and _puzzle_recipe(v['recipe']) and _puzzle_exact(v['catalog'],('revision','officialRequestId')) and
-            _puzzle_safe_revision(v['catalog']['revision']) and type(v['catalog']['officialRequestId']) is str and
-            re.fullmatch(r'request\.official\.[a-f0-9]{64}',v['catalog']['officialRequestId']) is not None)
+    old=_puzzle_exact(v,('catalog','recipe'))
+    if not (old or _puzzle_exact(v,('catalog','recipes','bindings'))):
+        return False
+    pin=v['catalog']
+    if not (_puzzle_exact(pin,('revision','officialRequestId')) and _puzzle_safe_revision(pin['revision']) and
+            type(pin['officialRequestId']) is str and re.fullmatch(r'request\.official\.[a-f0-9]{64}',pin['officialRequestId']) is not None):
+        return False
+    if old:
+        return _puzzle_recipe(v['recipe']) and not _puzzle_role(v['recipe'])
+    if not (_puzzle_catalogue({'recipes':v['recipes']}) and v['recipes'] and all(_puzzle_role(r) for r in v['recipes']) and
+            type(v['bindings']) is list and v['bindings']):
+        return False
+    ids={r['id'] for r in v['recipes']}
+    return (all(_puzzle_exact(b,('node','recipeId')) and _puzzle_id_valid(b['node']) and
+                _puzzle_id_valid(b['recipeId']) and b['recipeId'] in ids for b in v['bindings']) and
+            len({b['node'] for b in v['bindings']})==len(v['bindings']) and {b['recipeId'] for b in v['bindings']}==ids)
 
 
 def _puzzle_matches(v,head):
     return (_puzzle_production(v) and type(head) is dict and head.get('schemaVersion')==_puzzle_SCHEMA and _puzzle_catalogue(head.get('content')) and
             all(head.get(k)==v['catalog'][k] for k in ('revision','officialRequestId')) and
-            any(r==v['recipe'] for r in head['content']['recipes']))
+            all(r in head['content']['recipes'] for r in (v['recipes'] if 'recipes' in v else [v['recipe']])))
 
 
 def _puzzle_graphics_match(assembly):
     p=assembly.get('production')
     if not p:
         return True
+    recipes={r['id']:r for r in p.get('recipes',())}
+    nodes={b['node']:b['recipeId'] for b in p.get('bindings',())}
+    seen=set()
     for puzzle in assembly['puzzles']:
         if 'placement' not in puzzle:
             continue
         placement=puzzle['placement']
         expected=[]
         for item in placement['pieces']:
-            slot=p['recipe']['resources'][item['kind']]
+            if nodes:
+                recipe=recipes.get(nodes.get(item['id']))
+                if not recipe or _puzzle_role(recipe)!=item['kind'] or item['id'] in seen:
+                    return False
+                seen.add(item['id'])
+            else:
+                recipe=p['recipe']
+            slot=recipe['resources'][item['kind']]
             if slot['on'] or slot['off']:
                 expected.append({'node':item['id'],'on':slot['on'],'off':slot['off']})
         if placement['graphics']!=expected:
             return False
-    return True
+    return not nodes or seen==set(nodes)
 
 
 _ritual_TYPE = 'binari.ritual-assembly'

@@ -123,15 +123,16 @@ class StartMapTests(unittest.TestCase):
             asset={'propId':e['manifest']['propId'],'revision':1,'sha256':e['candidate']['manifestSha256']}
         else:
             asset={'propId':'fixture-prop','revision':1,'sha256':'a'*64}
-        recipe={'id':'test-production','title':'울림 제작 테스트','design':{'id':'binari.resonance-prologue','revision':1},
-                'resources':{k:{'on':None if k=='relay' else asset,'off':None} for k in ('bell','candle','relay','blocker','goal')}}
-        return {'recipes':[recipe]}
+        roles=('bell','candle','relay','blocker','goal')
+        return {'recipes':[{'id':'fixture-'+role,'title':'울림 '+role,'design':{'id':'binari.resonance-'+role,'revision':1},
+                'resources':{k:{'on':asset if k==role else None,'off':None} for k in roles}} for role in roles]}
+
 
     def ritual_fixture(self):
         start=StartMapTests.save(self)
         catalog_content=StartMapTests.recipe_fixture(self)
         catalog=call(self.store,'metadata-update',{'target':'puzzle-recipes','expected':{'revision':0,'officialRequestId':None},'officialRequestId':oid('7'),'content':catalog_content})
-        production={'catalog':{k:catalog[k] for k in ('officialRequestId','revision')},'recipe':catalog_content['recipes'][0]}
+        published_by_role={r['design']['id'].removeprefix('binari.resonance-'):r for r in catalog_content['recipes']}
         portal=call(self.store,'metadata-update',{'target':'portals','expected':{'revision':0,'officialRequestId':None},
                     'officialRequestId':oid('8'),'content':{'startMap':{k:start[k] for k in ('revision','officialRequestId')},'portals':[]}})
         a={k:start[k] for k in ('revision','officialRequestId')}
@@ -143,7 +144,10 @@ class StartMapTests(unittest.TestCase):
           'pieces':[piece('bell','bell',heading=0,spread=360,strength=100,range=6),
                     piece('goal','goal',required=100),piece('shade','blocker',bottom=0,radius=1,propId='',transmission=.4)],
           'modifiers':[{'from':'shade','to':'bell'}],'graphics':[]}
-        design['graphics']=[{'node':n['id'],**production['recipe']['resources'][n['kind']]} for n in design['pieces']]
+        production={'catalog':{k:catalog[k] for k in ('officialRequestId','revision')},
+                    'recipes':[published_by_role[n['kind']] for n in design['pieces']],
+                    'bindings':[{'node':n['id'],'recipeId':published_by_role[n['kind']]['id']} for n in design['pieces']]}
+        design['graphics']=[{'node':n['id'],**published_by_role[n['kind']]['resources'][n['kind']]} for n in design['pieces']]
         return {'type':'binari.ritual-assembly','mapStart':a,'portals':b,'production':production,
           'puzzles':[{'id':'yard','type':design['type'],'required':True,'placement':design},
                      {'id':'dodge','type':'binari.puzzle-result','runtimeId':'dodge-minigame','required':False}],
@@ -154,6 +158,11 @@ class StartMapTests(unittest.TestCase):
         before=load(self.store,META)
         portal=load(self.store,PORTALS)
         initial={'target':'ritual-assembly','expected':{'revision':0,'officialRequestId':None},'officialRequestId':oid('2'),'content':content}
+        wrong=deepcopy(initial)
+        wrong['content']['production']['bindings'][0]['recipeId']='fixture-goal'
+        wrong['content']['production']['bindings'][1]['recipeId']='fixture-bell'
+        with self.assertRaises((Conflict, ValueError)):
+            call(self.store,'metadata-update',wrong)
         published=call(self.store,'metadata-update',initial)
         self.assertEqual(published,call(self.store,'metadata-update',initial))
         self.assertEqual(published,call(self.store,'revision',{'target':'ritual-assembly','revision':1}))
