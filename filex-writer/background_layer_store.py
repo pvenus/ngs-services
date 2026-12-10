@@ -1579,7 +1579,7 @@ def valid_map_presentation(value):
         return False
     seen=set()
     for row in value['maps']:
-        if not exact(row, ('bundleId','strength','depthUnits','obstacles')) or type(row['bundleId']) is not str or not bool(re.fullmatch(r'background[.]layers[.][a-f0-9]{64}',row['bundleId'])) or row['bundleId'] in seen:
+        if not exact(row, ('bundleId','strength','depthUnits','obstacles')) or not match(row['bundleId'],r'background[.]layers[.][a-f0-9]{64}') or row['bundleId'] in seen:
             return False
         if not bounded(row['strength'],0,1) or not (bounded(row['depthUnits'],0,0) or bounded(row['depthUnits'],8,72)) or type(row['obstacles']) is not list or len(row['obstacles'])>64:
             return False
@@ -1610,7 +1610,8 @@ def map_presentation_call(store,op,packet):
         if current!=expected:
             raise Conflict('FILE_UPDATE_REVISION_CONFLICT')
         start=load(store,MAP_START_META,MAP_START_LIMIT)
-        map_start_need(start is not None and {m['bundleId'] for m in content['maps']} <= {m['bundleId'] for m in start['content']['layers']})
+        if not start or not {m['bundleId'] for m in content['maps']} <= {m['bundleId'] for m in start['content']['layers']}:
+            raise Conflict('MAP_PRESENTATION_UNKNOWN_MAP')
         state={'schemaVersion':MAP_PRESENTATION_SCHEMA,'projectId':'binari','revision':revision,'officialRequestId':official,'content':content}
         dump(store,path,state)
         return state

@@ -175,6 +175,30 @@ class StartMapTests(unittest.TestCase):
             call(self.store,'metadata-update',bad)
         self.assertEqual(call(self.store,'revision',{'target':'ritual-assembly','revision':1}),published)
 
+    def test_presentation_head_does_not_modify_start_or_existing_portals(self):
+        route = self.portal_fixture(self.save())
+        portal_packet={'target':'portals','expected':{'revision':0,'officialRequestId':None},
+                       'officialRequestId':oid('e'),'content':route}
+        portals=call(self.store,'metadata-update',portal_packet)
+        start=load(self.store,META)
+        obstacle={'shape':'ellipse','x':410,'y':980,'width':120,'height':80,'angle':14}
+        content={'mode':'3d','maps':[{'bundleId':self.bid,'strength':.8,'depthUnits':28,'obstacles':[obstacle]}]}
+        packet={'target':'map-presentation','expected':{'revision':0,'officialRequestId':None},
+                'officialRequestId':oid('f'),'content':content}
+        state=call(self.store,'metadata-update',packet)
+        self.assertEqual(call(self.store,'metadata-update',packet),state)
+        self.assertEqual(call(self.store,'revision',{'target':'map-presentation','revision':1}),state)
+        stale={**packet,'officialRequestId':oid('b')}
+        with self.assertRaisesRegex(Conflict,'FILE_UPDATE_REVISION_CONFLICT'):
+            call(self.store,'metadata-update',stale)
+        unknown=deepcopy(stale)
+        unknown['expected']={'revision':1,'officialRequestId':oid('f')}
+        unknown['content']['maps'][0]['bundleId']='background.layers.'+'9'*64
+        with self.assertRaisesRegex(Conflict,'MAP_PRESENTATION_UNKNOWN_MAP'):
+            call(self.store,'metadata-update',unknown)
+        self.assertEqual(load(self.store,META),start)
+        self.assertEqual(load(self.store,PORTALS),portals)
+
     def test_portal_head_is_separate_and_pins_current_membership(self):
         content=self.portal_fixture(self.save())
         before=load(self.store,META)
