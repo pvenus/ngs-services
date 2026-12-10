@@ -1570,8 +1570,55 @@ def ritual_assembly_call(store, op, packet):
         dump(store,path,state)
         return state
 
+MAP_PRESENTATION_TARGET='map-presentation'
+MAP_PRESENTATION_SCHEMA='ngs.map-presentation'
+def valid_map_presentation(value):
+    def bounded(x, lo, hi):
+        return type(x) in (int,float) and lo <= x <= hi
+    if not exact(value, ('mode','maps')) or value['mode'] not in ('2d','3d') or type(value['maps']) is not list or len(value['maps'])>24:
+        return False
+    seen=set()
+    for row in value['maps']:
+        if not exact(row, ('bundleId','strength','depthUnits','obstacles')) or type(row['bundleId']) is not str or not bool(re.fullmatch(r'background[.]layers[.][a-f0-9]{64}',row['bundleId'])) or row['bundleId'] in seen:
+            return False
+        if not bounded(row['strength'],0,1) or not (bounded(row['depthUnits'],0,0) or bounded(row['depthUnits'],8,72)) or type(row['obstacles']) is not list or len(row['obstacles'])>64:
+            return False
+        seen.add(row['bundleId'])
+        for o in row['obstacles']:
+            if not exact(o, ('shape','x','y','width','height','angle')) or o['shape'] not in ('box','ellipse') or not all(bounded(o[k],a,b) for k,a,b in (('x',0,2560),('y',0,1440),('width',1,2560),('height',1,1440),('angle',-180,180))) or o['x']+o['width']>2560 or o['y']+o['height']>1440:
+                return False
+    return True
+
+def map_presentation_call(store,op,packet):
+    path=MAP_START_META.rsplit('/',1)[0]+'/map-presentation.json'
+    with store.lock():
+        head=load(store,path,512*1024)
+        if op=='revision':
+            map_start_need(exact(packet,('target','revision')) and type(packet['revision']) is int and packet['revision']>0)
+            if head is None or head['revision']!=packet['revision']:
+                raise FileNotFoundError('MAP_PRESENTATION_REVISION_NOT_FOUND')
+            return head
+        map_start_need(op=='metadata-update' and exact(packet,('target','expected','officialRequestId','content')) and
+           map_start_valid_expected(packet['expected']) and oid(packet['officialRequestId']) and valid_map_presentation(packet['content']))
+        expected=packet['expected']; official=packet['officialRequestId']; content=packet['content']
+        revision=expected['revision']+1
+        if head and head['officialRequestId']==official:
+            if head['revision']==revision and head['content']==content:
+                return head
+            raise Conflict('FILE_UPDATE_REVISION_CONFLICT')
+        current={k:head[k] for k in ('revision','officialRequestId')} if head else {'revision':0,'officialRequestId':None}
+        if current!=expected:
+            raise Conflict('FILE_UPDATE_REVISION_CONFLICT')
+        start=load(store,MAP_START_META,MAP_START_LIMIT)
+        map_start_need(start is not None and {m['bundleId'] for m in content['maps']} <= {m['bundleId'] for m in start['content']['layers']})
+        state={'schemaVersion':MAP_PRESENTATION_SCHEMA,'projectId':'binari','revision':revision,'officialRequestId':official,'content':content}
+        dump(store,path,state)
+        return state
+
 def map_start_call(store, op, packet):
     map_start_need(type(packet) is dict)
+    if packet.get('target')==MAP_PRESENTATION_TARGET:
+        return map_presentation_call(store,op,packet)
     if packet.get('target')=='puzzle-recipes':
         return puzzle_recipe_call(store,op,packet)
     if packet.get('target')=='ritual-assembly':

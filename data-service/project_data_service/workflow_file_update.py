@@ -629,9 +629,31 @@ def valid_map_portals(value):
         ids.add(row['id'])
     return True
 
+MAP_PRESENTATION_TARGET='map-presentation'
+MAP_PRESENTATION_SCHEMA='ngs.map-presentation'
+def valid_map_presentation(value):
+    def bounded(x, lo, hi):
+        return type(x) in (int,float) and lo <= x <= hi
+    if not keys(value, ('mode','maps')) or value['mode'] not in ('2d','3d') or type(value['maps']) is not list or len(value['maps'])>24:
+        return False
+    seen=set()
+    for row in value['maps']:
+        if not keys(row, ('bundleId','strength','depthUnits','obstacles')) or not match(row['bundleId'],r'background[.]layers[.][a-f0-9]{64}') or row['bundleId'] in seen:
+            return False
+        if not bounded(row['strength'],0,1) or not (bounded(row['depthUnits'],0,0) or bounded(row['depthUnits'],8,72)) or type(row['obstacles']) is not list or len(row['obstacles'])>64:
+            return False
+        seen.add(row['bundleId'])
+        for o in row['obstacles']:
+            if not keys(o, ('shape','x','y','width','height','angle')) or o['shape'] not in ('box','ellipse') or not all(bounded(o[k],a,b) for k,a,b in (('x',0,2560),('y',0,1440),('width',1,2560),('height',1,1440),('angle',-180,180))) or o['x']+o['width']>2560 or o['y']+o['height']>1440:
+                return False
+    return True
+
 class MapStartMetadata:
-    def accepts_id(self,path): return path in ('placement','portals',RITUAL_TARGET,RECIPE_TARGET)
+    def accepts_id(self,path): return path in ('placement','portals',RITUAL_TARGET,RECIPE_TARGET,MAP_PRESENTATION_TARGET)
     def validate(self,v,path='placement'):
+        if path==MAP_PRESENTATION_TARGET:
+            need(valid_map_presentation(v))
+            return
         if path==RECIPE_TARGET:
             need(valid_recipes(v))
             return
@@ -684,7 +706,7 @@ class MapStartMetadata:
             return provider.storage(route,{'expected':p['expected'],'officialRequestId':oid,'content':p['content'],
                                            **({'target':p['target']['path']} if p['target']['path']!='placement' else {})})
     def matches(self,result,oid,path,rev,content,*,provider=None):
-        return type(result) is dict and result.get('schemaVersion')==(RITUAL_SCHEMA if path==RITUAL_TARGET else RECIPE_SCHEMA if path==RECIPE_TARGET else 'ngs.map-point-portals' if path=='portals' else 'ngs.map-start-placement') and result.get('projectId')=='binari' and result.get('revision')==rev and result.get('officialRequestId')==oid and result.get('content')==content
+        return type(result) is dict and result.get('schemaVersion')==(MAP_PRESENTATION_SCHEMA if path==MAP_PRESENTATION_TARGET else RITUAL_SCHEMA if path==RITUAL_TARGET else RECIPE_SCHEMA if path==RECIPE_TARGET else 'ngs.map-point-portals' if path=='portals' else 'ngs.map-start-placement') and result.get('projectId')=='binari' and result.get('revision')==rev and result.get('officialRequestId')==oid and result.get('content')==content
 
 ADAPTERS={MAP_START_ROOT:MapStartMetadata(),MAP_ROOT:MapMetadata(),ASSEMBLY_ROOT:AssemblyMetadata(),TITLE_ROOT:TitleMetadata(),SPRITE_ROOT:SpriteSheet(),PLACEMENT_ROOT:BackgroundPlacement()}
 

@@ -41,3 +41,20 @@ export function mapPortalsMatchStart(content,startMap){
  const ids=new Set(startMap.content.layers.map(p=>p.bundleId));
  return content.portals.every(p=>ids.has(p.from)&&ids.has(p.to));
 }
+
+export const mapPresentationTarget='map-presentation';
+export const mapPresentationRef='binari/cinematics/map-start/map-presentation.json';
+export const mapPresentationSchema='ngs.map-presentation';
+export function validMapPresentation(v){
+ if(!keys(v,['mode','maps'])||!['2d','3d'].includes(v.mode)||!Array.isArray(v.maps)||v.maps.length>24)return false;
+ const seen=new Set();
+ return v.maps.every(m=>{
+  if(!keys(m,['bundleId','strength','depthUnits','obstacles'])||!bid(m.bundleId)||seen.has(m.bundleId)
+   ||!Number.isFinite(m.strength)||m.strength<0||m.strength>1||!Number.isFinite(m.depthUnits)
+   ||(m.depthUnits!==0&&(m.depthUnits<8||m.depthUnits>72))||!Array.isArray(m.obstacles)||m.obstacles.length>64)return false;
+  seen.add(m.bundleId);
+  return m.obstacles.every(o=>keys(o,['shape','x','y','width','height','angle'])&&['box','ellipse'].includes(o.shape)
+   &&[o.x,o.y,o.width,o.height,o.angle].every(Number.isFinite)&&o.x>=0&&o.y>=0&&o.width>=1&&o.height>=1
+   &&o.x+o.width<=2560&&o.y+o.height<=1440&&Math.abs(o.angle)<=180);
+ });
+}
