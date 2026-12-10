@@ -1,6 +1,6 @@
 """Scoped filex storage for verified background layer PNGs and atomic catalog heads."""
 import base64
-import hashlib
+import hashlib,math
 import json
 import os
 import re
@@ -1205,9 +1205,263 @@ def map_portal_call(store, op, packet):
         dump(store,MAP_PORTAL_META,state)
         return state
 
+
+# Typed puzzle assembly format. Keep in the existing reviewed deploy module closure.
+
+_puzzle_TARGET = 'puzzle-recipes'
+_puzzle_SCHEMA = 'ngs.puzzle-production-catalog'
+_puzzle_DESIGN = {'id':'binari.resonance-prologue','revision':1}
+_puzzle_ROLES = ('bell','candle','relay','blocker','goal')
+_puzzle_REQUIRED = ('bell','candle','blocker','goal')
+
+
+def _puzzle_exact(v,keys):
+    return type(v) is dict and set(v)==set(keys)
+
+
+def _puzzle_id_valid(v):
+    return type(v) is str and re.fullmatch(r'[a-z0-9-]{1,64}',v) is not None
+
+
+def _puzzle_safe_revision(v):
+    return type(v) is int and 0<v<2**53
+
+
+def _puzzle_asset(v):
+    return v is None or (_puzzle_exact(v,('propId','revision','sha256')) and _puzzle_id_valid(v['propId']) and
+           _puzzle_safe_revision(v['revision']) and type(v['sha256']) is str and re.fullmatch(r'[a-f0-9]{64}',v['sha256']) is not None)
+
+
+def _puzzle_recipe(v):
+    return (_puzzle_exact(v,('id','title','design','resources')) and _puzzle_id_valid(v['id']) and type(v['title']) is str and
+            1<=len(v['title'].encode('utf-16-le'))//2<=80 and v['title'].strip()==v['title'] and
+            not re.search(r'[\x00-\x1f\x7f]',v['title']) and
+            _puzzle_exact(v['design'],('id','revision')) and type(v['design']['revision']) is int and v['design']==_puzzle_DESIGN and
+            _puzzle_exact(v['resources'],_puzzle_ROLES) and all(_puzzle_exact(s,('on','off')) and _puzzle_asset(s['on']) and _puzzle_asset(s['off']) and
+            (r not in _puzzle_REQUIRED or s['on'] is not None) for r,s in v['resources'].items()))
+
+
+def _puzzle_catalogue(v):
+    return (_puzzle_exact(v,('recipes',)) and type(v['recipes']) is list and all(_puzzle_recipe(x) for x in v['recipes']) and
+            len({x['id'] for x in v['recipes']})==len(v['recipes']))
+
+
+def _puzzle_production(v):
+    return (_puzzle_exact(v,('catalog','recipe')) and _puzzle_recipe(v['recipe']) and _puzzle_exact(v['catalog'],('revision','officialRequestId')) and
+            _puzzle_safe_revision(v['catalog']['revision']) and type(v['catalog']['officialRequestId']) is str and
+            re.fullmatch(r'request\.official\.[a-f0-9]{64}',v['catalog']['officialRequestId']) is not None)
+
+
+def _puzzle_matches(v,head):
+    return (_puzzle_production(v) and type(head) is dict and head.get('schemaVersion')==_puzzle_SCHEMA and _puzzle_catalogue(head.get('content')) and
+            all(head.get(k)==v['catalog'][k] for k in ('revision','officialRequestId')) and
+            any(r==v['recipe'] for r in head['content']['recipes']))
+
+
+def _puzzle_graphics_match(assembly):
+    p=assembly.get('production')
+    if not p:
+        return True
+    for puzzle in assembly['puzzles']:
+        if 'placement' not in puzzle:
+            continue
+        placement=puzzle['placement']
+        expected=[]
+        for item in placement['pieces']:
+            slot=p['recipe']['resources'][item['kind']]
+            if slot['on'] or slot['off']:
+                expected.append({'node':item['id'],'on':slot['on'],'off':slot['off']})
+        if placement['graphics']!=expected:
+            return False
+    return True
+
+
+_ritual_TYPE = 'binari.ritual-assembly'
+_ritual_PUZZLE = 'binari.ritual-resonance'
+_ritual_EXTERNAL = 'binari.puzzle-result'
+_ritual_TARGET = 'ritual-assembly'
+_ritual_SCHEMA = 'ngs.ritual-assembly-placement'
+_ritual_KINDS = {'bell': ('heading', 'spread', 'strength', 'range'), 'candle': (),
+         'relay': ('minInput', 'gain', 'phase'), 'goal': ('required',),
+         'blocker': ('radius', 'bottom', 'propId', 'transmission')}
+_ritual_FROM = ('bell', 'candle', 'relay', 'in')
+_ritual_TO = ('candle', 'relay', 'goal', 'out')
+
+
+def _ritual_exact(v, keys):
+    return type(v) is dict and set(v) == set(keys)
+
+
+def _ritual_match(v, pattern):
+    return type(v) is str and re.fullmatch(pattern, v) is not None
+
+
+def _ritual_num(v, lo, hi):
+    return type(v) in (int, float) and lo <= v <= hi and math.isfinite(v)
+
+
+def _ritual_oid(v):
+    return _ritual_match(v, r'request\.official\.[a-f0-9]{64}')
+
+
+def _ritual_pin(v):
+    return (_ritual_exact(v, ('revision', 'officialRequestId')) and type(v['revision']) is int
+            and 0 < v['revision'] < 2**53-1 and _ritual_oid(v['officialRequestId']))
+
+
+def _ritual_map_pin(v):
+    return (_ritual_exact(v, ('bundleId', 'placementRevision', 'placementOfficialRequestId')) and
+            _ritual_match(v['bundleId'], r'background\.layers\.[a-f0-9]{64}') and
+            type(v['placementRevision']) is int and 0 < v['placementRevision'] < 2**53-1 and
+            _ritual_oid(v['placementOfficialRequestId']))
+
+
+def _ritual_short(v):
+    return _ritual_match(v, r'[a-z0-9-]{1,64}')
+
+
+def _ritual_acyclic(wires):
+    degrees = {x: 0 for x in wires}
+    for targets in wires.values():
+        for t in targets:
+            degrees[t] = degrees.get(t, 0) + 1
+    queue = [x for x in degrees if degrees[x] == 0]
+    for node in queue:
+        for t in wires.get(node, ()):
+            degrees[t] -= 1
+            if degrees[t] == 0:
+                queue.append(t)
+    return len(queue) == len(degrees)
+
+
+def _ritual_valid_piece(p, regions, r):
+    k = p.get('kind') if type(p) is dict else None
+    if (type(k) is not str or k not in _ritual_KINDS or
+        not _ritual_exact(p, ('id', 'kind', 'map', 'x', 'y', 'h', 'active', *_ritual_KINDS[k])) or
+        not _ritual_short(p['id']) or type(p['map']) is not str or p['map'] not in regions or
+        not _ritual_num(p['x'], 0, 1000) or not _ritual_num(p['y'], 0, 1000) or
+        not _ritual_num(p['h'], r['minHeight'], r['maxHeight']) or type(p['active']) is not bool):
+        return False
+    if k == 'bell':
+        return (_ritual_num(p['heading'], 0, 360) and type(p['spread']) is int and
+                p['spread'] in (60, 120, 180, 240, 300, 360) and
+                _ritual_num(p['strength'], 0, 1000) and _ritual_num(p['range'], .25, 100))
+    if k == 'relay':
+        return _ritual_num(p['minInput'], 0, 10000) and _ritual_num(p['gain'], 0, 8) and _ritual_num(p['phase'], -180, 180)
+    if k == 'blocker':
+        return _ritual_num(p['transmission'], 0, 1) and _ritual_num(p['radius'], .05, 20) and _ritual_num(p['bottom'], 0, p['h']) and _ritual_match(p['propId'], r'[a-z0-9-]{0,64}')
+    return k != 'goal' or _ritual_num(p['required'], 0, 10000)
+
+
+def _ritual_valid(v, start=None, portals=None):
+    try:
+        return _ritual__valid(v, start, portals)
+    except (TypeError, KeyError, ValueError, OverflowError):
+        return False
+
+
+def _ritual__valid(v, start, portals):
+    if (not _ritual_exact(v, ('type', 'mapStart', 'portals', 'puzzles', 'effects', *(('production',) if type(v) is dict and 'production' in v else ()))) or v['type'] != _ritual_TYPE or ('production' in v and not _puzzle_production(v['production'])) or
+        not _ritual_pin(v['mapStart']) or not _ritual_pin(v['portals']) or type(v['puzzles']) is not list or
+        not v['puzzles'] or type(v['effects']) is not list):
+        return False
+    if start is not None or portals is not None:
+        if (not start or not portals or any(start[k] != v['mapStart'][k] or portals[k] != v['portals'][k]
+                for k in ('revision', 'officialRequestId')) or portals['content']['startMap'] != v['mapStart']):
+            return False
+    puzzles, dependencies, effect_targets = {}, {}, set()
+    for puzzle in v['puzzles']:
+        if (not _ritual_short(puzzle['id']) or puzzle['id'] in puzzles or type(puzzle['required']) is not bool):
+            return False
+        if puzzle['type'] == _ritual_EXTERNAL:
+            if not _ritual_exact(puzzle, ('id','type','required','runtimeId')) or not _ritual_short(puzzle['runtimeId']):
+                return False
+            puzzles[puzzle['id']] = {}
+            dependencies[puzzle['id']] = set()
+            continue
+        if not _ritual_exact(puzzle, ('id', 'type', 'required', 'placement')) or puzzle['type'] != _ritual_PUZZLE:
+            return False
+        p = puzzle['placement']
+        if (not _ritual_exact(p, ('type', 'start', 'portals', 'maps', 'rules', 'pieces', 'links', 'modifiers', 'graphics')) or
+            p['type'] != _ritual_PUZZLE or p['start'] != v['mapStart'] or p['portals'] != v['portals'] or
+            type(p['maps']) is not list or not p['maps'] or not all(_ritual_map_pin(x) for x in p['maps']) or
+            type(p['pieces']) is not list or type(p['links']) is not list or type(p['modifiers']) is not list or type(p['graphics']) is not list):
+            return False
+        regions = {x['bundleId'] for x in p['maps']}
+        if len(regions) != len(p['maps']) or start and not regions.issubset({x['bundleId'] for x in start['content']['layers']}):
+            return False
+        r = p['rules']
+        if (not _ritual_exact(r, ('grid', 'loss', 'wavelength', 'minHeight', 'maxHeight')) or
+            not _ritual_num(r['grid'], .25, 5) or not _ritual_num(r['loss'], 0, 1) or not _ritual_num(r['wavelength'], .1, 100) or
+            not _ritual_num(r['minHeight'], 0, 6) or not _ritual_num(r['maxHeight'], r['minHeight'], 20)):
+            return False
+        nodes, wires = {}, {}
+        for n in p['pieces']:
+            if not _ritual_valid_piece(n, regions, r) or n['id'] in nodes:
+                return False
+            nodes[n['id']] = n
+        if not any(n['kind'] == 'goal' and n['active'] for n in nodes.values()):
+            return False
+        if portals:
+            for t in portals['content']['portals']:
+                if t['from'] in regions and t['to'] in regions:
+                    out, into = 'out:'+t['id'], 'in:'+t['id']
+                    nodes[out], nodes[into] = {'kind': 'out', 'map': t['from']}, {'kind': 'in', 'map': t['to']}
+                    wires[out] = (into,)
+        for link in p['links']:
+            if not _ritual_exact(link, ('from', 'to')) or link['from'] == link['to'] or link['from'] in wires:
+                return False
+            a, b = nodes.get(link['from']), nodes.get(link['to'])
+            if not portals:
+                a = a or ({'kind':'in'} if _ritual_match(link['from'], r'in:portal-[a-z0-9]{1,32}') else None)
+                b = b or ({'kind':'out'} if _ritual_match(link['to'], r'out:portal-[a-z0-9]{1,32}') else None)
+            if not a or not b or a['kind'] not in _ritual_FROM or b['kind'] not in _ritual_TO or (a.get('map') and b.get('map') and a['map'] != b['map']):
+                return False
+            wires[link['from']] = (link['to'],)
+        modified = set()
+        for wire in p['modifiers']:
+            if not _ritual_exact(wire, ('from','to')) or wire['from'] in modified:
+                return False
+            a, b = nodes.get(wire['from']), nodes.get(wire['to'])
+            if not a or not b or a['kind']!='blocker' or b['kind']!='bell' or a['map']!=b['map']:
+                return False
+            modified.add(wire['from'])
+        illustrated = set()
+        for row in p['graphics']:
+            if (not _ritual_exact(row, ('node','on','off')) or not _ritual_short(row['node']) or row['node'] not in nodes or
+                    row['node'] in illustrated or not (row['on'] or row['off'])):
+                return False
+            for slot in ('on','off'):
+                value = row[slot]
+                if value is not None and (not _ritual_exact(value, ('propId','revision','sha256')) or not _ritual_short(value['propId']) or
+                    type(value['revision']) is not int or not 0 < value['revision'] < 2**53-1 or not _ritual_match(value['sha256'],r'[a-f0-9]{64}')):
+                    return False
+            illustrated.add(row['node'])
+        if not _ritual_acyclic(wires):
+            return False
+        puzzles[puzzle['id']] = nodes
+        dependencies[puzzle['id']] = set()
+    if not any(p['required'] and p['type']==_ritual_PUZZLE for p in v['puzzles']):
+        return False
+    for e in v['effects']:
+        if (not _ritual_exact(e, ('sources', 'mode', 'targetPuzzle', 'target', 'active')) or
+            e['mode'] not in ('all', 'any') or type(e['active']) is not bool or
+            type(e['sources']) is not list or not e['sources'] or not _ritual_short(e['target']) or
+            not puzzles.get(e['targetPuzzle'], {}).get(e['target']) or (e['targetPuzzle'],e['target']) in effect_targets):
+            return False
+        effect_targets.add((e['targetPuzzle'],e['target']))
+        seen = set()
+        for src in e['sources']:
+            if (not _ritual_exact(src, ('puzzle', 'goal')) or src['puzzle'] not in puzzles or
+                src['puzzle'] == e['targetPuzzle'] or (src['puzzle'],src['goal']) in seen or
+                (src['goal'] is not None and puzzles[src['puzzle']].get(src['goal'], {}).get('kind') != 'goal')):
+                return False
+            seen.add((src['puzzle'],src['goal']))
+            dependencies[src['puzzle']].add(e['targetPuzzle'])
+    return _ritual_acyclic(dependencies) and _puzzle_graphics_match(v)
+
 def puzzle_recipe_call(store,op,packet):
-    from puzzle_production_contract import TARGET, SCHEMA, catalogue
-    path = 'map-start/'+TARGET+'.json'
+    path = 'map-start/'+_puzzle_TARGET+'.json'
     with store.lock():
         head=load(store,path,MAP_START_LIMIT)
         if op=='revision':
@@ -1217,7 +1471,7 @@ def puzzle_recipe_call(store,op,packet):
             return head
         map_start_need(op=='metadata-update' and exact(packet,('target','expected','officialRequestId','content'))
                        and map_start_valid_expected(packet['expected']) and oid(packet['officialRequestId'])
-                       and catalogue(packet['content']))
+                       and _puzzle_catalogue(packet['content']))
         expected,official,content=packet['expected'],packet['officialRequestId'],packet['content']
         revision=expected['revision']+1
         if head and head['officialRequestId']==official:
@@ -1227,15 +1481,13 @@ def puzzle_recipe_call(store,op,packet):
         current={k:head[k] for k in ('revision','officialRequestId')} if head else {'revision':0,'officialRequestId':None}
         if current!=expected:
             raise Conflict('FILE_UPDATE_REVISION_CONFLICT')
-        state={'schemaVersion':SCHEMA,'projectId':'binari','revision':revision,'officialRequestId':official,'content':content}
+        state={'schemaVersion':_puzzle_SCHEMA,'projectId':'binari','revision':revision,'officialRequestId':official,'content':content}
         map_start_need(len(wire(state))<=64*1024)
         dump(store,path,state)
         return state
 
 def ritual_assembly_call(store, op, packet):
-    from ritual_assembly_contract import TARGET, SCHEMA, valid
-    from puzzle_production_contract import matches
-    path = 'map-start/'+TARGET+'.json'
+    path = 'map-start/'+_ritual_TARGET+'.json'
     with store.lock():
         head = load(store, path, MAP_START_LIMIT)
         if op == 'revision':
@@ -1245,7 +1497,7 @@ def ritual_assembly_call(store, op, packet):
             return head
         map_start_need(op=='metadata-update' and exact(packet,('target','expected','officialRequestId','content'))
                        and map_start_valid_expected(packet['expected']) and oid(packet['officialRequestId'])
-                       and valid(packet['content']) and 'production' in packet['content'])
+                       and _ritual_valid(packet['content']) and 'production' in packet['content'])
         expected, official, content = packet['expected'], packet['officialRequestId'], packet['content']
         revision = expected['revision']+1
         if head and head['officialRequestId']==official:
@@ -1256,11 +1508,11 @@ def ritual_assembly_call(store, op, packet):
         if current!=expected:
             raise Conflict('FILE_UPDATE_REVISION_CONFLICT')
         start, portals = load(store, MAP_START_META, MAP_START_LIMIT), load(store, MAP_PORTAL_META, MAP_START_LIMIT)
-        if not start or not portals or not valid(content,start,portals):
+        if not start or not portals or not _ritual_valid(content,start,portals):
             raise Conflict('RITUAL_MAP_OR_PORTAL_CHANGED')
         prior=(head or {}).get('content',{}).get('production')
         catalog=load(store,'map-start/puzzle-recipes.json',MAP_START_LIMIT)
-        if prior!=content['production'] and not matches(content['production'],catalog):
+        if prior!=content['production'] and not _puzzle_matches(content['production'],catalog):
             raise Conflict('PUZZLE_PRODUCTION_CHANGED')
         snapshots = {}
         for puzzle in content['puzzles']:
@@ -1277,7 +1529,7 @@ def ritual_assembly_call(store, op, packet):
                     snapshot=snapshots[piece['map']]
                     if not any(a['id']==piece['propId'] and a['visible'] for a in snapshot['placement']['content']['assets']):
                         raise Conflict('RITUAL_BLOCKER_PROP_CHANGED')
-        state={'schemaVersion':SCHEMA,'projectId':'binari','revision':revision,'officialRequestId':official,
+        state={'schemaVersion':_ritual_SCHEMA,'projectId':'binari','revision':revision,'officialRequestId':official,
                'content':content,'snapshots':snapshots,
                'route':{'start':{k:start[k] for k in ('revision','officialRequestId','content')},'portals':portals}}
         map_start_need(len(wire(state))<=MAP_START_LIMIT)
