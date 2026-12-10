@@ -1,5 +1,6 @@
 """One official full JSON metadata replacement, through typed storage adapters."""
 import base64,hashlib,re,time
+from .ritual_assembly_contract import TARGET as RITUAL_TARGET, SCHEMA as RITUAL_SCHEMA, valid as valid_ritual
 from .title_contract import MAX_REV as TITLE_MAX_REV,result_ref as title_ref,title_meta,state as title_state
 from .workflow_title import storage as title_storage
 from .workflow_save_reservation import save_handoff
@@ -339,8 +340,11 @@ def valid_map_portals(value):
     return True
 
 class MapStartMetadata:
-    def accepts_id(self,path): return path in ('placement','portals')
+    def accepts_id(self,path): return path in ('placement','portals',RITUAL_TARGET)
     def validate(self,v,path='placement'):
+        if path==RITUAL_TARGET:
+            need(valid_ritual(v))
+            return
         if path=='portals':
             need(valid_map_portals(v))
             return
@@ -358,14 +362,25 @@ class MapStartMetadata:
     def read(self,provider,path,rev):
         route=MAP_START_WRITER+'/revision'
         with background_placement_writer(route):
-            return provider.storage(route,{'revision':rev,**({'target':'portals'} if path=='portals' else {})})
+            return provider.storage(route,{'revision':rev,**({'target':path} if path!='placement' else {})})
     def write(self,provider,oid,p):
+        if p['target']['path']==RITUAL_TARGET:
+            pins={}
+            for puzzle in p['content']['puzzles']:
+                for row in puzzle.get('placement',{}).get('graphics',[]):
+                    for slot in ('on','off'):
+                        art=row[slot]
+                        if art:
+                            pins[(art['propId'],art['revision'],art['sha256'])]=art
+            unique=list(pins.values())
+            for i in range(0,len(unique),128):
+                provider.verify_prop_pins(unique[i:i+128],unavailable='RITUAL_GRAPHIC_PIN_UNAVAILABLE')
         route=MAP_START_WRITER+'/metadata-update'
         with background_placement_writer(route):
             return provider.storage(route,{'expected':p['expected'],'officialRequestId':oid,'content':p['content'],
-                                           **({'target':'portals'} if p['target']['path']=='portals' else {})})
+                                           **({'target':p['target']['path']} if p['target']['path']!='placement' else {})})
     def matches(self,result,oid,path,rev,content,*,provider=None):
-        return type(result) is dict and result.get('schemaVersion')==('ngs.map-point-portals' if path=='portals' else 'ngs.map-start-placement') and result.get('projectId')=='binari' and result.get('revision')==rev and result.get('officialRequestId')==oid and result.get('content')==content
+        return type(result) is dict and result.get('schemaVersion')==(RITUAL_SCHEMA if path==RITUAL_TARGET else 'ngs.map-point-portals' if path=='portals' else 'ngs.map-start-placement') and result.get('projectId')=='binari' and result.get('revision')==rev and result.get('officialRequestId')==oid and result.get('content')==content
 
 ADAPTERS={MAP_START_ROOT:MapStartMetadata(),MAP_ROOT:MapMetadata(),ASSEMBLY_ROOT:AssemblyMetadata(),TITLE_ROOT:TitleMetadata(),SPRITE_ROOT:SpriteSheet(),PLACEMENT_ROOT:BackgroundPlacement()}
 

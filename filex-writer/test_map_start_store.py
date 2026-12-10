@@ -115,6 +115,41 @@ class StartMapTests(unittest.TestCase):
                 'point':{'x':500,'y':700},'arrival':{'x':350,'y':430},'range':75}
         return {'startMap':{k:start[k] for k in ('revision','officialRequestId')},'portals':[portal]}
 
+    def ritual_fixture(self):
+        start=StartMapTests.save(self)
+        portal=call(self.store,'metadata-update',{'target':'portals','expected':{'revision':0,'officialRequestId':None},
+                    'officialRequestId':oid('8'),'content':{'startMap':{k:start[k] for k in ('revision','officialRequestId')},'portals':[]}})
+        a={k:start[k] for k in ('revision','officialRequestId')}
+        b={k:portal[k] for k in ('revision','officialRequestId')}
+        piece=lambda id,kind,**extra: {'id':id,'kind':kind,'map':self.bid,'x':500,'y':750,'h':2,'active':True,**extra}
+        design={'type':'binari.ritual-resonance','start':a,'portals':b,'maps':start['content']['layers'],
+          'rules':{'grid':.5,'loss':.012,'wavelength':12,'minHeight':0,'maxHeight':6},
+          'links':[{'from':'bell','to':'goal'}],
+          'pieces':[piece('bell','bell',heading=0,spread=360,strength=100,range=6),
+                    piece('goal','goal',required=100),piece('shade','blocker',bottom=0,radius=1,propId='',transmission=.4)],
+          'modifiers':[{'from':'shade','to':'bell'}],'graphics':[]}
+        return {'type':'binari.ritual-assembly','mapStart':a,'portals':b,
+          'puzzles':[{'id':'yard','type':design['type'],'required':True,'placement':design},
+                     {'id':'dodge','type':'binari.puzzle-result','runtimeId':'dodge-minigame','required':False}],
+          'effects':[{'sources':[{'puzzle':'dodge','goal':None}],'mode':'all','targetPuzzle':'yard','target':'shade','active':False}]}
+
+    def test_ritual_head_does_not_change_start_or_portals_and_rejects_stale_details(self):
+        content=self.ritual_fixture()
+        before=load(self.store,META)
+        portal=load(self.store,PORTALS)
+        initial={'target':'ritual-assembly','expected':{'revision':0,'officialRequestId':None},'officialRequestId':oid('2'),'content':content}
+        published=call(self.store,'metadata-update',initial)
+        self.assertEqual(published,call(self.store,'metadata-update',initial))
+        self.assertEqual(published,call(self.store,'revision',{'target':'ritual-assembly','revision':1}))
+        self.assertEqual(published['route']['portals'],portal)
+        self.assertEqual(load(self.store,META),before)
+        self.assertEqual(load(self.store,PORTALS),portal)
+        bad={**initial,'expected':{'revision':1,'officialRequestId':oid('2')},'officialRequestId':oid('4'),'content':deepcopy(content)}
+        bad['content']['puzzles'][0]['placement']['maps'][0]['placementRevision']+=1
+        with self.assertRaisesRegex(Conflict,'MAP_START_PLACEMENT_STALE'):
+            call(self.store,'metadata-update',bad)
+        self.assertEqual(call(self.store,'revision',{'target':'ritual-assembly','revision':1}),published)
+
     def test_portal_head_is_separate_and_pins_current_membership(self):
         content=self.portal_fixture(self.save())
         before=load(self.store,META)
@@ -139,7 +174,10 @@ class MapStartWorkflow(UnifiedFixture):
     def test_point_portals_use_the_same_official_save_pipeline(self):
         self.run_chain(True)
 
-    def run_chain(self,portals):
+    def test_ritual_assembly_uses_the_same_official_save_pipeline(self):
+        self.run_chain(False,ritual=True)
+
+    def run_chain(self,portals,ritual=False):
         StartMapTests.seed(self, CinematicProjectStore(self.data/'cinematics'))
         repo = Path(__file__).resolve().parents[1]
         worker = Path(os.environ.get('MAP_START_TEST_WORKERS', repo.parent/'workers'))
@@ -163,6 +201,9 @@ class MapStartWorkflow(UnifiedFixture):
         payload = {'schemaVersion':'ngs.file-update.v1','projectId':'binari',
                    'target':{'root':'canonical-files/binari/cinematics/map-start','path':'placement','kind':'metadata'},
                    'expected':{'revision':0,'officialRequestId':None},'content':self.content}
+        if ritual:
+            payload['target']['path']='ritual-assembly'
+            payload['content']=StartMapTests.ritual_fixture(self)
         if portals:
             start=StartMapTests.save(self)
             payload['target']['path']='portals'
@@ -206,8 +247,8 @@ store.close();
              str(db),str(self.root/'inbox.sqlite'),f'http://127.0.0.1:{app.server_port}/v1/storage/workflow-file-update',
              (worker/'workflow-production/file/cinematic-playback-worker.mjs').resolve().as_uri(),
              json.dumps(payload)],cwd=repo))
-        receipt=json.loads(self.call('/v1/scopes/cinematics/workflow/map-start/revision','media',{'revision':1,**({'target':'portals'} if portals else {})}))
+        receipt=json.loads(self.call('/v1/scopes/cinematics/workflow/map-start/revision','media',{'revision':1,**({'target':'ritual-assembly'} if ritual else {'target':'portals'} if portals else {})}))
         self.assertEqual(receipt['officialRequestId'],registered['officialRequestId'])
         self.assertEqual(receipt['content'],payload['content'])
-        self.assertEqual(receipt,load(self.store,PORTALS if portals else META))
+        self.assertEqual(receipt,load(self.store,'map-start/ritual-assembly.json' if ritual else PORTALS if portals else META))
         self.assertEqual(load(self.store,placement_receipt_path(self.bid)),self.old)

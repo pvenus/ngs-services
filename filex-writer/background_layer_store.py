@@ -1205,8 +1205,57 @@ def map_portal_call(store, op, packet):
         dump(store,MAP_PORTAL_META,state)
         return state
 
+def ritual_assembly_call(store, op, packet):
+    from ritual_assembly_contract import TARGET, SCHEMA, valid
+    path = 'map-start/'+TARGET+'.json'
+    with store.lock():
+        head = load(store, path, MAP_START_LIMIT)
+        if op == 'revision':
+            map_start_need(exact(packet, ('target','revision')) and type(packet['revision']) is int and packet['revision']>0)
+            if not head or head['revision'] != packet['revision']:
+                raise FileNotFoundError('RITUAL_ASSEMBLY_REVISION_NOT_FOUND')
+            return head
+        map_start_need(op=='metadata-update' and exact(packet,('target','expected','officialRequestId','content'))
+                       and map_start_valid_expected(packet['expected']) and oid(packet['officialRequestId'])
+                       and valid(packet['content']))
+        expected, official, content = packet['expected'], packet['officialRequestId'], packet['content']
+        revision = expected['revision']+1
+        if head and head['officialRequestId']==official:
+            if head['revision']==revision and head['content']==content:
+                return head
+            raise Conflict('FILE_UPDATE_REVISION_CONFLICT')
+        current={k:head[k] for k in ('revision','officialRequestId')} if head else {'revision':0,'officialRequestId':None}
+        if current!=expected:
+            raise Conflict('FILE_UPDATE_REVISION_CONFLICT')
+        start, portals = load(store, MAP_START_META, MAP_START_LIMIT), load(store, MAP_PORTAL_META, MAP_START_LIMIT)
+        if not start or not portals or not valid(content,start,portals):
+            raise Conflict('RITUAL_MAP_OR_PORTAL_CHANGED')
+        snapshots = {}
+        for puzzle in content['puzzles']:
+            if 'placement' not in puzzle:
+                continue
+            for pin in puzzle['placement']['maps']:
+                bid=pin['bundleId']
+                if bid in snapshots and snapshots[bid]['binding']!=pin:
+                    raise Conflict('RITUAL_DETAIL_PLACEMENT_CHANGED')
+                if bid not in snapshots:
+                    snapshots[bid]=map_start_capture(store,pin)
+            for piece in puzzle['placement']['pieces']:
+                if piece['kind']=='blocker' and piece['propId']:
+                    snapshot=snapshots[piece['map']]
+                    if not any(a['id']==piece['propId'] and a['visible'] for a in snapshot['placement']['content']['assets']):
+                        raise Conflict('RITUAL_BLOCKER_PROP_CHANGED')
+        state={'schemaVersion':SCHEMA,'projectId':'binari','revision':revision,'officialRequestId':official,
+               'content':content,'snapshots':snapshots,
+               'route':{'start':{k:start[k] for k in ('revision','officialRequestId','content')},'portals':portals}}
+        map_start_need(len(wire(state))<=MAP_START_LIMIT)
+        dump(store,path,state)
+        return state
+
 def map_start_call(store, op, packet):
     map_start_need(type(packet) is dict)
+    if packet.get('target')=='ritual-assembly':
+        return ritual_assembly_call(store,op,packet)
     if packet.get('target')=='portals':
         return map_portal_call(store,op,packet)
     with store.lock():
