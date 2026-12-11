@@ -169,7 +169,9 @@ class AssemblyMetadata:
         next_state={**prior,'revision':rev,'updatedAt':int(time.time()*1000),'officialRequestId':oid,'puzzles':rows}
         if 'storyFlow' in content:next_state['storyFlow']=flow
         if 'bgm' in content:next_state['bgm']=content['bgm']
-        if 'outro' in content:next_state['outro']=content['outro']
+        if 'outro' in content:
+            if content['outro'] is None:next_state.pop('outro',None)
+            else:next_state['outro']=content['outro']
         if 'cinematicTransitions' in content:next_state['cinematicTransitions']=transitions
         return provider.storage(ASSEMBLY_WRITER+'/metadata-update',{'expected':expected,'state':next_state})
 

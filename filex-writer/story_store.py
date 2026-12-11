@@ -4,6 +4,58 @@ import json
 import os
 from story_contract import LIMIT,OFFICIAL,exact,match,revision,state,wire
 from server import Conflict
+from types import SimpleNamespace
+from single_target_delete import PinnedDeleteRejected,SingleTargetDelete,validate_target
+STORY_DELETE_ROOT='canonical-files/binari/cinematics/stories'
+
+def retirement(store,sid):
+    return store.layout_path(f'.story-deleted/{sid}.json')
+
+def require_no_story_dependents(store,sid):
+    from assembly_store import head,revision as assembly_revision,retirement as assembly_retirement,base
+    assemblies=store.layout_path('assemblies')
+    if assemblies.is_dir():
+        for child in assemblies.iterdir():
+            if not match(child.name,OFFICIAL) or assembly_retirement(store,child.name).exists():continue
+            folder=base(store,child.name)
+            pin=head(store,folder)
+            if pin and (assembly_revision(store,folder,pin['revision']).get('storyFlow') or {}).get('storyId')==sid:
+                raise PinnedDeleteRejected('story is connected to published assembly')
+    stories=store.layout_path('stories')
+    for child in stories.iterdir():
+        if child.name==sid or not match(child.name,OFFICIAL):continue
+        record=read(store,store.layout_path(f'stories/{child.name}/metadata.json'),child.name)
+        if record and (any(ref['id']==sid for ref in record.get('references',[])) or any((ref or {}).get('id')==sid for key,ref in record.get('design',{}).items() if key in ('story','chapter'))):
+            raise PinnedDeleteRejected('story has a published chapter or dialogue')
+
+def remove_story_folder(store,command):
+    try:
+        need(exact(command,('operationId','target','expected')))
+        target=validate_target(command['target']);sid=target['path'];pin=command['expected']
+        need(target['root']==STORY_DELETE_ROOT and target['kind']=='directory' and match(sid,OFFICIAL)
+             and match(command['operationId'],r'workflow\.task\.[a-f0-9]{64}') and expected_pin(pin))
+    except (KeyError,ValueError,TypeError) as e:
+        raise PinnedDeleteRejected('story delete binding') from e
+    with store.lock():
+        try:
+            marker=retirement(store,sid);frozen=canonical_read(store,marker,4096)
+            need(frozen is None or frozen==command)
+            folder=store.layout_path(f'stories/{sid}')
+            if folder.exists():
+                need(not store.layout_path(f'.story-pending/{sid}.json').exists())
+                row=read(store,store.layout_path(f'stories/{sid}/metadata.json'),sid)
+                need(row is not None and all(row[k]==v for k,v in pin.items()))
+                _,saved=receipt(store,sid,row['officialRequestId'],row['revision'])
+                need(saved==publication_proof(row))
+                require_no_story_dependents(store,sid)
+            else:
+                need(frozen==command)
+            if frozen is None:store.write(marker,wire(command)+b'\n')
+        except (FileNotFoundError,NotADirectoryError,ValueError) as e:
+            raise PinnedDeleteRejected('story revision no longer matches') from e
+        return SingleTargetDelete(SimpleNamespace(root=folder.parent),STORY_DELETE_ROOT).remove_locked(
+            {'operationId':command['operationId'],'target':target})
+
 
 def need(ok):
     if not ok:raise ValueError('STORY_STORAGE_INVALID')
@@ -65,6 +117,24 @@ def finish_pending(store,path,pending,packet,aid):
     finally:os.close(fd)
     return v
 
+def require_design_bases(store,design,refs):
+    def source(pin):
+        row=read(store,store.layout_path(f"stories/{pin['id']}/metadata.json"),pin['id'])
+        if row is None or row['revision']!=pin['revision'] or row['officialRequestId']!=pin['officialRequestId']:
+            raise Conflict('story source revision changed')
+        _,saved=receipt(store,row['storyId'],row['officialRequestId'],row['revision'])
+        need(saved==publication_proof(row))
+        return row
+    for pin in refs:
+        row=source(pin)
+        need(row.get('design',{}).get('kind','story')==pin['kind'])
+    if design is None:return
+    parent=source(design['story'])
+    need('design' not in parent)
+    if design['chapter']:
+        chapter=source(design['chapter']).get('design',{})
+        need(chapter.get('kind')=='chapter' and chapter['story']['id']==parent['storyId'])
+
 def require_cinematic_bindings(store,data):
     from actor_store import read as actor_read,receipt as actor_receipt,retirement as actor_retirement
     for aid in {row['actorId'] for row in data['actors']}:
@@ -101,6 +171,7 @@ def call(store,operation,packet):
     need(operation=='publish' and packet_ok(packet))
     expect=packet['expected'];v=packet['state'];aid,oid,n=v['storyId'],v['officialRequestId'],v['revision']
     with store.lock():
+        if retirement(store,aid).exists():raise Conflict('story retired')
         path=store.layout_path(f'stories/{aid}/metadata.json')
         pending=store.layout_path(f'.story-pending/{aid}.json')
         journal=canonical_read(store,pending,LIMIT+1024)
@@ -118,6 +189,7 @@ def call(store,operation,packet):
             if set(current)!=set(v) or not same:raise Conflict('story retry changed input')
             return current
         require_base(current,v,expect)
+        require_design_bases(store,v.get('design'),v.get('references',[]) if current is None or current.get('references')!=v.get('references') else [])
         require_cinematic_bindings(store,v['bindings'])
         from workflow_audio_store import require_published_tts
         for pin in v['bindings']['tts']:

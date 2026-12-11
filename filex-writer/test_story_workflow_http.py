@@ -36,8 +36,11 @@ class StoryWorkflowFixture(UnifiedFixture):
                 'beats':[{'id':'entry','kind':'dialogue','roleId':'guide','text':'이쪽입니다.','direction':'차분하게'},
                          {'id':'camera','kind':'cinematic','roleId':None,'text':'','direction':'마을을 비춘다.'}]}
         create={'schemaVersion':'ngs.story-generate.v1','projectId':'binari','title':'첫 장면','intent':'마을로 들어선다.'}
+        def unique(name):
+            import hashlib
+            return 'request.official.'+hashlib.sha256(name.encode()).hexdigest()
         def stage(char,p,kind='story.generate',claim=True):
-            return json.loads(subprocess.check_output(['node','--input-type=module','-e',SCRIPT,str(db),OID(char),
+            return json.loads(subprocess.check_output(['node','--input-type=module','-e',SCRIPT,str(db),OID(char) if len(char)==1 else unique(char),
                 json.dumps(p),kind,str(int(claim))],cwd=REPO))
         first=stage('a',create,claim=not worker_root)
         db.chmod(0o600);st=db.stat()
@@ -105,6 +108,36 @@ console.log(JSON.stringify(result));"""
         empty={'actors':[],'cinematics':[],'tts':[]}
         self.assertEqual(record,{'schemaVersion':'ngs.story-metadata.v1','projectId':'binari','storyId':OID('a'),
                          'officialRequestId':OID('a'),'revision':1,'title':create['title'],'intent':create['intent'],'bindings':empty,**notes})
+        main_pin={'id':OID('a'),'revision':1,'officialRequestId':OID('a')}
+        role={'id':'guide','label':'서진','description':'길잡이','npcId':'npc.seojin'}
+        chapter_payload={'schemaVersion':'ngs.story-derive','projectId':'binari','title':'챕터 하나','intent':'앞뒤 연결',
+                         'design':{'kind':'chapter','story':main_pin,'chapter':None},'cast':[role]}
+        chap=stage('chapter-one',chapter_payload,'story.derive')
+        chapter_script={'roles':script['roles'],'beats':[script['beats'][1]]}
+        self.assertEqual(call(PATH+'/context',{'claim':chap})['mainStory']['script'],script)
+        chapter_result=call(PATH,{'claim':chap,'content':{'script':chapter_script}})
+        self.assertEqual(call(PATH+'/result',{'officialRequestId':unique('chapter-one')}),chapter_result)
+        chapter_pin={'id':unique('chapter-one'),'revision':1,'officialRequestId':unique('chapter-one')}
+        ordered=[{**chapter_pin,'kind':'chapter'},{**main_pin,'kind':'story'}]
+        dialogue_payload={**chapter_payload,'title':'대사 하나','design':{'kind':'dialogue','story':main_pin,'chapter':chapter_pin},'references':ordered}
+        dialogue_script={'roles':script['roles'],'beats':[script['beats'][0]]}
+        dclaim=stage('dialogue-one',dialogue_payload,'story.derive',claim=not worker_root)
+        if worker_root:
+            derived_worker=worker.replace("readStoryGuide:claim=>call('/guide',{claim})","readStoryGuide:claim=>call('/guide',{claim}),readStoryContext:claim=>call('/context',{claim})").replace('render:async()=>JSON.parse(notes)',"""render:async input=>{
+                if(input.designMode!=='dialogue'||input.continuity.map(r=>r.kind).join()!=='chapter,story'||
+                     input.npcs[0].overview!=='위험 앞에서도 딸을 먼저 생각한다.')throw Error('wrong prompt');
+                return JSON.parse(notes);
+            }""")
+            derived=json.loads(subprocess.check_output(['node','--input-type=module','-e',derived_worker,str(db),unique('dialogue-one'),
+                dclaim['taskId'],origin+PATH,'story.derive',json.dumps({'script':dialogue_script})],cwd=worker_root))
+            self.assertEqual(derived['state'],'completed',derived)
+        else:
+            ctx=call(PATH+'/context',{'claim':dclaim})
+            self.assertEqual([x['kind'] for x in ctx['continuity']],['chapter','story'])
+            self.assertEqual(ctx['npcs'][0]['overview'],'위험 앞에서도 딸을 먼저 생각한다.')
+            call(PATH,{'claim':dclaim,'content':{'script':dialogue_script}})
+        child=f.parent.parent/unique('dialogue-one')/'metadata.json'
+        self.assertEqual(json.loads(child.read_bytes())['references'],ordered)
         revised={**script,'beats':[dict(script['beats'][0],text='이 길을 따라오세요.'),script['beats'][1]]}
         from base64 import b64encode
         from hashlib import sha256
@@ -178,7 +211,7 @@ const rows=s.terminalReady();
 console.log(JSON.stringify(await Promise.all(rows.map(async r=>[r.official_request_id,await s.verifyCompletion(r)]))));
 s.close();"""
         settled=json.loads(subprocess.check_output(['node','--input-type=module','-e',verify_planner,str(db),origin],cwd=REPO))
-        self.assertEqual(sorted(settled),[[OID('a'),True],[OID('c'),True]])
+        self.assertEqual(sorted(settled),sorted([[i,True] for i in [OID('a'),OID('c'),unique('chapter-one'),unique('dialogue-one')]]))
         stale=stage('d',update,'story.update')
         call(PATH,{'claim':stale,'content':{'script':revised}},409)
         self.assertEqual(json.loads(f.read_bytes()),current)

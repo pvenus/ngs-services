@@ -6,8 +6,8 @@ PATH='/v1/stories/ownership/workflow-story'
 CAP='workflow.story.v1'
 WRITER='/v1/workflow/stories'
 TASK='story_script'
-REQUEST=('story.generate','story.update','story.revise')
-MAP={'story.generate':'ngs.story-generate.v1','story.update':'ngs.story-update.v1','story.revise':'ngs.story-revise.v1'}
+REQUEST=('story.generate','story.update','story.revise','story.derive')
+MAP={'story.generate':'ngs.story-generate.v1','story.update':'ngs.story-update.v1','story.revise':'ngs.story-revise.v1','story.derive':'ngs.story-derive'}
 STATE='ngs.story-metadata.v1'
 OFFICIAL=r'request\.official\.[a-f0-9]{64}'
 SLUG=r'[a-z][a-z0-9_-]{0,63}'
@@ -78,7 +78,25 @@ def cast(v):
         ids.add(row['id'])
     return True
 
+def design_pin(v):
+    return exact(v,('id','revision','officialRequestId')) and match(v['id'],OFFICIAL) and match(v['officialRequestId'],OFFICIAL) and revision(v['revision'])
+
+def design(v):
+    return exact(v,('kind','story','chapter')) and design_pin(v['story']) and (
+        v['chapter'] is None if v['kind']=='chapter' else v['kind']=='dialogue' and design_pin(v['chapter']) and v['chapter']['id']!=v['story']['id'])
+
+def references(v):
+    return type(v)is list and 1<=len(v)<=16 and all(
+        exact(r,('id','revision','officialRequestId','kind')) and r['kind'] in ('story','chapter','dialogue') and
+        design_pin({k:r[k] for k in ('id','revision','officialRequestId')}) for r in v) and len({r['id'] for r in v})==len(v)
+
 def request(v,kind):
+    if type(v)is dict and 'references' in v:
+        refs=v['references']
+        return kind!='story.update' and references(refs) and all(r['id']!=v.get('storyId') for r in refs) and len(wire(v))<=44*1024 and request({k:x for k,x in v.items() if k!='references'},kind)
+    if kind=='story.derive':
+        return exact(v,('schemaVersion','projectId','title','intent','design','cast')) and v['schemaVersion']==MAP[kind] and v['projectId']=='binari' and text(v['title'],100) and text(v['intent'],4000) and design(v['design']) and cast(v['cast']) and (
+            (v['design']['kind']=='chapter' or bool(v['cast'])) and len({r['npcId'] for r in v['cast'] if r['npcId'] is not None})==sum(r['npcId'] is not None for r in v['cast'])) and len(wire(v))<=44*1024
     if type(v)is not dict or kind not in REQUEST:return False
     base=('schemaVersion','projectId')
     pin=('storyId','expectedRevision','expectedOfficialRequestId')
@@ -92,9 +110,9 @@ def request(v,kind):
     return ok and len(wire(v))<=44*1024
 
 def state(v):
-    return (exact(v,('schemaVersion','projectId','storyId','officialRequestId','revision','title','intent','script','bindings')+(('cast',) if type(v)is dict and 'cast' in v else ())) and
+    return (exact(v,('schemaVersion','projectId','storyId','officialRequestId','revision','title','intent','script','bindings')+(('cast',) if type(v)is dict and 'cast' in v else ())+(('design',) if type(v)is dict and 'design' in v else ())+(('references',) if type(v)is dict and 'references' in v else ())) and
          v['schemaVersion']==STATE and v['projectId']=='binari' and match(v['storyId'],OFFICIAL) and match(v['officialRequestId'],OFFICIAL) and
          revision(v['revision']) and (v['revision']!=1 or v['storyId']==v['officialRequestId'] and v['bindings']==empty_bindings()) and
-         text(v['title'],100) and text(v['intent'],4000) and script(v['script']) and bindings(v['bindings'],v['script']) and ('cast' not in v or cast(v['cast']) and {r['id'] for r in v['cast']}<={r['id'] for r in v['script']['roles']}) and len(wire(v))<LIMIT-1)
+         ('references' not in v or references(v['references']) and all(r['id']!=v['storyId'] for r in v['references'])) and ('design' not in v or design(v['design']) and v['design']['story']['id']!=v['storyId']) and text(v['title'],100) and text(v['intent'],4000) and script(v['script']) and bindings(v['bindings'],v['script']) and ('cast' not in v or cast(v['cast']) and {r['id'] for r in v['cast']}<={r['id'] for r in v['script']['roles']}) and len(wire(v))<LIMIT-1)
 
 def result_ref(sid):return f'binari/cinematics/stories/{sid}/metadata.json'

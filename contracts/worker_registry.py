@@ -276,12 +276,12 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
     raise ValueError('LAYA_AUDIO_EFFECT_ADAPTER_CONTRACT')
   elif worker=='document':
    mode=action['id']
-   if (mode not in ('map.generate','map.update','assembly.generate','assembly.update','title.generate','actor.generate','actor.update','story.generate','story.update','story.revise') or action.get('modelCalls')!=(1 if mode in ('assembly.generate','actor.generate','story.generate','story.revise') else 0) or
+   if (mode not in ('map.generate','map.update','assembly.generate','assembly.update','title.generate','actor.generate','actor.update','story.generate','story.update','story.revise','story.derive') or action.get('modelCalls')!=(1 if mode in ('assembly.generate','actor.generate','story.generate','story.revise','story.derive') else 0) or
        action.get('dependsOn')!=[] or registry['requestTypes'].get(mode,{}).get('stageIds')!=[mode] or
        action.get('requestRequirements',{}).get('schemaVersion')!=(
         {'type':'string','const':'ngs.map-generate'} if mode=='map.generate' else
         {'type':'string','enum':['ngs.assembly-generate.v1','ngs.assembly-generate.v2', 'ngs.assembly-generate.v3', 'ngs.assembly-generate.v4']} if mode=='assembly.generate' else
-        {'type':'string','const':'ngs.'+mode.replace('.','-')+'.v1'}) or
+        {'type':'string','const':'ngs.'+mode.replace('.','-')+('' if mode=='story.derive' else '.v1')}) or
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_MAP_DOCUMENT_ADAPTER_CONTRACT')
   elif worker=='file':

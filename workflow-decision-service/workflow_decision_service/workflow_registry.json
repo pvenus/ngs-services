@@ -1,5 +1,48 @@
 {
   "actions": [
+  {
+    "candidateCount": 1,
+    "dependsOn": [],
+    "description": "정확한 스토리 리비전에서 챕터를, 챕터와 지정 NPC 인물 프롬프트에서 대사 버전을 생성한다.",
+    "generationKind": "structure",
+    "id": "story.derive",
+    "inputs": [
+      "pinned main story; pinned chapter and published NPC prompt for dialogue"
+    ],
+    "modelCalls": 1,
+    "outputPolicy": {
+      "kind": "single-result",
+      "count": 1,
+      "selection": "none",
+      "apply": "authorized-mutation",
+      "authorization": "same-authorized-actor-target-and-action-or-fail"
+    },
+    "outputs": [
+      "published Story metadata"
+    ],
+    "provides": [
+      "story.metadata"
+    ],
+    "requires": [],
+    "selectable": true,
+    "workerId": "document",
+    "requiredUserFields": [
+      "title",
+      "intent",
+      "design",
+      "cast"
+    ],
+    "requestRequirements": {
+      "schemaVersion": {
+        "type": "string",
+        "const": "ngs.story-derive"
+      },
+      "projectId": {
+        "type": "string",
+        "const": "binari"
+      }
+    }
+  },
     {
       "id": "prop.assembly.original",
       "workerId": "image",
@@ -5269,6 +5312,7 @@
     "prop.assembly.revise": {"stageIds": ["prop.assembly.original", "prop.assembly.sprite-sheet"], "eligibleStageIds": ["prop.assembly.original", "prop.assembly.sprite-sheet"], "stageSchemas": {"ngs.prop-assembly-revise.v1": ["prop.assembly.original", "prop.assembly.sprite-sheet"]}},
     "story.generate":{"stageIds":["story.generate"],"eligibleStageIds":["story.generate"],"requestContract":{"kind":"story.generate"}},
     "story.update":{"stageIds":["story.update"],"eligibleStageIds":["story.update"],"requestContract":{"kind":"story.update"}},
+    "story.derive":{"stageIds":["story.derive"],"eligibleStageIds":["story.derive"],"requestContract":{"kind":"story.derive"}},
     "story.revise":{"stageIds":["story.revise"],"eligibleStageIds":["story.revise"],"requestContract":{"kind":"story.revise"}},
     "actor.generate":{"stageIds":["actor.generate"],"eligibleStageIds":["actor.generate"],"requestContract":{"kind":"actor.generate"}},
     "actor.update":{"stageIds":["actor.update"],"eligibleStageIds":["actor.update"],"requestContract":{"kind":"actor.update"}},

@@ -170,6 +170,7 @@ LEGACY_WORKFLOW_PATHS = frozenset((
     '/v1/props/ownership/workflow-stage/reconcile-absent',
     '/v1/storage/delete-target',
     '/v1/storage/delete-target/actor',
+    '/v1/storage/delete-target/story',
     '/v1/storage/delete-target/assembly',
     '/v1/storage/delete-target/background',
     '/v1/storage/delete-target/cinematic',

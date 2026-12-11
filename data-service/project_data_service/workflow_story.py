@@ -87,6 +87,36 @@ class WorkflowStory(WorkflowCinematic):
             raise CinematicConflict('STORY_REVISION_OR_PIN_CONFLICT')
         return expected,prior
 
+    def read_design_pin(self,pin):
+        v=self.storage('result',{'storyId':pin['id'],'revision':pin['revision'],
+                                 'officialRequestId':pin['officialRequestId'],'current':True},missing=True)
+        if not state(v) or any(v[k]!=pin[p] for k,p in [('storyId','id'),('revision','revision'),('officialRequestId','officialRequestId')]):
+            raise CinematicConflict('STORY_REVISION_OR_PIN_CONFLICT')
+        return v
+    def ordered_references(self,refs):
+        result=[]
+        for pin in refs:
+            v=self.read_design_pin(pin)
+            need(pin['kind']==v.get('design',{}).get('kind','story'))
+            result.append({'kind':pin['kind'],'title':v['title'],'script':v['script']})
+        return result
+
+    def design_sources(self,design):
+        parent=self.read_design_pin(design['story'])
+        need('design' not in parent)
+        chapter=self.read_design_pin(design['chapter']) if design['chapter'] else None
+        if chapter:
+            need(chapter.get('design',{}).get('kind')=='chapter' and chapter['design']['story']['id']==parent['storyId'])
+        project=lambda x:{'title':x['title'],'script':x['script']}
+        return {'mainStory':project(parent),'chapter':project(chapter) if chapter else None}
+
+    def derived_context(self,p):
+        context=self.design_sources(p['design'])
+        base=context['chapter'] or context['mainStory']
+        roles={r['id']:r for r in base['script']['roles']}
+        need(all(r['id'] in roles or r['npcId'] is not None for r in p['cast']))
+        return {**context,'npcs':self.npc_context(p['cast'])}
+
     @staticmethod
     def revised_bindings(prior,updated):
         roles={r['id'] for r in updated['roles']}
@@ -133,15 +163,18 @@ class WorkflowStory(WorkflowCinematic):
         if op=='guide':
             need(exact(packet,('claim',)))
             with exact_claim(self.planner,packet['claim'],planned) as (_,p):
-                need(p['schemaVersion'] in (MAP['story.generate'],MAP['story.revise']))
+                need(p['schemaVersion'] in (MAP['story.generate'],MAP['story.revise'],MAP['story.derive']))
                 # Filex I/O is outside the planner snapshot.
                 return self.authoring_guide()
         if op=='context':
             need(exact(packet,('claim',)))
             with exact_claim(self.planner,packet['claim'],planned) as (_,p):
+                refs={'continuity':self.ordered_references(p['references'])} if 'references' in p else {}
+                if p['schemaVersion']==MAP['story.derive']:
+                    return {**self.derived_context(p),**refs}
                 revise=p['schemaVersion']==MAP['story.revise']
-                need(revise or p['schemaVersion']==MAP['story.generate'] and 'cast' in p)
-                context={'npcs':self.npc_context(p['cast'])}
+                need(revise or p['schemaVersion']==MAP['story.generate'] and ('cast' in p or 'references' in p))
+                context={'npcs':self.npc_context(p.get('cast',[])),**refs}
                 if revise:
                     _,prior=self.current_base(p)
                     context['priorScript']=prior['script']
@@ -180,6 +213,21 @@ class WorkflowStory(WorkflowCinematic):
                 proposed={'schemaVersion':STATE,'projectId':'binari','storyId':sid,'officialRequestId':oid,
                           'revision':p.get('expectedRevision',0)+1,'title':title,'intent':intent,'script':authored,'bindings':bindings}
                 if cast is not None:proposed['cast']=cast
+                if p.get('references'):
+                    self.ordered_references(p['references'])
+                    proposed['references']=p['references']
+                elif 'storyId' in p and p['schemaVersion']==MAP['story.update'] and 'references' in prior:
+                    proposed['references']=prior['references']
+                if p['schemaVersion']==MAP['story.derive']:
+                    self.derived_context(p)
+                    proposed['design']=p['design']
+                    if p['design']['kind']=='chapter':
+                        need(all(b['kind']!='dialogue' for b in authored['beats']))
+                    else:
+                        ids={r['id'] for r in cast}
+                        need({r['id'] for r in authored['roles']}==ids and
+                             any(b['kind']=='dialogue' for b in authored['beats']) and
+                             all(b['kind']!='cinematic' for b in authored['beats']))
                 need(state(proposed))
                 self.verify_dialogues(proposed)
                 published=self.storage('',{'expected':expect,'state':proposed})
@@ -192,7 +240,7 @@ class WorkflowStory(WorkflowCinematic):
     def verify(p,oid,v):
         need(state(v) and v['storyId']==p.get('storyId',oid) and v['officialRequestId']==oid and
              v['revision']==p.get('expectedRevision',0)+1 and
-             ('cast' not in p or v.get('cast')==p['cast']) and
+             ('cast' not in p or v.get('cast')==p['cast']) and v.get('design')==p.get('design') and ('references' not in p or v.get('references')==p['references']) and
              (v['script']==p['script'] and v['bindings']==p['bindings'] if p['schemaVersion']==MAP['story.update'] else
               'storyId' in p or v['title']==p['title'] and v['intent']==p['intent'] and v['bindings']==empty_bindings()))
 

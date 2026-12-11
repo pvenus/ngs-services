@@ -148,6 +148,9 @@ def source_result(m,oid,title,mode=SOURCE,*,parent=None,source=None):
     if parent is not None:
         need(keys(m,(*base,'variant','parentRequestId','sourceSha256')) and m['variant']==V2_VARIANT[mode] and
              m['parentRequestId']==parent and m['sourceSha256']==source)
+    elif mode==SOURCE and type(m)is dict and 'storyDirection' in m:
+        need(keys(m,(*base,'storyDirection')) and valid_references({'backgroundSha256':None,'characters':[],'story':m['storyDirection']}) and
+             m['storyDirection'] is not None and len(m['storyDirection']['beatIds'])==1)
     else:need(keys(m,base))
     need(m['schemaVersion']==('ngs.background-source-result.v2' if parent is not None else
          'ngs.background-source-result.v1' if background else 'ngs.cinematic-source-result.v1') and m['projectId']=='binari' and m['officialRequestId']==oid and
@@ -269,6 +272,9 @@ class WorkflowCinematicProject(WorkflowCinematic):
                 beats=[b for b in data['script']['beats'] if not selected or b['id'] in selected]
                 need(not selected or len(beats)==len(selected))
                 story={'title':data['title'],'beats':beats}
+                if data.get('design',{}).get('kind')=='chapter':
+                    need(not picks and bg is None and len(selected)==1)
+                    story['casting']='uncast'
             except (Denied,FileNotFoundError,KeyError,TypeError,ValueError) as exc:
                 raise CinematicConflict('CINEMATIC_STORY_REFERENCE_REVISION_OR_BEATS_UNAVAILABLE') from exc
         return {'images':images,'story':story,'characters':characters}
@@ -307,6 +313,8 @@ class WorkflowCinematicProject(WorkflowCinematic):
                 sm=self.provider('/result',{'officialRequestId':sid},missing=True)
                 need(spirit['result_ref']==source_result(sm,sid,inp['title']+PIXEL_SUFFIX[SPIRITUAL],SPIRITUAL,
                     parent=oid,source=self.predecessor(oid,inp,SPIRITUAL)))
+            if type(m)is dict and 'storyDirection' in m:
+                need(m['storyDirection']==inp.get('references',{}).get('story'))
             ref=source_result(m,save_id,title,self.mode,parent=oid if v2 else None,source=source);out={'manifest':m}
         else:
             expected={**p,**inp};need(self.provider('/result',expected,missing=True)==expected)
@@ -361,6 +369,10 @@ class WorkflowCinematicProject(WorkflowCinematic):
                    'projectId':'binari','officialRequestId':save_id,'title':title}
                 if v2:m={**m,'schemaVersion':'ngs.background-source-result.v2','variant':V2_VARIANT[self.mode],
                          'parentRequestId':oid,'sourceSha256':source}
+                if self.mode==SOURCE and inp.get('references',{}).get('story'):
+                    context=self.source_reference_context(inp['references'])
+                    if context['story'].get('casting')=='uncast':
+                        m['storyDirection']=inp['references']['story']
                 if source is not None:need(m['sha256']!=source)
                 if self.mode==CROP:need(m['sha256']!=inp['sourceSha256'] and
                     (m['width'],m['height'])==(inp['right']-inp['left'],inp['bottom']-inp['top']))

@@ -31,6 +31,7 @@ PROP_ASSEMBLY_ID=r'prop\.assembly\.[a-f0-9]{64}'
 LAYER_ID=r'background\.layers\.[a-f0-9]{64}'
 MAP_ROOT='canonical-files/binari/cinematics/maps'
 ACTOR_ROOT='canonical-files/binari/cinematics/actors'
+STORY_ROOT='canonical-files/binari/cinematics/stories'
 ASSEMBLY_ROOT='canonical-files/binari/cinematics/assemblies'
 MAP_ID=r'request\.official\.[a-f0-9]{64}'
 NPC_ID=r'(?:character|npc|entity|enemy)\.[a-z0-9._-]{2,80}'
@@ -179,11 +180,23 @@ def authorize_for(planner,root):
             need((target['kind']=='directory' and re.fullmatch(r'[a-f0-9]{64}',target['path']) or
                   target['kind']=='file' and re.fullmatch(r'[a-f0-9]{64}\.(?:png|json)',target['path'])) and keys(expected,('sourceRequestId',))
                  and type(expected['sourceRequestId']) is str and re.fullmatch(r'request\.official\.[a-f0-9]{64}',expected['sourceRequestId']))
-        elif root in (MAP_ROOT,ASSEMBLY_ROOT,ACTOR_ROOT,LAYER_ROOT,PROP_ASSEMBLY_ROOT):
+        elif root in (MAP_ROOT,ASSEMBLY_ROOT,ACTOR_ROOT,STORY_ROOT,LAYER_ROOT,PROP_ASSEMBLY_ROOT):
             need(target['kind']=='directory' and re.fullmatch({LAYER_ROOT:LAYER_ID,PROP_ASSEMBLY_ROOT:PROP_ASSEMBLY_ID}.get(root,MAP_ID),target['path']) and
                  keys(expected,('revision','officialRequestId')) and type(expected['revision']) is int and
                  1<=expected['revision']<2**53 and type(expected['officialRequestId']) is str and
                  re.fullmatch(MAP_ID,expected['officialRequestId']))
+            if root==STORY_ROOT:
+                sid=target['path']
+                active=db.execute("""SELECT 1 FROM workflow_runs r JOIN workflow_tasks t USING(official_request_id)
+                  WHERE r.project_id='binari' AND r.reason IS NULL AND r.state IN ('awaiting_rs','planned')
+                  AND (t.status IN ('pending','running','saving') OR t.status='failed' AND t.retry_count<t.retry_limit)
+                  AND r.request_type IN ('story.update','story.revise','story.derive','story.generate','cinematic.source.generate','file.update')
+                  AND (json_extract(r.payload,'$.storyId')=? OR json_extract(r.payload,'$.design.story.id')=?
+                   OR json_extract(r.payload,'$.design.chapter.id')=? OR json_extract(r.payload,'$.references.story.storyId')=?
+                   OR json_extract(r.payload,'$.content.storyFlow.storyId')=?
+                   OR EXISTS(SELECT 1 FROM json_each(r.payload,'$.references') WHERE type='object' AND json_extract(value,'$.id')=?)) LIMIT 1""",
+                  (sid,)*6).fetchone()
+                need(active is None)
             if root==PROP_ASSEMBLY_ROOT:
                 active=db.execute("""SELECT 1 FROM workflow_runs r LEFT JOIN workflow_tasks t USING(official_request_id)
                   WHERE r.project_id='binari' AND r.reason IS NULL AND r.state IN ('awaiting_rs','planned')

@@ -812,6 +812,13 @@ def source_entry(m,background=False):
   expected=('request.official.'+sha(wire([m['parentRequestId'],keys[m['variant']]]))
            if m['variant'] in keys else m['parentRequestId'])
   require(m['officialRequestId']==expected,'background variant result identity')
+ if not background and type(m)is dict and 'storyDirection' in m:
+  from story_contract import SLUG,revision as story_revision
+  pin=m['storyDirection']
+  fields.add('storyDirection')
+  require(type(pin)is dict and set(pin)=={'storyId','revision','beatIds'} and cinematic_match(pin['storyId'],CINEMATIC_ID) and
+      story_revision(pin['revision']) and type(pin['beatIds'])is list and len(pin['beatIds'])==1 and cinematic_match(pin['beatIds'][0],SLUG),
+      'story direction source binding')
  draft=variant and m['variant']=='pixel-draft'
  require(type(m)is dict and set(m)==fields and
   m['schemaVersion']==(BACKGROUND_VARIANT_SCHEMA if variant else BACKGROUND_SCHEMA if background else SOURCE_SCHEMA) and m['projectId']=='binari' and cinematic_match(m['officialRequestId'],CINEMATIC_ID) and
@@ -1271,6 +1278,12 @@ class CinematicProjectStore(CinematicPlaybackStore):
     except FileNotFoundError:pass
     else:raise Conflict('background source retired')
    else:self._ensure_unretired_source(s)
+   if 'storyDirection' in m:
+    from story_store import read as read_story
+    pin=m['storyDirection']
+    chapter=read_story(self,self.layout_path('stories/'+pin['storyId']+'/metadata.json'),pin['storyId'])
+    require(chapter is not None and chapter['revision']==pin['revision'] and chapter.get('design',{}).get('kind')=='chapter' and
+            pin['beatIds'][0] in {b['id'] for b in chapter['script']['beats']},'story direction chapter changed')
    _,fence=self._source_fence(oid,background)
    if p['claimStamp']<=fence:raise Conflict('source claim fenced')
    receipt=self._private_result('.background-receipts' if background else '.source-receipts',oid)
@@ -1278,6 +1291,8 @@ class CinematicProjectStore(CinematicPlaybackStore):
     if self._read(receipt,8192)!=frozen:raise Conflict('source image request reused')
    image=self._path('backgrounds',s+'.png') if background else self._source_path(s,'png',write=True)
    meta=self._path('backgrounds',s+'.json') if background else self._source_path(s,'json',write=True)
+   if 'storyDirection' in m and meta.exists():
+    require(source_entry(json.loads(self._read(meta,8192)))==m,'story direction image already assigned')
    if background and meta.exists():
     alias=source_entry(json.loads(self._read(meta,8192)),True)
     require(alias==m or BACKGROUND_VARIANT_SCHEMA not in (alias['schemaVersion'],m['schemaVersion']),'background variant collision')
