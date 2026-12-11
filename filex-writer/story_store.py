@@ -67,17 +67,17 @@ def canonical_read(store,path,maximum):
     need(raw==wire(record)+b'\n')
     return record
 
-def read(store,path,aid):
+def read(store,path,aid,is_character=False):
     record=canonical_read(store,path,LIMIT)
-    need(record is None or state(record) and record['storyId']==aid)
+    need(record is None or state(record) and record['storyId']==aid and ('character' in record)==is_character)
     return record
 
 def publication_proof(value):
     return {'storyId':value['storyId'],'officialRequestId':value['officialRequestId'],
             'revision':value['revision'],'sha256':hashlib.sha256(wire(value)+b'\n').hexdigest()}
 
-def receipt(store,aid,oid,revision_num):
-    path=store.layout_path(f'.story-receipts/{aid}/{oid}.json')
+def receipt(store,aid,oid,revision_num,is_character=False):
+    path=store.layout_path(f"{'.character-design-receipts' if is_character else '.story-receipts'}/{aid}/{oid}.json")
     value=canonical_read(store,path,LIMIT)
     if value is None:return path,None
     need(state(value) or exact(value,('storyId','officialRequestId','revision','sha256')) and match(value['sha256'],r'[a-f0-9]{64}'))
@@ -98,16 +98,16 @@ def require_base(current,v,expected):
     elif current is None or current['revision']!=expected['revision'] or current['officialRequestId']!=expected['officialRequestId'] or current['intent']!=v['intent'] or current['title']!=v['title']:
         raise Conflict('story revision changed')
 
-def finish_pending(store,path,pending,packet,aid):
+def finish_pending(store,path,pending,packet,aid,is_character=False):
     """Recover only a previously authorized, durable write; never accept stale CAS."""
     v=packet['state']
     need(packet_ok(packet) and v['storyId']==aid)
-    current=read(store,path,aid)
+    current=read(store,path,aid,is_character)
     if current!=v:
         require_base(current,v,packet['expected'])
         store.write(path,wire(v)+b'\n')
-    need(read(store,path,aid)==v)
-    stored_path,stored=receipt(store,aid,v['officialRequestId'],v['revision'])
+    need(read(store,path,aid,is_character)==v)
+    stored_path,stored=receipt(store,aid,v['officialRequestId'],v['revision'],is_character)
     proof=publication_proof(v)
     need(stored is None or stored==proof)
     if stored is None:store.write(stored_path,wire(proof)+b'\n')
@@ -119,15 +119,17 @@ def finish_pending(store,path,pending,packet,aid):
 
 def require_design_bases(store,design,refs):
     def source(pin):
-        row=read(store,store.layout_path(f"stories/{pin['id']}/metadata.json"),pin['id'])
+        is_character=pin.get('kind','').startswith('character-')
+        scope='character-designs' if is_character else 'stories'
+        row=read(store,store.layout_path(f"{scope}/{pin['id']}/metadata.json"),pin['id'],is_character)
         if row is None or row['revision']!=pin['revision'] or row['officialRequestId']!=pin['officialRequestId']:
             raise Conflict('story source revision changed')
-        _,saved=receipt(store,row['storyId'],row['officialRequestId'],row['revision'])
+        _,saved=receipt(store,row['storyId'],row['officialRequestId'],row['revision'],is_character)
         need(saved==publication_proof(row))
         return row
     for pin in refs:
         row=source(pin)
-        need(row.get('design',{}).get('kind','story')==pin['kind'])
+        need(('character-'+row['character']['kind'] if 'character' in row else row.get('design',{}).get('kind','story'))==pin['kind'])
     if design is None:return
     parent=source(design['story'])
     need('design' not in parent)
@@ -155,12 +157,14 @@ def require_cinematic_bindings(store,data):
 def call(store,operation,packet):
     if operation=='result':
         head=type(packet)is dict and packet.get('current') is True
-        need(exact(packet,('storyId','officialRequestId','revision')+(('current',) if head else ())) and match(packet['storyId'],OFFICIAL) and
+        is_character=type(packet)is dict and packet.get('character') is True
+        scope='character-designs' if is_character else 'stories'
+        need(exact(packet,('storyId','officialRequestId','revision')+(('current',) if head else ())+(('character',) if is_character else ())) and match(packet['storyId'],OFFICIAL) and
              match(packet['officialRequestId'],OFFICIAL) and revision(packet['revision']))
         aid,oid,n=packet['storyId'],packet['officialRequestId'],packet['revision']
         with store.lock():
-            current=read(store,store.layout_path(f'stories/{aid}/metadata.json'),aid)
-            _,saved=receipt(store,aid,oid,n)
+            current=read(store,store.layout_path(f'{scope}/{aid}/metadata.json'),aid,is_character)
+            _,saved=receipt(store,aid,oid,n,is_character)
             if current is None or saved is None or current['revision']<n:
                 raise FileNotFoundError('story not published')
             if current['revision']==n:
@@ -170,16 +174,19 @@ def call(store,operation,packet):
             return saved
     need(operation=='publish' and packet_ok(packet))
     expect=packet['expected'];v=packet['state'];aid,oid,n=v['storyId'],v['officialRequestId'],v['revision']
+    is_character='character' in v
+    scope='character-designs' if is_character else 'stories'
+    pending_scope='.character-design-pending' if is_character else '.story-pending'
     with store.lock():
-        if retirement(store,aid).exists():raise Conflict('story retired')
-        path=store.layout_path(f'stories/{aid}/metadata.json')
-        pending=store.layout_path(f'.story-pending/{aid}.json')
+        if not is_character and retirement(store,aid).exists():raise Conflict('story retired')
+        path=store.layout_path(f'{scope}/{aid}/metadata.json')
+        pending=store.layout_path(f'{pending_scope}/{aid}.json')
         journal=canonical_read(store,pending,LIMIT+1024)
         if journal is not None:
             need(packet_ok(journal))
-            finish_pending(store,path,pending,journal,aid)
-        current=read(store,path,aid)
-        _,saved=receipt(store,aid,oid,n)
+            finish_pending(store,path,pending,journal,aid,is_character)
+        current=read(store,path,aid,is_character)
+        _,saved=receipt(store,aid,oid,n,is_character)
         if saved is not None:
             # There is only one full Story file. Replays for a superseded
             # request can use their read-only proof, but cannot republish.
@@ -190,9 +197,13 @@ def call(store,operation,packet):
             return current
         require_base(current,v,expect)
         require_design_bases(store,v.get('design'),v.get('references',[]) if current is None or current.get('references')!=v.get('references') else [])
+        if is_character:
+            need(current is None or current['character']['kind']==v['character']['kind']=='overview')
+            if v['character']['kind']=='plan':
+                require_design_bases(store,None,[{**v['character']['base'],'kind':'character-overview'}])
         require_cinematic_bindings(store,v['bindings'])
         from workflow_audio_store import require_published_tts
         for pin in v['bindings']['tts']:
             require_published_tts(store.root.parent/'tts',pin['voiceId'],pin['sha256'])
         store.write(pending,wire(packet)+b'\n')
-        return finish_pending(store,path,pending,packet,aid)
+        return finish_pending(store,path,pending,packet,aid,is_character)

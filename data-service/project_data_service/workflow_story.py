@@ -1,6 +1,6 @@
 """PDS-owned Story publication, tied to the exact planned document claim."""
 import hashlib
-from .story_contract import PATH,CAP,WRITER,TASK,REQUEST,MAP,STATE,OFFICIAL,LIMIT,NPC,exact,match,request,state,script,empty_bindings,result_ref
+from .story_contract import PATH,CAP,WRITER,TASK,REQUEST,MAP,STATE,OFFICIAL,LIMIT,NPC,exact,match,request,state,script,empty_bindings,result_ref,request_identity
 from .filex_read import FilexRead, STORY_GUIDE_BODY, STORY_GUIDE_ID, TTS_GUIDE_INDEX, STORY_NPC_ROOT, STORY_NPC_INDEX, digest
 from .filex_writer_binding import writer as connect
 from .workflow_cinematic import WorkflowCinematic,CinematicConflict,need,serve as serve_workflow
@@ -87,17 +87,18 @@ class WorkflowStory(WorkflowCinematic):
             raise CinematicConflict('STORY_REVISION_OR_PIN_CONFLICT')
         return expected,prior
 
-    def read_design_pin(self,pin):
+    def read_design_pin(self,pin,is_character=False):
         v=self.storage('result',{'storyId':pin['id'],'revision':pin['revision'],
-                                 'officialRequestId':pin['officialRequestId'],'current':True},missing=True)
+                                 'officialRequestId':pin['officialRequestId'],'current':True,**({'character':True} if is_character else {})},missing=True)
         if not state(v) or any(v[k]!=pin[p] for k,p in [('storyId','id'),('revision','revision'),('officialRequestId','officialRequestId')]):
             raise CinematicConflict('STORY_REVISION_OR_PIN_CONFLICT')
         return v
     def ordered_references(self,refs):
         result=[]
         for pin in refs:
-            v=self.read_design_pin(pin)
-            need(pin['kind']==v.get('design',{}).get('kind','story'))
+            v=self.read_design_pin(pin,pin['kind'].startswith('character-'))
+            found='character-'+v['character']['kind'] if v.get('character') else v.get('design',{}).get('kind','story')
+            need(pin['kind']==found)
             result.append({'kind':pin['kind'],'title':v['title'],'script':v['script']})
         return result
 
@@ -116,6 +117,15 @@ class WorkflowStory(WorkflowCinematic):
         roles={r['id']:r for r in base['script']['roles']}
         need(all(r['id'] in roles or r['npcId'] is not None for r in p['cast']))
         return {**context,'npcs':self.npc_context(p['cast'])}
+
+    def character_context(self,p):
+        source=self.read_design_pin(p['source'],True) if p['source'] else None
+        if source:
+            need(source.get('character',{}).get('kind')=='overview')
+        prior={'title':source['title'],'script':source['script'],'intent':source['intent']} if source else None
+        seed=p['sourceNpcId']
+        npc=self.npc_context([{'npcId':seed}])[0] if seed else None
+        return {'priorCharacter':prior,'seedNpc':npc},source
 
     @staticmethod
     def revised_bindings(prior,updated):
@@ -163,12 +173,14 @@ class WorkflowStory(WorkflowCinematic):
         if op=='guide':
             need(exact(packet,('claim',)))
             with exact_claim(self.planner,packet['claim'],planned) as (_,p):
-                need(p['schemaVersion'] in (MAP['story.generate'],MAP['story.revise'],MAP['story.derive']))
+                need(p['schemaVersion'] in (MAP['story.generate'],MAP['story.revise'],MAP['story.derive'],MAP['character.design']))
                 # Filex I/O is outside the planner snapshot.
                 return self.authoring_guide()
         if op=='context':
             need(exact(packet,('claim',)))
             with exact_claim(self.planner,packet['claim'],planned) as (_,p):
+                if p['schemaVersion']==MAP['character.design']:
+                    return self.character_context(p)[0]
                 refs={'continuity':self.ordered_references(p['references'])} if 'references' in p else {}
                 if p['schemaVersion']==MAP['story.derive']:
                     return {**self.derived_context(p),**refs}
@@ -185,20 +197,28 @@ class WorkflowStory(WorkflowCinematic):
             need(exact(packet,('officialRequestId',)));oid=packet['officialRequestId']
             with self.planner.snapshot() as db:
                 _,task,p=planned(db,oid)
-                sid=p.get('storyId',oid)
-                need(task['status']=='completed' and task['result_ref']==result_ref(sid))
-            published=self.storage('result',{'storyId':sid,'officialRequestId':oid,'revision':p.get('expectedRevision',0)+1},missing=True)
+                is_character,sid,revision=request_identity(p,oid)
+                need(task['status']=='completed' and task['result_ref']==result_ref(sid,is_character))
+            published=self.storage('result',{'storyId':sid,'officialRequestId':oid,'revision':revision+1,**({'character':True} if is_character else {})},missing=True)
             if published is None:raise FileNotFoundError('Story publication not found')
             if exact(published,('storyId','officialRequestId','revision','sha256')):
                 need(published['storyId']==sid and published['officialRequestId']==oid and
-                     published['revision']==p.get('expectedRevision',0)+1 and match(published['sha256'],r'[a-f0-9]{64}'))
+                     published['revision']==revision+1 and match(published['sha256'],r'[a-f0-9]{64}'))
             else:self.verify(p,oid,published)
         else:
             need(op=='publish' and exact(packet,('claim','content')) and exact(packet['content'],('script',)) and script(packet['content']['script']))
             with exact_claim(self.planner,packet['claim'],planned) as (oid,p), save_handoff(self.planner,packet['claim'],require_reservation=True) as reserved:
-                sid=p.get('storyId',oid)
+                is_character,sid,revision=request_identity(p,oid)
                 expect=None;intent=p.get('intent');title=p.get('title');bindings=empty_bindings()
                 authored=packet['content']['script'];cast=p.get('cast')
+                if is_character:
+                    _,base=self.character_context(p)
+                    if p['action']=='regenerate':
+                        expect={'revision':base['revision'],'officialRequestId':base['officialRequestId']}
+                        need(p['title']==base['title'])
+                        title=base['title'];intent=base['intent']
+                    need(len(authored['roles'])==1 and all(b['kind']=='direction' for b in authored['beats']) and
+                         any(b['direction'].startswith('## ') for b in authored['beats']))
                 if 'storyId' in p:
                     expect,prior=self.current_base(p)
                     intent=prior['intent'];title=prior['title']
@@ -211,7 +231,11 @@ class WorkflowStory(WorkflowCinematic):
                     else:
                         bindings=self.revised_bindings(prior,authored)
                 proposed={'schemaVersion':STATE,'projectId':'binari','storyId':sid,'officialRequestId':oid,
-                          'revision':p.get('expectedRevision',0)+1,'title':title,'intent':intent,'script':authored,'bindings':bindings}
+                          'revision':revision+1,'title':title,'intent':intent,'script':authored,'bindings':bindings}
+                if is_character:
+                    proposed['character']={'kind':'plan' if p['action']=='plan' else 'overview','category':p['category'],
+                                           'base':p['source'] if p['action']=='plan' else None,
+                                           'sourceNpcId':p['sourceNpcId'] or (base['character']['sourceNpcId'] if base else None)}
                 if cast is not None:proposed['cast']=cast
                 if p.get('references'):
                     self.ordered_references(p['references'])
@@ -233,13 +257,19 @@ class WorkflowStory(WorkflowCinematic):
                 published=self.storage('',{'expected':expect,'state':proposed})
                 self.verify(p,oid,published)
                 need(published['title']==title and published['intent']==intent)
-                reserved.complete(result_ref(sid))
-        return {'ok':True,'resultRef':result_ref(sid)}
+                reserved.complete(result_ref(sid,is_character))
+        return {'ok':True,'resultRef':result_ref(sid,is_character)}
 
     @staticmethod
     def verify(p,oid,v):
-        need(state(v) and v['storyId']==p.get('storyId',oid) and v['officialRequestId']==oid and
-             v['revision']==p.get('expectedRevision',0)+1 and
+        is_character,sid,revision=request_identity(p,oid)
+        if is_character:
+            need(state(v) and v['storyId']==sid and v['officialRequestId']==oid and v['revision']==revision+1 and
+                 v['character']['kind']==('plan' if p['action']=='plan' else 'overview') and
+                 v['character']['category']==p['category'] and v['character']['base']==(p['source'] if p['action']=='plan' else None))
+            return
+        need(state(v) and v['storyId']==sid and v['officialRequestId']==oid and
+             v['revision']==revision+1 and
              ('cast' not in p or v.get('cast')==p['cast']) and v.get('design')==p.get('design') and ('references' not in p or v.get('references')==p['references']) and
              (v['script']==p['script'] and v['bindings']==p['bindings'] if p['schemaVersion']==MAP['story.update'] else
               'storyId' in p or v['title']==p['title'] and v['intent']==p['intent'] and v['bindings']==empty_bindings()))

@@ -1,8 +1,9 @@
-export const storyTypes=Object.freeze(['story.generate','story.update','story.revise','story.derive']);
-export const storySchemas=Object.freeze(['ngs.story-generate.v1','ngs.story-update.v1','ngs.story-revise.v1','ngs.story-derive']);
+export const storyTypes=Object.freeze(['story.generate','story.update','story.revise','story.derive','character.design']);
+export const storySchemas=Object.freeze(['ngs.story-generate.v1','ngs.story-update.v1','ngs.story-revise.v1','ngs.story-derive','ngs.character-design']);
 export const storyTask='story_script';
 export const storyPds='/v1/stories/ownership/workflow-story';
-export const storyRef=id=>'binari/cinematics/stories/'+id+'/metadata.json';
+export const storyRef=(id,isCharacter=false)=>'binari/cinematics/'+(isCharacter?'character-designs':'stories')+'/'+id+'/metadata.json';
+export const storyRequestId=(p,oid)=>p.action==='regenerate'&&p.schemaVersion===storySchemas[4]?p.source.id:p.storyId??oid;
 const slugPattern='^[a-z][a-z0-9_-]{0,63}$';
 const officialPattern='^request\\.official\\.[a-f0-9]{64}$',hashPattern='^[a-f0-9]{64}$';
 const slug=new RegExp(slugPattern,'u'),official=new RegExp(officialPattern,'u'),hash=new RegExp(hashPattern,'u');
@@ -51,6 +52,10 @@ export function validStoryBindings(v,script){
  return true;
 }
 export function validateStory(v,type){
+ if(type===storyTypes[4]){
+  if(!characterRequest(v))throw Error('NGS_STORY_PAYLOAD_INVALID');
+  return canonical(v);
+ }
  if(v&&Object.hasOwn(v,'references')){
   const {references,...rest}=v;
   if(type===storyTypes[1]||!validStoryReferences(references)||references.some(r=>r.id===rest.storyId)||
@@ -111,8 +116,24 @@ const derivedStory=v=>exact(v,['schemaVersion','projectId','title','intent','des
 
 export const validStoryReferences=refs=>Array.isArray(refs)&&refs.length>=1&&refs.length<=16&&
  new Set(refs.map(r=>r?.id)).size===refs.length&&refs.every(r=>exact(r,['id','revision','officialRequestId','kind'])&&
-  ['story','chapter','dialogue'].includes(r.kind)&&designPin({id:r.id,revision:r.revision,officialRequestId:r.officialRequestId}));
+  ['story','chapter','dialogue','character-overview','character-plan'].includes(r.kind)&&designPin({id:r.id,revision:r.revision,officialRequestId:r.officialRequestId}));
 
-const referencesSchema=array(obj({...designPinSchema.properties,kind:{enum:['story','chapter','dialogue']}}),1,16);
+const referencesSchema=array(obj({...designPinSchema.properties,kind:{enum:['story','chapter','dialogue','character-overview','character-plan']}}),1,16);
 const withReferences=v=>v.oneOf?{oneOf:v.oneOf.map(withReferences)}:{...v,properties:{...v.properties,references:referencesSchema}};
-export const storyPayloadSchemas=baseStoryPayloadSchemas.map((v,i)=>i===1?v:withReferences(v));
+export const storyPayloadSchemas=[
+ ...baseStoryPayloadSchemas.map((v,i)=>i===1?v:withReferences(v)),
+ envelope(4,{...primary,action:{enum:['generate','regenerate','plan']},category:{oneOf:[str(1,100),{type:'null'}]},
+  source:{oneOf:[designPinSchema,{type:'null'}]},sourceNpcId:{oneOf:[match('^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$'),{type:'null'}]}}),
+];
+
+export const characterRoot='cinematics/character-designs';
+export const validCharacterRecord=v=>exact(v,['kind','category','base','sourceNpcId'])&&
+ (v.sourceNpcId===null||storyNpcId(v.sourceNpcId))&&
+ (v.kind==='overview'?v.category===null&&v.base===null:v.kind==='plan'&&txt(v.category,100)&&designPin(v.base));
+function characterRequest(v){
+ return exact(v,['schemaVersion','projectId','action','title','intent','category','source','sourceNpcId'])&&
+ v.schemaVersion===storySchemas[4]&&v.projectId==='binari'&&txt(v.title,100)&&txt(v.intent,4000)&&
+ (v.sourceNpcId===null||storyNpcId(v.sourceNpcId))&&
+ (v.action==='generate'?v.source===null&&v.category===null:v.action==='regenerate'?
+  designPin(v.source)&&v.category===null:v.action==='plan'&&designPin(v.source)&&txt(v.category,100)&&v.sourceNpcId===null);
+}

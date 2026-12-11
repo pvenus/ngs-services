@@ -108,6 +108,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${storyTypes[1]}' THEN json_extract(payload_json,'$.storyId')
    WHEN '${storyTypes[2]}' THEN json_extract(payload_json,'$.storyId')
    WHEN '${storyTypes[3]}' THEN json_extract(payload_json,'$.design.story.id')
+   WHEN '${storyTypes[4]}' THEN coalesce(json_extract(payload_json,'$.source.id'),official_request_id)
    WHEN '${actorTypes[0]}' THEN official_request_id
    WHEN '${actorTypes[1]}' THEN json_extract(payload_json,'$.actorId')
    WHEN '${titleType}' THEN official_request_id
@@ -143,6 +144,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${storyTypes[1]}' THEN '스토리 메타 수정'
    WHEN '${storyTypes[2]}' THEN '메인 스토리 재생성'
    WHEN '${storyTypes[3]}' THEN json_extract(payload_json,'$.title')
+   WHEN '${storyTypes[4]}' THEN json_extract(payload_json,'$.title')
    WHEN '${actorTypes[0]}' THEN json_extract(payload_json,'$.settings.name')
    WHEN '${actorTypes[1]}' THEN json_extract(payload_json,'$.settings.name')
    WHEN '${titleType}' THEN json_extract(payload_json,'$.title')

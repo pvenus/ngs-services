@@ -279,7 +279,7 @@ _CINEMATIC_DIRECT=(_CINEMATIC,'@root')
 _BACKGROUND=(_CINEMATIC,'backgrounds')
 _BACKGROUND_DIRECT=(*_BACKGROUND,'@root')
 _DIRECT_ALIASES=(_CINEMATIC_DIRECT,_BACKGROUND_DIRECT)
-_CINEMATIC_GROUPS=('map-start','actors','stories','assemblies','background-layer-sets','assembly-props','backgrounds','maps','meta','scene-index','sources','results','sequences')
+_CINEMATIC_GROUPS=('map-start','actors','stories','character-designs','assemblies','background-layer-sets','assembly-props','backgrounds','maps','meta','scene-index','sources','results','sequences')
 _UI_GROUPS=('assets','titles')
 _LAYERS='background-layer-sets'
 _ASSEMBLY_PROPS='assembly-props'
@@ -422,7 +422,7 @@ def _discover_new_catalogs(folders,root,project,project_path,name,device,*,asset
         with _under(project,(name,)) as cinema:
             marker=_catalog_marker(cinema)
             if marker is None:return []
-            groups=_CINEMATIC_GROUPS if actor_scopes else tuple(g for g in _CINEMATIC_GROUPS if g not in ('actors','stories'))
+            groups=_CINEMATIC_GROUPS if actor_scopes else tuple(g for g in _CINEMATIC_GROUPS if g not in ('actors','stories','character-designs'))
             children=[name+'/'+child for child in _child_dirs(cinema,device,groups)
                       if (child!=_LAYERS or cinematic_item_scopes and background_layer_scopes)
                       and (child!=_ASSEMBLY_PROPS or cinematic_item_scopes and prop_assembly_scopes)

@@ -236,6 +236,50 @@ s.close();"""
         with sqlite3.connect(db) as q:
             successful=q.execute("SELECT COUNT(*) FROM workflow_tasks WHERE task_key='story_script' AND status='completed' AND result_ref=?",(ref,)).fetchone()[0]
         self.assertEqual(successful,3)
+        mk={'schemaVersion':'ngs.character-design','projectId':'binari','action':'generate','title':'서진',
+            'intent':'아버지이자 무당인 주인공.','category':None,'source':None,'sourceNpcId':'npc.seojin'}
+        subj={'roles':script['roles'],'beats':[{'id':'persona','kind':'direction','roleId':None,'text':'','direction':'## 성격\n필요한 말만 한다.'}]}
+        overview_id=unique('character-overview')
+        create_doc=stage('character-overview',mk,'character.design',claim=not worker_root)
+        if worker_root:
+            char_worker=worker.replace("readStoryGuide:claim=>call('/guide',{claim})","readStoryGuide:claim=>call('/guide',{claim}),readStoryContext:claim=>call('/context',{claim})").replace('render:async()=>JSON.parse(notes)',"""render:async input=>{
+                if(input.designMode!=='character-overview'||input.seedNpc.profile.name!=='서진')throw Error('wrong character prompt');
+                return JSON.parse(notes);
+            }""")
+            out=json.loads(subprocess.check_output(['node','--input-type=module','-e',char_worker,str(db),overview_id,
+                create_doc['taskId'],origin+PATH,'character.design',json.dumps({'script':subj})],cwd=worker_root))
+            self.assertEqual(out['state'],'completed',out)
+        else:
+            self.assertEqual(call(PATH+'/context',{'claim':create_doc})['seedNpc']['profile']['name'],'서진')
+            call(PATH,{'claim':create_doc,'content':{'script':subj}})
+        overview=call(PATH+'/result',{'officialRequestId':overview_id})
+        self.assertIn('/character-designs/',overview['resultRef'])
+        char_dir=self.data/'cinematics'/'character-designs'
+        first_pin={'id':overview_id,'revision':1,'officialRequestId':overview_id}
+        for name in ('plan-a','plan-b'):
+            pkg={**mk,'title':name,'action':'plan','category':'말투','source':first_pin,'sourceNpcId':None}
+            c=stage(name,pkg,'character.design')
+            self.assertEqual(call(PATH+'/context',{'claim':c})['priorCharacter']['script'],subj)
+            call(PATH,{'claim':c,'content':{'script':subj}})
+            row=json.loads((char_dir/unique(name)/'metadata.json').read_bytes())
+            self.assertEqual((row['character']['category'],row['character']['base']),('말투',first_pin))
+        regen={**mk,'action':'regenerate','source':first_pin,'intent':'말투만 더 구체화.'}
+        rp=stage('char-revision',regen,'character.design')
+        call(PATH,{'claim':rp,'content':{'script':subj}})
+        head=char_dir/overview_id/'metadata.json'
+        self.assertEqual({x.name for x in head.parent.iterdir()},{'metadata.json'})
+        self.assertEqual(json.loads(head.read_bytes())['revision'],2)
+        stale_doc=stage('stale-char-plan',{**mk,'action':'plan','title':'구버전','category':'말투','source':first_pin,'sourceNpcId':None},'character.design')
+        call(PATH+'/context',{'claim':stale_doc},409)
+        writer_id=unique('character-story')
+        fresh={'id':overview_id,'revision':2,'officialRequestId':unique('char-revision'),'kind':'character-overview'}
+        plan_refs=[{'id':unique(name),'officialRequestId':unique(name),'revision':1,'kind':'character-plan'} for name in ('plan-a','plan-b')]
+        use=stage('character-story',{**create,'references':[fresh,*plan_refs]},'story.generate')
+        context=call(PATH+'/context',{'claim':use})
+        self.assertEqual([x['kind'] for x in context['continuity']],['character-overview','character-plan','character-plan'])
+        call(PATH,{'claim':use,'content':{'script':subj}})
+        self.assertEqual(call(PATH+'/result',{'officialRequestId':writer_id})['ok'],True)
+
 
 
     def test_recovers_exact_staged_script_before_accepting_a_regenerated_retry(self):
