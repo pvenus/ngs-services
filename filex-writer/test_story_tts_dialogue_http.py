@@ -155,7 +155,7 @@ const result=await runAudioFromPath({dbPath,...target,pds,guidedDialogue,compose
 console.log(JSON.stringify(result));"""
         result=json.loads(subprocess.check_output(['node','--input-type=module','-e',worker,str(db),str(server.server_port),
             str(fixture),voice_pin['sha256'],'exact' if exact_cues else 'guided' if guided else 'direct' if direct else 'story',exact_performance],cwd=os.environ['NGS_TTS_E2E_WORKERS']))
-        folder=self.data/'tts'/request_id
+        folder=self.data/'tts'/voice_id/'dialogues'/request_id
         expected='canonical-files/binari/tts/'+request_id+'/metadata.json'
         if stale:
             self.assertEqual((result['state'],result['code']),('failed','AUDIO_TTS_SOURCE_INVALID'))

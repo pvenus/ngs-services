@@ -167,13 +167,13 @@ def authorize_for(planner,root):
             need(target['kind']=='directory' and re.fullmatch(MAP_ID,target['path']) and keys(expected,('sha256',))
                  and type(expected['sha256']) is str and re.fullmatch('[a-f0-9]{64}',expected['sha256']))
             if root==TTS_ROOT:
-                oid=target['path']
+                source_id=target['path']
                 pending=db.execute("""SELECT 1 FROM workflow_runs r JOIN workflow_tasks t USING(official_request_id)
                   WHERE r.project_id='binari' AND r.state IN ('awaiting_rs','planned') AND r.reason IS NULL
                     AND (t.status IN ('pending','running','saving') OR t.status='failed' AND t.retry_count<t.retry_limit)
                     AND (json_extract(r.payload,'$.voice.id')=? OR json_extract(r.payload,'$.settings.tts.id')=?
                          OR EXISTS(SELECT 1 FROM json_each(r.payload,'$.bindings.tts')
-                                   WHERE json_extract(value,'$.voiceId')=?)) LIMIT 1""",(oid,oid,oid)).fetchone()
+                                   WHERE json_extract(value,'$.voiceId')=?)) LIMIT 1""",(source_id,source_id,source_id)).fetchone()
                 need(pending is None)
         elif root==BACKGROUND_ROOT:
             need((target['kind']=='directory' and re.fullmatch(r'[a-f0-9]{64}',target['path']) or

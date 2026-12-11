@@ -10,3 +10,15 @@
 - Use the existing direct dialogue request and the selected Actor's published voice. Put the untagged words in text. In direction use the prefix `큐시트: ` followed by the same words with inline Drama 3 tags. Example: `큐시트: 그리고, [thoughtful pause] [rising gently] 다시 왔지.` Bracketed cues are not spoken.
 - The exact cue sheet is passed without a composer rewrite. There is no count cap. Each cue remains a short English label, request bytes are bounded to 16 KiB for scores, and the clean transcript and voice pin must match. In regular directions the composer puts a qualitative pause after standalone 그리고 or 그러나, not before. One take, not multiple rendered segments.
 - PDS, Filex and the catalog validate the actual stored performance, not only the requested score. Existing asset duration, context and transport safety limits still apply; the software does not promise millisecond-exact pauses or calibrated semitone pitch shifts from model tags.
+
+## Physical folder and common deletion
+- New dialogue WAV and metadata live inside their reference voice at
+  `tts/<voiceId>/dialogues/<dialogueId>/`. The index records the same stable
+  logical dialogue ID and its parent, and the workflow receipt IDs do not change.
+  Previously published flat results remain readable.
+- Selecting a dialogue deletes only that result via `file.delete`. Deleting a
+  voice uses one recoverable Filex folder move. It includes matching legacy
+  flat children, preserves the whole tree in recovery storage, and atomically
+  removes every member from the catalog. It rejects the entire request if
+  an actor or story uses the voice or any child. A pending parent-generation
+  dependency is denied in PDS; Filex checks all published and staged pins.

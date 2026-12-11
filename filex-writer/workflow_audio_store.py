@@ -96,6 +96,23 @@ def wav_info(raw,duration,*,tolerance=0.101,tts=False):
     return {'sha256':sha(raw),'bytes':len(raw),'mimeType':'audio/wav',
                 'sampleRate':hz,'channels':channels,'bitsPerSample':16,'frames':frames,'durationSeconds':seconds}
 
+def audio_item_path(root, kind, oid, voice_id=None, *, create=False):
+    require(match(oid,OFFICIAL) or kind=='bgm' and type(oid)is str and re.fullmatch(r'audio\.import\.[a-f0-9]{64}',oid))
+    if voice_id is None:
+        return root/oid
+    require(kind=='tts' and match(voice_id,OFFICIAL) and voice_id!=oid)
+    owner=root/voice_id; group=owner/'dialogues'
+    if owner.is_symlink() or group.is_symlink():raise Conflict('linked TTS dialogue folder')
+    if create:
+        if not owner.is_dir():raise Conflict('reference voice unavailable')
+        if not group.exists():
+            group.mkdir(mode=0o700)
+            fsync_dir(owner)
+    if group.exists() and (not group.is_dir() or group.stat().st_dev!=root.stat().st_dev):
+        raise Conflict('TTS dialogue folder not canonical')
+    return group/oid
+
+
 def require_published_tts(root: Path, oid: str, digest: str, *, voice=False):
     """Called under the publishing domain lock; TTS retirement holds both locks."""
     catalog = root/'meta'/'content.json'
@@ -106,12 +123,14 @@ def require_published_tts(root: Path, oid: str, digest: str, *, voice=False):
         if root.is_symlink() or catalog.parent.is_symlink() or not match(oid, OFFICIAL):
             raise ValueError('invalid TTS pin')
         index = json.loads(bytes_of(catalog, 2*1024*1024))
-        item = root/oid
+        row=index['entries'][oid]
+        item = audio_item_path(root,'tts',oid,row.get('voiceId'))
         if item.is_symlink():
             raise ValueError('linked TTS package')
         raw = bytes_of(item/'metadata.json', 32768)
         m = json.loads(raw)
-        if (index['kind'] != 'tts' or index['entries'][oid]['sha256'] != sha(raw)
+        if (index['kind'] != 'tts' or row['sha256'] != sha(raw)
+                or (row.get('voiceId') is not None and m.get('voice',{}).get('id') != row['voiceId'])
                 or m['officialRequestId'] != oid or m['kind'] != 'tts' or m['projectId'] != 'binari'
                 or m['audio']['sha256'] != digest
                 or (m['ttsKind'] != 'voice' if voice else m['ttsKind'] not in ('dialogue','dialogue-direct'))):
@@ -120,8 +139,8 @@ def require_published_tts(root: Path, oid: str, digest: str, *, voice=False):
         raise Conflict('TTS reference not published') from exc
 
 
-def assert_unused(cine, audio, oid):
-    """Check heads, accepted publication journals, and existing derived speech."""
+def assert_unused(cine, targets):
+    """Check published and in-flight heads for any member of the atomic delete."""
     from single_target_delete import PinnedDeleteRejected
     from actor_store import canonical_read, read as read_actor, packet_ok as actor_packet, LIMIT as actor_limit
     from story_store import read as read_story, packet_ok as story_packet, LIMIT as story_limit
@@ -148,17 +167,8 @@ def assert_unused(cine, audio, oid):
                     m = read(cine, cine.layout_path(f'{group}/{ident}/metadata.json'), ident)
                     if m is None:
                         continue
-                if oid in extract(m):
+                if targets.intersection(extract(m)):
                     raise PinnedDeleteRejected('TTS used by '+kind)
-    root = audio._split_root('tts')
-    for ident, pin in audio._catalog('tts')['entries'].items():
-        if ident == oid:
-            continue
-        if audio._package_head(root/ident,'tts',ident) != pin['sha256']:
-            raise Conflict('TTS reference catalog changed')
-        m = json.loads(bytes_of(root/ident/'metadata.json',32768))
-        if (m.get('voice') or {}).get('id') == oid:
-            raise PinnedDeleteRejected('TTS used by generated dialogue')
 
 class AudioResult:
     def __init__(self, store, root, *, split=None):
@@ -205,7 +215,32 @@ class AudioResult:
             self._recover_split('tts')
             # Exact same-operation retry remains idempotent after a successful move.
             if not self._delete_receipt('tts',command['operationId']).exists():
-                assert_unused(cine,self,oid)
+                rows=self._catalog('tts')['entries']; entry=rows.get(oid)
+                if entry is None or entry['sha256']!=expected['sha256']:
+                    raise PinnedDeleteRejected('TTS item is absent or changed')
+                folder=self._entry_path('tts',oid,entry)
+                if self._package_head(folder,'tts',oid,verify=True)!=entry['sha256']:
+                    raise PinnedDeleteRejected('TTS package changed')
+                m=json.loads(bytes_of(folder/'metadata.json',32768))
+                if m['ttsKind']=='voice':
+                    head=m['audio']['sha256']; children={}
+                    for ident,pin in rows.items():
+                        if ident==oid or pin.get('voiceId') not in (None,oid):continue
+                        item=self._entry_path('tts',ident,pin)
+                        if self._package_head(item,'tts',ident)!=pin['sha256']:
+                            raise Conflict('TTS catalog changed')
+                        child=json.loads(bytes_of(item/'metadata.json',32768))
+                        link=child.get('voice',{})
+                        if link.get('id')==oid:
+                            if child['ttsKind'] not in ('dialogue','dialogue-direct') or link.get('sha256')!=head:
+                                raise PinnedDeleteRejected('TTS derived voice pin changed')
+                            children[ident]=pin['sha256']
+                    assert_unused(cine,{oid,*children})
+                    tx={'op':'delete','id':oid,'sha256':entry['sha256'],'operationId':command['operationId'],
+                        'stamp':self._stamp('tts'),'root':root,'children':children}
+                    self.store.write(self._split_root('tts')/'.catalog-txn.json',encoded(tx))
+                    return self._recover_split('tts')
+                assert_unused(cine,{oid})
             return self._remove_split('tts',oid,command['operationId'],root,expected['sha256'])
 
     def effect_delete_ready(self):
@@ -226,13 +261,19 @@ class AudioResult:
         require(type(c)is dict and set(c)=={'schemaVersion','kind','itemIds','entries'} and raw==encoded(c)
              and c['schemaVersion']=='ngs.audio-folder-catalog.v1' and c['kind']==kind and
              type(c['entries']) is dict and len(c['entries'])<=4096 and c['itemIds']==sorted(c['entries']) and
-             all(self._item_id(kind,oid) and type(p)is dict and set(p)=={'sha256'} and match(p['sha256'],SHA)
+             all(self._item_id(kind,oid) and type(p)is dict and
+                 (set(p)=={'sha256'} or kind=='tts' and set(p)=={'sha256','voiceId'} and
+                  match(p['voiceId'],OFFICIAL) and p['voiceId']!=oid and p['voiceId'] in c['entries'] and
+                  'voiceId' not in c['entries'][p['voiceId']]) and match(p['sha256'],SHA)
                  for oid,p in c['entries'].items()))
         return c
 
     @staticmethod
     def _item_id(kind,oid):
         return match(oid,OFFICIAL) or kind=='bgm' and type(oid)is str and re.fullmatch(r'audio\.import\.[a-f0-9]{64}',oid)
+
+    def _entry_path(self,kind,oid,row=None,*,create=False):
+        return audio_item_path(self._split_root(kind),kind,oid,(row or {}).get('voiceId'),create=create)
 
     def _save_index(self,kind,entries):
         require(len(entries)<=4096)
@@ -248,9 +289,12 @@ class AudioResult:
         return directory
 
     def _package_head(self,path,kind,oid,*,verify=False):
-        if path.is_symlink() or not path.is_dir() or {p.name for p in path.iterdir()}!={'metadata.json','audio.wav'}:
-            raise Conflict('audio item shape')
+        if path.is_symlink() or not path.is_dir():raise Conflict('audio item shape')
+        contents={p.name for p in path.iterdir()}
         raw=bytes_of(path/'metadata.json',32768);m=json.loads(raw)
+        require(contents=={'metadata.json','audio.wav'} or kind=='tts' and m.get('ttsKind')=='voice'
+                and contents=={'metadata.json','audio.wav','dialogues'} and
+                (path/'dialogues').is_dir() and not (path/'dialogues').is_symlink())
         require(raw==encoded(m) and m.get('kind')==kind and m.get('projectId')=='binari' and
                 m.get('officialRequestId',m.get('id'))==oid and m.get('audio',{}).get('path')=='audio.wav' and
                 match(m['audio'].get('sha256'),SHA))
@@ -284,8 +328,12 @@ class AudioResult:
                 entries={}
                 for p in sorted(root.iterdir()):
                     if p.name.startswith('.') or p.name=='meta':continue
-                    require(self._item_id(kind,p.name))
+                    require(self._item_id(kind,p.name) and p.name not in entries)
                     entries[p.name]={'sha256':self._package_head(p,kind,p.name,verify=True)}
+                    if kind=='tts' and (p/'dialogues').is_dir():
+                        for child in (p/'dialogues').iterdir():
+                            require(match(child.name,OFFICIAL) and child.name not in entries)
+                            entries[child.name]={'sha256':self._package_head(child,kind,child.name,verify=True),'voiceId':p.name}
                 if self._split_catalog_enabled(kind):
                     if self._catalog(kind)['entries']!=entries:raise Conflict('audio catalog bootstrap drift')
                 else:self._save_index(kind,entries)
@@ -312,61 +360,109 @@ class AudioResult:
                 tx['root']==(PREFIX.rstrip('/') if kind=='bgm' else PROJECT+kind))
         root=self._split_root(kind)
         mover=SingleTargetDelete(Store(root),tx['root'],archive='.versions',slot=tx['stamp'])
-        cmd={'operationId':tx['operationId'],'target':{'root':tx['root'],'path':oid,'kind':'directory'}}
-        result=mover.remove_locked(cmd)
+        voice_id=tx.get('voiceId');children=tx.get('children')
+        path=self._entry_path(kind,oid,{'voiceId':voice_id})
         saved=root/'.versions'/tx['stamp']/'target'
+        if children is not None:
+            require(kind=='tts' and voice_id is None and type(children)is dict and
+                    all(match(k,OFFICIAL) and k!=oid and match(v,SHA) for k,v in children.items()))
+            if path.exists():
+                # Older published dialogues may still be flat. Adopt them into the
+                # same voice tree inside the durable journal before the one move.
+                for ident,pin in children.items():
+                    destination=self._entry_path(kind,ident,{'voiceId':oid},create=True)
+                    flat=root/ident
+                    if flat.exists() or flat.is_symlink():
+                        require(not destination.exists() and not destination.is_symlink() and
+                                self._package_head(flat,kind,ident,verify=True)==pin)
+                        os.rename(flat,destination);fsync_dir(destination.parent);fsync_dir(root)
+                self._verify_tts_children(path,oid,children)
+            else:
+                self._verify_tts_children(saved,oid,children)
+        cmd={'operationId':tx['operationId'],'target':{'root':tx['root'],'path':path.relative_to(root).as_posix(),'kind':'directory'}}
+        result=mover.remove_locked(cmd)
         if self._package_head(saved,kind,oid)!=tx['sha256']:raise Conflict('audio archive pin changed')
+        if children is not None:
+            self._verify_tts_children(saved,oid,children)
+            for ident,pin in children.items():
+                self.store.write(self._retired(kind,ident),encoded({'id':ident,'voiceId':oid,'sha256':pin,'operationId':tx['operationId']}))
         record={**tx,'result':result}
         self.store.write(self._retired(kind,oid),encoded(record))
         self.store.write(self._delete_receipt(kind,tx['operationId']),encoded(record))
         return result
 
+    def _verify_tts_children(self,folder,oid,children):
+        group=folder/'dialogues'
+        if group.is_symlink() or (group.exists() and not group.is_dir()):raise Conflict('TTS archive child scope')
+        found={x.name for x in group.iterdir()} if group.exists() else set()
+        require(found==set(children))
+        for ident,pin in children.items():
+            child=group/ident
+            require(self._package_head(child,'tts',ident)==pin)
+            m=json.loads(bytes_of(child/'metadata.json',32768))
+            require(m['ttsKind'] in ('dialogue','dialogue-direct') and m['voice']['id']==oid)
+
     def _recover_split(self,kind):
         root=self._split_root(kind);journal=root/'.catalog-txn.json'
-        try:raw=bytes_of(journal,32768)
+        try:raw=bytes_of(journal,2*1024*1024 if kind=='tts' else 32768)
         except FileNotFoundError:return
         t=json.loads(raw)
         require(type(t)is dict and raw==encoded(t) and t.get('op') in ('publish','delete') and
                 self._item_id(kind,t.get('id')) and match(t.get('sha256'),SHA))
-        oid=t['id'];head=t['sha256'];path=root/oid;c=self._catalog(kind);rows=c['entries']
+        oid=t['id'];head=t['sha256'];c=self._catalog(kind);rows=c['entries']
+        extra={'voiceId'} if 'voiceId' in t else set()
+        path=self._entry_path(kind,oid,t,create=t['op']=='publish')
+        require(kind=='tts' or not extra and 'children' not in t)
+        require('voiceId' not in t or 'children' not in t)
+        if prior_row:=rows.get(oid):require(prior_row.get('voiceId')==t.get('voiceId'))
         prior=rows.get(oid,{}).get('sha256')
         require(prior in (None,head))
         result=None
         if t['op']=='publish':
-            require(set(t)=={'op','id','sha256'})
+            require(set(t)=={'op','id','sha256'}|extra)
             if not path.exists():
                 require(prior is None and not path.is_symlink())
                 stage=self._safe_hidden(kind,'.locks')/('.stage-'+oid)
                 require(self._package_head(stage,kind,oid)==head)
-                os.rename(stage,path);fsync_dir(stage.parent);fsync_dir(root)
+                os.rename(stage,path);fsync_dir(stage.parent);fsync_dir(path.parent)
             require(self._package_head(path,kind,oid)==head)
-            rows[oid]={'sha256':head}
+            rows[oid]={'sha256':head,**{k:t[k] for k in extra}}
             if prior is None:self._save_index(kind,rows)
         else:
-            require(set(t)=={'op','id','sha256','operationId','stamp','root'})
+            require(set(t)=={'op','id','sha256','operationId','stamp','root'}|extra|({'children'} if 'children' in t else set()))
             if path.exists() or path.is_symlink():require(self._package_head(path,kind,oid)==head)
+            for ident,pin in t.get('children',{}).items():
+                existing=rows.get(ident)
+                require(existing is None and prior is None or existing is not None and existing['sha256']==pin and
+                        existing.get('voiceId') in (None,oid))
             result=self._archive(kind,oid,t)
-            rows.pop(oid,None)
-            if prior is not None:self._save_index(kind,rows)
+            removed=rows.pop(oid,None) is not None
+            for ident in t.get('children',{}):
+                removed=rows.pop(ident,None) is not None or removed
+            if removed:self._save_index(kind,rows)
         journal.unlink();fsync_dir(root)
         return result
 
     def _remove_split(self,kind,oid,operation,root,expected=None):
         from single_target_delete import PinnedDeleteRejected
-        base=self._split_root(kind);path=base/oid
+        base=self._split_root(kind)
         self._recover_split(kind)
-        try:raw=bytes_of(self._delete_receipt(kind,operation),32768)
+        row=self._catalog(kind)['entries'].get(oid)
+        path=self._entry_path(kind,oid,row)
+        try:raw=bytes_of(self._delete_receipt(kind,operation),2*1024*1024 if kind=='tts' else 32768)
         except FileNotFoundError:raw=None
         if raw is not None:
             old=json.loads(raw)
             require(old.get('id')==oid and old.get('root')==root and
-                    (expected is None or old.get('sha256')==expected) and not path.exists())
+                    (expected is None or old.get('sha256')==expected) and row is None and
+                    not self._entry_path(kind,oid,old).exists())
             return self._archive(kind,oid,{k:v for k,v in old.items() if k!='result'})
         if not path.exists() or path.is_symlink():raise PinnedDeleteRejected('audio target absent')
         pin=self._package_head(path,kind,oid,verify=True)
         if self._catalog(kind)['entries'].get(oid,{}).get('sha256')!=pin or expected is not None and pin!=expected:
             raise PinnedDeleteRejected('audio current metadata changed')
-        tx={'op':'delete','id':oid,'sha256':pin,'operationId':operation,'stamp':self._stamp(kind),'root':root}
+        tx={'op':'delete','id':oid,'sha256':pin,'operationId':operation,'stamp':self._stamp(kind),'root':root,
+            **({'voiceId':row['voiceId']} if row and 'voiceId' in row else {})}
         self.store.write(base/'.catalog-txn.json',encoded(tx))
         return self._recover_split(kind)
 
@@ -668,7 +764,9 @@ class AudioResult:
             return self.publish_locked(path,meta,raw)
 
     def existing(self,path,meta,raw):
-        if path.is_symlink() or not path.is_dir() or {p.name for p in path.iterdir()}!={'metadata.json','audio.wav'}:
+        if meta.get('kind')=='tts':
+            self._package_head(path,'tts',meta['officialRequestId'])
+        elif path.is_symlink() or not path.is_dir() or {p.name for p in path.iterdir()}!={'metadata.json','audio.wav'}:
             raise Conflict('audio existing result shape')
         persisted=bytes_of(path/'metadata.json',32768)
         previous=json.loads(persisted)
@@ -704,7 +802,7 @@ class AudioResult:
             self._recover_split('tts')
             row=self._catalog('tts')['entries'].get(oid)
             if row is None:raise FileNotFoundError('story dialogue TTS not published')
-            path=self._split_root('tts')/oid
+            path=self._entry_path('tts',oid,row)
             require(self._package_head(path,'tts',oid,verify=True)==row['sha256'])
             meta=json.loads(bytes_of(path/'metadata.json',32768))
             require(meta.get('schemaVersion')=='ngs.audio-tts-dialogue-result.v1' and meta.get('ttsKind')=='dialogue' and
@@ -775,9 +873,12 @@ class AudioResult:
             require(self._split_catalog_enabled('tts'))
             self._recover_split('tts')
             require_published_tts(self._split_root('tts'),b['voice']['id'],b['voice']['sha256'],voice=True)
-            path=self._split_root('tts')/b['officialRequestId']
-            if path.exists() or path.is_symlink():return self.existing(path,meta,raw)
-            return self.publish_locked(path,meta,raw)
+            oid=b['officialRequestId']; parent=b['voice']['id']
+            row=self._catalog('tts')['entries'].get(oid)
+            if row is not None:return self.existing(self._entry_path('tts',oid,row),meta,raw)
+            if self._retired('tts',oid).exists():raise Conflict('TTS result already retired')
+            path=self._entry_path('tts',oid,{'voiceId':parent},create=True)
+            return self.publish_locked(path,meta,raw,voice_id=parent)
 
     def effect_publish(self,value):
         require(type(value) is dict and set(value)=={'binding','artifact'})
@@ -839,11 +940,11 @@ class AudioResult:
             self.bgm_group(create=True)
             return self.publish_locked(path,meta,raw)
 
-    def publish_locked(self,path,meta,raw):
+    def publish_locked(self,path,meta,raw,*,voice_id=None):
         meta['publishedAt' if meta.get('schemaVersion')==IMPORT_RESULT else 'generatedAt']=time.time_ns()//1_000_000
         kind=meta['kind'];oid=path.name
-        modern=path.parent==self.split.get(kind)
-        journal=path.parent/'.catalog-txn.json'
+        modern=voice_id is not None or path.parent==self.split.get(kind)
+        journal=(self._split_root(kind) if modern else path.parent)/'.catalog-txn.json'
         if modern:
             root=self._split_root(kind)
             self._recover_split(kind)
@@ -863,7 +964,8 @@ class AudioResult:
             if path.exists() or path.is_symlink():raise Conflict('audio result concurrently occupied')
             if modern:
                 fsync_dir(stage.parent)
-                self.store.write(journal,encoded({'op':'publish','id':oid,'sha256':sha(encoded(meta))}))
+                self.store.write(journal,encoded({'op':'publish','id':oid,'sha256':sha(encoded(meta)),
+                    **({'voiceId':voice_id} if voice_id is not None else {})}))
                 self._recover_split(kind)
             else:os.rename(stage,path);fsync_dir(path.parent)
         finally:
