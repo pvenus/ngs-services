@@ -2,7 +2,9 @@ export const storyTypes=Object.freeze(['story.generate','story.update','story.re
 export const storySchemas=Object.freeze(['ngs.story-generate.v1','ngs.story-update.v1','ngs.story-revise.v1','ngs.story-derive','ngs.character-design']);
 export const storyTask='story_script';
 export const storyPds='/v1/stories/ownership/workflow-story';
-export const storyRef=(id,isCharacter=false)=>'binari/cinematics/'+(isCharacter?'character-designs':'stories')+'/'+id+'/metadata.json';
+export const storyRef=(id,isCharacter=false,parent=null)=>isCharacter?
+ 'binari/character-plans/'+(parent?parent+'/plans/'+id:id+'/overview')+'/metadata.json':
+ 'binari/cinematics/stories/'+id+'/metadata.json';
 export const storyRequestId=(p,oid)=>p.action==='regenerate'&&p.schemaVersion===storySchemas[4]?p.source.id:p.storyId??oid;
 const slugPattern='^[a-z][a-z0-9_-]{0,63}$';
 const officialPattern='^request\\.official\\.[a-f0-9]{64}$',hashPattern='^[a-f0-9]{64}$';
@@ -134,7 +136,7 @@ export const storyPayloadSchemas=[
   source:{oneOf:[designPinSchema,{type:'null'}]},sourceNpcId:{oneOf:[match('^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$'),{type:'null'}]}}),
 ];
 
-export const characterRoot='cinematics/character-designs';
+export const characterRoot='character-plans';
 export const validCharacterRecord=v=>exact(v,['kind','category','base','sourceNpcId'])&&
  (v.sourceNpcId===null||storyNpcId(v.sourceNpcId))&&
  (v.kind==='overview'?v.category===null&&v.base===null:v.kind==='plan'&&(v.category===null||txt(v.category,100))&&designPin(v.base));

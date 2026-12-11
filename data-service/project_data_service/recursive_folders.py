@@ -288,7 +288,7 @@ _PROP_ITEM=re.compile(r'prop\.assembly\.[a-f0-9]{64}')
 _LAYER_ITEM=re.compile(r'background\.layers\.[a-f0-9]{64}')
 _OFFICIAL_ITEM=re.compile(r'request\.official\.[a-f0-9]{64}')
 _ITEM=re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}')
-_OPTIONAL_CATALOGS={('motion-presets',),('cinematics',),('ui','assets'),('ui','titles'),('props',),('bgm',),('effect',),('tts',),_BACKGROUND,*((_CINEMATIC,group) for group in _CINEMATIC_ITEMS)}
+_OPTIONAL_CATALOGS={('character-plans',),('motion-presets',),('cinematics',),('ui','assets'),('ui','titles'),('props',),('bgm',),('effect',),('tts',),_BACKGROUND,*((_CINEMATIC,group) for group in _CINEMATIC_ITEMS)}
 
 def _valid_folder(scope):
     if len(scope)<=1:return True

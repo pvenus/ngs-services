@@ -126,8 +126,9 @@ def state(v):
          revision(v['revision']) and (v['revision']!=1 or v['storyId']==v['officialRequestId'] and v['bindings']==empty_bindings()) and
          ('character' not in v or 'design' not in v and character(v['character'])) and ('references' not in v or references(v['references']) and all(r['id']!=v['storyId'] for r in v['references'])) and ('design' not in v or design(v['design']) and v['design']['story']['id']!=v['storyId']) and text(v['title'],100) and text(v['intent'],4000) and script(v['script']) and bindings(v['bindings'],v['script']) and ('cast' not in v or cast(v['cast']) and {r['id'] for r in v['cast']}<={r['id'] for r in v['script']['roles']}) and len(wire(v))<LIMIT-1)
 
-def result_ref(sid,is_character=False):
-    return f"binari/cinematics/{'character-designs' if is_character else 'stories'}/{sid}/metadata.json"
+def result_ref(sid,is_character=False,parent=None):
+    if not is_character:return f"binari/cinematics/stories/{sid}/metadata.json"
+    return f"binari/character-plans/{parent}/plans/{sid}/metadata.json" if parent else f"binari/character-plans/{sid}/overview/metadata.json"
 
 def request_identity(p,oid):
     is_character=p['schemaVersion']==MAP['character.design']

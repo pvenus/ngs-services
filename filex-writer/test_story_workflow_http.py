@@ -253,20 +253,35 @@ s.close();"""
             self.assertEqual(call(PATH+'/context',{'claim':create_doc})['seedNpc']['profile']['name'],'서진')
             call(PATH,{'claim':create_doc,'content':{'script':subj}})
         overview=call(PATH+'/result',{'officialRequestId':overview_id})
-        self.assertIn('/character-designs/',overview['resultRef'])
-        char_dir=self.data/'cinematics'/'character-designs'
+        self.assertEqual(overview['resultRef'],f'binari/character-plans/{overview_id}/overview/metadata.json')
+        char_dir=self.data/'character-plans'
         first_pin={'id':overview_id,'revision':1,'officialRequestId':overview_id}
+        head_path=char_dir/overview_id/'overview'/'metadata.json'
+        original_bytes=head_path.read_bytes()
+        legacy_head=self.data/'cinematics'/'character-designs'/overview_id/'metadata.json'
+        legacy_head.parent.mkdir(parents=True)
+        head_path.rename(legacy_head)
+        proof=char_dir/'.receipts'/overview_id/(overview_id+'.json')
+        legacy_proof=self.data/'cinematics'/'.character-design-receipts'/overview_id/(overview_id+'.json')
+        legacy_proof.parent.mkdir(parents=True)
+        proof.rename(legacy_proof)
+        with sqlite3.connect(db) as c:
+            c.execute("UPDATE workflow_tasks SET result_ref=? WHERE official_request_id=?",
+                      ('binari/cinematics/character-designs/'+overview_id+'/metadata.json',overview_id))
+        self.assertTrue(call(PATH+'/result',{'officialRequestId':overview_id})['ok'])
         for name in ('plan-a','plan-b'):
             pkg={**mk,'title':name,'action':'plan','source':first_pin,'sourceNpcId':None}
             c=stage(name,pkg,'character.design')
             self.assertEqual(call(PATH+'/context',{'claim':c})['priorCharacter']['script'],subj)
             call(PATH,{'claim':c,'content':{'script':subj}})
-            row=json.loads((char_dir/unique(name)/'metadata.json').read_bytes())
+            row=json.loads((char_dir/overview_id/'plans'/unique(name)/'metadata.json').read_bytes())
             self.assertEqual((row['character']['category'],row['character']['base']),(None,first_pin))
+        self.assertEqual(head_path.read_bytes(),original_bytes)
+        self.assertEqual(legacy_head.read_bytes(),original_bytes)
         regen={**mk,'action':'regenerate','source':first_pin,'intent':'말투만 더 구체화.'}
         rp=stage('char-revision',regen,'character.design')
         call(PATH,{'claim':rp,'content':{'script':subj}})
-        head=char_dir/overview_id/'metadata.json'
+        head=char_dir/overview_id/'overview'/'metadata.json'
         self.assertEqual({x.name for x in head.parent.iterdir()},{'metadata.json'})
         self.assertEqual(json.loads(head.read_bytes())['revision'],2)
         stale_doc=stage('stale-char-plan',{**mk,'action':'plan','title':'구버전','source':first_pin,'sourceNpcId':None},'character.design')

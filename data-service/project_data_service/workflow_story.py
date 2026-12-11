@@ -198,7 +198,11 @@ class WorkflowStory(WorkflowCinematic):
             with self.planner.snapshot() as db:
                 _,task,p=planned(db,oid)
                 is_character,sid,revision=request_identity(p,oid)
-                need(task['status']=='completed' and task['result_ref']==result_ref(sid,is_character))
+                parent=p['source']['id'] if is_character and p['action']=='plan' else None
+                expected_ref=result_ref(sid,is_character,parent)
+                stored_result_ref=task['result_ref']
+                need(task['status']=='completed' and (stored_result_ref==expected_ref or is_character and
+                     stored_result_ref==f'binari/cinematics/character-designs/{sid}/metadata.json'))
             published=self.storage('result',{'storyId':sid,'officialRequestId':oid,'revision':revision+1,**({'character':True} if is_character else {})},missing=True)
             if published is None:raise FileNotFoundError('Story publication not found')
             if exact(published,('storyId','officialRequestId','revision','sha256')):
@@ -264,8 +268,10 @@ class WorkflowStory(WorkflowCinematic):
                 published=self.storage('',{'expected':expect,'state':proposed})
                 self.verify(p,oid,published)
                 need(published['title']==title and published['intent']==intent)
-                reserved.complete(result_ref(sid,is_character))
-        return {'ok':True,'resultRef':result_ref(sid,is_character)}
+                parent=p['source']['id'] if is_character and p['action']=='plan' else None
+                stored_result_ref=result_ref(sid,is_character,parent)
+                reserved.complete(stored_result_ref)
+        return {'ok':True,'resultRef':stored_result_ref}
 
     @staticmethod
     def verify(p,oid,v):
