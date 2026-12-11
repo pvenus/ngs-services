@@ -1447,3 +1447,20 @@ test('retired 2D motion conversion cannot submit even with valid historical inpu
   payload:{schemaVersion:'ngs.motion-preset-convert-2d.v1',projectId:'binari',sourcePresetId:'walk',variantPresetId:'walk-2d',label:'걷기'}});
  assert.equal(r.result.isError,true);assert.deepEqual(read(path),[]);
 });
+
+test('Character Design accepts duplicate display names as distinct backend IDs and reuses the same retry ID',async t=>{
+ const {directory}=folder(t);
+ const {submit}=await listener(t,directory);
+ const payload={schemaVersion:'ngs.character-design',projectId:'binari',action:'generate',
+  title:'서진',intent:'같은 이름을 가진 별개 인물',source:null,sourceNpcId:null};
+ const post=(idempotencyKey,p=payload)=>submit({sourceId:'local',requestType:'character.design',idempotencyKey,payload:p});
+ const first=(await post('same-name-new-one')).result.structuredContent;
+ const second=(await post('same-name-new-two')).result.structuredContent;
+ assert.match(first.officialRequestId,/^request\.official\.[a-f0-9]{64}$/);
+ assert.match(second.officialRequestId,/^request\.official\.[a-f0-9]{64}$/);
+ assert.notEqual(first.officialRequestId,second.officialRequestId);
+ const retry=(await post('same-name-new-one')).result.structuredContent;
+ assert.equal(first.officialRequestId,retry.officialRequestId);
+ const legacy=await post('legacy-shape',{...payload,category:null});
+ assert.equal(legacy.result.isError,true);
+});

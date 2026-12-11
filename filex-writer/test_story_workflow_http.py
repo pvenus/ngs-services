@@ -237,7 +237,7 @@ s.close();"""
             successful=q.execute("SELECT COUNT(*) FROM workflow_tasks WHERE task_key='story_script' AND status='completed' AND result_ref=?",(ref,)).fetchone()[0]
         self.assertEqual(successful,3)
         mk={'schemaVersion':'ngs.character-design','projectId':'binari','action':'generate','title':'서진',
-            'intent':'아버지이자 무당인 주인공.','category':None,'source':None,'sourceNpcId':'npc.seojin'}
+            'intent':'아버지이자 무당인 주인공.','source':None,'sourceNpcId':'npc.seojin'}
         subj={'roles':script['roles'],'beats':[{'id':'persona','kind':'direction','roleId':None,'text':'','direction':'## 성격\n필요한 말만 한다.'}]}
         overview_id=unique('character-overview')
         create_doc=stage('character-overview',mk,'character.design',claim=not worker_root)
@@ -257,19 +257,19 @@ s.close();"""
         char_dir=self.data/'cinematics'/'character-designs'
         first_pin={'id':overview_id,'revision':1,'officialRequestId':overview_id}
         for name in ('plan-a','plan-b'):
-            pkg={**mk,'title':name,'action':'plan','category':'말투','source':first_pin,'sourceNpcId':None}
+            pkg={**mk,'title':name,'action':'plan','source':first_pin,'sourceNpcId':None}
             c=stage(name,pkg,'character.design')
             self.assertEqual(call(PATH+'/context',{'claim':c})['priorCharacter']['script'],subj)
             call(PATH,{'claim':c,'content':{'script':subj}})
             row=json.loads((char_dir/unique(name)/'metadata.json').read_bytes())
-            self.assertEqual((row['character']['category'],row['character']['base']),('말투',first_pin))
+            self.assertEqual((row['character']['category'],row['character']['base']),(None,first_pin))
         regen={**mk,'action':'regenerate','source':first_pin,'intent':'말투만 더 구체화.'}
         rp=stage('char-revision',regen,'character.design')
         call(PATH,{'claim':rp,'content':{'script':subj}})
         head=char_dir/overview_id/'metadata.json'
         self.assertEqual({x.name for x in head.parent.iterdir()},{'metadata.json'})
         self.assertEqual(json.loads(head.read_bytes())['revision'],2)
-        stale_doc=stage('stale-char-plan',{**mk,'action':'plan','title':'구버전','category':'말투','source':first_pin,'sourceNpcId':None},'character.design')
+        stale_doc=stage('stale-char-plan',{**mk,'action':'plan','title':'구버전','source':first_pin,'sourceNpcId':None},'character.design')
         call(PATH+'/context',{'claim':stale_doc},409)
         writer_id=unique('character-story')
         fresh={'id':overview_id,'revision':2,'officialRequestId':unique('char-revision'),'kind':'character-overview'}

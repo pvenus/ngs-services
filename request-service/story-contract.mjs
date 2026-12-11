@@ -122,18 +122,18 @@ const referencesSchema=array(obj({...designPinSchema.properties,kind:{enum:['sto
 const withReferences=v=>v.oneOf?{oneOf:v.oneOf.map(withReferences)}:{...v,properties:{...v.properties,references:referencesSchema}};
 export const storyPayloadSchemas=[
  ...baseStoryPayloadSchemas.map((v,i)=>i===1?v:withReferences(v)),
- envelope(4,{...primary,action:{enum:['generate','regenerate','plan']},category:{oneOf:[str(1,100),{type:'null'}]},
+ envelope(4,{...primary,action:{enum:['generate','regenerate','plan']},
   source:{oneOf:[designPinSchema,{type:'null'}]},sourceNpcId:{oneOf:[match('^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$'),{type:'null'}]}}),
 ];
 
 export const characterRoot='cinematics/character-designs';
 export const validCharacterRecord=v=>exact(v,['kind','category','base','sourceNpcId'])&&
  (v.sourceNpcId===null||storyNpcId(v.sourceNpcId))&&
- (v.kind==='overview'?v.category===null&&v.base===null:v.kind==='plan'&&txt(v.category,100)&&designPin(v.base));
+ (v.kind==='overview'?v.category===null&&v.base===null:v.kind==='plan'&&(v.category===null||txt(v.category,100))&&designPin(v.base));
 function characterRequest(v){
- return exact(v,['schemaVersion','projectId','action','title','intent','category','source','sourceNpcId'])&&
+ return exact(v,['schemaVersion','projectId','action','title','intent','source','sourceNpcId'])&&
  v.schemaVersion===storySchemas[4]&&v.projectId==='binari'&&txt(v.title,100)&&txt(v.intent,4000)&&
  (v.sourceNpcId===null||storyNpcId(v.sourceNpcId))&&
- (v.action==='generate'?v.source===null&&v.category===null:v.action==='regenerate'?
-  designPin(v.source)&&v.category===null:v.action==='plan'&&designPin(v.source)&&txt(v.category,100)&&v.sourceNpcId===null);
+ (v.action==='generate'?v.source===null:v.action==='regenerate'?
+  designPin(v.source):v.action==='plan'&&designPin(v.source)&&v.sourceNpcId===null);
 }

@@ -92,12 +92,12 @@ def references(v):
 
 def character(v):
     return exact(v,('kind','category','base','sourceNpcId')) and (v['sourceNpcId'] is None or match(v['sourceNpcId'],NPC)) and (
-        v['category'] is None and v['base'] is None if v['kind']=='overview' else v['kind']=='plan' and text(v['category'],100) and design_pin(v['base']))
+        v['category'] is None and v['base'] is None if v['kind']=='overview' else v['kind']=='plan' and (v['category'] is None or text(v['category'],100)) and design_pin(v['base']))
 
 def request(v,kind):
     if kind=='character.design':
-        return exact(v,('schemaVersion','projectId','action','title','intent','category','source','sourceNpcId')) and v['schemaVersion']==MAP[kind] and v['projectId']=='binari' and text(v['title'],100) and text(v['intent'],4000) and (v['sourceNpcId'] is None or match(v['sourceNpcId'],NPC)) and (
-            v['source'] is None and v['category'] is None if v['action']=='generate' else design_pin(v['source']) and v['category'] is None if v['action']=='regenerate' else v['action']=='plan' and design_pin(v['source']) and text(v['category'],100) and v['sourceNpcId'] is None)
+        return exact(v,('schemaVersion','projectId','action','title','intent','source','sourceNpcId')) and v['schemaVersion']==MAP[kind] and v['projectId']=='binari' and text(v['title'],100) and text(v['intent'],4000) and (v['sourceNpcId'] is None or match(v['sourceNpcId'],NPC)) and (
+            v['source'] is None if v['action']=='generate' else design_pin(v['source']) if v['action']=='regenerate' else v['action']=='plan' and design_pin(v['source']) and v['sourceNpcId'] is None)
     if type(v)is dict and 'references' in v:
         refs=v['references']
         return kind!='story.update' and references(refs) and all(r['id']!=v.get('storyId') for r in refs) and len(wire(v))<=44*1024 and request({k:x for k,x in v.items() if k!='references'},kind)

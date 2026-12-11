@@ -233,7 +233,7 @@ class WorkflowStory(WorkflowCinematic):
                 proposed={'schemaVersion':STATE,'projectId':'binari','storyId':sid,'officialRequestId':oid,
                           'revision':revision+1,'title':title,'intent':intent,'script':authored,'bindings':bindings}
                 if is_character:
-                    proposed['character']={'kind':'plan' if p['action']=='plan' else 'overview','category':p['category'],
+                    proposed['character']={'kind':'plan' if p['action']=='plan' else 'overview','category':None,
                                            'base':p['source'] if p['action']=='plan' else None,
                                            'sourceNpcId':p['sourceNpcId'] or (base['character']['sourceNpcId'] if base else None)}
                 if cast is not None:proposed['cast']=cast
@@ -266,7 +266,7 @@ class WorkflowStory(WorkflowCinematic):
         if is_character:
             need(state(v) and v['storyId']==sid and v['officialRequestId']==oid and v['revision']==revision+1 and
                  v['character']['kind']==('plan' if p['action']=='plan' else 'overview') and
-                 v['character']['category']==p['category'] and v['character']['base']==(p['source'] if p['action']=='plan' else None))
+                 v['character']['category'] is None and v['character']['base']==(p['source'] if p['action']=='plan' else None))
             return
         need(state(v) and v['storyId']==sid and v['officialRequestId']==oid and
              v['revision']==revision+1 and
