@@ -146,7 +146,7 @@ def call(store,operation,packet):
             return saved
         require_base(current,v,expect)
         if v['settings']['tts']:
-            from tts_references import require_published_tts
+            from workflow_audio_store import require_published_tts
             pin=v['settings']['tts']
             require_published_tts(store.root.parent/'tts',pin['id'],pin['sha256'],voice=True)
         store.write(pending,wire(packet)+b'\n')

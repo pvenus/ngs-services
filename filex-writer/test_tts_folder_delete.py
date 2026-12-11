@@ -43,7 +43,7 @@ class TtsFolderDelete(UnifiedFixture):
         self.assertEqual(self.store._catalog('tts')['itemIds'],[ident('b')])
         version,=list((self.data/'tts'/'.versions').iterdir())
         self.assertEqual((version/'target'/'audio.wav').read_bytes(),self.raw)
-        from tts_references import require_published_tts
+        from workflow_audio_store import require_published_tts
         from server import Conflict
         with self.assertRaises(Conflict):
             require_published_tts(self.data/'tts',ident('a'),sha(self.raw),voice=True)

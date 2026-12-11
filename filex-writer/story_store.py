@@ -119,7 +119,7 @@ def call(store,operation,packet):
             return current
         require_base(current,v,expect)
         require_cinematic_bindings(store,v['bindings'])
-        from tts_references import require_published_tts
+        from workflow_audio_store import require_published_tts
         for pin in v['bindings']['tts']:
             require_published_tts(store.root.parent/'tts',pin['voiceId'],pin['sha256'])
         store.write(pending,wire(packet)+b'\n')
