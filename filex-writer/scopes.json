@@ -11,6 +11,7 @@
     {"id": "tts", "folder": "tts", "credential": "concept", "profile": "audio-data"},
     {"id": "props", "folder": "props", "credential": "concept", "profile": "props"},
     {"id": "cinematics", "folder": "cinematics", "credential": "media", "profile": "cinematics"},
+    {"id": "character-plans", "folder": "character-plans", "credential": "media", "profile": "character-data"},
     {"id": "ui", "folder": "ui", "credential": "media", "profile": "ui"}
   ]
 }

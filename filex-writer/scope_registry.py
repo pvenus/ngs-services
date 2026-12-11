@@ -15,8 +15,8 @@ SCHEMA='ngs.filex-writer-scopes.v1'
 REGISTRY=Path(__file__).with_name('scopes.json')
 IDENT=r'[a-z][a-z0-9-]{0,39}'
 CREDENTIALS=frozenset(('npc','concept','motion','media'))
-PROFILES=frozenset(('npc','concept','motion','media','audio','audio-data','props','cinematics','ui'))
-PROFILE_CREDENTIAL=MappingProxyType({'npc':'npc','concept':'concept','motion':'motion','media':'media','audio':'concept','audio-data':'concept','props':'concept','cinematics':'media','ui':'media'})
+PROFILES=frozenset(('npc','concept','motion','media','audio','audio-data','props','cinematics','ui','character-data'))
+PROFILE_CREDENTIAL=MappingProxyType({'npc':'npc','concept':'concept','motion':'motion','media':'media','audio':'concept','audio-data':'concept','props':'concept','cinematics':'media','ui':'media','character-data':'media'})
 RECEIPT_TOKEN=r'(?:[A-Za-z0-9_.:-]|%[a-fA-F0-9]{2}){1,384}'
 HEX=r'[a-f0-9]{64}'
 CAPS='/v1/capabilities'
@@ -61,6 +61,7 @@ _ALLOW=MappingProxyType({
  'media':(_EXACT,frozenset({'/v1/media-artifacts/publish'})),
  'audio':(_EXACT,frozenset(_AUDIO_POST)),
  'audio-data':(_EXACT,_EXACT),
+ 'character-data':(_EXACT,_EXACT),
  'ui':(_EXACT,frozenset({'/v1/workflow/ui/assets','/v1/workflow/ui/assets/result','/v1/workflow/ui/titles','/v1/workflow/ui/titles/revision','/v1/storage/delete-target'})),
  'props':(_EXACT,frozenset(_PROPS_POST)),
  'cinematics':(_EXACT,frozenset('/v1/workflow/cinematics'+p for p in
@@ -112,6 +113,7 @@ def _special_caps(profile,folder):
     entries={
        'media':{'mediaArtifactsV1':True},
        'audio-data':{},
+       'character-data':{},
        'ui':{'workflowUiAssetV1':True,'workflowTitleV1':True},
        'audio':{'workflowAudioEffectV1':True,'workflowAudioResultV1':True,'workflowAudioSeparateV1':True,'workflowAudioDeleteV1':True},
        'props':{'workflowPropPackageV1':True,'workflowPropAssemblyBindingsV1':True,'workflowPinnedPropFolderDeleteV1':True,'workflowPropAnimationRemoveV1':True},
@@ -168,7 +170,7 @@ def bind_scopes(registry, root, credentials, *, verify_mounts=None):
     from workflow_audio_store import AudioResult
     from prop_package_store import PropPackageStore
     constructors={'concept':ConceptStore,'npc':ScopedNPCStore,'motion':ScopedMotionStore,
-                  'media':MediaStore,'props':PropPackageStore,'audio-data':Store,'cinematics':CinematicProjectStore,'ui':UiAssetStore}
+                  'media':MediaStore,'props':PropPackageStore,'audio-data':Store,'character-data':Store,'cinematics':CinematicProjectStore,'ui':UiAssetStore}
     stores={r.id:constructors[r.profile](roots[r.id]) for r in registry if r.profile!='audio'}
     for r in registry:
         if r.profile=='cinematics':stores[r.id].refresh_background_creation_order()
