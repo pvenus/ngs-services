@@ -176,12 +176,13 @@ DIRECTION_CUE=re.compile(r"[A-Za-z][A-Za-z ,.'-]{0,94}[A-Za-z.]")
 def line_text(v):
     return valid_text(v,3200) and '[' not in v and ']' not in v and '\n' not in v and '\r' not in v and '\t' not in v
 
-INLINE_TAG=re.compile(r'\[([A-Za-z]+(?:[ -][A-Za-z]+){0,3})\] ')
+EXACT_CUE_PREFIX='큐시트: '
+INLINE_TAG=re.compile(r'(?<!\S)\[([A-Za-z]+(?:[ -][A-Za-z]+){0,3})\] ')
 
 def checked_inline(text,tagged):
-    need(type(tagged) is str and len(tagged.encode())<=3400)
+    need(type(tagged) is str and len(tagged.encode())<=16384)
     tags=INLINE_TAG.findall(tagged)
-    need(1<=len(tags)<=4 and all(len(t)<=32 for t in tags) and INLINE_TAG.sub('',tagged)==text)
+    need(len(tags)>=1 and all(len(t)<=32 for t in tags) and INLINE_TAG.sub('',tagged)==text)
     return tags[0]
 
 class AudioTtsDialogue:
@@ -218,7 +219,9 @@ class AudioTtsDialogue:
              and p['schemaVersion']==DIALOGUE_SCHEMA and p['projectId']=='binari' and match(p['actorId'],OFFICIAL)
              and type(p['npcId']) is str and re.fullmatch(ID,p['npcId']) and pin(p['voice'])
              and canonical(p).decode()==row['payload'] and digest(p)==c['payloadSha256'])
-        if direct:need(line_text(p['text']) and re.search(r'[가-힣]',p['text']) and (p['direction']=='' or valid_text(p['direction'],3200)))
+        if direct:
+            need(line_text(p['text']) and re.search(r'[가-힣]',p['text']) and (p['direction']=='' or valid_text(p['direction'],16384 if type(p['direction']) is str and p['direction'].startswith(EXACT_CUE_PREFIX) else 3200)))
+            if p['direction'].startswith(EXACT_CUE_PREFIX):checked_inline(p['text'],p['direction'][len(EXACT_CUE_PREFIX):])
         else:need(type(p['lineId']) is str and re.fullmatch(ID,p['lineId']) and match(p['lineTextSha256'],SHA) and pin(p['story'])
                   and (not extra or valid_text(p['performanceRequest'],3200)))
         return p
@@ -307,8 +310,11 @@ class AudioTtsDialogue:
         source=self.source(c);p=source['settings']
         if guided:
             cue=checked_inline(source['text'],body['performanceText'])
+            if p.get('mode')=='direct' and source['direction'].startswith(EXACT_CUE_PREFIX):
+                need(source['direction'][len(EXACT_CUE_PREFIX):]==body['performanceText'])
             need(body['guideSha256']==self.acting_guide()['sha256'])
         else:
+            need(p.get('mode')!='direct' or not source['direction'].startswith(EXACT_CUE_PREFIX))
             cue=body['cue']
             need(type(cue) is str and DIRECTION_CUE.fullmatch(cue))
         _,hz,align,frames=decode_pcm(a)

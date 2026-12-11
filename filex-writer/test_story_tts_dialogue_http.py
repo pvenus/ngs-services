@@ -29,6 +29,7 @@ class DialogueFixture(UnifiedFixture):
         self.formal(False,direct=True)
         self.formal(False,direct=True,reused=True)
         self.formal(False,guided=True)
+        self.formal(False,direct=True,guided=True,exact_cues=True)
 
     def test_filex_reader_allows_only_the_two_tts_concept_paths(self):
         reader=FilexRead.__new__(FilexRead)
@@ -42,16 +43,19 @@ class DialogueFixture(UnifiedFixture):
             with self.subTest(path=path),self.assertRaisesRegex(ValueError,'FILEX_READ_KEY'):
                 reader.get(path,12000)
 
-    def formal(self,stale,direct=False,guided=False,reused=False):
+    def formal(self,stale,direct=False,guided=False,reused=False,exact_cues=False):
         # Stale test runs after a separately pinned successful output; writes
         # should not mutate the prior result or authorize a second identity.
         store=AudioResult(ConceptStore(self.data/'concept'),self.data/'audio',split={n:self.data/n for n in ('bgm','effect','tts')})
         store.migrate_layout()
-        db=self.root/('reused.sqlite' if reused else 'guided.sqlite' if guided else 'direct.sqlite' if direct else 'stale.sqlite' if stale else 'dialogue.sqlite')
+        db=self.root/('exact.sqlite' if exact_cues else 'reused.sqlite' if reused else 'guided.sqlite' if guided else 'direct.sqlite' if direct else 'stale.sqlite' if stale else 'dialogue.sqlite')
         fixture=self.root/'render.wav'
         source_wav=wav(1.25,24000,amplitude=2048);render=wav(.85,24000,amplitude=1024);fixture.write_bytes(render)
-        actor_id,story_id,voice_id,request_id=oid('a'),oid('b'),oid('c'),oid('7' if reused else '9' if guided else 'f' if direct else 'e' if stale else 'd')
+        actor_id,story_id,voice_id,request_id=oid('a'),oid('b'),oid('c'),oid('8' if exact_cues else '7' if reused else '9' if guided else 'f' if direct else 'e' if stale else 'd')
         npc='npc.seojin';text='먼저 소리를 들으십시오.';direction='두려움을 누르고 상대를 안심시킨다.'
+        exact_performance='[low and round] 그리고, [thoughtful pause] [short and rising] 내 [firmly low] 손을 [softly rising] 잡아라. [gently low] 그러나, [thoughtful pause] [quick and light] 지금은 [firm and falling] 먼저 [low and clipped] 가지 [drawn out] 마라.'
+        exact_direction='큐시트: '+exact_performance
+        if exact_cues:text='그리고, 내 손을 잡아라. 그러나, 지금은 먼저 가지 마라.'
         reference_text='이리 오너라.'
         voice_pin={'id':voice_id,'sha256':sha(source_wav)}
         actor={'schemaVersion':'ngs.actor-metadata.v1','projectId':'binari','actorId':actor_id,
@@ -85,7 +89,7 @@ class DialogueFixture(UnifiedFixture):
                  'lineTextSha256':sha(text.encode()),'voice':voice_pin,'performanceRequest':'더 낮게 속삭이고 끝을 천천히.'}
         if direct:
             payload={k:v for k,v in payload.items() if k not in ('story','lineId','lineTextSha256','performanceRequest')}
-            payload.update(mode='direct',text=text,direction='')
+            payload.update(mode='direct',text=text,direction=exact_direction if exact_cues else '')
             del files[story_path]
         if stale:files[story_path]=published({**story,'revision':2,'title':'바뀐 굿판'})
         node="""import {PlannerStore} from './workflow-planner/planner.mjs';
@@ -118,12 +122,13 @@ store.stage({officialRequestId,projectId,requestType,schemaVersion:payload.schem
 import {createHash} from 'node:crypto';
 import {nextAudioFromPath,runAudioFromPath} from './workflow-production/candidate-audio-resident/audio-worker.mjs';
 import {audioPorts,requestLocalJson} from './workflow-production/candidate-audio-resident/audio-ports.mjs';
-const [dbPath,port,fixture,voiceSha,mode]=process.argv.slice(1);
-const direct=mode==='direct',guidedDialogue=mode==='guided';
+const [dbPath,port,fixture,voiceSha,mode,exactPerformance]=process.argv.slice(1);
+const direct=mode==='direct'||mode==='exact',guidedDialogue=mode==='guided'||mode==='exact';
 const target=nextAudioFromPath(dbPath,{generate:false,ttsDialogue:true});
 const pds=audioPorts({transport:options=>requestLocalJson({...options,port:Number(port)})});
 if(!await pds.capabilityTtsDialogue())throw Error('missing capability');
 const result=await runAudioFromPath({dbPath,...target,pds,guidedDialogue,composeDialogue:({text,direction,story,voice,selectedBeatId,performanceRequest,actingGuide})=>{
+ if(mode==='exact')throw Error('exact sheet must not invoke composer');
  if(performanceRequest!==(direct?undefined:'더 낮게 속삭이고 끝을 천천히.'))throw Error('wrong variation');
  if(text!=='먼저 소리를 들으십시오.'||direction!==(direct?'':'두려움을 누르고 상대를 안심시킨다.')||
     voice.actorName!=='주인공'||voice.characterNotes!=='침착하다.'||voice.referenceText!=='이리 오너라.')throw Error('wrong source');
@@ -135,13 +140,13 @@ const result=await runAudioFromPath({dbPath,...target,pds,guidedDialogue,compose
 },adapters:{ttsDialogue:args=>{
  if(Object.keys(args).sort().join(',')!=='language,referenceText,referenceWav,taggedText')throw Error('leaked context');
  const {taggedText,referenceText,referenceWav}=args;
- if(taggedText!==(guidedDialogue?'먼저 [pause] 소리를 들으십시오.':'[gentle reassurance] 먼저 소리를 들으십시오.')||referenceText!=='이리 오너라.'||
+ if(taggedText!==(mode==='exact'?exactPerformance:guidedDialogue?'먼저 [pause] 소리를 들으십시오.':'[gentle reassurance] 먼저 소리를 들으십시오.')||referenceText!=='이리 오너라.'||
   createHash('sha256').update(referenceWav).digest('hex')!==voiceSha)throw Error('wrong rendering input');
  return {wav:readFileSync(fixture)};
 }}});
 console.log(JSON.stringify(result));"""
         result=json.loads(subprocess.check_output(['node','--input-type=module','-e',worker,str(db),str(server.server_port),
-            str(fixture),voice_pin['sha256'],'guided' if guided else 'direct' if direct else 'story'],cwd=os.environ['NGS_TTS_E2E_WORKERS']))
+            str(fixture),voice_pin['sha256'],'exact' if exact_cues else 'guided' if guided else 'direct' if direct else 'story',exact_performance],cwd=os.environ['NGS_TTS_E2E_WORKERS']))
         folder=self.data/'tts'/request_id
         expected='canonical-files/binari/tts/'+request_id+'/metadata.json'
         if stale:
@@ -151,8 +156,8 @@ console.log(JSON.stringify(result));"""
             self.assertEqual((result['state'],result['resultRef']),('handed_off',expected))
             meta=json.loads((folder/'metadata.json').read_bytes())
             self.assertEqual((meta['spokenText'],meta['direction'],meta['cue'],meta['voice']),
-                             (text,'' if direct else direction,'pause' if guided else 'gentle reassurance',voice_pin))
-            if guided:self.assertEqual((meta['performanceText'],meta['guideSha256']),('먼저 [pause] 소리를 들으십시오.',sha(guide)))
+                             (text,exact_direction if exact_cues else '' if direct else direction,'low and round' if exact_cues else 'pause' if guided else 'gentle reassurance',voice_pin))
+            if guided:self.assertEqual((meta['performanceText'],meta['guideSha256']),(exact_performance if exact_cues else '먼저 [pause] 소리를 들으십시오.',sha(guide)))
             self.assertEqual(meta['ttsKind'],'dialogue-direct' if direct else 'dialogue')
             self.assertNotIn('context',meta)
             if direct:

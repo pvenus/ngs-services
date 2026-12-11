@@ -667,17 +667,20 @@ class AudioResult:
                 and b['taskId']=='workflow.task.'+digest([b['officialRequestId'],'tts_dialogue_generate'])
                 and pin(b['voice']) and text(b['title'],160) and text(b['spokenText'],3200)
                 and not re.search(r"[\[\]\n\r\t]",b['spokenText'])
-                and (re.search(r'[가-힣]',b['spokenText']) and (b['direction']=='' or text(b['direction'],3200)) if direct else
+                and (re.search(r'[가-힣]',b['spokenText']) and (b['direction']=='' or text(b['direction'],16384 if type(b['direction']) is str and b['direction'].startswith('큐시트: ') else 3200)) if direct else
                      pin(b['story']) and match(b['lineId'],CID) and text(b['direction'],12000) and sha(b['spokenText'].encode())==b['lineTextSha256'])
                 and type(b['cue']) is str and re.fullmatch(r"[A-Za-z][A-Za-z ,.'-]{0,94}[A-Za-z.]",b['cue']))
         require(type(a) is dict and set(a)=={'mimeType','sha256','bytes','base64'} and type(a['bytes']) is int and a['bytes']<=EFFECT_LIMIT)
+        exact_cue=direct and b['direction'].startswith('큐시트: ')
+        require(not exact_cue or guided)
         if guided:
-            tag=re.compile(r'\[([A-Za-z]+(?:[ -][A-Za-z]+){0,3})\] ')
+            tag=re.compile(r'(?<!\S)\[([A-Za-z]+(?:[ -][A-Za-z]+){0,3})\] ')
             performance=b['performanceText']
-            require(text(performance,3400) and match(b['guideSha256'],SHA))
+            require(text(performance,16384) and match(b['guideSha256'],SHA))
             tags=tag.findall(performance)
-            require(1<=len(tags)<=4 and all(len(t)<=32 for t in tags) and tags[0]==b['cue']
-                    and tag.sub('',performance)==b['spokenText'])
+            require(len(tags)>=1 and all(len(t)<=32 for t in tags) and tags[0]==b['cue']
+                    and tag.sub('',performance)==b['spokenText']
+                    and (not exact_cue or b['direction'][len('큐시트: '):]==performance))
         raw,info=wav_artifact(a,None,tts=True)
         meta={'schemaVersion':'ngs.audio-tts-dialogue-result.v1','kind':'tts','ttsKind':'dialogue-direct' if direct else 'dialogue',**b,
               'audio':{'path':'audio.wav',**info}}

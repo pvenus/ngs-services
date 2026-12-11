@@ -4870,10 +4870,10 @@
 {
   "id": "audio.tts.dialogue.generate",
   "workerId": "audio",
-  "description": "직접 입력 또는 고정된 스토리 대사의 문구를 그대로 유지한다. 스토리 전문(선택 시), 원문 지문, 별도 요청 사항으로 Codex CLI가 해당 대사의 연기만 정하고, 선택된 Actor의 음성으로 한 줄만 합성한다.",
+  "description": "직접 입력 또는 고정된 스토리 대사의 문구를 그대로 유지한다. 단어별 위치가 고정된 큐시트가 있으면 수정 없이 넘기고, 없으면 문맥과 요청으로 연기를 정한다. 선택된 Actor의 기준 음성으로 대사 전체를 한 테이크로 합성한다.",
   "generationKind": "candidate",
   "inputs": [
-    "typed direct dialogue and optional direction or pinned full canonical script and chosen line",
+    "typed dialogue and optional exact inline cue sheet or prose direction, or pinned full canonical script and chosen line",
     "published Actor and, for story mode, verified binding to the dialogue role",
     "pinned reference voice and transcript"
   ],
