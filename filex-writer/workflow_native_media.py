@@ -284,7 +284,7 @@ class WorkflowNativeMedia:
         return (*parsed[:-1],pin,item)
 
     def _regen_expanded_portrait(self, owner, docs, meta, pin, direction, presentation="pixel", *, diagonal=False):
-        from portrait_assets import eight_basis
+        from portrait_assets import SPRITE_STAGES, eight_basis
         sid,stamp,source=(pin[k] for k in ('sourceId','officialRequestId','sourceSha256'))
         group=meta.get('portraitExpansions',{}).get(sid,{})
         slot_root='expansions/'+sid
@@ -303,7 +303,9 @@ class WorkflowNativeMedia:
             return type(row)is dict and row.get('officialRequestId')==stamp and txt(PNG,row.get('assetId')) and txt(SHA,row.get('sourceSha256'))
         for d,track in rows.items():
             expected={'quarter','pixel-source','pixel'}|({'original'} if d!='center' else set())
-            require(type(track)is dict and set(track)==expected and all(verified(y) for y in track.values()),'complete portrait direction required')
+            # SpriteSheet inputs share the portrait's storage but are not V2V inputs.
+            require(type(track)is dict and set(track)-set(SPRITE_STAGES)==expected
+                    and all(verified(track[key]) for key in expected),'complete portrait direction required')
             require(('original' not in track or track['original']['sourceSha256']==source) and
                  track['quarter']['sourceSha256']==(source if d=='center' else track['original']['assetId'][:-4]) and
                  track['pixel-source']['sourceSha256']==track['quarter']['assetId'][:-4] and

@@ -147,6 +147,30 @@ class Expansion(UnifiedFixture):
         self.assertEqual(db.execute("SELECT count(*) FROM workflow_tasks WHERE status='completed'").fetchone()[0],76)
         self.assertEqual(s.safe(folder+'assets/portraits/idle/portrait.png').read_bytes(),center)
         pin_done={**pin_done,'officialRequestId':'request.official.'+'7'*64}
+        # Named V2V must read the 1/4 and pixel assets even when sprite-only
+        # variants coexist. Side views keep using their selected diagonals.
+        saved=s.safe(folder+'metadata.json').read_bytes()
+        for track in ('quarter','pixel'):
+            for d in ('n','ne','e','se','s','sw','w','nw'):
+                side={'e':'se','w':'sw'}.get(d)
+                slot=sha256((track+':walk').encode()).hexdigest()[:16]
+                anim={**binding,'direction':d,'portraitExpansion':pin_done,'finalOnly':True,
+                      'taskId':'workflow.task.'+digest([anim_oid,'animation_motion_'+slot+'_'+d]),
+                      'animation':{'id':'animation.'+sha256(b'walk').hexdigest(),'name':'Walk','sourcePresentation':track},
+                      **({'portraitSourceDirection':side} if side else {})}
+                view=s.workflow_media_read('animation',anim)
+                self.assertEqual(view['portraitAssetId'],sha256(completed[(side or d,track)]).hexdigest()+'.png')
+                self.assertNotEqual(view['portraitAssetId'],sha256(completed[(side or d,'sprite-'+track)]).hexdigest()+'.png')
+        self.assertEqual(s.safe(folder+'metadata.json').read_bytes(),saved)
+        docs=s.documents_unlocked(owner)
+        incomplete=json.loads(saved)
+        del incomplete['portraitExpansions'][source]['directions']['n']['pixel-source']
+        with self.assertRaisesRegex(ValueError,'complete portrait direction required'):
+            s._regen_expanded_portrait(owner,docs,incomplete,pin_done,'n','quarter',diagonal=True)
+        changed=json.loads(saved)
+        changed['portraitExpansions'][source]['directions']['n']['quarter']['sourceSha256']='0'*64
+        with self.assertRaisesRegex(ValueError,'portrait expansion provenance'):
+            s._regen_expanded_portrait(owner,docs,changed,pin_done,'n','quarter',diagonal=True)
         # The one-direction request starts from the same center, stages both branches
         # privately, and publishes only when all six results are available.
         repair_oid='request.official.'+'f'*64
