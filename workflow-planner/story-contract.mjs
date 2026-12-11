@@ -56,6 +56,13 @@ export function validateStory(v,type){
   if(!characterRequest(v))throw Error('NGS_STORY_PAYLOAD_INVALID');
   return canonical(v);
  }
+ if(v&&Object.hasOwn(v,'characterReferences')){
+  const {characterReferences,...rest}=v;
+  if(type!==storyTypes[1]||!Array.isArray(characterReferences)||characterReferences.length&&
+    (!validStoryReferences(characterReferences)||characterReferences.some(r=>r.id===rest.storyId||!r.kind.startsWith('character-')))||
+    size(canonical(v))>44*1024)throw Error('NGS_STORY_PAYLOAD_INVALID');
+  validateStory(rest,type);return canonical(v);
+ }
  if(v&&Object.hasOwn(v,'references')){
   const {references,...rest}=v;
   if(type===storyTypes[1]||!validStoryReferences(references)||references.some(r=>r.id===rest.storyId)||
@@ -121,7 +128,8 @@ export const validStoryReferences=refs=>Array.isArray(refs)&&refs.length>=1&&ref
 const referencesSchema=array(obj({...designPinSchema.properties,kind:{enum:['story','chapter','dialogue','character-overview','character-plan']}}),1,16);
 const withReferences=v=>v.oneOf?{oneOf:v.oneOf.map(withReferences)}:{...v,properties:{...v.properties,references:referencesSchema}};
 export const storyPayloadSchemas=[
- ...baseStoryPayloadSchemas.map((v,i)=>i===1?v:withReferences(v)),
+ ...baseStoryPayloadSchemas.map((v,i)=>i===1?{...v,properties:{...v.properties,
+  characterReferences:array(obj({...designPinSchema.properties,kind:{enum:['character-overview','character-plan']}}),0,16)}}:withReferences(v)),
  envelope(4,{...primary,action:{enum:['generate','regenerate','plan']},
   source:{oneOf:[designPinSchema,{type:'null'}]},sourceNpcId:{oneOf:[match('^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$'),{type:'null'}]}}),
 ];

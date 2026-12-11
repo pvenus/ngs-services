@@ -279,6 +279,34 @@ s.close();"""
         self.assertEqual([x['kind'] for x in context['continuity']],['character-overview','character-plan','character-plan'])
         call(PATH,{'claim':use,'content':{'script':subj}})
         self.assertEqual(call(PATH+'/result',{'officialRequestId':writer_id})['ok'],True)
+        previous={'id':OID('a'),'officialRequestId':OID('e'),'revision':3,'kind':'story'}
+        result_story=stage('story-with-continuity',{**create,'references':[previous,fresh]},'story.generate')
+        call(PATH,{'claim':result_story,'content':{'script':subj}})
+        parent_id=unique('story-with-continuity')
+        patch={'schemaVersion':'ngs.story-update.v1','projectId':'binari','storyId':parent_id,
+               'expectedRevision':1,'expectedOfficialRequestId':parent_id,'script':subj,
+               'bindings':{'actors':[],'cinematics':[],'tts':[]},'characterReferences':[fresh,*plan_refs]}
+        attach=stage('attach-global-cast',patch,'story.update',claim=not worker_root)
+        if worker_root:
+            no_model=worker.replace('render:async()=>JSON.parse(notes)',"render:async()=>{throw Error('reference edit must not generate')}")
+            out=json.loads(subprocess.check_output(['node','--input-type=module','-e',no_model,str(db),
+                unique('attach-global-cast'),attach['taskId'],origin+PATH,'story.update','null'],cwd=worker_root))
+            self.assertEqual(out['state'],'completed',out)
+        else:
+            call(PATH,{'claim':attach,'content':{'script':subj}})
+        attached=json.loads((self.data/'cinematics'/'stories'/parent_id/'metadata.json').read_bytes())
+        self.assertEqual((attached['references'],attached['revision'],attached['script']),([previous,fresh,*plan_refs],2,subj))
+        self.assertTrue(call(PATH+'/result',{'officialRequestId':unique('attach-global-cast')})['ok'])
+        future={**create,'references':attached['references']}
+        use_cast=stage('use-global-cast',future,'story.generate')
+        self.assertEqual([r['kind'] for r in call(PATH+'/context',{'claim':use_cast})['continuity']],
+                         ['story','character-overview','character-plan','character-plan'])
+        clear=stage('clear-global-cast',{**patch,'expectedRevision':2,'expectedOfficialRequestId':unique('attach-global-cast'),
+                    'characterReferences':[]},'story.update')
+        call(PATH,{'claim':clear,'content':{'script':subj}})
+        detached=json.loads((self.data/'cinematics'/'stories'/parent_id/'metadata.json').read_bytes())
+        self.assertEqual((detached['references'],detached['revision'],detached['script']),([previous],3,subj))
+
 
 
 

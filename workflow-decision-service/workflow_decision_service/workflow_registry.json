@@ -5270,11 +5270,11 @@
   {
     "candidateCount": 1,
     "dependsOn": [],
-    "description": "사용자가 확정한 대본과 역할·영상·TTS 연결 정보를 잠근 스토리 리비전에 저장한다. Codex 및 미디어 생성을 실행하지 않는다.",
+    "description": "사용자가 확정한 대본과 역할·영상·TTS 연결, 또는 전역 등장인물 문서 참조를 잠근 스토리 리비전에 저장한다. 참조만 바꿀 때는 원문과 바인딩을 유지한다. Codex 및 미디어 생성을 실행하지 않는다.",
     "generationKind": "structure",
     "id": "story.update",
     "inputs": [
-      "exact Story revision, script and binding pins"
+      "exact Story revision, script and binding pins, optional characterReferences"
     ],
     "modelCalls": 0,
     "outputPolicy": {

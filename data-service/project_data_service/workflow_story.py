@@ -237,7 +237,14 @@ class WorkflowStory(WorkflowCinematic):
                                            'base':p['source'] if p['action']=='plan' else None,
                                            'sourceNpcId':p['sourceNpcId'] or (base['character']['sourceNpcId'] if base else None)}
                 if cast is not None:proposed['cast']=cast
-                if p.get('references'):
+                if 'characterReferences' in p:
+                    need(authored==prior['script'] and bindings==prior['bindings'] and 'design' not in prior)
+                    old=prior.get('references',[])
+                    selected=p['characterReferences']
+                    merged=[r for r in old if not r['kind'].startswith('character-')]+selected
+                    self.ordered_references([r for r in selected if r not in old])
+                    if merged:proposed['references']=merged
+                elif p.get('references'):
                     self.ordered_references(p['references'])
                     proposed['references']=p['references']
                 elif 'storyId' in p and p['schemaVersion']==MAP['story.update'] and 'references' in prior:
@@ -270,6 +277,7 @@ class WorkflowStory(WorkflowCinematic):
             return
         need(state(v) and v['storyId']==sid and v['officialRequestId']==oid and
              v['revision']==revision+1 and
+             ('characterReferences' not in p or [r for r in v.get('references',[]) if r['kind'].startswith('character-')]==p['characterReferences']) and
              ('cast' not in p or v.get('cast')==p['cast']) and v.get('design')==p.get('design') and ('references' not in p or v.get('references')==p['references']) and
              (v['script']==p['script'] and v['bindings']==p['bindings'] if p['schemaVersion']==MAP['story.update'] else
               'storyId' in p or v['title']==p['title'] and v['intent']==p['intent'] and v['bindings']==empty_bindings()))

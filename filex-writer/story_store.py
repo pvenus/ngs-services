@@ -196,7 +196,8 @@ def call(store,operation,packet):
             if set(current)!=set(v) or not same:raise Conflict('story retry changed input')
             return current
         require_base(current,v,expect)
-        require_design_bases(store,v.get('design'),v.get('references',[]) if current is None or current.get('references')!=v.get('references') else [])
+        prior_refs=current.get('references',[]) if current else []
+        require_design_bases(store,v.get('design'),[r for r in v.get('references',[]) if r not in prior_refs])
         if is_character:
             need(current is None or current['character']['kind']==v['character']['kind']=='overview')
             if v['character']['kind']=='plan':
