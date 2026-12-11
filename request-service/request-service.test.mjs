@@ -1212,7 +1212,7 @@ test('Local TTS voice admission is readiness-gated, with exact list and planner 
  const {directory}=folder(t);let available=false;
  const {submit,list,workflow,rpc}=await listener(t,directory,{ttsVoiceReadiness:()=>available});
  const requestType='audio.tts.voice.generate',payload={schemaVersion:'ngs.audio-tts-voice.v1',projectId:'binari',
-  label:'서진 기준 음성',referenceText:'내가 먼저 가마.',voiceDirection:'낮고 절제된 중년 남성 목소리'};
+  model:'qwen3-tts',label:'서진 기준 음성',referenceText:'내가 먼저 가마.',voiceDirection:'낮고 절제된 중년 남성 목소리'};
  const request={sourceId:'local',requestType,idempotencyKey:'voice-test',payload};
  const advertised=async()=>((await rpc('tools/list',{})).result.tools.find(x=>x.name==='request_submit').inputSchema.properties.requestType.enum.includes(requestType));
  assert.equal(await advertised(),false);
@@ -1220,6 +1220,9 @@ test('Local TTS voice admission is readiness-gated, with exact list and planner 
  assert.equal((await list({limit:10})).result.structuredContent.requests.length,0);
  available=true;assert.equal(await advertised(),true);
  assert.deepEqual((await submit({...request,payload:{...payload,model:'untrusted'}})).result.structuredContent,{error:'NGS_AUDIO_TTS_PAYLOAD_INVALID',status:400});
+ const {model,...withoutModel}=payload;
+ for(const p of [withoutModel,{...payload,model:[model,'voxcpm2']}])
+  assert.deepEqual((await submit({...request,payload:p})).result.structuredContent,{error:'NGS_AUDIO_TTS_PAYLOAD_INVALID',status:400});
  const first=(await submit(request)).result;
  assert.equal(first.isError,false);
  assert.equal((await submit(request)).result.structuredContent.officialRequestId,first.structuredContent.officialRequestId);

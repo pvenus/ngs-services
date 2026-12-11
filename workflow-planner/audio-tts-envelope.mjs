@@ -1,6 +1,7 @@
 import {canonical,sha} from './envelope.mjs';
 
 export const ttsVoiceType='audio.tts.voice.generate';
+export const ttsVoiceModels=Object.freeze(['qwen3-tts','voxcpm2']);
 export const ttsDialogueType='audio.tts.dialogue.generate';
 export const ttsInvalid='NGS_AUDIO_TTS_PAYLOAD_INVALID';
 export const ttsSchema=Object.freeze({
@@ -31,7 +32,7 @@ const object=properties=>({type:'object',additionalProperties:false,required:Obj
 const pinSchema=object({id:{type:'string',pattern:publishedId},sha256:SHA});
 const schema=(type,properties)=>object({schemaVersion:{const:ttsSchema[type]},projectId:{const:'binari'},...properties});
 export const ttsPayload={
- [ttsVoiceType]:schema(ttsVoiceType,{label:{type:'string',minLength:1,maxLength:160},referenceText:{type:'string',minLength:1,maxLength:1100},voiceDirection:{type:'string',minLength:1,maxLength:3200}}),
+ [ttsVoiceType]:schema(ttsVoiceType,{model:{type:'string',enum:ttsVoiceModels},label:{type:'string',minLength:1,maxLength:160},referenceText:{type:'string',minLength:1,maxLength:1100},voiceDirection:{type:'string',minLength:1,maxLength:3200}}),
  [ttsDialogueType]:{oneOf:[
   schema(ttsDialogueType,{actorId:{type:'string',pattern:publishedId},npcId:ID,story:pinSchema,lineId:ID,lineTextSha256:SHA,voice:pinSchema}),
   schema(ttsDialogueType,{actorId:{type:'string',pattern:publishedId},npcId:ID,story:pinSchema,lineId:ID,lineTextSha256:SHA,voice:pinSchema,performanceRequest:{type:'string',minLength:1,maxLength:3200}}),
@@ -41,7 +42,7 @@ export const ttsPayload={
 export function validateTts(v,project,type){
  const wire=type===ttsDialogueType?ttsPayload[type].oneOf[v?.mode==='direct'?2:Object.hasOwn(v??{},'performanceRequest')?1:0]:ttsPayload[type];
  if(!wire||!exact(v,wire.required)||v.projectId!==project||project!=='binari'||v.schemaVersion!==ttsSchema[type]||
-  !(type===ttsVoiceType?text(v.label,160)&&text(v.referenceText,1100)&&/[가-힣]/u.test(v.referenceText)&&text(v.voiceDirection,3200):
+  !(type===ttsVoiceType?ttsVoiceModels.includes(v.model)&&text(v.label,160)&&text(v.referenceText,1100)&&/[가-힣]/u.test(v.referenceText)&&text(v.voiceDirection,3200):
    matches(v.actorId,publishedId)&&matches(v.npcId,idPattern)&&pin(v.voice)&&(v.mode==='direct'?
     text(v.text,3200)&&/[가-힣]/u.test(v.text)&&!/[\[\]\r\n\t]/u.test(v.text)&&directDirection(v.direction,v.text):
     matches(v.lineId,idPattern)&&pin(v.story)&&matches(v.lineTextSha256,shaPattern)&&(!Object.hasOwn(v,'performanceRequest')||text(v.performanceRequest,3200)))))
@@ -49,10 +50,10 @@ export function validateTts(v,project,type){
  return canonical(v);
 }
 
-export function buildTtsPlan(row,payload=validateTts(row.payload,row.projectId,row.requestType)){
+export function buildTtsPlan(row,payload=validateTts(row.payload,row.projectId,row.requestType),{historicalVoice=false}={}){
  if(!/^request\.official\.[a-f0-9]{64}$/u.test(row.officialRequestId)||ttsSchema[row.requestType]!==row.schemaVersion||sha(payload)!==row.payloadSha256)
   throw Error(ttsInvalid);
  const key=ttsTask[row.requestType];
  return {payload,tasks:[{id:'workflow.task.'+sha(canonical([row.officialRequestId,key])),key,type:row.requestType,
-  workerType:'audio',dependsOn:null,input:{language:'ko'}}]};
+  workerType:'audio',dependsOn:null,input:row.requestType===ttsVoiceType&&!historicalVoice?{language:'ko',model:JSON.parse(payload).model}:{language:'ko'}}]};
 }

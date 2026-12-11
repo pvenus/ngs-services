@@ -59,10 +59,10 @@ export const exact=(value,keys)=>value!==null&&typeof value==='object'&&!Array.i
 const identity=/^request\.official\.[a-f0-9]{64}$/;
 const ensure=(v,code)=>{if(!v)throw Error(code);};
 
-const retiredTtsVoiceReason='WORKFLOW_TTS_VOICE_SAMPLE_REQUIRED';
+const retiredTtsVoiceReason='WORKFLOW_TTS_VOICE_MODEL_AND_SAMPLE_REQUIRED';
 const isRetiredTtsVoice=row=>row?.requestType===ttsVoiceType&&row.schemaVersion===ttsSchema[ttsVoiceType]&&
- row.payload&&(!Object.hasOwn(row.payload,'referenceText')||Object.hasOwn(row.payload,'npcId'));
-const retiredTtsVoiceJson=column=>`CASE WHEN json_valid(${column}) THEN (json_type(${column},'$.referenceText') IS NULL OR json_type(${column},'$.npcId') IS NOT NULL) ELSE 0 END`;
+ row.payload&&(!Object.hasOwn(row.payload,'model')||!Object.hasOwn(row.payload,'referenceText')||Object.hasOwn(row.payload,'npcId'));
+const retiredTtsVoiceJson=column=>`CASE WHEN json_valid(${column}) THEN (json_type(${column},'$.model') IS NULL OR json_type(${column},'$.referenceText') IS NULL OR json_type(${column},'$.npcId') IS NOT NULL) ELSE 0 END`;
 
 export function checkRow(row,{historical=false}={}){
  if(row?.requestType===motion2DRequestType&&!historical)throw Error('WORKFLOW_ROW_INVALID');
@@ -362,7 +362,7 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
    type:audioSeparateType,workerType:'audio',dependsOn:null,input:{sourceOfficialRequestId,sourceSha256}};
   return {payload,tasks:[task]};
  }
- if(ttsTypes.includes(row.requestType))return buildTtsPlan(row,payload);
+ if(ttsTypes.includes(row.requestType))return buildTtsPlan(row,payload,{historicalVoice:isRetiredTtsVoice(row)});
  if(row.requestType===audioEffectType){
   const task={id:'workflow.task.'+sha(canonical([row.officialRequestId,audioEffectTask])),key:audioEffectTask,
     type:audioEffectType,workerType:'audio',dependsOn:null,input:{durationSeconds:row.payload.durationSeconds}};

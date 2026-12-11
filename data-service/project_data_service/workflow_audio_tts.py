@@ -28,9 +28,12 @@ SCHEMA='ngs.audio-tts-voice.v1'
 CAP='workflow.audio-tts-voice-write.v1'
 
 DRAMA_REVISION='2b0c8028998533972e77359cce56b8bf1c5d6d4a'
+VOICE_MODELS=('qwen3-tts','voxcpm2')
+VOX_REVISION='a7fb80d9056983135a54ca3f71fcc5a637ccddf5'
 QWEN_CONFIG_SHA='b91c47798e77e259e6b86987e48d7a5eca8e703205e00afb63fe08ec5251f983'
 def voice_enabled(mode,audio_enabled,**platform_options):
-    return _runtime_enabled(mode,audio_enabled,'qwen3-tts-voice-design',QWEN_CONFIG_SHA,**platform_options)
+    return any(_runtime_enabled(mode,audio_enabled,folder,marker,**platform_options) for folder,marker in (
+        ('qwen3-tts-voice-design',QWEN_CONFIG_SHA),('voxcpm2-voice-design',VOX_REVISION)))
 
 def dialogue_enabled(mode,audio_enabled,**platform_options):
     return _runtime_enabled(mode,audio_enabled,'drama3-tts-voice-design',DRAMA_REVISION,**platform_options)
@@ -78,26 +81,27 @@ class AudioTtsVoice:
              and type(c['claimStamp']) is int and 0<=c['claimStamp']<2**53
              and c['taskId']=='workflow.task.'+digest([c['officialRequestId'],KEY]))
         with self.verifier.snapshot() as db:
-            row=db.execute("""SELECT r.payload,r.registered_at FROM workflow_runs r JOIN workflow_tasks t USING(official_request_id)
+            row=db.execute("""SELECT r.payload,r.registered_at,t.task_input FROM workflow_runs r JOIN workflow_tasks t USING(official_request_id)
                 WHERE official_request_id=? AND r.project_id='binari' AND r.state='planned' AND r.reason IS NULL
                 AND r.request_type=? AND r.schema_version=? AND r.payload_sha256=?
                 AND t.task_id=? AND t.task_key=? AND t.task_type=? AND t.worker_type='audio'
                 AND t.status='running' AND t.updated_at=? AND t.result_ref IS NULL AND t.depends_on_task_id IS NULL
-                AND t.task_input='{"language":"ko"}' """,(c['officialRequestId'],KIND,SCHEMA,c['payloadSha256'],
+                 """,(c['officialRequestId'],KIND,SCHEMA,c['payloadSha256'],
                     c['taskId'],KEY,KIND,c['claimStamp'])).fetchone()
             need(row is not None and 0<=row['registered_at']<=c['claimStamp'])
         p=json.loads(row['payload'])
-        need(type(p) is dict and set(p)=={'schemaVersion','projectId','label','referenceText','voiceDirection'}
+        need(type(p) is dict and set(p)=={'schemaVersion','projectId','label','referenceText','voiceDirection','model'}
+             and p['model'] in VOICE_MODELS and canonical({'language':'ko','model':p['model']}).decode()==row['task_input']
              and p['schemaVersion']==SCHEMA and p['projectId']=='binari' and valid_text(p['label'],160)
              and valid_text(p['referenceText'],1100) and re.search('[가-힣]',p['referenceText'])
              and valid_text(p['voiceDirection'],3200) and canonical(p).decode()==row['payload'] and digest(p)==c['payloadSha256'])
         return {**{k:c[k] for k in ('officialRequestId','taskId','projectId','payloadSha256')},
-                'title':p['label'],'voiceDirection':p['voiceDirection'],'referenceText':p['referenceText'],'language':'ko'}
+                'title':p['label'],'voiceDirection':p['voiceDirection'],'referenceText':p['referenceText'],'language':'ko','model':p['model']}
 
     def read(self,body):
         need(type(body) is dict and set(body)=={'claim'})
         binding=self.selected(body['claim'])
-        return {k:binding[k] for k in ('title','voiceDirection','referenceText')}
+        return {k:binding[k] for k in ('title','voiceDirection','referenceText','model')}
 
     def publish(self,body,started):
         need(type(body) is dict and set(body)=={'claim','artifact'})

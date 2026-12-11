@@ -96,21 +96,23 @@ test('retire pre-design voice requests without moving existing active or complet
  const planner=new PlannerStore(join(dir,'planner.sqlite'));
  t.after(()=>planner.close());
  const schemaVersion='ngs.audio-tts-voice.v1',projectId='binari',requestType=ttsVoiceType;
- const legacy={projectId,schemaVersion,label:'명선',voiceDirection:'쇤 목소리'};
- const valid={...legacy,referenceText:'그래, 왔구나.'};
+ const legacy={projectId,schemaVersion,label:'명선',referenceText:'그래, 왔구나.',voiceDirection:'쇤 목소리'};
+ const valid={...legacy,model:'voxcpm2'};
  const make=(digit,payload)=>({officialRequestId:'request.official.'+digit.repeat(64),projectId,requestType,schemaVersion,
   payload,payloadSha256:sha(canonical(payload)),registeredAt:1,status:'registered'});
  const row=make('a',legacy);
- assert.throws(()=>planner.stage(row),/WORKFLOW_TTS_VOICE_SAMPLE_REQUIRED/);
+ assert.throws(()=>planner.stage(row),/WORKFLOW_TTS_VOICE_MODEL_AND_SAMPLE_REQUIRED/);
  for(const [ch,state] of [['b','queued'],['c','running'],['d','completed']]){
   const r=make(ch,valid);
   planner.stage(r);planner.acknowledge(r.officialRequestId);
   planner.db.prepare('UPDATE workflow_runs SET payload=?,payload_sha256=? WHERE official_request_id=?')
    .run(canonical(legacy),sha(canonical(legacy)),r.officialRequestId);
+  planner.db.prepare('UPDATE workflow_tasks SET task_input=? WHERE official_request_id=?').run(canonical({language:'ko'}),r.officialRequestId);
   if(state!=='queued')planner.db.prepare('UPDATE workflow_tasks SET status=?,result_ref=? WHERE official_request_id=?')
    .run(state,state==='completed'?ttsRef(r.officialRequestId):null,r.officialRequestId);
  }
  const clean=make('e',valid);planner.stage(clean);planner.acknowledge(clean.officialRequestId);
+ assert.deepEqual(buildPlan(clean).tasks.map(t=>t.input),[{language:'ko',model:'voxcpm2'}]);
  assert.doesNotThrow(()=>planner.stage(make('c',legacy)));
  assert.deepEqual(planner.terminalFailures().map(x=>x.official_request_id),[make('b',legacy).officialRequestId]);
  assert.deepEqual(planner.terminalReady(),[{official_request_id:make('d',legacy).officialRequestId}]);
@@ -122,8 +124,8 @@ test('retire pre-design voice requests without moving existing active or complet
  assert.equal(result.failed,2);
  assert.deepEqual(seen,[[row.officialRequestId,'failed'],[make('d',legacy).officialRequestId,'completed'],[make('b',legacy).officialRequestId,'failed']]);
  assert.deepEqual({...planner.db.prepare("SELECT state,reason FROM workflow_runs WHERE official_request_id=?").get(make('b',legacy).officialRequestId)},
-  {state:'failed',reason:'WORKFLOW_TTS_VOICE_SAMPLE_REQUIRED'});
+  {state:'failed',reason:'WORKFLOW_TTS_VOICE_MODEL_AND_SAMPLE_REQUIRED'});
  assert.equal(planner.db.prepare("SELECT state FROM workflow_runs WHERE official_request_id=?").get(make('c',legacy).officialRequestId).state,'planned');
- assert.throws(()=>buildPlan(row),/WORKFLOW_TTS_VOICE_SAMPLE_REQUIRED/);
+ assert.throws(()=>buildPlan(row),/WORKFLOW_TTS_VOICE_MODEL_AND_SAMPLE_REQUIRED/);
  assert.equal(buildPlan(row,{historical:true}).tasks[0].key,ttsTask[ttsVoiceType]);
 });

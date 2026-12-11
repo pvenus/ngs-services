@@ -24,7 +24,7 @@ class TtsFolderDelete(UnifiedFixture):
         for c in ('a','b'):
             b={'officialRequestId':ident(c),'taskId':'workflow.task.'+digest([ident(c),'tts_voice_generate']),
                'projectId':'binari','payloadSha256':'e'*64,'title':'Voice',
-               'voiceDirection':'Elderly','referenceText':'이리 와.',
+               'voiceDirection':'Elderly','model':'qwen3-tts','referenceText':'이리 와.',
                'language':'ko'}
             self.store.tts_voice_publish({'binding':b,'artifact':audio(self.raw)})
 

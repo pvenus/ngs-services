@@ -814,7 +814,8 @@ class AudioResult:
     def tts_voice_publish(self,value):
         require(type(value) is dict and set(value)=={'binding','artifact'})
         b,a=value['binding'],value['artifact']
-        require(type(b) is dict and set(b)=={'officialRequestId','taskId','projectId','payloadSha256','title','voiceDirection','referenceText','language'}
+        require(type(b) is dict and set(b)=={'officialRequestId','taskId','projectId','payloadSha256','title','voiceDirection','referenceText','language','model'}
+                and b['model'] in ('qwen3-tts','voxcpm2')
                 and b['projectId']=='binari' and b['language']=='ko' and match(b['officialRequestId'],OFFICIAL)
                 and match(b['payloadSha256'],SHA)
                 and b['taskId']=='workflow.task.'+digest([b['officialRequestId'],'tts_voice_generate'])

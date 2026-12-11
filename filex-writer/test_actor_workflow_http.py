@@ -40,7 +40,7 @@ class ActorWorkflowFixture(UnifiedFixture):
                                 split={n:self.data/n for n in ('bgm','effect','tts')})
         voice_store.migrate_layout()
         voice={'officialRequestId':voice_id,'taskId':'workflow.task.'+digest([voice_id,'tts_voice_generate']),
-               'projectId':'binari','payloadSha256':'a'*64,'title':'독립 음색','voiceDirection':'자연스럽게',
+               'projectId':'binari','payloadSha256':'a'*64,'title':'독립 음색','model':'qwen3-tts','voiceDirection':'자연스럽게',
                'referenceText':'이리 와.','language':'ko'}
         voice_store.tts_voice_publish({'binding':voice,'artifact':audio(voice_wav)})
         self.assertNotIn('npcId',json.loads((self.data/'tts'/voice_id/'metadata.json').read_bytes()))
