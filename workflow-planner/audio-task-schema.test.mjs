@@ -87,3 +87,43 @@ test('Planner restarts with exact worker Blocked diagnostics and retains reason 
  s.close();
  assert.throws(()=>new PlannerStore(path),/WORKFLOW_AUDIO_TASK_SCHEMA_UNKNOWN/);
 });
+
+test('retire pre-design voice requests without moving existing active or completed work',async t=>{
+ const {buildPlan,pollOnce}=await import('./planner.mjs');
+ const {ttsRef,ttsVoiceType,ttsTask}=await import('./audio-tts-envelope.mjs');
+ const dir=realpathSync(mkdtempSync(join(tmpdir(),'workflow-retired-voice-')));
+ t.after(()=>rmSync(dir,{recursive:true,force:true}));
+ const planner=new PlannerStore(join(dir,'planner.sqlite'));
+ t.after(()=>planner.close());
+ const schemaVersion='ngs.audio-tts-voice.v1',projectId='binari',requestType=ttsVoiceType;
+ const valid={projectId,schemaVersion,label:'명선',voiceDirection:'쇤 목소리'};
+ const legacy={...valid,npcId:'npc.myeongseon'};
+ const make=(digit,payload)=>({officialRequestId:'request.official.'+digit.repeat(64),projectId,requestType,schemaVersion,
+  payload,payloadSha256:sha(canonical(payload)),registeredAt:1,status:'registered'});
+ const row=make('a',legacy);
+ assert.throws(()=>planner.stage(row),/WORKFLOW_TTS_VOICE_NPC_BINDING_RETIRED/);
+ for(const [ch,state] of [['b','queued'],['c','running'],['d','completed']]){
+  const r=make(ch,valid);
+  planner.stage(r);planner.acknowledge(r.officialRequestId);
+  planner.db.prepare('UPDATE workflow_runs SET payload=?,payload_sha256=? WHERE official_request_id=?')
+   .run(canonical(legacy),sha(canonical(legacy)),r.officialRequestId);
+  if(state!=='queued')planner.db.prepare('UPDATE workflow_tasks SET status=?,result_ref=? WHERE official_request_id=?')
+   .run(state,state==='completed'?ttsRef(r.officialRequestId):null,r.officialRequestId);
+ }
+ const clean=make('e',valid);planner.stage(clean);planner.acknowledge(clean.officialRequestId);
+ assert.doesNotThrow(()=>planner.stage(make('c',legacy)));
+ assert.deepEqual(planner.terminalFailures().map(x=>x.official_request_id),[make('b',legacy).officialRequestId]);
+ assert.deepEqual(planner.terminalReady(),[{official_request_id:make('d',legacy).officialRequestId}]);
+ const seen=[];
+ const result=await pollOnce(planner,{call:async(tool,args)=>{
+  if(tool==='request_workflow_list')return {requests:[row,make('c',legacy)],nextCursor:null};
+  seen.push([args.officialRequestId,args.status]);return args;
+ }});
+ assert.equal(result.failed,2);
+ assert.deepEqual(seen,[[row.officialRequestId,'failed'],[make('d',legacy).officialRequestId,'completed'],[make('b',legacy).officialRequestId,'failed']]);
+ assert.deepEqual({...planner.db.prepare("SELECT state,reason FROM workflow_runs WHERE official_request_id=?").get(make('b',legacy).officialRequestId)},
+  {state:'failed',reason:'WORKFLOW_TTS_VOICE_NPC_BINDING_RETIRED'});
+ assert.equal(planner.db.prepare("SELECT state FROM workflow_runs WHERE official_request_id=?").get(make('c',legacy).officialRequestId).state,'planned');
+ assert.throws(()=>buildPlan(row),/WORKFLOW_TTS_VOICE_NPC_BINDING_RETIRED/);
+ assert.equal(buildPlan(row,{historical:true}).tasks[0].key,ttsTask[ttsVoiceType]);
+});

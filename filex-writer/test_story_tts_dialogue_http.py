@@ -73,11 +73,17 @@ class DialogueFixture(UnifiedFixture):
         from test_workflow_audio_http import audio
         voice_input={'officialRequestId':voice_id,'taskId':'workflow.task.'+digest([voice_id,'tts_voice_generate']),
                      'projectId':'binari','payloadSha256':'a'*64,'title':'Fixture voice',
-                     'npcId':'npc.original-design' if reused else npc,
                      'referenceText':reference_text,'performanceText':'[gentle] '+reference_text,
-                     'voiceDirection':'Warm voice','language':'ko','planningSha256':'b'*64}
+                     'voiceDirection':'Warm voice','language':'ko'}
         store.tts_voice_publish({'binding':voice_input,'artifact':audio(source_wav)})
-        voice_raw=(self.data/'tts'/voice_id/'metadata.json').read_bytes()
+        voice_path=self.data/'tts'/voice_id/'metadata.json'
+        if reused:
+            # Replay the layout of an old, already-published NPC-bound reference.
+            raw=canonical({**json.loads(voice_path.read_bytes()),'npcId':'npc.original-design','planningSha256':'b'*64})
+            store.store.write(voice_path,raw)
+            entries=store._catalog('tts')['entries'];entries[voice_id]['sha256']=sha(raw)
+            store._save_index('tts',entries)
+        voice_raw=voice_path.read_bytes()
         story_path='canonical-files/binari/cinematics/stories/'+story_id+'/metadata.json'
         published=lambda v:canonical(v)+b'\n'
         files={

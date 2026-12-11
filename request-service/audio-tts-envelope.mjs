@@ -32,7 +32,7 @@ const object=properties=>({type:'object',additionalProperties:false,required:Obj
 const pinSchema=object({id:{type:'string',pattern:publishedId},sha256:SHA});
 const schema=(type,properties)=>object({schemaVersion:{const:ttsSchema[type]},projectId:{const:'binari'},...properties});
 export const ttsPayload={
- [ttsVoiceType]:schema(ttsVoiceType,{npcId:ID,label:{type:'string',minLength:1,maxLength:160},voiceDirection:{type:'string',minLength:1,maxLength:3200}}),
+ [ttsVoiceType]:schema(ttsVoiceType,{label:{type:'string',minLength:1,maxLength:160},voiceDirection:{type:'string',minLength:1,maxLength:3200}}),
  [ttsDialogueType]:{oneOf:[
   schema(ttsDialogueType,{actorId:{type:'string',pattern:publishedId},npcId:ID,story:pinSchema,lineId:ID,lineTextSha256:SHA,voice:pinSchema}),
   schema(ttsDialogueType,{actorId:{type:'string',pattern:publishedId},npcId:ID,story:pinSchema,lineId:ID,lineTextSha256:SHA,voice:pinSchema,performanceRequest:{type:'string',minLength:1,maxLength:3200}}),
@@ -42,7 +42,7 @@ export const ttsPayload={
 export function validateTts(v,project,type){
  const wire=type===ttsDialogueType?ttsPayload[type].oneOf[v?.mode==='direct'?2:Object.hasOwn(v??{},'performanceRequest')?1:0]:ttsPayload[type];
  if(!wire||!exact(v,wire.required)||v.projectId!==project||project!=='binari'||v.schemaVersion!==ttsSchema[type]||
-  !(type===ttsVoiceType?matches(v.npcId,idPattern)&&text(v.label,160)&&text(v.voiceDirection,3200):
+  !(type===ttsVoiceType?text(v.label,160)&&text(v.voiceDirection,3200):
    matches(v.actorId,publishedId)&&matches(v.npcId,idPattern)&&pin(v.voice)&&(v.mode==='direct'?
     text(v.text,3200)&&/[가-힣]/u.test(v.text)&&!/[\[\]\r\n\t]/u.test(v.text)&&directDirection(v.direction,v.text):
     matches(v.lineId,idPattern)&&pin(v.story)&&matches(v.lineTextSha256,shaPattern)&&(!Object.hasOwn(v,'performanceRequest')||text(v.performanceRequest,3200)))))

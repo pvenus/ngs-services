@@ -20,9 +20,10 @@ from .workflow_audio_effect import decode_pcm,REJECT,UNKNOWN
 PATH='/v1/audio/ownership/workflow-tts/voice'
 READ=PATH+'/read'
 WRITER='/v1/workflow/audio-tts/voice'
-ID=r'[A-Za-z0-9][A-Za-z0-9._-]{0,119}'
 KIND='audio.tts.voice.generate'
 KEY='tts_voice_generate'
+ID=r'[A-Za-z0-9][A-Za-z0-9._-]{0,119}'
+
 SCHEMA='ngs.audio-tts-voice.v1'
 CAP='workflow.audio-tts-voice-write.v1'
 SAMPLE='쉿, 잠깐. 저 문 너머에서 들었느냐? … 괜찮다. 내 손을 잡아라. 내가 먼저 가마.'
@@ -72,8 +73,8 @@ def performance_fields(v):
     return {'referenceText':spoken,'performanceText':tagged}
 
 class AudioTtsVoice:
-    def __init__(self,verifier,writer_factory,npc_reader):
-        self.verifier,self.writer_factory,self.npc_reader=verifier,writer_factory,npc_reader
+    def __init__(self,verifier,writer_factory):
+        self.verifier,self.writer_factory=verifier,writer_factory
 
     def capability(self):
         with self.verifier.snapshot():pass
@@ -97,47 +98,21 @@ class AudioTtsVoice:
                     c['taskId'],KEY,KIND,c['claimStamp'])).fetchone()
             need(row is not None and 0<=row['registered_at']<=c['claimStamp'])
         p=json.loads(row['payload'])
-        need(type(p) is dict and set(p)=={'schemaVersion','projectId','npcId','label','voiceDirection'}
-             and p['schemaVersion']==SCHEMA and p['projectId']=='binari' and isinstance(p['npcId'],str)
-             and re.fullmatch(ID,p['npcId']) and valid_text(p['label'],160)
+        need(type(p) is dict and set(p)=={'schemaVersion','projectId','label','voiceDirection'}
+             and p['schemaVersion']==SCHEMA and p['projectId']=='binari' and valid_text(p['label'],160)
              and valid_text(p['voiceDirection'],3200) and canonical(p).decode()==row['payload'] and digest(p)==c['payloadSha256'])
         return {**{k:c[k] for k in ('officialRequestId','taskId','projectId','payloadSha256')},
-                'title':p['label'],'npcId':p['npcId'],'voiceDirection':p['voiceDirection'],'referenceText':SAMPLE,'language':'ko'}
-
-    def planning(self,npc_id):
-        rows=[row for row in self.npc_reader()['characters'] if row.get('id')==npc_id]
-        need(len(rows)==1)
-        npc=rows[0]
-        sections=[row for row in npc.get('planningCategories',[]) if row.get('lifecycleState')!='deleted'
-                  and isinstance(row.get('content'),str) and row['content'].strip()]
-        need(bool(sections))
-        # Prioritise the current overview / identity; omit visual-only pose prompts
-        # unless no other usable planning remains.
-        relevant=[r for r in sections if not str(r.get('planningRole','')).startswith('portrait.')]
-        focus=sorted(relevant or sections,key=lambda r:r.get('planningRole')!='overview')
-        def bounded(value, limit):
-            clean=re.sub(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]', ' ',value).strip()
-            return clean.encode('utf-8')[:limit].decode('utf-8','ignore').strip()
-        lines=[]
-        for key,label in [('name','이름'),('role','역할'),('occupation','직업'),('behavior','행동'),('publicFace','겉모습')]:
-            if isinstance(npc.get(key),str) and (value:=bounded(npc[key],500)):lines.append(label+': '+value)
-        lines.extend(bounded(str(r.get('name','')),160)+'\n'+bounded(r['content'],3600) for r in focus[:8])
-        excerpt=bounded('\n\n'.join(lines),7600)
-        return excerpt,digest({'id':npc_id,'excerpt':excerpt})
+                'title':p['label'],'voiceDirection':p['voiceDirection'],'referenceText':SAMPLE,'language':'ko'}
 
     def read(self,body):
         need(type(body) is dict and set(body)=={'claim'})
         binding=self.selected(body['claim'])
-        excerpt,sha=self.planning(binding['npcId'])
-        return {'npcId':binding['npcId'],'planning':excerpt,'planningSha256':sha}
+        return {k:binding[k] for k in ('title','voiceDirection','referenceText')}
 
     def publish(self,body,started):
-        need(type(body) is dict and set(body)=={'claim','artifact','planningSha256','performance'})
+        need(type(body) is dict and set(body)=={'claim','artifact','performance'})
         c,a=body['claim'],body['artifact'];binding=self.selected(c)
-        _,current=self.planning(binding['npcId'])
-        need(body['planningSha256']==current)
         binding.update(performance_fields(body['performance']))
-        binding['planningSha256']=current
         _,hz,align,frames=decode_pcm(a)
         need(align==2 and .25<=frames/hz<=60)
         expected={'ok':True,'resultRef':'canonical-files/binari/tts/'+c['officialRequestId']+'/metadata.json'}

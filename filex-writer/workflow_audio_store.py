@@ -814,9 +814,9 @@ class AudioResult:
     def tts_voice_publish(self,value):
         require(type(value) is dict and set(value)=={'binding','artifact'})
         b,a=value['binding'],value['artifact']
-        require(type(b) is dict and set(b)=={'officialRequestId','taskId','projectId','payloadSha256','title','voiceDirection','referenceText','performanceText','language','npcId','planningSha256'}
+        require(type(b) is dict and set(b)=={'officialRequestId','taskId','projectId','payloadSha256','title','voiceDirection','referenceText','performanceText','language'}
                 and b['projectId']=='binari' and b['language']=='ko' and match(b['officialRequestId'],OFFICIAL)
-                and match(b['payloadSha256'],SHA) and match(b['planningSha256'],SHA) and match(b['npcId'],CID)
+                and match(b['payloadSha256'],SHA)
                 and b['taskId']=='workflow.task.'+digest([b['officialRequestId'],'tts_voice_generate'])
                 and all(type(b[k]) is str and 0<len(b[k].encode('utf-8'))<=n for k,n in (('title',160),('voiceDirection',3200),('referenceText',1100),('performanceText',1800))))
         cue=re.compile(r"\[[A-Za-z][A-Za-z ,.'-]{0,94}[A-Za-z.]\] ")

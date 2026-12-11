@@ -4826,10 +4826,9 @@
 {
   "id": "audio.tts.voice.generate",
   "workerId": "audio",
-  "description": "고정 대본과 목소리 요청으로 Codex CLI가 대사와 연기 태그를 만들고, 로컬 Drama 3가 합성한다. 실제 발화 대사와 WAV를 PDS에 전달한다.",
+  "description": "Actor나 NPC 없이 음색과 말투를 설계한다. 고정 한국어 예시와 사용자 지시로 Codex CLI가 발화 대본과 지시를 구성하고 로컬 Qwen3-TTS가 기준 WAV를 합성한다. 대본과 WAV는 PDS에 전달한다.",
   "generationKind": "candidate",
   "inputs": [
-    "current selected NPC planning",
     "fictional voice direction",
     "server-owned Korean sample"
   ],
@@ -4852,7 +4851,6 @@
     "authorization": "same-authorized-actor-target-and-action-or-fail"
   },
   "requiredUserFields": [
-    "npcId",
     "label",
     "voiceDirection"
   ],

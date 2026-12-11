@@ -57,10 +57,10 @@ class TtsVoiceFixture(UnifiedFixture):
 import {validateOfficialSubmit,validateVerifiedSpaceSubmit} from './request-service/request-envelope.mjs';
 const [path]=process.argv.slice(1), store=new PlannerStore(path);
 const requestType='audio.tts.voice.generate',officialRequestId='request.official.'+'c'.repeat(64),projectId='binari';
-const payload={projectId,schemaVersion:'ngs.audio-tts-voice.v1',npcId:'npc.seojin-fixture',label:'서진 기준 음성',voiceDirection:'낮고 차분한 중년의 목소리'};
+const payload={projectId,schemaVersion:'ngs.audio-tts-voice.v1',label:'서진 기준 음성',voiceDirection:'낮고 차분한 중년의 목소리'};
 const env={sourceId:'local',idempotencyKey:'seojin-tts-fixture',requestType,payload};
 const accepted=validateOfficialSubmit(env);
-for(const p of [{...payload,provider:'external'},{...payload,referenceUrl:'https://example.com/a.wav'}]){
+for(const p of [{...payload,npcId:'npc.seojin-fixture'},{...payload,actorId:officialRequestId},{...payload,provider:'external'},{...payload,referenceUrl:'https://example.com/a.wav'}]){
  let bad=false;try{validateOfficialSubmit({...env,payload:p})}catch{bad=true}if(!bad)throw Error('unsafe override accepted');
 }
 const hosted=validateVerifiedSpaceSubmit({...env,sourceId:'space'});
@@ -77,11 +77,7 @@ store.close();"""
             return FilexCASTransport({'schemaVersion':'pds-filex-cas.v1','projectId':'binari','enabled':True,
                 'endpoint':self.origin,'tokenFile':str(self.secret/'concept'/'writer_token'),'writerScope':'audio'})
         app=ThreadingHTTPServer(('127.0.0.1',0),Handler)
-        app.workflow_audio_tts_voice=AudioTtsVoice(verifier,bind,lambda:{'characters':[
-          {'id':'npc.seojin-fixture','name':'서진','planningCategories':[
-             {'name':'인물 기획','planningRole':'overview','content':'살아 있는 자를 지킨다.'},
-             {'name':'삭제된 계획','content':'이전 음성','lifecycleState':'deleted'}]},
-          {'id':'npc.other','name':'다른 인물','planningCategories':[{'content':'다른 자료'}]}]})
+        app.workflow_audio_tts_voice=AudioTtsVoice(verifier,bind)
         thread=Thread(target=app.serve_forever,daemon=True);thread.start()
         def stop():app.shutdown();app.server_close();thread.join()
         self.addCleanup(stop)
@@ -100,8 +96,8 @@ const target=nextAudioFromPath(dbPath,{generate:false,ttsVoice:true});
 const pds=audioPorts({transport:options=>requestLocalJson({...options,port:Number(port)})});
 if(!await pds.capabilityTtsVoice())throw Error('missing capability');
 const cues=[{cue:'low calm Korean voice',text:'쉿, 숨을 죽여라.'},{cue:'quiet reassurance',text:'내 손을 놓지 마라.'}];
-const result=await runAudioFromPath({dbPath,...target,pds,composeTts:({voiceDirection,planning})=>{
- if(!voiceDirection.startsWith('낮고')||!planning.includes('살아 있는 자')||planning.includes('이전 음성')||planning.includes('다른 자료'))throw Error('wrong context');
+const result=await runAudioFromPath({dbPath,...target,pds,composeTts:ctx=>{
+ if(Object.keys(ctx).sort().join(',')!=='referenceText,voiceDirection'||!ctx.voiceDirection.startsWith('낮고')||!ctx.referenceText.startsWith('쉿, 잠깐.'))throw Error('wrong context');
  return cues;
 },adapters:{ttsVoice:({text,instruct,language})=>{
  if(language!=='ko'||text!=='쉿, 숨을 죽여라. 내 손을 놓지 마라.'||
@@ -128,6 +124,7 @@ console.log(JSON.stringify(result));"""
         self.assertEqual((meta['ttsKind'],meta['referenceText'],meta['audio']['sha256']),('voice','쉿, 숨을 죽여라. 내 손을 놓지 마라.',sha(raw)))
         self.assertEqual(meta['performanceText'],'[low calm Korean voice] 쉿, 숨을 죽여라. [quiet reassurance] 내 손을 놓지 마라.')
         self.assertNotEqual(meta['referenceText'],SAMPLE)
+        self.assertFalse({'npcId','actorId','planningSha256'}&meta.keys())
         self.assertEqual((root/'audio.wav').read_bytes(),raw)
         self.assertEqual(store._catalog('tts')['entries'],{target['officialRequestId']:{'sha256':sha((root/'metadata.json').read_bytes())}})
         check="import {PlannerStore} from './workflow-planner/planner.mjs';const s=new PlannerStore(process.argv[1]);console.log(JSON.stringify(s.terminalReady()));s.close();"

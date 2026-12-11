@@ -8,7 +8,7 @@ import {actorTypes,actorTask,actorRef,validateActor} from './actor-contract.mjs'
 import {redrawType,redrawTask,redrawKey,redrawRef,validateRedraw} from "./npc-spritesheet-redraw.mjs";
 import {spriteType,spriteTask,spriteFinish,spritePixel,spriteUpscale,spritePrepare,spriteSheet,spriteSheetUpscale,spriteAssemble,spriteDirections,spriteKey,spriteResultRef,validateSprite,spriteUpscaleType,spriteUpscaleKey,validateSpriteUpscale} from './npc-spritesheet-contract.mjs';
 import {npcI2vType,npcI2vKey,npcI2vTask,npcI2vResultRef,validateNpcI2v} from './npc-i2v-contract.mjs';
-import {ttsTypes,ttsSchema,ttsTask,ttsRef,ttsInvalid,validateTts,buildTtsPlan} from './audio-tts-envelope.mjs';
+import {ttsVoiceType,ttsTypes,ttsSchema,ttsTask,ttsRef,ttsInvalid,validateTts,buildTtsPlan} from './audio-tts-envelope.mjs';
 import {npcScaleTypes,npcScaleDirections,canonicalNpcScale} from './npc-animation-scale-envelope.mjs';
 import {productionSchema,productionType,productionGraph,productionRef} from './portrait-production-contract.mjs';
 import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,eightExpansionSchema,sixExpansionSchema,expansionGraph,directionRepairType,validateDirectionRepair,directionRepairGraph} from './portrait-eight-contract.mjs';
@@ -59,6 +59,11 @@ export const exact=(value,keys)=>value!==null&&typeof value==='object'&&!Array.i
 const identity=/^request\.official\.[a-f0-9]{64}$/;
 const ensure=(v,code)=>{if(!v)throw Error(code);};
 
+const retiredTtsVoiceReason='WORKFLOW_TTS_VOICE_NPC_BINDING_RETIRED';
+const isRetiredTtsVoice=row=>row?.requestType===ttsVoiceType&&row.schemaVersion===ttsSchema[ttsVoiceType]&&
+ typeof row.payload?.npcId==='string'&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/u.test(row.payload.npcId);
+const retiredTtsVoiceJson=column=>`CASE WHEN json_valid(${column}) THEN json_type(${column},'$.npcId')='text' ELSE 0 END`;
+
 export function checkRow(row,{historical=false}={}){
  if(row?.requestType===motion2DRequestType&&!historical)throw Error('WORKFLOW_ROW_INVALID');
  const site=exact(row,[...rowKeys,'sourceId','sourceKey'])&&row.sourceId==='space'&&
@@ -87,8 +92,12 @@ export function checkRow(row,{historical=false}={}){
   return body;
  }
  if(ttsTypes.includes(row.requestType)){
-  const body=validateTts(row.payload,row.projectId,row.requestType);
+  const retired=isRetiredTtsVoice(row);
+  const payload=retired?Object.fromEntries(Object.entries(row.payload).filter(([key])=>key!=='npcId')):row.payload;
+  const validated=validateTts(payload,row.projectId,row.requestType);
+  const body=retired?canonical(row.payload):validated;
   ensure(ttsSchema[row.requestType]===row.schemaVersion&&sha(body)===row.payloadSha256,ttsInvalid);
+  if(retired&&!historical)throw Error(retiredTtsVoiceReason);
   return body;
  }
  if(storyTypes.includes(row.requestType)){
@@ -670,7 +679,9 @@ export class PlannerStore{
   try{migrateWorkflowRetryCount(this.db);migrateWorkflowAudioTask(this.db);migrateNpcPortraitReadOwner(this.db);migrateWorkflowRetryPolicy(this.db);migrateWorkflowDependencies(this.db);migrateWorkflowSaveStage(this.db);migrateWorkflowUpscaleLane(this.db);}catch(e){this.db.close();throw e;}
  }
  stage(row){
-  const payload=checkRow(row);  if(assemblyPropTypes.includes(row.requestType)&&!this.#assemblyPropPublish)throw Error(assemblyPropUnavailable);
+  const persistedRetired=isRetiredTtsVoice(row)&&this.db.prepare('SELECT 1 FROM workflow_runs WHERE official_request_id=?').get(row.officialRequestId);
+  const payload=checkRow(row,{historical:Boolean(persistedRetired)});
+  if(assemblyPropTypes.includes(row.requestType)&&!this.#assemblyPropPublish)throw Error(assemblyPropUnavailable);
   if(row.requestType===adaptiveLayerType&&!this.#adaptiveBackgroundResult)throw Error(layerUnavailable);
   if(layerTypes.includes(row.requestType)&&!this.#backgroundLayerPorts)throw Error(layerUnavailable);
   if(propTypes.includes(row.requestType)){
@@ -1088,6 +1099,12 @@ export class PlannerStore{
       AND NOT EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=r.official_request_id AND t.status='running')
     ORDER BY r.registered_at,r.official_request_id`).all(propRegenerateType,namedPortraitType,namedPortraitSchema,productionSchema,'ngs.npc-portrait-add.v3','ngs.npc-portrait-add.v4');
    retired.push(...this.db.prepare(`SELECT r.official_request_id,r.request_type FROM workflow_runs r
+    WHERE r.request_type=? AND r.schema_version=? AND r.state IN ('awaiting_rs','planned') AND r.reason IS NULL
+      AND ${retiredTtsVoiceJson('r.payload')}
+      AND EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=r.official_request_id AND t.status NOT IN ('completed','saving'))
+      AND NOT EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=r.official_request_id AND t.status IN ('running','saving'))
+    ORDER BY r.registered_at,r.official_request_id`).all(ttsVoiceType,ttsSchema[ttsVoiceType]));
+   retired.push(...this.db.prepare(`SELECT r.official_request_id,r.request_type FROM workflow_runs r
     WHERE r.request_type=? AND r.state IN ('awaiting_rs','planned') AND r.reason IS NULL
       AND json_extract(r.payload,'$.v2vItemId') IS NOT NULL
       AND EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=r.official_request_id AND t.task_type=?)
@@ -1105,6 +1122,15 @@ export class PlannerStore{
   }catch(e){this.db.exec('ROLLBACK');throw e;}
  }
  terminalFailureAcknowledged(id,requestType){
+  if(requestType===ttsVoiceType){
+   const retired=this.db.prepare(`UPDATE workflow_runs SET state='failed',reason=?,updated_at=?
+    WHERE official_request_id=? AND request_type=? AND schema_version=? AND state IN ('awaiting_rs','planned')
+      AND reason IS NULL AND ${retiredTtsVoiceJson('payload')}
+      AND EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=workflow_runs.official_request_id AND t.status NOT IN ('completed','saving'))
+      AND NOT EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=workflow_runs.official_request_id AND t.status IN ('running','saving'))`)
+   .run(retiredTtsVoiceReason,Date.now(),id,requestType,ttsSchema[ttsVoiceType]).changes;
+   if(retired)return retired;
+  }
   if(requestType===spriteType){
    const retired=this.db.prepare(`UPDATE workflow_runs SET state='failed',reason='WORKFLOW_NPC_SPRITESHEET_AUTOMATIC_SCALE_RETIRED',updated_at=?
     WHERE official_request_id=? AND request_type=? AND state IN ('awaiting_rs','planned') AND reason IS NULL
@@ -1154,7 +1180,7 @@ export async function pollOnce(store,rs){
    for(const row of page.requests){
     try{staged+=Number(store.stage(row));}
     catch(e){
-     if([propRegenerateRetired,retiredNamedReason,retiredLayerCreateReason].includes(e.message)){
+     if([propRegenerateRetired,retiredNamedReason,retiredLayerCreateReason,retiredTtsVoiceReason].includes(e.message)){
       // A legacy RS registration without a persisted run is terminal; do not plan it.
       const id=row.officialRequestId,status='failed';
       try{

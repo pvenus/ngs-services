@@ -606,10 +606,7 @@ def serve(storage_root: Path, host: str, port: int):
         from .workflow_audio_tts import AudioTtsVoice,AudioTtsDialogue
         from .filex_read import FilexRead
         if tts_voice:
-            from .filex_npc_authority import FilexCurrentNPC
-            source=app.domains.npcs
-            if not isinstance(source,FilexCurrentNPC):raise ValueError('WORKFLOW_TTS_FILEX_NPC_REQUIRED')
-            server.workflow_audio_tts_voice=AudioTtsVoice(planner,lambda:writer('audio'),source.current_planning_document)
+            server.workflow_audio_tts_voice=AudioTtsVoice(planner,lambda:writer('audio'))
         if tts_dialogue:
             server.workflow_audio_tts_dialogue=AudioTtsDialogue(planner,lambda:writer('audio'),FilexRead)
     planning_add=os.environ.get('PDS_WORKFLOW_NPC_PLANNING_ADD','0')

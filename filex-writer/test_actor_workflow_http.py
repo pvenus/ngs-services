@@ -32,8 +32,20 @@ class ActorWorkflowFixture(UnifiedFixture):
     def test_create_stale_update_and_independent_readback(self):
         db=self.root/'actor-planner.sqlite'
         worker_root=Path(os.environ['NGS_ACTOR_E2E_WORKERS']) if os.environ.get('NGS_ACTOR_E2E_WORKERS') else None
+        from concept_store import ConceptStore
+        from test_workflow_audio_http import audio, wav
+        from workflow_audio_store import AudioResult, digest, sha
+        voice_id=OID('9');voice_wav=wav(.5)
+        voice_store=AudioResult(ConceptStore(self.data/'concept'),self.data/'audio',
+                                split={n:self.data/n for n in ('bgm','effect','tts')})
+        voice_store.migrate_layout()
+        voice={'officialRequestId':voice_id,'taskId':'workflow.task.'+digest([voice_id,'tts_voice_generate']),
+               'projectId':'binari','payloadSha256':'a'*64,'title':'독립 음색','voiceDirection':'자연스럽게',
+               'referenceText':'이리 와.','performanceText':'[gentle] 이리 와.','language':'ko'}
+        voice_store.tts_voice_publish({'binding':voice,'artifact':audio(voice_wav)})
+        self.assertNotIn('npcId',json.loads((self.data/'tts'/voice_id/'metadata.json').read_bytes()))
         npc='npc.seojin';path=f'npcs/{npc}/spritesheets/{OID("f")}/se/pixel/frames'
-        settings={'name':'서진','npcId':npc,'tts':None,'motions':[{'key':'run','framePercent':30,'durationMs':1250,'variants':{lane:{k:None if k!='e' else {'folderPath':path} for k in DIRECTIONS} for lane in ('pixel','quarter')}}]}
+        settings={'name':'서진','npcId':npc,'tts':{'id':voice_id,'sha256':sha(voice_wav)},'motions':[{'key':'run','framePercent':30,'durationMs':1250,'variants':{lane:{k:None if k!='e' else {'folderPath':path} for k in DIRECTIONS} for lane in ('pixel','quarter')}}]}
         create={'schemaVersion':'ngs.actor-generate.v1','projectId':'binari','settings':settings,'intent':'달리는 Actor 구성'}
         def stage(char,p,kind='actor.generate',claim=True):
             return json.loads(subprocess.check_output(['node','--input-type=module','-e',SCRIPT,str(db),OID(char),
