@@ -73,7 +73,7 @@ class DialogueFixture(UnifiedFixture):
         from test_workflow_audio_http import audio
         voice_input={'officialRequestId':voice_id,'taskId':'workflow.task.'+digest([voice_id,'tts_voice_generate']),
                      'projectId':'binari','payloadSha256':'a'*64,'title':'Fixture voice',
-                     'referenceText':reference_text,'performanceText':'[gentle] '+reference_text,
+                     'referenceText':reference_text,
                      'voiceDirection':'Warm voice','language':'ko'}
         store.tts_voice_publish({'binding':voice_input,'artifact':audio(source_wav)})
         voice_path=self.data/'tts'/voice_id/'metadata.json'

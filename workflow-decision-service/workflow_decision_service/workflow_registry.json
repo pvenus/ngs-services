@@ -4826,14 +4826,14 @@
 {
   "id": "audio.tts.voice.generate",
   "workerId": "audio",
-  "description": "Actor나 NPC 없이 음색과 말투를 설계한다. 고정 한국어 예시와 사용자 지시로 Codex CLI가 발화 대본과 지시를 구성하고 로컬 Qwen3-TTS가 기준 WAV를 합성한다. 대본과 WAV는 PDS에 전달한다.",
+  "description": "사용자가 입력한 샘플 대사를 글자와 문장부호 그대로 Qwen3-TTS VoiceDesign에 전달한다. 기본 음색과 선택 말투를 합친 지시를 사용해 기준 WAV와 원문을 PDS에 게시한다.",
   "generationKind": "candidate",
   "inputs": [
     "fictional voice direction",
-    "server-owned Korean sample"
+    "required caller-supplied literal Korean sample transcript"
   ],
   "outputs": [
-    "immutable Korean voice reference WAV and actual transcript with acting cues"
+    "immutable Korean voice reference WAV and literal submitted transcript"
   ],
   "dependsOn": [],
   "requires": [],
@@ -4841,7 +4841,7 @@
     "audio.tts.voice"
   ],
   "selectable": true,
-  "modelCalls": 2,
+  "modelCalls": 1,
   "candidateCount": 1,
   "outputPolicy": {
     "kind": "single-result",
@@ -4852,6 +4852,7 @@
   },
   "requiredUserFields": [
     "label",
+    "referenceText",
     "voiceDirection"
   ],
   "requestRequirements": {

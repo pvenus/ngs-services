@@ -26,7 +26,6 @@ ID=r'[A-Za-z0-9][A-Za-z0-9._-]{0,119}'
 
 SCHEMA='ngs.audio-tts-voice.v1'
 CAP='workflow.audio-tts-voice-write.v1'
-SAMPLE='쉿, 잠깐. 저 문 너머에서 들었느냐? … 괜찮다. 내 손을 잡아라. 내가 먼저 가마.'
 
 DRAMA_REVISION='2b0c8028998533972e77359cce56b8bf1c5d6d4a'
 QWEN_CONFIG_SHA='b91c47798e77e259e6b86987e48d7a5eca8e703205e00afb63fe08ec5251f983'
@@ -62,16 +61,6 @@ def valid_text(v,limit):
     return (type(v) is str and 0<len(v.encode('utf-8'))<=limit and v==v.strip()
             and unicodedata.normalize('NFC',v)==v and not any(ord(c) in (*range(0,9),11,12,*range(14,32),127) for c in v))
 
-CUE=re.compile(r"\[[A-Za-z][A-Za-z ,.'-]{0,94}[A-Za-z.]\] ")
-SPEECH=re.compile(r"[가-힣0-9 .,?!…·’'“”„「」]+")
-def performance_fields(v):
-    need(type(v) is dict and set(v)=={'spokenText','taggedText'} and valid_text(v.get('spokenText'),1100)
-         and valid_text(v.get('taggedText'),1800))
-    spoken,tagged=v['spokenText'],v['taggedText']
-    need(SPEECH.fullmatch(spoken) and re.search('[가-힣]',spoken) and CUE.match(tagged)
-         and 1<=len(CUE.findall(tagged))<=6 and CUE.sub('',tagged)==spoken)
-    return {'referenceText':spoken,'performanceText':tagged}
-
 class AudioTtsVoice:
     def __init__(self,verifier,writer_factory):
         self.verifier,self.writer_factory=verifier,writer_factory
@@ -98,11 +87,12 @@ class AudioTtsVoice:
                     c['taskId'],KEY,KIND,c['claimStamp'])).fetchone()
             need(row is not None and 0<=row['registered_at']<=c['claimStamp'])
         p=json.loads(row['payload'])
-        need(type(p) is dict and set(p)=={'schemaVersion','projectId','label','voiceDirection'}
+        need(type(p) is dict and set(p)=={'schemaVersion','projectId','label','referenceText','voiceDirection'}
              and p['schemaVersion']==SCHEMA and p['projectId']=='binari' and valid_text(p['label'],160)
+             and valid_text(p['referenceText'],1100) and re.search('[가-힣]',p['referenceText'])
              and valid_text(p['voiceDirection'],3200) and canonical(p).decode()==row['payload'] and digest(p)==c['payloadSha256'])
         return {**{k:c[k] for k in ('officialRequestId','taskId','projectId','payloadSha256')},
-                'title':p['label'],'voiceDirection':p['voiceDirection'],'referenceText':SAMPLE,'language':'ko'}
+                'title':p['label'],'voiceDirection':p['voiceDirection'],'referenceText':p['referenceText'],'language':'ko'}
 
     def read(self,body):
         need(type(body) is dict and set(body)=={'claim'})
@@ -110,9 +100,8 @@ class AudioTtsVoice:
         return {k:binding[k] for k in ('title','voiceDirection','referenceText')}
 
     def publish(self,body,started):
-        need(type(body) is dict and set(body)=={'claim','artifact','performance'})
+        need(type(body) is dict and set(body)=={'claim','artifact'})
         c,a=body['claim'],body['artifact'];binding=self.selected(c)
-        binding.update(performance_fields(body['performance']))
         _,hz,align,frames=decode_pcm(a)
         need(align==2 and .25<=frames/hz<=60)
         expected={'ok':True,'resultRef':'canonical-files/binari/tts/'+c['officialRequestId']+'/metadata.json'}

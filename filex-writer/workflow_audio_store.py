@@ -814,15 +814,14 @@ class AudioResult:
     def tts_voice_publish(self,value):
         require(type(value) is dict and set(value)=={'binding','artifact'})
         b,a=value['binding'],value['artifact']
-        require(type(b) is dict and set(b)=={'officialRequestId','taskId','projectId','payloadSha256','title','voiceDirection','referenceText','performanceText','language'}
+        require(type(b) is dict and set(b)=={'officialRequestId','taskId','projectId','payloadSha256','title','voiceDirection','referenceText','language'}
                 and b['projectId']=='binari' and b['language']=='ko' and match(b['officialRequestId'],OFFICIAL)
                 and match(b['payloadSha256'],SHA)
                 and b['taskId']=='workflow.task.'+digest([b['officialRequestId'],'tts_voice_generate'])
-                and all(type(b[k]) is str and 0<len(b[k].encode('utf-8'))<=n for k,n in (('title',160),('voiceDirection',3200),('referenceText',1100),('performanceText',1800))))
-        cue=re.compile(r"\[[A-Za-z][A-Za-z ,.'-]{0,94}[A-Za-z.]\] ")
-        require(cue.match(b['performanceText']) and 1<=len(cue.findall(b['performanceText']))<=6
-                and cue.sub('',b['performanceText'])==b['referenceText']
-                and re.fullmatch(r"[가-힣0-9 .,?!…·’'“”„「」]+",b['referenceText']) and re.search('[가-힣]',b['referenceText']))
+                and all(type(b[k]) is str and 0<len(b[k].encode('utf-8'))<=n and b[k].strip()==b[k]
+                        and not re.search(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]",b[k])
+                        for k,n in (('title',160),('voiceDirection',3200),('referenceText',1100)))
+                and re.search('[가-힣]',b['referenceText']))
         require(type(a) is dict and set(a)=={'mimeType','sha256','bytes','base64'} and type(a['bytes']) is int and a['bytes']<=EFFECT_LIMIT)
         raw,info=wav_artifact(a,None,tts=True)
         meta={'schemaVersion':'ngs.audio-tts-voice-result.v1','kind':'tts','ttsKind':'voice',**b,'audio':{'path':'audio.wav',**info}}

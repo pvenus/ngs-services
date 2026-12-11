@@ -96,12 +96,12 @@ test('retire pre-design voice requests without moving existing active or complet
  const planner=new PlannerStore(join(dir,'planner.sqlite'));
  t.after(()=>planner.close());
  const schemaVersion='ngs.audio-tts-voice.v1',projectId='binari',requestType=ttsVoiceType;
- const valid={projectId,schemaVersion,label:'명선',voiceDirection:'쇤 목소리'};
- const legacy={...valid,npcId:'npc.myeongseon'};
+ const legacy={projectId,schemaVersion,label:'명선',voiceDirection:'쇤 목소리'};
+ const valid={...legacy,referenceText:'그래, 왔구나.'};
  const make=(digit,payload)=>({officialRequestId:'request.official.'+digit.repeat(64),projectId,requestType,schemaVersion,
   payload,payloadSha256:sha(canonical(payload)),registeredAt:1,status:'registered'});
  const row=make('a',legacy);
- assert.throws(()=>planner.stage(row),/WORKFLOW_TTS_VOICE_NPC_BINDING_RETIRED/);
+ assert.throws(()=>planner.stage(row),/WORKFLOW_TTS_VOICE_SAMPLE_REQUIRED/);
  for(const [ch,state] of [['b','queued'],['c','running'],['d','completed']]){
   const r=make(ch,valid);
   planner.stage(r);planner.acknowledge(r.officialRequestId);
@@ -122,8 +122,8 @@ test('retire pre-design voice requests without moving existing active or complet
  assert.equal(result.failed,2);
  assert.deepEqual(seen,[[row.officialRequestId,'failed'],[make('d',legacy).officialRequestId,'completed'],[make('b',legacy).officialRequestId,'failed']]);
  assert.deepEqual({...planner.db.prepare("SELECT state,reason FROM workflow_runs WHERE official_request_id=?").get(make('b',legacy).officialRequestId)},
-  {state:'failed',reason:'WORKFLOW_TTS_VOICE_NPC_BINDING_RETIRED'});
+  {state:'failed',reason:'WORKFLOW_TTS_VOICE_SAMPLE_REQUIRED'});
  assert.equal(planner.db.prepare("SELECT state FROM workflow_runs WHERE official_request_id=?").get(make('c',legacy).officialRequestId).state,'planned');
- assert.throws(()=>buildPlan(row),/WORKFLOW_TTS_VOICE_NPC_BINDING_RETIRED/);
+ assert.throws(()=>buildPlan(row),/WORKFLOW_TTS_VOICE_SAMPLE_REQUIRED/);
  assert.equal(buildPlan(row,{historical:true}).tasks[0].key,ttsTask[ttsVoiceType]);
 });

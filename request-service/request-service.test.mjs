@@ -1212,7 +1212,7 @@ test('Local TTS voice admission is readiness-gated, with exact list and planner 
  const {directory}=folder(t);let available=false;
  const {submit,list,workflow,rpc}=await listener(t,directory,{ttsVoiceReadiness:()=>available});
  const requestType='audio.tts.voice.generate',payload={schemaVersion:'ngs.audio-tts-voice.v1',projectId:'binari',
-  label:'서진 기준 음성',voiceDirection:'낮고 절제된 중년 남성 목소리'};
+  label:'서진 기준 음성',referenceText:'내가 먼저 가마.',voiceDirection:'낮고 절제된 중년 남성 목소리'};
  const request={sourceId:'local',requestType,idempotencyKey:'voice-test',payload};
  const advertised=async()=>((await rpc('tools/list',{})).result.tools.find(x=>x.name==='request_submit').inputSchema.properties.requestType.enum.includes(requestType));
  assert.equal(await advertised(),false);

@@ -319,7 +319,7 @@ test('owner-refetched Space map and assembly tickets use exact Local contracts a
 
 test('a verified Viewer/Space TTS receipt enters the same planner only when the voice worker contract is ready',async t=>{
  const queueId='space-tts-fixture',kind='audio.tts.voice.generate';
- const payload={schemaVersion:'ngs.audio-tts-voice.v1',projectId:'binari',label:'기준 목소리',voiceDirection:'침착한 중년.'};
+ const payload={schemaVersion:'ngs.audio-tts-voice.v1',projectId:'binari',label:'기준 목소리',referenceText:'내가 먼저 가마.',voiceDirection:'침착한 중년.'};
  let ready=false,source=spaceQueue(queueId,kind,payload);
  const {call}=await fixture(t,async()=>source,{ttsVoiceReadiness:()=>ready});
  assert.equal((await call(toolSubmit,{queueId})).error,'NGS_AUDIO_TTS_UNAVAILABLE');

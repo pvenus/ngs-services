@@ -9,7 +9,7 @@ from urllib.error import HTTPError
 from concept_store import ConceptStore
 from project_data_service.filex_cas_transport import FilexCASTransport
 from project_data_service.http_server import Handler
-from project_data_service.workflow_audio_tts import AudioTtsVoice,PATH,CAP,SAMPLE,DRAMA_REVISION,QWEN_CONFIG_SHA,voice_enabled,dialogue_enabled
+from project_data_service.workflow_audio_tts import AudioTtsVoice,PATH,CAP,DRAMA_REVISION,QWEN_CONFIG_SHA,voice_enabled,dialogue_enabled
 from project_data_service.workflow_delete_claim import PrivatePlannerClaim
 from test_scope_registry import UnifiedFixture
 from test_workflow_audio_http import wav
@@ -57,7 +57,7 @@ class TtsVoiceFixture(UnifiedFixture):
 import {validateOfficialSubmit,validateVerifiedSpaceSubmit} from './request-service/request-envelope.mjs';
 const [path]=process.argv.slice(1), store=new PlannerStore(path);
 const requestType='audio.tts.voice.generate',officialRequestId='request.official.'+'c'.repeat(64),projectId='binari';
-const payload={projectId,schemaVersion:'ngs.audio-tts-voice.v1',label:'서진 기준 음성',voiceDirection:'낮고 차분한 중년의 목소리'};
+const payload={projectId,schemaVersion:'ngs.audio-tts-voice.v1',label:'서진 기준 음성',referenceText:'쉿, 숨을 죽여라.\\n내 손을 놓지 마라!',voiceDirection:'낮고 차분한 중년의 목소리'};
 const env={sourceId:'local',idempotencyKey:'seojin-tts-fixture',requestType,payload};
 const accepted=validateOfficialSubmit(env);
 for(const p of [{...payload,npcId:'npc.seojin-fixture'},{...payload,actorId:officialRequestId},{...payload,provider:'external'},{...payload,referenceUrl:'https://example.com/a.wav'}]){
@@ -95,13 +95,9 @@ if(nextAudioFromPath(dbPath,{generate:false})!==null)throw Error('ordinary audio
 const target=nextAudioFromPath(dbPath,{generate:false,ttsVoice:true});
 const pds=audioPorts({transport:options=>requestLocalJson({...options,port:Number(port)})});
 if(!await pds.capabilityTtsVoice())throw Error('missing capability');
-const cues=[{cue:'low calm Korean voice',text:'쉿, 숨을 죽여라.'},{cue:'quiet reassurance',text:'내 손을 놓지 마라.'}];
-const result=await runAudioFromPath({dbPath,...target,pds,composeTts:ctx=>{
- if(Object.keys(ctx).sort().join(',')!=='referenceText,voiceDirection'||!ctx.voiceDirection.startsWith('낮고')||!ctx.referenceText.startsWith('쉿, 잠깐.'))throw Error('wrong context');
- return cues;
-},adapters:{ttsVoice:({text,instruct,language})=>{
- if(language!=='ko'||text!=='쉿, 숨을 죽여라. 내 손을 놓지 마라.'||
-  !instruct.includes('low calm Korean voice')||!instruct.includes('낮고 차분한 중년의 목소리'))throw Error('wrong Qwen input');
+const result=await runAudioFromPath({dbPath,...target,pds,adapters:{ttsVoice:({text,instruct,language})=>{
+ if(language!=='ko'||text!=='쉿, 숨을 죽여라.\\n내 손을 놓지 마라!'||
+  instruct!=='낮고 차분한 중년의 목소리')throw Error('wrong Qwen input');
  if(mode==='oom')throw Error('AUDIO_TTS_MEMORY_EXHAUSTED');
  return {wav:readFileSync(fixture)};
 }}});
@@ -121,9 +117,8 @@ console.log(JSON.stringify(result));"""
         with sqlite3.connect(db) as conn:
             self.assertEqual(conn.execute('select status,result_ref,save_started_at from workflow_tasks').fetchone(),('completed',expected,None))
         meta=json.loads((root/'metadata.json').read_bytes())
-        self.assertEqual((meta['ttsKind'],meta['referenceText'],meta['audio']['sha256']),('voice','쉿, 숨을 죽여라. 내 손을 놓지 마라.',sha(raw)))
-        self.assertEqual(meta['performanceText'],'[low calm Korean voice] 쉿, 숨을 죽여라. [quiet reassurance] 내 손을 놓지 마라.')
-        self.assertNotEqual(meta['referenceText'],SAMPLE)
+        self.assertEqual((meta['ttsKind'],meta['referenceText'],meta['audio']['sha256']),('voice','쉿, 숨을 죽여라.\n내 손을 놓지 마라!',sha(raw)))
+        self.assertNotIn('performanceText',meta)
         self.assertFalse({'npcId','actorId','planningSha256'}&meta.keys())
         self.assertEqual((root/'audio.wav').read_bytes(),raw)
         self.assertEqual(store._catalog('tts')['entries'],{target['officialRequestId']:{'sha256':sha((root/'metadata.json').read_bytes())}})

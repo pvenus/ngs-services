@@ -59,10 +59,10 @@ export const exact=(value,keys)=>value!==null&&typeof value==='object'&&!Array.i
 const identity=/^request\.official\.[a-f0-9]{64}$/;
 const ensure=(v,code)=>{if(!v)throw Error(code);};
 
-const retiredTtsVoiceReason='WORKFLOW_TTS_VOICE_NPC_BINDING_RETIRED';
+const retiredTtsVoiceReason='WORKFLOW_TTS_VOICE_SAMPLE_REQUIRED';
 const isRetiredTtsVoice=row=>row?.requestType===ttsVoiceType&&row.schemaVersion===ttsSchema[ttsVoiceType]&&
- typeof row.payload?.npcId==='string'&&/^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$/u.test(row.payload.npcId);
-const retiredTtsVoiceJson=column=>`CASE WHEN json_valid(${column}) THEN json_type(${column},'$.npcId')='text' ELSE 0 END`;
+ row.payload&&(!Object.hasOwn(row.payload,'referenceText')||Object.hasOwn(row.payload,'npcId'));
+const retiredTtsVoiceJson=column=>`CASE WHEN json_valid(${column}) THEN (json_type(${column},'$.referenceText') IS NULL OR json_type(${column},'$.npcId') IS NOT NULL) ELSE 0 END`;
 
 export function checkRow(row,{historical=false}={}){
  if(row?.requestType===motion2DRequestType&&!historical)throw Error('WORKFLOW_ROW_INVALID');
@@ -93,9 +93,7 @@ export function checkRow(row,{historical=false}={}){
  }
  if(ttsTypes.includes(row.requestType)){
   const retired=isRetiredTtsVoice(row);
-  const payload=retired?Object.fromEntries(Object.entries(row.payload).filter(([key])=>key!=='npcId')):row.payload;
-  const validated=validateTts(payload,row.projectId,row.requestType);
-  const body=retired?canonical(row.payload):validated;
+  const body=retired?canonical(row.payload):validateTts(row.payload,row.projectId,row.requestType);
   ensure(ttsSchema[row.requestType]===row.schemaVersion&&sha(body)===row.payloadSha256,ttsInvalid);
   if(retired&&!historical)throw Error(retiredTtsVoiceReason);
   return body;
