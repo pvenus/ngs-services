@@ -597,17 +597,21 @@ def serve(storage_root: Path, host: str, port: int):
         server.workflow_audio_separate=WorkflowAudioSeparate(app.concept,planner,writer_factory=lambda:writer('audio'))
         from .workflow_audio_effect import AudioEffect
         server.workflow_audio_effect=AudioEffect(planner,lambda:writer('audio'))
-    from .workflow_audio_tts import voice_enabled
-    if voice_enabled(os.environ.get('PDS_WORKFLOW_TTS_VOICE','auto'),bgm=='1'):
+    from .workflow_audio_tts import voice_enabled,dialogue_enabled
+    tts_voice=voice_enabled(os.environ.get('PDS_WORKFLOW_TTS_VOICE','auto'),bgm=='1')
+    tts_dialogue=dialogue_enabled(os.environ.get('PDS_WORKFLOW_TTS_DIALOGUE','auto'),bgm=='1')
+    if tts_voice or tts_dialogue:
         if not hasattr(server,'workflow_delete'):raise ValueError('WORKFLOW_TTS_PLANNER_PIN_REQUIRED')
         from .filex_writer_binding import writer
         from .workflow_audio_tts import AudioTtsVoice,AudioTtsDialogue
         from .filex_read import FilexRead
-        from .filex_npc_authority import FilexCurrentNPC
-        source=app.domains.npcs
-        if not isinstance(source,FilexCurrentNPC):raise ValueError('WORKFLOW_TTS_FILEX_NPC_REQUIRED')
-        server.workflow_audio_tts_voice=AudioTtsVoice(planner,lambda:writer('audio'),source.current_planning_document)
-        server.workflow_audio_tts_dialogue=AudioTtsDialogue(planner,lambda:writer('audio'),FilexRead)
+        if tts_voice:
+            from .filex_npc_authority import FilexCurrentNPC
+            source=app.domains.npcs
+            if not isinstance(source,FilexCurrentNPC):raise ValueError('WORKFLOW_TTS_FILEX_NPC_REQUIRED')
+            server.workflow_audio_tts_voice=AudioTtsVoice(planner,lambda:writer('audio'),source.current_planning_document)
+        if tts_dialogue:
+            server.workflow_audio_tts_dialogue=AudioTtsDialogue(planner,lambda:writer('audio'),FilexRead)
     planning_add=os.environ.get('PDS_WORKFLOW_NPC_PLANNING_ADD','0')
     if planning_add not in ('0','1'):raise ValueError('NPC_PLANNING_ADD_OPT_IN')
     if planning_add=='1':

@@ -28,7 +28,14 @@ CAP='workflow.audio-tts-voice-write.v1'
 SAMPLE='쉿, 잠깐. 저 문 너머에서 들었느냐? … 괜찮다. 내 손을 잡아라. 내가 먼저 가마.'
 
 DRAMA_REVISION='2b0c8028998533972e77359cce56b8bf1c5d6d4a'
-def voice_enabled(mode, audio_enabled, *, home=None, system=None, machine=None):
+QWEN_CONFIG_SHA='b91c47798e77e259e6b86987e48d7a5eca8e703205e00afb63fe08ec5251f983'
+def voice_enabled(mode,audio_enabled,**platform_options):
+    return _runtime_enabled(mode,audio_enabled,'qwen3-tts-voice-design',QWEN_CONFIG_SHA,**platform_options)
+
+def dialogue_enabled(mode,audio_enabled,**platform_options):
+    return _runtime_enabled(mode,audio_enabled,'drama3-tts-voice-design',DRAMA_REVISION,**platform_options)
+
+def _runtime_enabled(mode, audio_enabled, folder, marker_value, *, home=None, system=None, machine=None):
     if mode not in ('0','1','auto'):
         raise ValueError('WORKFLOW_TTS_OPT_IN')
     if mode!='auto':
@@ -36,17 +43,17 @@ def voice_enabled(mode, audio_enabled, *, home=None, system=None, machine=None):
     if not audio_enabled or (system or platform.system())!='Darwin' or (machine or platform.machine())!='arm64':
         return False
     # Owner-prepared offline runtime marker, not a GPU or task availability check.
-    root=(home or Path.home())/'Workspaces/Workers/runtime/drama3-tts-voice-design'
+    root=(home or Path.home())/'Workspaces/Workers/runtime'/folder
     marker=root/'verified.offline'
     try:
         parent=root.lstat()
         st=marker.lstat()
         if (root.resolve()!=root or not stat.S_ISDIR(parent.st_mode) or parent.st_uid!=os.getuid() or
-            parent.st_mode&0o077 or not stat.S_ISREG(st.st_mode) or st.st_size!=41 or
+            parent.st_mode&0o077 or not stat.S_ISREG(st.st_mode) or st.st_size!=len(marker_value)+1 or
             st.st_uid!=os.getuid() or st.st_mode&0o022):
             return False
         with os.fdopen(os.open(marker,os.O_RDONLY|os.O_NOFOLLOW)) as src:
-            return src.read(42)==DRAMA_REVISION+'\n'
+            return src.read(len(marker_value)+2)==marker_value+'\n'
     except (OSError,UnicodeError):
         return False
 

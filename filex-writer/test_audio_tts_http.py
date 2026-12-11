@@ -9,7 +9,7 @@ from urllib.error import HTTPError
 from concept_store import ConceptStore
 from project_data_service.filex_cas_transport import FilexCASTransport
 from project_data_service.http_server import Handler
-from project_data_service.workflow_audio_tts import AudioTtsVoice,PATH,CAP,SAMPLE,DRAMA_REVISION,voice_enabled
+from project_data_service.workflow_audio_tts import AudioTtsVoice,PATH,CAP,SAMPLE,DRAMA_REVISION,QWEN_CONFIG_SHA,voice_enabled,dialogue_enabled
 from project_data_service.workflow_delete_claim import PrivatePlannerClaim
 from test_scope_registry import UnifiedFixture
 from test_workflow_audio_http import wav
@@ -19,21 +19,24 @@ REPO=Path(__file__).resolve().parents[1]
 
 class TtsVoiceFixture(UnifiedFixture):
     def test_macos_auto_activation_requires_verified_local_runtime(self):
-        root=self.root/'Workspaces/Workers/runtime/drama3-tts-voice-design'
-        root.mkdir(parents=True,mode=0o700)
         options=dict(home=self.root,system='Darwin',machine='arm64')
-        self.assertFalse(voice_enabled('auto',True,**options))
-        marker=root/'verified.offline'
-        marker.write_text(DRAMA_REVISION+'\n')
-        marker.chmod(0o600)
-        self.assertTrue(voice_enabled('auto',True,**options))
-        self.assertFalse(voice_enabled('0',True,**options))
-        self.assertFalse(voice_enabled('auto',False,**options))
-        self.assertFalse(voice_enabled('auto',True,**{**options,'system':'Linux'}))
-        untrusted=self.root/'untrusted'
-        marker.rename(untrusted)
-        marker.symlink_to(untrusted)
-        self.assertFalse(voice_enabled('auto',True,**options))
+        for folder,pin,ready,other in (
+            ('qwen3-tts-voice-design',QWEN_CONFIG_SHA,voice_enabled,dialogue_enabled),
+            ('drama3-tts-voice-design',DRAMA_REVISION,dialogue_enabled,voice_enabled),
+        ):
+            root=self.root/'Workspaces/Workers/runtime'/folder
+            root.mkdir(parents=True,mode=0o700)
+            self.assertFalse(ready('auto',True,**options))
+            marker=root/'verified.offline'
+            marker.write_text(pin+'\n'); marker.chmod(0o600)
+            self.assertTrue(ready('auto',True,**options))
+            self.assertFalse(other('auto',True,**options))
+            self.assertFalse(ready('0',True,**options))
+            self.assertFalse(ready('auto',False,**options))
+            self.assertFalse(ready('auto',True,**{**options,'system':'Linux'}))
+            untrusted=self.root/(folder+'-untrusted')
+            marker.rename(untrusted); marker.symlink_to(untrusted)
+            self.assertFalse(ready('auto',True,**options))
 
     @skipUnless(os.environ.get("NGS_TTS_E2E_WORKERS"),"set NGS_TTS_E2E_WORKERS to the exact Workers checkout")
     def test_formal_voice_request_claim_output_and_exact_lifecycle(self):
@@ -60,7 +63,9 @@ const accepted=validateOfficialSubmit(env);
 for(const p of [{...payload,provider:'external'},{...payload,referenceUrl:'https://example.com/a.wav'}]){
  let bad=false;try{validateOfficialSubmit({...env,payload:p})}catch{bad=true}if(!bad)throw Error('unsafe override accepted');
 }
-let bad=false;try{validateVerifiedSpaceSubmit({...env,sourceId:'space'})}catch{bad=true}if(!bad)throw Error('space accepted');
+const hosted=validateVerifiedSpaceSubmit({...env,sourceId:'space'});
+if(hosted.payloadSha256!==accepted.payloadSha256)throw Error('verified Space contract diverged');
+let bad=false;try{validateOfficialSubmit({...env,sourceId:'space'})}catch{bad=true}if(!bad)throw Error('unverified Space accepted');
 store.stage({officialRequestId,projectId,requestType,schemaVersion:payload.schemaVersion,payload,payloadSha256:accepted.payloadSha256,status:'registered',registeredAt:1});
 store.acknowledge(officialRequestId);
 console.log(JSON.stringify({officialRequestId,taskId:store.db.prepare('select task_id from workflow_tasks').get().task_id}));
@@ -98,8 +103,9 @@ const cues=[{cue:'low calm Korean voice',text:'쉿, 숨을 죽여라.'},{cue:'qu
 const result=await runAudioFromPath({dbPath,...target,pds,composeTts:({voiceDirection,planning})=>{
  if(!voiceDirection.startsWith('낮고')||!planning.includes('살아 있는 자')||planning.includes('이전 음성')||planning.includes('다른 자료'))throw Error('wrong context');
  return cues;
-},adapters:{ttsVoice:({taggedText,language})=>{
- if(language!=='ko'||taggedText!=='[low calm Korean voice] 쉿, 숨을 죽여라. [quiet reassurance] 내 손을 놓지 마라.')throw Error('wrong script');
+},adapters:{ttsVoice:({text,instruct,language})=>{
+ if(language!=='ko'||text!=='쉿, 숨을 죽여라. 내 손을 놓지 마라.'||
+  !instruct.includes('low calm Korean voice')||!instruct.includes('낮고 차분한 중년의 목소리'))throw Error('wrong Qwen input');
  if(mode==='oom')throw Error('AUDIO_TTS_MEMORY_EXHAUSTED');
  return {wav:readFileSync(fixture)};
 }}});

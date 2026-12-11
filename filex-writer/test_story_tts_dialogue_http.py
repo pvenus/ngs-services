@@ -51,7 +51,7 @@ class DialogueFixture(UnifiedFixture):
         db=self.root/('exact.sqlite' if exact_cues else 'reused.sqlite' if reused else 'guided.sqlite' if guided else 'direct.sqlite' if direct else 'stale.sqlite' if stale else 'dialogue.sqlite')
         fixture=self.root/'render.wav'
         source_wav=wav(1.25,24000,amplitude=2048);render=wav(.85,24000,amplitude=1024);fixture.write_bytes(render)
-        actor_id,story_id,voice_id,request_id=oid('a'),oid('b'),oid('c'),oid('8' if exact_cues else '7' if reused else '9' if guided else 'f' if direct else 'e' if stale else 'd')
+        actor_id,story_id,voice_id,request_id=oid('a'),oid('b'),oid('6' if reused else 'c'),oid('8' if exact_cues else '7' if reused else '9' if guided else 'f' if direct else 'e' if stale else 'd')
         npc='npc.seojin';text='먼저 소리를 들으십시오.';direction='두려움을 누르고 상대를 안심시킨다.'
         exact_performance='[low and round] 그리고, [thoughtful pause] [short and rising] 내 [firmly low] 손을 [softly rising] 잡아라. [gently low] 그러나, [thoughtful pause] [quick and light] 지금은 [firm and falling] 먼저 [low and clipped] 가지 [drawn out] 마라.'
         exact_direction='큐시트: '+exact_performance
@@ -67,15 +67,23 @@ class DialogueFixture(UnifiedFixture):
                          {'id':'line-1','kind':'dialogue','roleId':'lead','text':text,'direction':direction},
                          {'id':'after','kind':'dialogue','roleId':'lead','text':'그쪽을 보세요.','direction':'점점 긴박해진다.'}]},
                'bindings':{'actors':[{'roleId':'lead','actorId':actor_id}],'cinematics':[],'tts':[]}}
-        voice={'schemaVersion':'ngs.audio-tts-voice-result.v1','projectId':'binari','officialRequestId':voice_id,
-               'ttsKind':'voice','npcId':'npc.original-design' if reused else npc,'referenceText':reference_text,
-               'audio':{'path':'audio.wav','mimeType':'audio/wav','sha256':sha(source_wav),'bytes':len(source_wav)}}
+        # Read through the fixture PDS snapshot but also publish the actual reference
+        # to the scoped catalog so Filex's authoritative no-stale-pin check runs.
+        from concept_store import digest
+        from test_workflow_audio_http import audio
+        voice_input={'officialRequestId':voice_id,'taskId':'workflow.task.'+digest([voice_id,'tts_voice_generate']),
+                     'projectId':'binari','payloadSha256':'a'*64,'title':'Fixture voice',
+                     'npcId':'npc.original-design' if reused else npc,
+                     'referenceText':reference_text,'performanceText':'[gentle] '+reference_text,
+                     'voiceDirection':'Warm voice','language':'ko','planningSha256':'b'*64}
+        store.tts_voice_publish({'binding':voice_input,'artifact':audio(source_wav)})
+        voice_raw=(self.data/'tts'/voice_id/'metadata.json').read_bytes()
         story_path='canonical-files/binari/cinematics/stories/'+story_id+'/metadata.json'
         published=lambda v:canonical(v)+b'\n'
         files={
             'canonical-files/binari/cinematics/actors/'+actor_id+'/metadata.json':published(actor),
             story_path:published(story),
-            'canonical-files/binari/tts/'+voice_id+'/metadata.json':published(voice),
+            'canonical-files/binari/tts/'+voice_id+'/metadata.json':voice_raw,
             'canonical-files/binari/tts/'+voice_id+'/audio.wav':source_wav,
         }
         guide='# TTS 연기 가이드\n\n짧은 태그를 해당 위치에 삽입한다.\n'.encode()
