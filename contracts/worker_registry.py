@@ -256,7 +256,9 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
    mode=action['id']
    if mode in ('audio.tts.voice.generate','audio.tts.dialogue.generate'):
     variant='voice' if mode=='audio.tts.voice.generate' else 'dialogue'
-    if (action.get('modelCalls')!=2 or action['dependsOn']!=[] or
+    model_calls=1 if variant=='voice' else 2
+    if (action.get('modelCalls')!=model_calls or action['dependsOn']!=[] or
+        (variant=='voice' and set(action.get('requiredUserFields',[]))!={'label','referenceText','voiceDirection'}) or
         registry['requestTypes'].get(mode,{}).get('stageIds')!=[mode] or
         action['provides']!=['audio.tts.'+variant] or
         action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','const':'ngs.audio-tts-'+variant+'.v1'} or
