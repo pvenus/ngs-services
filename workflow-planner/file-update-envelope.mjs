@@ -1,3 +1,4 @@
+import {isSpatialPuzzleTarget,spatialPuzzleRef,validSpatialPuzzles} from './spatial-puzzle-contract.mjs';
 import {puzzleRecipeTarget,puzzleRecipeRef,validPuzzleRecipes} from './puzzle-production-contract.mjs';
 import {ritualAssemblyTarget,ritualAssemblyRef,validRitualAssembly} from './ritual-assembly-contract.mjs';
 import {mapStartRoot,mapStartRef,mapStartTarget,mapStartExpected,validMapStartContent,mapPortalTarget,mapPortalRef,validMapPortalContent,mapPresentationTarget,mapPresentationRef,validMapPresentation} from './map-start-contract.mjs';
@@ -58,7 +59,7 @@ export const backgroundPlacementRef=(id,revision)=>'binari/cinematics/background
 
 // Adapters own content validation. Never accept arbitrary filesystem paths or partial patches.
 const targets=Object.freeze({
- [mapStartRoot]:{id:id=>id===mapStartTarget||id===mapPortalTarget||id===ritualAssemblyTarget||id===puzzleRecipeTarget||id===mapPresentationTarget,content:(v,id)=>id===mapPresentationTarget?validMapPresentation(v):id===mapPortalTarget?validMapPortalContent(v):id===ritualAssemblyTarget?Boolean(v?.production&&validRitualAssembly(v)):id===puzzleRecipeTarget?validPuzzleRecipes(v):validMapStartContent(v),ref:id=>id===mapPresentationTarget?mapPresentationRef:id===mapPortalTarget?mapPortalRef:id===ritualAssemblyTarget?ritualAssemblyRef:id===puzzleRecipeTarget?puzzleRecipeRef:mapStartRef},
+ [mapStartRoot]:{id:id=>id===mapStartTarget||id===mapPortalTarget||id===ritualAssemblyTarget||id===puzzleRecipeTarget||id===mapPresentationTarget||isSpatialPuzzleTarget(id),content:(v,id)=>isSpatialPuzzleTarget(id)?validSpatialPuzzles(v,id):id===mapPresentationTarget?validMapPresentation(v):id===mapPortalTarget?validMapPortalContent(v):id===ritualAssemblyTarget?Boolean(v?.production&&validRitualAssembly(v)):id===puzzleRecipeTarget?validPuzzleRecipes(v):validMapStartContent(v),ref:id=>isSpatialPuzzleTarget(id)?spatialPuzzleRef(id):id===mapPresentationTarget?mapPresentationRef:id===mapPortalTarget?mapPortalRef:id===ritualAssemblyTarget?ritualAssemblyRef:id===puzzleRecipeTarget?puzzleRecipeRef:mapStartRef},
  [backgroundPlacementRoot]:{id:placementBundle,content:validBackgroundPlacement,ref:backgroundPlacementRef},
  [spriteUpdateRoot]:{id:spriteTargetId,content:(c,path)=>spriteBatchTargetId(path)?spriteBatchContent(c):spriteUpdateContent(c),ref:id=>'binari/npcs/'+id},
  [titleUpdateRoot]:{id:officialId,content:validTitleMeta,ref:titleRef},

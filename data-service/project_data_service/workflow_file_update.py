@@ -648,9 +648,38 @@ def valid_map_presentation(value):
                 return False
     return True
 
+
+SPATIAL_PUZZLE_SCHEMA='ngs.map-spatial-puzzles'
+
+def spatial_puzzle_target(path):
+    return type(path) is str and re.fullmatch(r'spatial-puzzles[.][a-f0-9]{64}',path) is not None
+
+def valid_spatial_puzzles(v,path):
+    def coord(n):
+        return type(n) in (int,float) and -(2**53-1)/2 <= n <= (2**53-1)/2 and (n*2)%1==0
+    if not (_puzzle_exact(v,('mapId','pieces')) and spatial_puzzle_target(path) and
+            type(v['mapId']) is str and v['mapId']=='request.official.'+path[-64:] and type(v['pieces']) is list):
+        return False
+    seen=set()
+    for row in v['pieces']:
+        if not (_puzzle_exact(row,('id','bundleId','position','recipeId','design','resources')) and
+                _puzzle_id_valid(row['id']) and row['id'] not in seen and _puzzle_id_valid(row['recipeId']) and
+                type(row['bundleId']) is str and re.fullmatch(r'background[.]layers[.][a-f0-9]{64}',row['bundleId']) and
+                _puzzle_exact(row['position'],('x','y','z')) and all(coord(n) for n in row['position'].values()) and
+                _puzzle_exact(row['design'],('id','revision')) and type(row['design']['revision']) is int and
+                row['design']['revision']==1 and _puzzle_role(row) and
+                _puzzle_exact(row['resources'],('on','off')) and row['resources']['on'] is not None and
+                all(_puzzle_asset(pin) for pin in row['resources'].values())):
+            return False
+        seen.add(row['id'])
+    return True
+
 class MapStartMetadata:
-    def accepts_id(self,path): return path in ('placement','portals',RITUAL_TARGET,RECIPE_TARGET,MAP_PRESENTATION_TARGET)
+    def accepts_id(self,path): return path in ('placement','portals',RITUAL_TARGET,RECIPE_TARGET,MAP_PRESENTATION_TARGET) or spatial_puzzle_target(path)
     def validate(self,v,path='placement'):
+        if spatial_puzzle_target(path):
+            need(valid_spatial_puzzles(v,path))
+            return
         if path==MAP_PRESENTATION_TARGET:
             need(valid_map_presentation(v))
             return
@@ -679,6 +708,12 @@ class MapStartMetadata:
         with background_placement_writer(route):
             return provider.storage(route,{'revision':rev,**({'target':path} if path!='placement' else {})})
     def write(self,provider,oid,p):
+        if spatial_puzzle_target(p['target']['path']):
+            pins={(a['propId'],a['revision'],a['sha256']):a for row in p['content']['pieces']
+                  for a in row['resources'].values() if a is not None}
+            unique=list(pins.values())
+            for i in range(0,len(unique),128):
+                provider.verify_prop_pins(unique[i:i+128],unavailable='SPATIAL_PUZZLE_RESOURCE_UNAVAILABLE')
         if p['target']['path']==RECIPE_TARGET:
             pins={}
             for recipe in p['content']['recipes']:
@@ -706,7 +741,7 @@ class MapStartMetadata:
             return provider.storage(route,{'expected':p['expected'],'officialRequestId':oid,'content':p['content'],
                                            **({'target':p['target']['path']} if p['target']['path']!='placement' else {})})
     def matches(self,result,oid,path,rev,content,*,provider=None):
-        return type(result) is dict and result.get('schemaVersion')==(MAP_PRESENTATION_SCHEMA if path==MAP_PRESENTATION_TARGET else RITUAL_SCHEMA if path==RITUAL_TARGET else RECIPE_SCHEMA if path==RECIPE_TARGET else 'ngs.map-point-portals' if path=='portals' else 'ngs.map-start-placement') and result.get('projectId')=='binari' and result.get('revision')==rev and result.get('officialRequestId')==oid and result.get('content')==content
+        return type(result) is dict and result.get('schemaVersion')==(SPATIAL_PUZZLE_SCHEMA if spatial_puzzle_target(path) else MAP_PRESENTATION_SCHEMA if path==MAP_PRESENTATION_TARGET else RITUAL_SCHEMA if path==RITUAL_TARGET else RECIPE_SCHEMA if path==RECIPE_TARGET else 'ngs.map-point-portals' if path=='portals' else 'ngs.map-start-placement') and result.get('projectId')=='binari' and result.get('revision')==rev and result.get('officialRequestId')==oid and result.get('content')==content
 
 ADAPTERS={MAP_START_ROOT:MapStartMetadata(),MAP_ROOT:MapMetadata(),ASSEMBLY_ROOT:AssemblyMetadata(),TITLE_ROOT:TitleMetadata(),SPRITE_ROOT:SpriteSheet(),PLACEMENT_ROOT:BackgroundPlacement()}
 

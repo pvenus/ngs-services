@@ -1616,8 +1616,84 @@ def map_presentation_call(store,op,packet):
         dump(store,path,state)
         return state
 
+
+SPATIAL_PUZZLE_SCHEMA='ngs.map-spatial-puzzles'
+
+def spatial_puzzle_target(path):
+    return type(path) is str and re.fullmatch(r'spatial-puzzles[.][a-f0-9]{64}',path) is not None
+
+def valid_spatial_puzzles(v,path):
+    def coord(n):
+        return type(n) in (int,float) and -(2**53-1)/2 <= n <= (2**53-1)/2 and (n*2)%1==0
+    if not (_puzzle_exact(v,('mapId','pieces')) and spatial_puzzle_target(path) and
+            type(v['mapId']) is str and v['mapId']=='request.official.'+path[-64:] and type(v['pieces']) is list):
+        return False
+    seen=set()
+    for row in v['pieces']:
+        if not (_puzzle_exact(row,('id','bundleId','position','recipeId','design','resources')) and
+                _puzzle_id_valid(row['id']) and row['id'] not in seen and _puzzle_id_valid(row['recipeId']) and
+                type(row['bundleId']) is str and re.fullmatch(r'background[.]layers[.][a-f0-9]{64}',row['bundleId']) and
+                _puzzle_exact(row['position'],('x','y','z')) and all(coord(n) for n in row['position'].values()) and
+                _puzzle_exact(row['design'],('id','revision')) and type(row['design']['revision']) is int and
+                row['design']['revision']==1 and _puzzle_role(row) and
+                _puzzle_exact(row['resources'],('on','off')) and row['resources']['on'] is not None and
+                all(_puzzle_asset(pin) for pin in row['resources'].values())):
+            return False
+        seen.add(row['id'])
+    return True
+
+def spatial_puzzle_call(store,op,packet):
+    from map_store import get_catalog,map_base,deletion_marker,read_revision
+    target=packet['target']
+    path='map-start/'+target+'.json'
+    with store.lock():
+        head=load(store,path,64*1024)
+        if op=='revision':
+            map_start_need(exact(packet,('target','revision')) and type(packet['revision']) is int and packet['revision']>0)
+            if not head or head['revision']!=packet['revision']:
+                raise FileNotFoundError('SPATIAL_PUZZLE_REVISION_NOT_FOUND')
+            return head
+        map_start_need(op=='metadata-update' and exact(packet,('target','expected','officialRequestId','content')) and
+                       map_start_valid_expected(packet['expected']) and oid(packet['officialRequestId']) and
+                       valid_spatial_puzzles(packet['content'],target))
+        expected,official,content=packet['expected'],packet['officialRequestId'],packet['content']
+        revision=expected['revision']+1
+        current={k:head[k] for k in ('revision','officialRequestId')} if head else {'revision':0,'officialRequestId':None}
+        if head and head['officialRequestId']==official:
+            if head['revision']==revision and head['content']==content:
+                return head
+            raise Conflict('FILE_UPDATE_REVISION_CONFLICT')
+        if current!=expected:
+            raise Conflict('FILE_UPDATE_REVISION_CONFLICT')
+        map_id=content['mapId']
+        catalog=get_catalog(store,'maps')
+        entry=(catalog or {}).get('entries',{}).get(map_id)
+        if not entry or deletion_marker(store,map_id).exists():
+            raise Conflict('SPATIAL_PUZZLE_MAP_CHANGED')
+        published=read_revision(store,map_base(store,map_id),entry['revision'])
+        graph=published['graph']
+        if graph.get('mode')!='3d' or not {r['bundleId'] for r in content['pieces']} <= {p['bundleId'] for p in graph['layers']}:
+            raise Conflict('SPATIAL_PUZZLE_MAP_CHANGED')
+        recipes=load(store,'map-start/puzzle-recipes.json',MAP_START_LIMIT)
+        current_recipes={r['id']:r for r in recipes['content']['recipes']} if recipes else {}
+        previous={r['id']:r for r in head['content']['pieces']} if head else {}
+        for row in content['pieces']:
+            old=previous.get(row['id'])
+            if old and all(old[k]==row[k] for k in ('recipeId','design','resources')):
+                continue
+            recipe=current_recipes.get(row['recipeId'])
+            if not recipe or recipe['design']!=row['design'] or recipe['resources'].get(_puzzle_role(recipe))!=row['resources']:
+                raise Conflict('SPATIAL_PUZZLE_RECIPE_CHANGED')
+        result={'schemaVersion':SPATIAL_PUZZLE_SCHEMA,'projectId':'binari','revision':revision,
+                'officialRequestId':official,'content':content}
+        map_start_need(len(wire(result))<=64*1024)
+        dump(store,path,result)
+        return result
+
 def map_start_call(store, op, packet):
     map_start_need(type(packet) is dict)
+    if spatial_puzzle_target(packet.get('target')):
+        return spatial_puzzle_call(store,op,packet)
     if packet.get('target')==MAP_PRESENTATION_TARGET:
         return map_presentation_call(store,op,packet)
     if packet.get('target')=='puzzle-recipes':

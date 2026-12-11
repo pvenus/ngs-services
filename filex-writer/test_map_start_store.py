@@ -229,7 +229,10 @@ class MapStartWorkflow(UnifiedFixture):
     def test_production_catalog_uses_the_same_official_pipeline_without_a_map(self):
         self.run_chain(False,recipes=True)
 
-    def run_chain(self,portals,ritual=False,recipes=False):
+    def test_spatial_puzzles_use_the_same_official_pipeline_and_independent_metadata(self):
+        self.run_chain(False,spatial=True)
+
+    def run_chain(self,portals,ritual=False,recipes=False,spatial=False):
         StartMapTests.seed(self, CinematicProjectStore(self.data/'cinematics'))
         repo = Path(__file__).resolve().parents[1]
         worker = Path(os.environ.get('MAP_START_TEST_WORKERS', repo.parent/'workers'))
@@ -255,6 +258,32 @@ class MapStartWorkflow(UnifiedFixture):
         payload = {'schemaVersion':'ngs.file-update.v1','projectId':'binari',
                    'target':{'root':'canonical-files/binari/cinematics/map-start','path':'placement','kind':'metadata'},
                    'expected':{'revision':0,'officialRequestId':None},'content':self.content}
+        if spatial:
+            from media_store import cinematic_item_migrate
+            from map_store import updating,map_base
+            catalog=StartMapTests.recipe_fixture(self)
+            call(self.store,'metadata-update',{'target':'puzzle-recipes','expected':payload['expected'],
+                 'officialRequestId':oid('7'),'content':catalog})
+            cinematic_item_migrate(self.store,'maps')
+            for mid,mode in ((oid('9'),'3d'),(oid('8'),'2d')):
+                with updating(self.store,'maps',mid):
+                    self.store.write(map_base(self.store,mid)/'1.json',wire({'schemaVersion':'ngs.map-metadata.v1',
+                       'projectId':'binari','mapId':mid,'officialRequestId':mid,'revision':1,'updatedAt':1,
+                       'graph':{'title':mode,'mode':mode,'layers':self.content['layers']}}))
+            self.start_original=StartMapTests.save(self)
+            self.portals_original=call(self.store,'metadata-update',{'target':'portals','expected':payload['expected'],
+                 'officialRequestId':oid('5'),'content':{'startMap':{'revision':1,'officialRequestId':oid('a')},'portals':[]}})
+            recipe=catalog['recipes'][1]
+            payload['target']['path']='spatial-puzzles.'+'9'*64
+            payload['content']={'mapId':oid('9'),'pieces':[{'id':'candle-first','bundleId':self.bid,'position':{'x':-1.5,'y':.5,'z':6},
+               'recipeId':recipe['id'],'design':recipe['design'],'resources':recipe['resources']['candle']}]}
+            old={'target':'spatial-puzzles.'+'8'*64,'expected':payload['expected'],'officialRequestId':oid('6'),
+                 'content':{'mapId':oid('8'),'pieces':[]}}
+            with self.assertRaisesRegex(Conflict,'SPATIAL_PUZZLE_MAP_CHANGED'):call(self.store,'metadata-update',old)
+            forged=deepcopy(payload['content'])
+            forged['pieces'][0]['recipeId']='missing-recipe'
+            with self.assertRaisesRegex(Conflict,'SPATIAL_PUZZLE_RECIPE_CHANGED'):
+                call(self.store,'metadata-update',{'target':payload['target']['path'],'expected':payload['expected'],'officialRequestId':oid('6'),'content':forged})
         if recipes:
             payload['target']['path']='puzzle-recipes'
             payload['content']=StartMapTests.recipe_fixture(self)
@@ -308,4 +337,8 @@ store.close();
         self.assertEqual(receipt['officialRequestId'],registered['officialRequestId'])
         self.assertEqual(receipt['content'],payload['content'])
         self.assertEqual(receipt,load(self.store,'map-start/'+payload['target']['path']+'.json'))
+        if spatial:
+            self.assertEqual(load(self.store,META),self.start_original)
+            self.assertEqual(load(self.store,PORTALS),self.portals_original)
+            self.assertEqual(receipt['schemaVersion'],'ngs.map-spatial-puzzles')
         self.assertEqual(load(self.store,placement_receipt_path(self.bid)),self.old)
