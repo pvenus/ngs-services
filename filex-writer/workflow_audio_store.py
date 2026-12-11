@@ -122,6 +122,29 @@ class AudioResult:
         except (OSError,Conflict,ValueError,TypeError,KeyError):return False
         return True
 
+    def tts_delete_ready(self):
+        cine=self.root.parent/'cinematics'
+        return cine.is_dir() and not cine.is_symlink() and self.split_ready('tts')
+
+    def remove_tts(self,command):
+        from media_store import CinematicStore
+        from single_target_delete import PinnedDeleteRejected,validate_target
+        from tts_references import assert_unused
+        require(type(command)is dict and set(command)=={'operationId','target','expected'} and match(command['operationId'],TASK))
+        target=validate_target(command['target']);oid=target['path'];root=PROJECT+'tts'
+        expected=command['expected']
+        require(target=={'root':root,'path':oid,'kind':'directory'} and match(oid,OFFICIAL) and
+                type(expected)is dict and set(expected)=={'sha256'} and match(expected['sha256'],SHA))
+        if not self.tts_delete_ready():raise PinnedDeleteRejected('TTS catalog or cinematic authority unavailable')
+        cine=CinematicStore(self.root.parent/'cinematics')
+        with cine.lock(),self.store.lock():
+            self.check_root()
+            self._recover_split('tts')
+            # Exact same-operation retry remains idempotent after a successful move.
+            if not self._delete_receipt('tts',command['operationId']).exists():
+                assert_unused(cine,self,oid)
+            return self._remove_split('tts',oid,command['operationId'],root,expected['sha256'])
+
     def effect_delete_ready(self):
         return self.split_ready('effect')
 
@@ -688,6 +711,8 @@ class AudioResult:
             self.check_root()
             require(self._split_catalog_enabled('tts'))
             self._recover_split('tts')
+            from tts_references import require_published_tts
+            require_published_tts(self._split_root('tts'),b['voice']['id'],b['voice']['sha256'],voice=True)
             path=self._split_root('tts')/b['officialRequestId']
             if path.exists() or path.is_symlink():return self.existing(path,meta,raw)
             return self.publish_locked(path,meta,raw)

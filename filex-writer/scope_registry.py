@@ -227,6 +227,7 @@ def unified_handler(bindings):
                     caps['workflowAudioTtsVoiceV1']=getattr(domain,'tts_voice_ready',lambda:False)()
                     caps['workflowAudioTtsDialogueV1']=caps['workflowAudioTtsVoiceV1']
                     caps['workflowAudioTtsDialogueV2']=caps['workflowAudioTtsVoiceV1']
+                    caps['workflowPinnedTtsFolderDelete']=getattr(domain,'tts_folder_delete_ready',lambda:False)()
                     caps['workflowPinnedEffectFolderDeleteV1']=getattr(domain,'effect_folder_delete_ready',lambda:False)()
                 return self.reply(200,caps)
             original=self.path

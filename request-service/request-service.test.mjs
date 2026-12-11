@@ -1108,13 +1108,13 @@ test('motion preset deletion is independently advertised and pinned to one publi
  assert.equal(read(path).length,1);assert.ok(calls.length>=4);
 });
 
-test('UI asset, title and effect deletion each require their dedicated PDS readiness',async t=>{
+test('UI asset, title, effect and TTS deletion each require their dedicated PDS readiness',async t=>{
  const {directory,path}=folder(t);
  const {fileDeleteReady}=await import('./file-delete-readiness.mjs');
- const ui='canonical-files/binari/ui/assets',title='canonical-files/binari/ui/titles',effect='canonical-files/binari/effect';
+ const ui='canonical-files/binari/ui/assets',title='canonical-files/binari/ui/titles',effect='canonical-files/binari/effect',tts='canonical-files/binari/tts';
  const active=new Set(),calls=[];
  const service=createRequestService({directory,fileDeleteReadiness:root=>fileDeleteReady(root,async(url)=>{
-  if(![ui,title,effect].includes(root))return Response.json({enabled:false});
+  if(![ui,title,effect,tts].includes(root))return Response.json({enabled:false});
   calls.push(url);
   return Response.json({schemaVersion:'workflow.single-target-delete.v1',enabled:active.has(root),roots:[root]});
  })});
@@ -1146,9 +1146,13 @@ test('UI asset, title and effect deletion each require their dedicated PDS readi
  active.add(effect);
  assert.deepEqual(await available(),[ui,title,effect]);
  assert.equal((await submit(payload(effect))).result.structuredContent.status,'registered');
+ assert.match(JSON.stringify(await submit(payload(tts))),/NGS_FILE_DELETE_UNAVAILABLE/);
+ active.add(tts);
+ assert.deepEqual(await available(),[ui,title,effect,tts]);
+ assert.equal((await submit(payload(tts))).result.structuredContent.status,'registered');
  assert.deepEqual(new Set(calls),new Set(['http://127.0.0.1:8030/v1/storage/delete-target/ui',
-  'http://127.0.0.1:8030/v1/storage/delete-target/title','http://127.0.0.1:8030/v1/storage/delete-target/effect']));
- assert.equal(read(path).length,3);
+  'http://127.0.0.1:8030/v1/storage/delete-target/title','http://127.0.0.1:8030/v1/storage/delete-target/effect','http://127.0.0.1:8030/v1/storage/delete-target/tts']));
+ assert.equal(read(path).length,4);
 });
 
 

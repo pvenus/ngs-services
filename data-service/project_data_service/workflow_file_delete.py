@@ -16,6 +16,7 @@ PROP_ROOT='canonical-files/binari/props'
 UI_ROOT='canonical-files/binari/ui/assets'
 TITLE_ROOT='canonical-files/binari/ui/titles'
 EFFECT_ROOT='canonical-files/binari/effect'
+TTS_ROOT='canonical-files/binari/tts'
 CINEMATIC_ROOT='canonical-files/binari/cinematics'
 NPC_ROOT='canonical-files/binari/npcs'
 NPC_PORTRAIT_GROUP_ROOT=NPC_ROOT+'/portrait-groups'
@@ -162,9 +163,18 @@ def authorize_for(planner,root):
             need(target['kind']=='directory' and 2<=len(target['path'])<=80 and re.fullmatch(r'[a-z0-9]+(?:[-._][a-z0-9]+)*',target['path']))
             need(keys(expected,('revision','sha256')) and type(expected['revision']) is int and 1<=expected['revision']<=2147483647
                  and type(expected['sha256']) is str and re.fullmatch('[a-f0-9]{64}',expected['sha256']))
-        elif root in (UI_ROOT,TITLE_ROOT,EFFECT_ROOT):
+        elif root in (UI_ROOT,TITLE_ROOT,EFFECT_ROOT,TTS_ROOT):
             need(target['kind']=='directory' and re.fullmatch(MAP_ID,target['path']) and keys(expected,('sha256',))
                  and type(expected['sha256']) is str and re.fullmatch('[a-f0-9]{64}',expected['sha256']))
+            if root==TTS_ROOT:
+                oid=target['path']
+                pending=db.execute("""SELECT 1 FROM workflow_runs r JOIN workflow_tasks t USING(official_request_id)
+                  WHERE r.project_id='binari' AND r.state IN ('awaiting_rs','planned') AND r.reason IS NULL
+                    AND (t.status IN ('pending','running','saving') OR t.status='failed' AND t.retry_count<t.retry_limit)
+                    AND (json_extract(r.payload,'$.voice.id')=? OR json_extract(r.payload,'$.settings.tts.id')=?
+                         OR EXISTS(SELECT 1 FROM json_each(r.payload,'$.bindings.tts')
+                                   WHERE json_extract(value,'$.voiceId')=?)) LIMIT 1""",(oid,oid,oid)).fetchone()
+                need(pending is None)
         elif root==BACKGROUND_ROOT:
             need((target['kind']=='directory' and re.fullmatch(r'[a-f0-9]{64}',target['path']) or
                   target['kind']=='file' and re.fullmatch(r'[a-f0-9]{64}\.(?:png|json)',target['path'])) and keys(expected,('sourceRequestId',))

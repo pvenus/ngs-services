@@ -298,8 +298,9 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                     if ui and type(target) is dict and target.get('root') in ('canonical-files/binari/ui/assets','canonical-files/binari/ui/titles'):
                         try:return self.reply(200,store.remove_ui_folder(command))
                         except PinnedDeleteRejected:return self.reply(409,{'error':'PINNED_DELETE_REJECTED_BEFORE_MOVE'})
-                    if audio and type(target) is dict and target.get('root') in ('canonical-files/binari/audio','canonical-files/binari/effect'):
+                    if audio and type(target) is dict and target.get('root') in ('canonical-files/binari/audio','canonical-files/binari/effect','canonical-files/binari/tts'):
                         try:
+                            if target['root'].endswith('/tts'):return self.reply(200,workflow_audio.remove_tts(command))
                             if target['root'].endswith('/effect'):return self.reply(200,workflow_audio.remove_effect(command))
                             return self.reply(200,workflow_audio.remove_result(command))
                         except PinnedDeleteRejected:return self.reply(409,{'error':'PINNED_DELETE_REJECTED_BEFORE_MOVE'})
@@ -771,6 +772,7 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
     if hasattr(store,'folder_delete_ready'):
         Handler.ui_folder_delete_ready=staticmethod(store.folder_delete_ready)
     if workflow_audio is not None:
+        Handler.tts_folder_delete_ready=staticmethod(workflow_audio.tts_delete_ready)
         Handler.effect_folder_delete_ready=staticmethod(workflow_audio.effect_delete_ready)
         Handler.tts_voice_ready=staticmethod(workflow_audio.tts_ready)
     return Handler

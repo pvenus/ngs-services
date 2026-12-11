@@ -115,3 +115,15 @@ The writer installs a per-map retirement marker and moves the map folder,
 including immutable revisions, to the existing private recovery quarantine.
 The exact operation can recover an interrupted move; unrelated requests cannot
 reuse its marker, and a late map publication cannot recreate a retired map.
+
+### TTS
+The shared `file.delete` contract admits one published result at
+`canonical-files/binari/tts/<officialRequestId>`, pinned by the digest of
+the catalog item's raw metadata. The existing File worker runs it; no audio
+generation or new worker is required. Local, Space and Viewer use the same
+single-target payload and project write grant. PDS must advertise the `/tts`
+delete capability. Filex blocks retirement while an active actor, pending
+actor/story publication, the current Story, or a published derived dialogue
+still references the result. Active Planner tasks are also checked before
+dispatch. Unused packages are recoverably archived; Filex atomically removes
+their index entry and does not resurface retired packages on a replay.

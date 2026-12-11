@@ -175,6 +175,7 @@ LEGACY_WORKFLOW_PATHS = frozenset((
     '/v1/storage/delete-target/cinematic',
     '/v1/storage/delete-target/cinematic-inventory',
     '/v1/storage/delete-target/effect',
+    '/v1/storage/delete-target/tts',
     '/v1/storage/delete-target/map',
     '/v1/storage/delete-target/background-layer','/v1/storage/delete-target/assembly-prop',
     '/v1/storage/delete-target/motion-preset',
