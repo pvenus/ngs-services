@@ -4626,7 +4626,7 @@
 {
   "id": "motion-preset.generate",
   "workerId": "file",
-  "description": "단일 바이너리 FBX의 한 모션을 Blender로 8방향 렌더링한다. 파일 워커의 단일 요청으로 실행하며 이미지·영상 모델이나 Codex를 호출하지 않는다. FBX 원본 해시를 확인하고 동일한 프레임과 카메라 규격을 사용한다. PDS가 8개 MP4의 해시·타이밍·해상도를 검증한 뒤 Filex에 모션 프리셋 하나를 신규 게시한다. 기존 프리셋을 덮어쓰지 않는다.",
+  "description": "단일 바이너리 FBX의 한 사람형 모션을 Blender에서 고정된 걷기 · 무조명 캐릭터에 리타게팅해 8방향으로 렌더링한다. FBX에 함께 든 캐릭터 외형은 사용하지 않는다. 파일 워커가 원본과 비공개 캐릭터의 해시를 확인하고 모든 방향에 24fps, 768×432 무조명 카메라를 적용한다. 모델이나 Codex를 호출하지 않고 지원하지 않는 리그나 캐릭터 누락은 다른 외형으로 대체하지 않는다. PDS가 8개 MP4의 해시·타이밍·해상도를 검증한 뒤 Filex에 모션 프리셋 하나를 신규 게시한다. 기존 프리셋을 덮어쓰지 않는다.",
   "inputs": ["one hash-bound binary FBX clip", "presetId", "label", "posePreset"],
   "outputs": ["eight directional MP4 assets", "one verified motion preset publication"],
   "candidateCount": 1, "modelCalls": 0, "generationKind": "structure",

@@ -10,9 +10,17 @@ bounds and the claimed SHA-256; the File worker checks the original again.
 The Planner registers one `motion_preset_generate` job for the File worker.
 The worker runs a deterministic Blender headless renderer independently of
 its metadata and delete queue. It does not use a generative model or Codex.
-The eight output directions are n/ne/e/se/s/sw/w/nw following the existing
-motion camera convention. The render contains one clip and preserves its
-start/end poses. The canonical result is a new preset; existing slots cannot be
+The worker retargets the clip to the same private **Walk · Unlit** guide used
+by the manually rendered presets. Uploaded FBX meshes and materials never
+reach the render. Mixamo and native guide humanoid names are supported; missing
+or ambiguous required humanoid joints fail validation instead of falling back
+to another character. The worker host must have the hash-pinned Blender guide
+at `~/Workspaces/Workers/data/motion-preset-guide/walk-unlit.blend`, readable
+only by its owner. Keep this rig and source asset out of the public repository.
+
+The eight directions are n/ne/e/se/s/sw/w/nw with fixed orthographic cameras
+and flat shading, at 24 fps and 768×432. One clip preserves its start/end
+poses; the common ground clearance is computed once across the clip. The canonical result is a new preset; existing slots cannot be
 overwritten by naming a matching preset. The FBX remains in private request
 storage and is not included in the published catalog.
 
