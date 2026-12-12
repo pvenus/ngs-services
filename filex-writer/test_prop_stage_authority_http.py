@@ -258,18 +258,16 @@ console.log(JSON.stringify(JSON.parse(arg).map(([requestType,payload])=>buildPla
         def produce(prop,marker,ref=None):
             self.register_generate(self.db,profile='original',prop=prop,marker=marker,reference=ref)
             graph=build_graph(self.oid,'prop.generate',self.payload)
-            self.assertEqual(list(graph),['prop_design','prop_base','prop_detail','prop_pack_publish'])
-            doc={'schemaVersion':'ngs.prop-design-spec.v1','propId':prop,'designContextSha256':DESIGN_HASH,
-                 'title':prop,'appearancePrompt':'태항아리','motion':'still','motionPrompt':None,
-                 'interaction':{'pixelOpen':None,'detailTrigger':None}}
-            claim=self.mark('prop_design',2)
-            r=self.stage(DESIGN_ROUTE,'',{'claim':claim,'artifact':doc})
-            self.mark('prop_design',2,r['resultRef'])
+            self.assertEqual(list(graph),['prop_base','prop_detail','prop_pack_publish'])
             for i,key in enumerate(('prop_base','prop_detail'),3):
                 claim=self.mark(key,i)
                 media,raw=artifact_store(32,32,i+(100 if ref else 0))
-                if ref and key=='prop_base':
-                    self.assertEqual(self.stage(STAGE,'/read',{'claim':claim})['reference']['sha256'],parent['media']['detail']['sha256'])
+                if key=='prop_base':
+                    packet=self.stage(STAGE,'/read',{'claim':claim})
+                    self.assertEqual(packet['intent'],self.payload['intent'])
+                    self.assertEqual(packet['context']['contextSha256'],DESIGN_HASH)
+                    self.assertNotIn('design',packet)
+                    if ref:self.assertEqual(packet['reference']['sha256'],parent['media']['detail']['sha256'])
                 if key=='prop_base':media={k:media[k] for k in ('sha256','bytes','width','height','mediaType')}
                 r=self.stage(STAGE,'',{'claim':claim,'artifact':{'media':media,'base64':base64.b64encode(raw).decode()}})
                 self.mark(key,i,r['resultRef'])

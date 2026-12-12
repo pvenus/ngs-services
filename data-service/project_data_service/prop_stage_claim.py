@@ -72,7 +72,7 @@ def payload_valid(p,kind):
         need(prop_id(p['motionId']) and text(p['prompt'],2000) and not re.search(r'\bembedding:',p['prompt'],re.I))
     elif kind!=SCALE:need(text(p['intent'],4000) and match(p['designContextSha256'],HASH) and p.get('motion','still') in ('still','subtle'))
 
-def build_graph(oid,kind,p,*,split_scales=True,replace_scales=None):
+def build_graph(oid,kind,p,*,split_scales=True,replace_scales=None,keep_stored_original_design=False):
     if replace_scales is None:replace_scales=split_scales
     need(kind!=SCALE or not replace_scales or split_scales)
     payload_valid(p,kind);rows={}
@@ -104,6 +104,11 @@ def build_graph(oid,kind,p,*,split_scales=True,replace_scales=None):
         add(PUBLISH,MOTION_PIXEL,{'dependsOnTaskIds':[x['task_id'] for x in rows.values()]})
     else:
         design=make_id(DESIGN);base=make_id(BASE);m=p.get('motion','still')
+        if p.get('presentationProfile')=='original' and not keep_stored_original_design:
+            add(BASE,None,{'intent':p['intent'],**({'reference':p['reference']} if 'reference' in p else {})})
+            add(DETAIL,BASE,{'baseTaskId':base,'sourceTaskId':base})
+            add(PUBLISH,DETAIL,{'dependsOnTaskIds':[x['task_id'] for x in rows.values()]})
+            return rows
         add(DESIGN,None,{'intent':p['intent'],'motion':m})
         add(BASE,DESIGN,{'designTaskId':design,**({'reference':p['reference']} if kind==GENERATE and 'reference' in p else {})})
         add(DETAIL,BASE,{'designTaskId':design,'baseTaskId':base,'sourceTaskId':base})
@@ -135,7 +140,8 @@ def from_run(db,run):
     p=strict_json(run['payload'].encode());need(type(p)is dict and run['payload']==canonical(p).decode() and digest(p)==run['payload_sha256'])
     rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 23',(run['official_request_id'],)).fetchall()
     expected=build_graph(run['official_request_id'],run['request_type'],p,split_scales=any(r['task_key'] in SCALE_KEYS for r in rows),
-                         replace_scales=any(r['task_key']==PUBLISH and r['task_type']==SCALE_REPLACE_PUBLISH for r in rows))
+                         replace_scales=any(r['task_key']==PUBLISH and r['task_type']==SCALE_REPLACE_PUBLISH for r in rows),
+                         keep_stored_original_design=any(r['task_key']==DESIGN for r in rows))
     need(len(rows)==len(expected))
     exact_rows={r['task_key']:dict(r) for r in rows}
     need(len(exact_rows)==len(expected) and all(k in exact_rows and

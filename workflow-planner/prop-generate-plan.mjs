@@ -33,7 +33,7 @@ export function isPropRef(key,value){
  return typeof value==='string'&&propHash(value.slice(-64))&&value===propRef(key,value.slice(-64));
 }
 export const propScaleReplacePublish=propScaleType+'.replace-publish';
-export function buildPropGeneratePlan(run,{splitScales=true,replaceScales=splitScales}={}){
+export function buildPropGeneratePlan(run,{splitScales=true,replaceScales=splitScales,keepStoredOriginalDesign=false}={}){
  const {officialRequestId:oid,payload}=run;
  if(!propTypes.includes(run.requestType)||typeof oid!=='string'||oid.length!==81||!official.test(oid))
   throw Error('PROP_COMPOSITE_TOPOLOGY_INVALID');
@@ -66,6 +66,12 @@ export function buildPropGeneratePlan(run,{splitScales=true,replaceScales=splitS
   const {type,workerType}=propStageRegistry[key];
   tasks.push({id:id(key),key,type:regenerate?type.replace(propGenerateType,propRegenerateType):type,workerType,dependsOn:parent===null?null:id(parent),input:{...scope,...input}});
  };
+ if(profile==='original'&&!keepStoredOriginalDesign){
+  task(propKeys.base,null,{intent:payload.intent,...(payload.reference?{reference:payload.reference}:{})});
+  task(propKeys.detail,propKeys.base,{baseTaskId:id(propKeys.base),sourceTaskId:id(propKeys.base)});
+  task(propKeys.publish,propKeys.detail,{dependsOnTaskIds:tasks.map(row=>row.id)});
+  return tasks;
+ }
  task(propKeys.design,null,{intent:payload.intent,motion:mode});
  task(propKeys.base,propKeys.design,{designTaskId:id(propKeys.design),
   ...(run.requestType===propGenerateType&&payload.reference?{reference:payload.reference}:{})});
@@ -124,7 +130,8 @@ export const propCompletionLimit=23;
 // Historical combined and fan-out add-only runs retain their exact persisted graph.
 // Unknown or partial topology still fails the exact row checks.
 export const storedPropPlan=(run,rows)=>buildPropGeneratePlan(run,{splitScales:rows.some(r=>isPropScaleKey(r.task_key)),
- replaceScales:rows.some(r=>r.task_key===propKeys.publish&&r.task_type===propScaleReplacePublish)});
+ replaceScales:rows.some(r=>r.task_key===propKeys.publish&&r.task_type===propScaleReplacePublish),
+ keepStoredOriginalDesign:rows.some(r=>r.task_key===propKeys.design)});
 export function verifyPropScaleRefs(manifest,refs){
  const entries=refs.filter(r=>isPropScaleKey(r.key));
  return entries.every(r=>manifest.scaleVariants?.some(v=>r.key===propScaleKey(v.scalePercent)&&r.ref===propRef(r.key,sha(canonical(v)))));

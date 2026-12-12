@@ -15,6 +15,7 @@ function binding(run,rows){
  return {officialRequestId,projectId,propId:payload.propId,requestSha256:payloadSha256,
   ...(payload.scalePercents?{scalePercents:payload.scalePercents}:{}),
   ...(payload.presentationProfile?{presentationProfile:payload.presentationProfile}:{}),
+  ...(payload.presentationProfile==='original'&&!rows.some(r=>r.task_key===propKeys.design)?{directOriginal:true}:{}),
   ...(payload.presentationProfile==='original'&&(payload.reference?.prop||payload.reference?.propId)?
     {sourceProp:payload.reference.prop??payload.reference}:{}),
   ...(requestType===propGenerateType?{designContextSha256:payload.designContextSha256,motion:payload.motion==='subtle'?'subtle':'still'}:
@@ -109,7 +110,10 @@ function checkManifest(m,scope,members,prior){
  if(!scope.operation){
   need(prior===undefined&&m.designContextSha256===scope.designContextSha256&&m.revision===1&&m.parentSha256===null&&
    m.animations.length===(scope.motion==='subtle'?1:0));
-  if(scope.presentationProfile==='original')need(members.some(x=>x.key===propKeys.detail&&x.ref===propRef(propKeys.detail,m.media.detail.sha256)));
+  if(scope.presentationProfile==='original'){
+   need(members.some(x=>x.key===propKeys.detail&&x.ref===propRef(propKeys.detail,m.media.detail.sha256)));
+   if(scope.directOriginal)need(m.interaction.detailTrigger===null);
+  }
   else checkPair(m.media,'still',members,propKeys.detail,propKeys.pixel);
   need(matches(m.scaleVariants?.map(x=>x.scalePercent)??[],[...(scope.scalePercents??[])].sort((a,b)=>a-b)));
   if(scope.scalePercents)need(m.scaleSourcePixel);

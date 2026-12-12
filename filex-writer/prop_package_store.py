@@ -58,10 +58,12 @@ def validate_candidate(c,m):
     original=(op is None and scope.get('presentationProfile')=='original')
     if profile:need(original or op in (None,'regenerate') and scope['presentationProfile'] in ('spirit-v1','spirit-v2'))
     source_prop=original and 'sourceProp' in scope
+    direct='directOriginal' in scope
+    if direct:need(original and scope['directOriginal'] is True and m['interaction']['detailTrigger'] is None)
     if op is None:need(original==('pixel' not in m['media']) and scope.get('sourceProp')==m.get('sourceProp'))
     scales='scalePercents' in scope if type(scope)is dict else False
     need(scales==(op in ('append-scales','replace-scales') or op is None and 'scaleVariants' in m) and (op is not None or scales or 'scaleSourcePixel' not in m))
-    need(op in (None,'regenerate','append-animation','remove-animation','append-scales','replace-scales') and keys(scope,base+(('presentationProfile',) if profile else ())+(('scalePercents',) if scales else ())+(('sourceProp',) if source_prop else ())+(
+    need(op in (None,'regenerate','append-animation','remove-animation','append-scales','replace-scales') and keys(scope,base+(('presentationProfile',) if profile else ())+(('scalePercents',) if scales else ())+(('sourceProp',) if source_prop else ())+(('directOriginal',) if direct else ())+(
         ('designContextSha256','motion') if op is None else
         ('operation','source','motion','designContextSha256') if op=='regenerate' else
         ('operation','source','motionIds') if op=='remove-animation' else
@@ -76,7 +78,7 @@ def validate_candidate(c,m):
         need(set(values)==actual if op is None else set(values)<=actual)
     if op is None:
         need(scope['motion'] in ('still','subtle') and m['revision']==1 and m['parentSha256'] is None)
-        expected=['prop_design','prop_base','prop_detail']+([] if original else ['prop_pixel'])
+        expected=([] if direct else ['prop_design'])+['prop_base','prop_detail']+([] if original else ['prop_pixel'])
         initial=scope['motion']=='subtle';need(len(m['animations'])==int(initial))
         if initial:need(m['animations'][0]['id']=='initial')
     else:
