@@ -108,8 +108,12 @@ def markdown_filename(v):
     if 'character' not in v:return v.get('design',{}).get('kind','story')+'.md'
     return 'overview.md' if v['character']['kind']=='overview' else 'plan.md'
 
+def image_npc_ids(ids):
+    return type(ids)is list and all(match(npc,NPC) for npc in ids) and len(set(ids))==len(ids) and len(wire(ids))<=32*1024
+
 def character(v):
-    return exact(v,('kind','category','base','sourceNpcId')) and (v['sourceNpcId'] is None or match(v['sourceNpcId'],NPC)) and (
+    return exact(v,('kind','category','base','sourceNpcId')+(('imageNpcIds',) if type(v)is dict and 'imageNpcIds' in v else ())) and (
+        'imageNpcIds' not in v or v['kind']=='overview' and image_npc_ids(v['imageNpcIds']) and bool(v['imageNpcIds'])) and (v['sourceNpcId'] is None or match(v['sourceNpcId'],NPC)) and (
         v['category'] is None and v['base'] is None if v['kind']=='overview' else v['kind']=='plan' and (v['category'] is None or text(v['category'],100)) and design_pin(v['base']))
 
 def request(v,kind,*,historical=False):
@@ -117,10 +121,11 @@ def request(v,kind,*,historical=False):
         if type(v)is not dict:return False
         mode=v.get('action')
         base=('schemaVersion','projectId','action','title','intent','source','sourceNpcId')
-        return (exact(v,base+(('parentId',) if mode=='regenerate-plan' else ())) and
+        return (exact(v,base+(('parentId',) if mode=='regenerate-plan' else ('imageNpcIds',) if mode=='link-npc' else ())) and
                 v['schemaVersion']==MAP[kind] and v['projectId']=='binari' and text(v['title'],100) and text(v['intent'],4000) and
                 (v['sourceNpcId'] is None or match(v['sourceNpcId'],NPC)) and
                 (v['source'] is None if mode=='generate' else
+                 design_pin(v['source']) and v['sourceNpcId'] is None and image_npc_ids(v['imageNpcIds']) if mode=='link-npc' else
                  design_pin(v['source']) if mode=='regenerate' else
                  mode in ('plan','regenerate-plan') and design_pin(v['source']) and v['sourceNpcId'] is None and
                  (mode=='plan' or match(v['parentId'],OFFICIAL) and v['parentId']!=v['source']['id'])))
@@ -198,7 +203,7 @@ def character_parent(p):
 
 def request_identity(p,oid):
     is_character=p['schemaVersion']==MAP['character.design']
-    editing=is_character and p['action'] in ('regenerate','regenerate-plan')
+    editing=is_character and p['action'] in ('regenerate','regenerate-plan','link-npc')
     return is_character,p['source']['id'] if editing else p.get('storyId',oid),p['source']['revision'] if editing else p.get('expectedRevision',0)
 
 def story_parts(sid,design=None):

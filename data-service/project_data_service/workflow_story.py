@@ -131,6 +131,18 @@ class WorkflowStory(WorkflowCinematic):
             need(all(r['id'] in roles or r['npcId'] is not None for r in p['cast']))
         return {**context,'npcs':self.npc_context(p['cast'])}
 
+    def require_image_npcs(self, npc_ids):
+        if not npc_ids:return
+        try:
+            with self.source_reader() as source:
+                index=strict_json(source.get(STORY_NPC_INDEX,1024*1024))
+                need(type(index['characterOrder']) is list and set(npc_ids)<=set(index['characterOrder']))
+                for npc_id in npc_ids:
+                    npc=strict_json(source.get(STORY_NPC_ROOT+npc_id+'/metadata.json',1024*1024))
+                    need(npc['id']==npc_id and npc.get('status') not in ('deleted','archived'))
+        except (OSError,ValueError,KeyError,TypeError,AttributeError) as exc:
+            raise CinematicConflict('STORY_NPC_PLAN_UNAVAILABLE') from exc
+
     def character_context(self,p):
         source=self.read_design_pin(p['source'],True) if p['source'] else None
         if source:
@@ -189,13 +201,14 @@ class WorkflowStory(WorkflowCinematic):
         if op=='guide':
             need(exact(packet,('claim',)))
             with exact_claim(self.planner,packet['claim'],planned) as (_,p):
-                need(p['schemaVersion'] in (MAP['story.generate'],MAP['story.revise'],MAP['story.derive'],MAP['character.design']))
+                need(p['schemaVersion'] in (MAP['story.generate'],MAP['story.revise'],MAP['story.derive'],MAP['character.design']) and p.get('action')!='link-npc')
                 # Filex I/O is outside the planner snapshot.
                 return self.authoring_guide()
         if op=='context':
             need(exact(packet,('claim',)))
             with exact_claim(self.planner,packet['claim'],planned) as (_,p):
                 if p['schemaVersion']==MAP['character.design']:
+                    need(p['action']!='link-npc')
                     return self.character_context(p)[0]
                 refs={'continuity':self.ordered_references(p['references'])} if 'references' in p else {}
                 if p['schemaVersion']==MAP['story.derive']:
@@ -238,7 +251,9 @@ class WorkflowStory(WorkflowCinematic):
                 chapter_md=p.get('design',{}).get('kind')=='chapter'
                 reference_edit='characterReferences' in p
                 content=packet['content']
-                if main or is_character or chapter_md:
+                link_edit=is_character and p['action']=='link-npc'
+                if link_edit:need(exact(content,()))
+                elif main or is_character or chapter_md:
                     need(exact(content,('markdown',)) and markdown(content['markdown']))
                     md=content['markdown']
                 elif reference_edit:need(exact(content,()))
@@ -246,8 +261,13 @@ class WorkflowStory(WorkflowCinematic):
                     need(exact(content,('script',)) and script(content['script']))
                     authored=content['script'];cast=p.get('cast')
                 if is_character:
-                    _,base=self.character_context(p)
-                    if p['action'] in ('regenerate','regenerate-plan'):
+                    if link_edit:
+                        base=self.read_design_pin(p['source'],True)
+                        need(base['character']['kind']=='overview' and 'markdown' in base)
+                        self.require_image_npcs([npc for npc in p['imageNpcIds'] if npc not in base['character'].get('imageNpcIds',[])])
+                        md=base['markdown']
+                    else:_,base=self.character_context(p)
+                    if p['action'] in ('regenerate','regenerate-plan','link-npc'):
                         expect={'revision':base['revision'],'officialRequestId':base['officialRequestId']}
                         need(p['title']==base['title'])
                         title=base['title'];intent=base['intent']
@@ -272,12 +292,17 @@ class WorkflowStory(WorkflowCinematic):
                           'revision':revision+1,'title':title,'intent':intent,
                           **({'markdown':md} if md is not None else {'script':authored,'bindings':bindings})}
                 if is_character:
-                    if p['action']=='regenerate-plan':
+                    if link_edit:
+                        proposed['character']={k:v for k,v in base['character'].items() if k!='imageNpcIds'}
+                        if p['imageNpcIds']:proposed['character']['imageNpcIds']=p['imageNpcIds']
+                    elif p['action']=='regenerate-plan':
                         proposed['character']=base['character']
                     else:
                         proposed['character']={'kind':'plan' if p['action']=='plan' else 'overview','category':None,
                                                'base':p['source'] if p['action']=='plan' else None,
                                                'sourceNpcId':p['sourceNpcId'] or (base['character']['sourceNpcId'] if base else None)}
+                        if p['action']=='regenerate' and 'imageNpcIds' in base['character']:
+                            proposed['character']['imageNpcIds']=base['character']['imageNpcIds']
                 if cast is not None:proposed['cast']=cast
                 if 'characterReferences' in p:
                     old=prior.get('references',[])
@@ -317,6 +342,8 @@ class WorkflowStory(WorkflowCinematic):
                  v['character']['kind']==('plan' if p['action'] in ('plan','regenerate-plan') else 'overview') and
                  (v['character']['base']['id']==p['parentId'] if p['action']=='regenerate-plan' else
                   v['character']['category'] is None and v['character']['base']==(p['source'] if p['action']=='plan' else None)))
+            if p['action']=='link-npc':
+                need(v['character'].get('imageNpcIds',[])==p['imageNpcIds'] and 'markdown' in v)
             return
         need(state(v) and v['storyId']==sid and v['officialRequestId']==oid and
              v['revision']==revision+1 and

@@ -65,7 +65,8 @@ class StoryWorkflowFixture(UnifiedFixture):
                 if key==STORY_GUIDE_BODY:return guide
                 if key==TTS_GUIDE_INDEX:return wire({'sectionIds':[STORY_GUIDE_ID],'document':{'hierarchy':{'archivedCategoryIds':[]}},
                     '_markdownSections':{STORY_GUIDE_ID:{'mode':'authored','title':'스토리 작성 가이드','sha256':sha256(guide).hexdigest()}}})
-                return wire({STORY_NPC_INDEX:{'characterOrder':['npc.seojin']},
+                return wire({STORY_NPC_INDEX:{'characterOrder':['npc.seojin','npc.seojin-stage2']},
+                    STORY_NPC_ROOT+'npc.seojin-stage2/metadata.json':{'id':'npc.seojin-stage2','name':'2단계 서진'},
                     STORY_NPC_ROOT+'npc.seojin/metadata.json':{'id':'npc.seojin','name':'서진','voice':'필요한 말만 한다.',
                        'planningCategoryOrder':['overview-fixture']},
                     STORY_NPC_ROOT+'npc.seojin/planning/overview-fixture.json':{'id':'overview-fixture','planningRole':'overview','content':'위험 앞에서도 딸을 먼저 생각한다.'}}[key])
@@ -342,6 +343,43 @@ s.close();"""
 
 
 
+
+        current=json.loads(head.read_bytes())
+        preserved=source_path.read_bytes()
+        source_mtime=source_path.stat().st_mtime_ns
+        before_links={'id':overview_id,'revision':current['revision'],'officialRequestId':current['officialRequestId']}
+        link={**mk,'action':'link-npc','source':before_links,'sourceNpcId':None,
+              'imageNpcIds':['npc.seojin-stage2','npc.seojin']}
+        missing=stage('npc-link-missing',{**link,'imageNpcIds':['npc.missing']},'character.design')
+        call(PATH,{'claim':missing,'content':{}},409)
+        self.assertEqual(head.read_bytes(),overview_bytes)
+        submitted=stage('npc-link',link,'character.design',claim=not worker_root)
+        if worker_root:
+            link_worker=worker.replace('render:async()=>JSON.parse(notes)','render:async()=>{throw Error("metadata edit must not render");}')
+            out=json.loads(subprocess.check_output(['node','--input-type=module','-e',link_worker,str(db),unique('npc-link'),
+                submitted['taskId'],origin+PATH,'character.design','{}'],cwd=worker_root))
+            self.assertEqual(out['state'],'completed',out)
+        else:call(PATH,{'claim':submitted,'content':{}})
+        self.assertEqual(call(PATH+'/result',{'officialRequestId':unique('npc-link')})['resultRef'],overview['resultRef'])
+        current=json.loads(head.read_bytes())
+        self.assertEqual(current['character']['imageNpcIds'],['npc.seojin-stage2','npc.seojin'])
+        self.assertEqual(current['character']['sourceNpcId'],'npc.seojin')
+        self.assertEqual(source_path.read_bytes(),preserved)
+        self.assertEqual(source_path.stat().st_mtime_ns,source_mtime)
+        stale_link=stage('npc-link-stale',link,'character.design')
+        call(PATH,{'claim':stale_link,'content':{}},409)
+        pin={'id':overview_id,'revision':current['revision'],'officialRequestId':current['officialRequestId']}
+        regenerate=stage('npc-link-regeneration',{**regen,'source':pin},'character.design')
+        call(PATH,{'claim':regenerate,'content':{'markdown':preserved.decode()}})
+        current=json.loads(head.read_bytes())
+        self.assertEqual(current['character']['imageNpcIds'],link['imageNpcIds'])
+        pin={'id':overview_id,'revision':current['revision'],'officialRequestId':current['officialRequestId']}
+        unlink=stage('npc-unlink',{**link,'source':pin,'imageNpcIds':[]},'character.design')
+        call(PATH,{'claim':unlink,'content':{}})
+        self.assertNotIn('imageNpcIds',json.loads(head.read_bytes())['character'])
+        self.assertEqual(source_path.read_bytes(),preserved)
+        self.assertEqual(source_path.stat().st_mtime_ns,source_mtime)
+        self.assertEqual((plan_dir/'plan.md').read_text(),next_plan)
 
 
     def test_recovers_exact_staged_script_before_accepting_a_regenerated_retry(self):

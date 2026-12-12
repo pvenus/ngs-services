@@ -3,7 +3,7 @@ export const storySchemas=Object.freeze(['ngs.story-generate.v1','ngs.story-upda
 export const storyTask='story_script';
 export const storyPds='/v1/stories/ownership/workflow-story';
 export const storyRef=(id,isCharacter=false)=>'binari/'+(isCharacter?'cinematics/character-designs':'stories')+'/'+id+'/metadata.json';
-export const storyRequestId=(p,oid)=>['regenerate','regenerate-plan'].includes(p.action)&&p.schemaVersion===storySchemas[4]?p.source.id:p.storyId??oid;
+export const storyRequestId=(p,oid)=>['regenerate','regenerate-plan','link-npc'].includes(p.action)&&p.schemaVersion===storySchemas[4]?p.source.id:p.storyId??oid;
 export const storyCharacterParent=p=>p.schemaVersion===storySchemas[4]&&p.action==='plan'?p.source.id:
  p.schemaVersion===storySchemas[4]&&p.action==='regenerate-plan'?p.parentId:null;
 const slugPattern='^[a-z][a-z0-9_-]{0,63}$';
@@ -149,21 +149,24 @@ export const storyPayloadSchemas=[
  {oneOf:[
   envelope(4,{...primary,action:{enum:['generate','regenerate','plan']},
    source:{oneOf:[designPinSchema,{type:'null'}]},sourceNpcId:{oneOf:[match('^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$'),{type:'null'}]}}),
+  envelope(4,{...primary,action:{const:'link-npc'},source:designPinSchema,sourceNpcId:{type:'null'},imageNpcIds:{type:'array',items:match('^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$'),uniqueItems:true}}),
   envelope(4,{...primary,action:{const:'regenerate-plan'},source:designPinSchema,sourceNpcId:{type:'null'},parentId:id}),
  ]},
 
 ];
 
 export const characterRoot='cinematics/character-designs';
-export const validCharacterRecord=v=>exact(v,['kind','category','base','sourceNpcId'])&&
+export const validCharacterRecord=v=>exact(v,['kind','category','base','sourceNpcId',...(v&&Object.hasOwn(v,'imageNpcIds')?['imageNpcIds']:[])])&&
+ (!Object.hasOwn(v,'imageNpcIds')||v.kind==='overview'&&validCharacterImageLinks(v.imageNpcIds)&&v.imageNpcIds.length>0)&&
  (v.sourceNpcId===null||storyNpcId(v.sourceNpcId))&&
  (v.kind==='overview'?v.category===null&&v.base===null:v.kind==='plan'&&(v.category===null||txt(v.category,100))&&designPin(v.base));
+const validCharacterImageLinks=ids=>Array.isArray(ids)&&ids.every(storyNpcId)&&new Set(ids).size===ids.length&&JSON.stringify(ids).length<=32*1024;
 function characterRequest(v){
  const mode=v?.action;
- return exact(v,['schemaVersion','projectId','action','title','intent','source','sourceNpcId',...(mode==='regenerate-plan'?['parentId']:[])])&&
+ return exact(v,['schemaVersion','projectId','action','title','intent','source','sourceNpcId',...(mode==='regenerate-plan'?['parentId']:mode==='link-npc'?['imageNpcIds']:[])])&&
  v.schemaVersion===storySchemas[4]&&v.projectId==='binari'&&txt(v.title,100)&&txt(v.intent,4000)&&
  (v.sourceNpcId===null||storyNpcId(v.sourceNpcId))&&
- (mode==='generate'?v.source===null:mode==='regenerate'?designPin(v.source):
+ (mode==='generate'?v.source===null:mode==='link-npc'?designPin(v.source)&&v.sourceNpcId===null&&validCharacterImageLinks(v.imageNpcIds):mode==='regenerate'?designPin(v.source):
   ['plan','regenerate-plan'].includes(mode)&&designPin(v.source)&&v.sourceNpcId===null&&
   (mode==='plan'||designId(v.parentId)&&v.parentId!==v.source.id));
 }
