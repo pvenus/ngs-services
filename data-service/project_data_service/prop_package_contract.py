@@ -155,7 +155,9 @@ def verify_media(raw,m,*,variant=False,render_original=False):
         elif kind==b'IEND':
             need(not n and finish==len(raw) and seen_data and len(frames)==(len(times) or 1) and all(frames));end=True
         else:
-            need((render_original and not times and kind in (b'sRGB',b'gAMA',b'cHRM',b'pHYs',b'iCCP',b'sBIT',b'bKGD',b'eXIf',b'tEXt',b'zTXt',b'iTXt',b'tIME')) or
+            # Preserve the provider's signed C2PA PNG chunk in original bytes.
+            # Normalized/animation lanes keep their existing strict chunk contract.
+            need((render_original and not times and kind in (b'sRGB',b'gAMA',b'cHRM',b'pHYs',b'iCCP',b'sBIT',b'bKGD',b'eXIf',b'tEXt',b'zTXt',b'iTXt',b'tIME',b'caBX')) or
                  (not seen_data and kind in (b'sRGB',b'gAMA',b'cHRM',b'pHYs')))
         at=finish
     need(end)

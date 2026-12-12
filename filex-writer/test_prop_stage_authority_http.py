@@ -270,6 +270,12 @@ console.log(JSON.stringify(JSON.parse(arg).map(([requestType,payload])=>buildPla
                     self.assertNotIn('design',packet)
                     if ref:self.assertEqual(packet['reference']['sha256'],parent['media']['detail']['sha256'])
                 if key=='prop_base':
+                    # Match the provider's real ancillary provenance chunk.
+                    body=b'caBX'+b'fixture provenance box'
+                    chunk=struct.pack('!I',len(body)-4)+body+struct.pack('!I',zlib.crc32(body))
+                    raw=raw[:33]+chunk+raw[33:]
+                    checksum=sha(raw)
+                    media={**media,'sha256':checksum,'assetId':checksum+'.png','bytes':len(raw)}
                     raw_original=raw
                     small,bad=artifact_store(1023,1024,1)
                     small={k:small[k] for k in ('sha256','bytes','width','height','mediaType')}
