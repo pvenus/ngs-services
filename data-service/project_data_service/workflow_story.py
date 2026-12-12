@@ -249,7 +249,8 @@ class WorkflowStory(WorkflowCinematic):
                 md=None;authored=None;cast=None
                 main=p['schemaVersion'] in (MAP['story.generate'],MAP['story.revise'])
                 chapter_md=p.get('design',{}).get('kind')=='chapter'
-                reference_edit='characterReferences' in p
+                prop_edit='propReferences' in p
+                reference_edit=prop_edit or 'characterReferences' in p
                 content=packet['content']
                 link_edit=is_character and p['action']=='link-npc'
                 if link_edit:need(exact(content,()))
@@ -275,7 +276,7 @@ class WorkflowStory(WorkflowCinematic):
                     expect,prior=self.current_base(p)
                     intent=prior['intent'];title=prior['title']
                     if reference_edit:
-                        need('design' not in prior and 'character' not in prior)
+                        need('design' not in prior and 'character' not in prior and (not prop_edit or 'markdown' in prior))
                         if 'markdown' in prior:md=prior['markdown']
                         else:authored=prior['script'];bindings=prior['bindings'];cast=prior.get('cast')
                     elif chapter_md:need(prior.get('design',{}).get('kind')=='chapter')
@@ -304,6 +305,9 @@ class WorkflowStory(WorkflowCinematic):
                         if p['action']=='regenerate' and 'imageNpcIds' in base['character']:
                             proposed['character']['imageNpcIds']=base['character']['imageNpcIds']
                 if cast is not None:proposed['cast']=cast
+                if 'storyId' in p and not chapter_md:
+                    props=p['propReferences'] if prop_edit else prior.get('propReferences')
+                    if props:proposed['propReferences']=props
                 if 'characterReferences' in p:
                     old=prior.get('references',[])
                     selected=p['characterReferences']
@@ -347,9 +351,10 @@ class WorkflowStory(WorkflowCinematic):
             return
         need(state(v) and v['storyId']==sid and v['officialRequestId']==oid and
              v['revision']==revision+1 and
+             ('propReferences' not in p or 'markdown' in v and v.get('propReferences',[])==p['propReferences']) and
              ('characterReferences' not in p or [r for r in v.get('references',[]) if r['kind'].startswith('character-')]==p['characterReferences']) and
              ('markdown' in v or 'cast' not in p or v.get('cast')==p['cast']) and v.get('design')==p.get('design') and ('references' not in p or v.get('references')==(link_references(p['references']) if 'markdown' in v else p['references'])) and
-             (v.get('script')==p['script'] and v.get('bindings')==p['bindings'] if p['schemaVersion']==MAP['story.update'] and 'characterReferences' not in p else
+             (v.get('script')==p['script'] and v.get('bindings')==p['bindings'] if p['schemaVersion']==MAP['story.update'] and 'characterReferences' not in p and 'propReferences' not in p else
               'storyId' in p or v['title']==p['title'] and v['intent']==p['intent'] and v.get('bindings',empty_bindings())==empty_bindings()))
 
 def serve(handler):

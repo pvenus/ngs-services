@@ -58,7 +58,15 @@ export function validStoryBindings(v,script){
 const characterLinks=v=>Array.isArray(v)&&v.length<=16&&new Set(v.map(r=>r?.id)).size===v.length&&
  v.every(r=>exact(r,['kind','id'])&&['character-overview','character-plan'].includes(r.kind)&&ident(r.id,official));
 
+const propIds=v=>Array.isArray(v)&&v.length<=128&&new Set(v).size===v.length&&v.every(id=>typeof id==='string'&&id.length>=2&&id.length<=80&&id===id.trim()&&/^[a-z0-9]+(?:[-._][a-z0-9]+)*$/u.test(id));
+
 export function validateStory(v,type){
+ if(v&&Object.hasOwn(v,'propReferences')){
+  if(!(type===storyTypes[1]&&exact(v,['schemaVersion','projectId','storyId','expectedRevision','expectedOfficialRequestId','propReferences'])&&
+   v.schemaVersion===storySchemas[1]&&v.projectId==='binari'&&(x=>ident(x,official))(v.storyId)&&(x=>ident(x,official))(v.expectedOfficialRequestId)&&
+   Number.isSafeInteger(v.expectedRevision)&&v.expectedRevision>=1&&v.expectedRevision<Number.MAX_SAFE_INTEGER&&propIds(v.propReferences)))throw Error('NGS_STORY_PAYLOAD_INVALID');
+  return canonical(v);
+ }
  if(type===storyTypes[4]){
   if(!characterRequest(v))throw Error('NGS_STORY_PAYLOAD_INVALID');
   return canonical(v);

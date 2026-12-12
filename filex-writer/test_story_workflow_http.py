@@ -471,6 +471,35 @@ s.close();"""
         self.assertEqual(json.loads(head.read_text())['revision'],3)
         self.assertEqual(service.operate('result',{'officialRequestId':OID('c')})['resultRef'],f"binari/stories/{OID('a')}/overview/metadata.json")
 
+        props=self.data/'props'
+        for lid in ('ritual-jar','bell-tool','oil-lamp'):
+            folder=props/lid
+            folder.mkdir(parents=True)
+            (folder/'metadata.json').write_bytes(wire({'schemaVersion':'ngs.prop-pointer.v1','projectId':'binari',
+                'propId':lid,'title':lid,'revision':1,'sha256':'a'*64}))
+        update={**base,'schemaVersion':'ngs.story-update.v1'}
+        claim=stage('d',{**update,'expectedRevision':3,'expectedOfficialRequestId':OID('c'),
+                         'propReferences':['ritual-jar','bell-tool','oil-lamp']},'story.update')
+        service.operate('publish',{'claim':claim,'content':{}})
+        self.assertEqual(json.loads(head.read_text())['propReferences'],['ritual-jar','bell-tool','oil-lamp'])
+        claim=stage('e',{**update,'expectedRevision':4,'expectedOfficialRequestId':OID('d'),
+                         'characterReferences':[]},'story.update')
+        service.operate('publish',{'claim':claim,'content':{}})
+        self.assertEqual(json.loads(head.read_text())['propReferences'],['ritual-jar','bell-tool','oil-lamp'])
+        claim=stage('f',{**update,'expectedRevision':5,'expectedOfficialRequestId':OID('e'),
+                         'propReferences':['oil-lamp']},'story.update')
+        service.operate('publish',{'claim':claim,'content':{}})
+        self.assertEqual(json.loads(head.read_text())['propReferences'],['oil-lamp'])
+        self.assertEqual(source.read_bytes(),updated.encode())
+        self.assertEqual(source.stat().st_mtime_ns,stat.st_mtime_ns)
+        self.assertTrue(all((props/lid/'metadata.json').exists() for lid in ('ritual-jar','bell-tool','oil-lamp')))
+        from project_data_service.workflow_cinematic import CinematicConflict
+        missing=stage('7',{**update,'expectedRevision':6,'expectedOfficialRequestId':OID('f'),
+                         'propReferences':['not-published']},'story.update')
+        with self.assertRaises(CinematicConflict):
+            service.operate('publish',{'claim':missing,'content':{}})
+        self.assertEqual(json.loads(head.read_text())['propReferences'],['oil-lamp'])
+
     def test_chapter_single_source_and_regeneration(self):
         from hashlib import sha256
         from project_data_service.workflow_cinematic import CinematicConflict

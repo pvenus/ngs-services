@@ -477,6 +477,15 @@ def call(store,operation,packet):
         require_base(current,v,expect)
         prior_refs=current.get('references',[]) if current else []
         require_design_bases(store,v.get('design'),[r for r in v.get('references',[]) if r not in prior_refs])
+        new_props=set(v.get('propReferences',[]))-set((current or {}).get('propReferences',[]))
+        if new_props:
+            from prop_package_store import PropPackageStore
+            try:
+                props=PropPackageStore(_project_path(store,'props'))
+                if any(props.head(prop) is None for prop in sorted(new_props)):
+                    raise FileNotFoundError('prop head unavailable')
+            except FileNotFoundError as exc:
+                raise Conflict('story prop not published') from exc
         if is_character:
             need(current is None or current['character']['kind']==v['character']['kind'])
             if v['character']['kind']=='plan':
