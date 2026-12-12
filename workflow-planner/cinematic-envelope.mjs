@@ -130,18 +130,40 @@ const referenceNpc=/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/u;
 const referenceBeat=/^[a-z][a-z0-9_-]{0,63}$/u;
 const nullable=schema=>({anyOf:[schema,{type:'null'}]});
 const strictObject=properties=>({type:'object',additionalProperties:false,required:Object.keys(properties),properties});
-const cinematicReferencesSchema=strictObject({
+const imageRevision={type:'integer',minimum:1,maximum:Number.MAX_SAFE_INTEGER};
+const referenceBundle=/^background[.]layers[.][a-f0-9]{64}$/u;
+const referencePose=/^(?:representative|idle|combat|named-[a-z0-9][a-z0-9_-]{0,47})$/u;
+const imageFields={
+ 'background-layer':{bundleId:{type:'string',pattern:referenceBundle.source},revision:imageRevision,officialRequestId:{type:'string',pattern:sequenceId.source},sha256:hashSchema},
+ prop:{propId:slugSchema,revision:imageRevision,sha256:hashSchema,assetSha256:hashSchema},
+ portrait:{npcId:{type:'string',pattern:referenceNpc.source},posePreset:{type:'string',pattern:referencePose.source},sha256:hashSchema},
+};
+const imageSchema={type:'array',minItems:1,maxItems:12,uniqueItems:true,items:{oneOf:Object.entries(imageFields).map(([kind,fields])=>strictObject({kind:{const:kind},...fields}))}};
+const referenceFields={
  backgroundSha256:nullable(hashSchema),
  characters:{type:'array',maxItems:4,items:strictObject({npcId:{type:'string',pattern:referenceNpc.source},portraitSha256:hashSchema})},
  story:nullable(strictObject({storyId:{type:'string',pattern:sequenceId.source},revision:{type:'integer',minimum:1,maximum:Number.MAX_SAFE_INTEGER},
   beatIds:{type:'array',maxItems:24,uniqueItems:true,items:{type:'string',pattern:referenceBeat.source}}})),
-});
+};
+const cinematicReferencesSchema={...strictObject({...referenceFields,images:imageSchema}),required:Object.keys(referenceFields)};
+function validImagePin(p){
+ if(!p||!Object.hasOwn(imageFields,p.kind)||!exact(p,['kind',...Object.keys(imageFields[p.kind])])||!validHash(p.sha256))return false;
+ const re=(s,r)=>typeof s==='string'&&r.test(s)&&s.trim()===s;
+ if(p.kind==='portrait')return re(p.npcId,referenceNpc)&&re(p.posePreset,referencePose);
+ if(!integer(p.revision,1,Number.MAX_SAFE_INTEGER))return false;
+ return p.kind==='prop'?validSlug(p.propId)&&validHash(p.assetSha256):
+  re(p.bundleId,referenceBundle)&&re(p.officialRequestId,sequenceId);
+}
 export function validCinematicReferences(v){
- if(!exact(v,['backgroundSha256','characters','story'])||!(v.backgroundSha256===null||validHash(v.backgroundSha256))||
+ const typed=Object.hasOwn(v??{},'images');
+ if(!exact(v,[...Object.keys(referenceFields),...(typed?['images']:[])])||!(v.backgroundSha256===null||validHash(v.backgroundSha256))||
     !Array.isArray(v.characters)||v.characters.length>4||!v.characters.every(c=>exact(c,['npcId','portraitSha256'])&&
       typeof c.npcId==='string'&&referenceNpc.test(c.npcId)&&validHash(c.portraitSha256))||
     new Set(v.characters.map(c=>c.npcId)).size!==v.characters.length)return false;
  const t=v.story;
+ if(typed&&!(v.backgroundSha256===null&&v.characters.length===0&&Array.isArray(t?.beatIds)&&t.beatIds.length===1&&
+  Array.isArray(v.images)&&v.images.length>0&&v.images.length<=12&&v.images.every(validImagePin)&&
+  new Set(v.images.map(p=>p.kind==='prop'?p.assetSha256:p.sha256)).size===v.images.length))return false;
  return (v.backgroundSha256!==null||v.characters.length>0||t!==null)&&
   (t===null||exact(t,['storyId','revision','beatIds'])&&typeof t.storyId==='string'&&sequenceId.test(t.storyId)&&
    integer(t.revision,1,Number.MAX_SAFE_INTEGER)&&Array.isArray(t.beatIds)&&t.beatIds.length<=24&&

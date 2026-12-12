@@ -54,6 +54,16 @@ class BackgroundLayerReplacement(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 layers.call(self.store,'prop-reference',{**packet,**other})
 
+    def test_direction_reference_accepts_only_published_three_layer_planes(self):
+        packet={**self.reference,'revision':1,'sha256':layers.sha(self.base_data['whole-ground'])}
+        result=layers.call(self.store,'direction-reference',packet)
+        self.assertEqual(result['layerId'],'whole-ground')
+        self.assertEqual(base64.b64decode(result['base64']),self.base_data['whole-ground'])
+        for change in ({'revision':2},{'officialRequestId':self.initial},{'sha256':self.reference['sha256']},
+                       {'bundleId':self.detail,'officialRequestId':self.initial,'sha256':self.first['assets'][1]['sha256']}):
+            with self.assertRaises(FileNotFoundError):
+                layers.call(self.store,'direction-reference',{**packet,**change})
+
     @staticmethod
     def atlas(variant):
         w,h=2560,1440

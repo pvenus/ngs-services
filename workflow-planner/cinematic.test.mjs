@@ -304,3 +304,29 @@ test('Story direction readback requires its independent result path and provenan
  const old='binari/cinematics/sources/'+manifest.sha256+'.json';
  assert.equal(verifyExtraCinematicReadback({...candidate,resultRef:old},{ok:true,resultRef:old,manifest}),false);
 });
+
+test('Story direction ordered pins pass both Request and Planner and plan one image task',async()=>{
+ const planner=await import('./cinematic-envelope.mjs'),rs=await import('../request-service/cinematic-envelope.mjs');
+ const {cinematicSourceType,cinematicSourceRequestSchema}=planner;
+ const images=[
+  {kind:'portrait',npcId:'npc.seojin',posePreset:'named-testing',sha256:'a'.repeat(64)},
+  {kind:'background-layer',bundleId:'background.layers.'+'b'.repeat(64),revision:2,officialRequestId:oid,sha256:'c'.repeat(64)},
+  {kind:'prop',propId:'jar-01',revision:1,sha256:'d'.repeat(64),assetSha256:'e'.repeat(64)},
+ ];
+ const refs={story:{storyId:oid,revision:1,beatIds:['chapter-source']},characters:[],backgroundSha256:null,images};
+ const core={schemaVersion:cinematicSourceRequestSchema,projectId:'binari',title:'연출',prompt:'[이미지 1]을 왼쪽에 배치.'};
+ const payload={...core,references:refs};
+ const frozen=rs.validateExtraCinematic(payload,'binari',cinematicSourceType);
+ assert.equal(planner.validateExtraCinematic(payload,'binari',cinematicSourceType),frozen);
+ const result=buildPlan({...request(payload),requestType:cinematicSourceType,schemaVersion:cinematicSourceRequestSchema,payloadSha256:sha(frozen)});
+ assert.equal(result.tasks.length,1);
+ assert.deepEqual(result.tasks[0].input.references,refs);
+ for(const bad of [{...refs,story:null},{...refs,backgroundSha256:'f'.repeat(64)},
+  {...refs,images:[...images,{...images[0]}]},{...refs,images:[]},
+  {...refs,images:[images[0],{...images[2],assetSha256:images[0].sha256}]},
+  {...refs,images:[{...images[0],posePreset:'sixway-idle'}]},
+  {...refs,images:[{...images[1],sourceUrl:'file:///'}]},
+  {...refs,images:Array.from({length:13},(_,i)=>({...images[2],propId:'prop-'+i}))}]) {
+   for (const v of [rs,planner]) assert.throws(()=>v.validateExtraCinematic({...core,references:bad},'binari',cinematicSourceType),/NGS_CINEMATIC_PAYLOAD_INVALID/);
+ }
+});

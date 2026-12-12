@@ -34,7 +34,7 @@ def validate_aggregate(request,request_type):
    raise ValueError('NGS_CINEMATIC_PAYLOAD_INVALID')
   if 'references' not in request:return
   v=request['references']; H=r'[a-f0-9]{64}'
-  if type(v)is not dict or set(v)!={'backgroundSha256','characters','story'}:raise ValueError('NGS_CINEMATIC_PAYLOAD_INVALID')
+  if type(v)is not dict or set(v)-{'images'}!={'backgroundSha256','characters','story'}:raise ValueError('NGS_CINEMATIC_PAYLOAD_INVALID')
   bg,chars,story=v['backgroundSha256'],v['characters'],v['story']
   if (bg is not None and not m(H,bg) or type(chars)is not list or len(chars)>4 or
       not all(type(c)is dict and set(c)=={'npcId','portraitSha256'} and m(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}',c['npcId'])
@@ -45,6 +45,24 @@ def validate_aggregate(request,request_type):
       not m(r'request\.official\.[a-f0-9]{64}',story['storyId']) or type(story['revision'])is not int or not 1<=story['revision']<2**53 or
       type(story['beatIds'])is not list or len(story['beatIds'])>24 or not all(m(r'[a-z][a-z0-9_-]{0,63}',b) for b in story['beatIds']) or
       len(set(story['beatIds']))!=len(story['beatIds'])):raise ValueError('NGS_CINEMATIC_PAYLOAD_INVALID')
+  if 'images' in v:
+   fields={'background-layer':('bundleId','revision','officialRequestId','sha256'),
+           'prop':('propId','revision','sha256','assetSha256'),'portrait':('npcId','posePreset','sha256')}
+   def valid_image(p):
+    if type(p)is not dict or type(p.get('kind'))is not str or p['kind'] not in fields:return False
+    k=p['kind']
+    if set(p)!={'kind',*fields[k]} or not m(H,p['sha256']):return False
+    if k=='portrait':
+     return m(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}',p['npcId']) and m(r'(?:representative|idle|combat|named-[a-z0-9][a-z0-9_-]{0,47})',p['posePreset'])
+    if not (type(p['revision'])is int and 1<=p['revision']<2**53):return False
+    if k=='prop':
+     return m(r'[a-z0-9]+(?:[-._][a-z0-9]+)*',p['propId']) and 2<=len(p['propId'])<=80 and m(H,p['assetSha256'])
+    return m(r'background[.]layers[.][a-f0-9]{64}',p['bundleId']) and m(r'request[.]official[.][a-f0-9]{64}',p['officialRequestId'])
+   images=v['images']
+   if not (bg is None and not chars and story is not None and len(story['beatIds'])==1 and
+           type(images)is list and 1<=len(images)<=12 and all(valid_image(p) for p in images) and
+           len({p.get('assetSha256',p['sha256']) for p in images})==len(images)):
+    raise ValueError('NGS_CINEMATIC_PAYLOAD_INVALID')
   return
 
  if request_type=='npc.animation.spritesheet':

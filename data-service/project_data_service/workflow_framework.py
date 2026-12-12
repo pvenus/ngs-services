@@ -24,11 +24,19 @@ PLACEMENT_FILEX_POSTS=frozenset(base+'/'+op for base in (PLACEMENT_WRITER,MAP_ST
 
 
 PROP_BACKGROUND_REFERENCE_READ='/v1/workflow/background-layers/prop-reference'
+DIRECTION_BACKGROUND_REFERENCE_READ='/v1/workflow/background-layers/direction-reference'
 
 
 @contextmanager
 def prop_background_reference_reader():
     token=_ACTIVE_ARTIFACT_ROUTE.set(PROP_BACKGROUND_REFERENCE_READ)
+    try:yield
+    finally:_ACTIVE_ARTIFACT_ROUTE.reset(token)
+
+
+@contextmanager
+def direction_background_reference_reader():
+    token=_ACTIVE_ARTIFACT_ROUTE.set(DIRECTION_BACKGROUND_REFERENCE_READ)
     try:yield
     finally:_ACTIVE_ARTIFACT_ROUTE.reset(token)
 

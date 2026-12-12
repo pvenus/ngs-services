@@ -80,6 +80,18 @@ those coordinates without policy, model calls or scaling. Publication adds a
 new cinematic source and keeps the original. An odd width in a tall image
 shows the extra one-column trim required for exact integer 2:1.
 
+
+Story direction uses the same one-image worker and pins a chapter revision and
+one beat (use `chapter-source` for a Markdown chapter). Its optional ordered
+visual references are published 3-layer background planes, a prop release's
+original or variation PNG, or an NPC's original center portrait. The prompt
+can address them as `[이미지 1]`, `[이미지 2]` and so on. The request stores only
+the selected pins; PDS resolves and verifies the images, limited to 12 pins,
+5 MiB each and 22 MiB combined. No six-way, manual prop scale, or detail
+background atlas serves as a reference. Direction results publish independently
+at `binari/stories/<storyId>/directions/<requestId>/metadata.json` regardless of
+whether pictures were selected.
+
 `cinematic.sequences.remove` is a scoped file-worker request and accepts up to
 30 distinct committed sequence IDs. It updates the catalog exclusion index
 `cinematics/sequence-archive.json`; it does not delete published frames,

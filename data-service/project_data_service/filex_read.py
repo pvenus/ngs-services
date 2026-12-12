@@ -25,7 +25,7 @@ STORY_NPC_ROOT='canonical-files/binari/npcs/'
 STORY_NPC_INDEX=STORY_NPC_ROOT+'meta/content.json'
 STORY_NPC_READ=re.compile(re.escape(STORY_NPC_ROOT)+r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}/(?:metadata\.json|planning/[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}(?:\.json|/content\.md))')
 
-CINEMATIC_NPC_PORTRAIT=re.compile(re.escape(STORY_NPC_ROOT)+r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}/assets/portraits/representative/portrait\.png')
+CINEMATIC_NPC_PORTRAIT=re.compile(re.escape(STORY_NPC_ROOT)+r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}/assets/portraits/(?:(?:representative|idle|combat)/portrait\.png|[a-z0-9][a-z0-9_-]{0,47}/image\.png)')
 
 def canonical(value):return json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False).encode()
 def digest(value):return hashlib.sha256(canonical(value)).hexdigest()

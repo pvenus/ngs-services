@@ -7,6 +7,10 @@ from .workflow_save_reservation import optionally_save, save_handoff
 from .filex_read import digest, FilexRead, STORY_NPC_ROOT, STORY_NPC_INDEX
 from .story_contract import read_story_source,NPC, SLUG, revision, state as story_state, LIMIT as STORY_LIMIT
 from .workflow_story import WorkflowStory
+from .filex_writer_binding import writer as scoped_writer
+from .workflow_framework import DIRECTION_BACKGROUND_REFERENCE_READ, direction_background_reference_reader
+from .prop_package_contract import manifest as prop_manifest, prop_id, title as prop_title
+from .workflow_prop_package import WRITER as PROP_WRITER
 from .workflow_cinematic import (WorkflowCinematic, CinematicConflict, Denied, BAD_TEXT, JS_ENDS, HASH, OFFICIAL, need, keys, match,
                                  serve as serve_cinematic)
 from .workflow_cinematic_sequence import exact_claim, strict_json, sequence_graph, ref as sequence_ref
@@ -69,9 +73,27 @@ def clean(v,chars,bytes_max):
 
 REFERENCE_IMAGE_MAX=5*1024*1024
 REFERENCE_TOTAL_MAX=22*1024*1024
+REFERENCE_POSE=r'(?:representative|idle|combat|named-[a-z0-9][a-z0-9_-]{0,47})'
+REFERENCE_FIELDS={
+    'background-layer':('bundleId','revision','officialRequestId','sha256'),
+    'prop':('propId','revision','sha256','assetSha256'),
+    'portrait':('npcId','posePreset','sha256'),
+}
+
+def valid_image_pin(pin):
+    if type(pin)is not dict or type(pin.get('kind'))is not str:return False
+    kind=pin['kind']
+    if kind not in REFERENCE_FIELDS or not keys(pin,('kind',*REFERENCE_FIELDS[kind])) or not match(pin['sha256'],HASH):
+        return False
+    if kind=='portrait':return match(pin['npcId'],NPC) and match(pin['posePreset'],REFERENCE_POSE)
+    if not revision(pin['revision']):return False
+    if kind=='prop':return prop_id(pin['propId']) and match(pin['assetSha256'],HASH)
+    return match(pin['bundleId'],r'background[.]layers[.][a-f0-9]{64}') and match(pin['officialRequestId'],OFFICIAL)
+
 
 def valid_references(v):
-    if not keys(v,('backgroundSha256','characters','story')):return False
+    typed=type(v)is dict and 'images' in v
+    if not keys(v,('backgroundSha256','characters','story','images') if typed else ('backgroundSha256','characters','story')):return False
     bg,chars,story=v['backgroundSha256'],v['characters'],v['story']
     if (bg is not None and not match(bg,HASH) or type(chars)is not list or len(chars)>4 or
         not all(keys(c,('npcId','portraitSha256')) and match(c['npcId'],NPC) and match(c['portraitSha256'],HASH) for c in chars) or
@@ -80,6 +102,12 @@ def valid_references(v):
         if not (keys(story,('storyId','revision','beatIds')) and match(story['storyId'],OFFICIAL) and revision(story['revision']) and
                 type(story['beatIds'])is list and len(story['beatIds'])<=24 and
                 all(match(b,SLUG) for b in story['beatIds']) and len(set(story['beatIds']))==len(story['beatIds'])):return False
+    if typed:
+        images=v['images']
+        if not (bg is None and not chars and story is not None and len(story['beatIds'])==1 and
+                type(images)is list and 1<=len(images)<=12 and all(valid_image_pin(p) for p in images) and
+                len({p.get('assetSha256',p['sha256']) for p in images})==len(images)):
+            return False
     return bg is not None or bool(chars) or story is not None
 
 def validate_input(mode,v,v2=False):
@@ -228,6 +256,51 @@ class WorkflowCinematicProject(WorkflowCinematic):
                     item,original_id,old_inp['title']+self.title_suffix(parent,ORIGINAL),ORIGINAL,
                     parent=parent,source=old_inp['sourceSceneSha256']))
         if include_bytes:return {'sha256':digest,'base64':base64.b64encode(self.pixel_source(digest,True)).decode('ascii')}
+    def direction_image(self,pin):
+        kind=pin['kind'];image_sha=pin.get('assetSha256',pin['sha256'])
+        try:
+            if kind=='background-layer':
+                with direction_background_reference_reader(),self.writer_factory() as tx:
+                    row=tx.call('POST',DIRECTION_BACKGROUND_REFERENCE_READ,
+                                {k:pin[k] for k in REFERENCE_FIELDS[kind]},missing=True)
+                need(keys(row,('sha256','base64','title','layerId')) and row['sha256']==image_sha and
+                     row['layerId'] in ('far','middle','near','whole-ground','whole-props') and prop_title(row['title']))
+                return 'background',image_sha,base64.b64decode(row['base64'],validate=True),f"{row['title']} ({row['layerId']})"
+            if kind=='prop':
+                package={k:pin[k] for k in ('propId','revision','sha256')}
+                with scoped_writer('props') as tx:
+                    row=tx.call('POST',PROP_WRITER+'/read',package,missing=True)
+                    need(type(row)is dict and type(row.get('manifest'))is dict)
+                    meta=row['manifest']
+                    need(prop_manifest(meta) and digest(meta)==package['sha256'] and
+                         all(meta[k]==package[k] for k in ('propId','revision')))
+                    members=[a for a in (meta.get('renderOriginal'),meta['media']['detail']) if a and a['sha256']==image_sha]
+                    need(bool(members) and members[0]['bytes']<=REFERENCE_IMAGE_MAX)
+                    receipt=tx.call('POST',PROP_WRITER+'/asset',{'pin':package,'assetId':members[0]['assetId']},missing=True)
+                need(keys(receipt,('assetId','sha256','bytes','base64')) and
+                     receipt['assetId']==members[0]['assetId'] and receipt['sha256']==image_sha)
+                raw=base64.b64decode(receipt['base64'],validate=True)
+                need(len(raw)==members[0]['bytes']==receipt['bytes'])
+                return 'prop',image_sha,raw,meta['title']
+            npc,pose=pin['npcId'],pin['posePreset'];prefix=STORY_NPC_ROOT+npc+'/'
+            with self.source_reader() as fs:
+                index=strict_json(fs.get(STORY_NPC_INDEX,1024*1024))
+                record=strict_json(fs.get(prefix+'metadata.json',1024*1024))
+                need(type(index['characterOrder'])is list and npc in index['characterOrder'] and record['id']==npc and
+                     record.get('status') not in ('deleted','archived') and clean(record['name'],120,480))
+                if pose.startswith('named-'):
+                    key=pose.removeprefix('named-');item=record['namedPortraits'][key]
+                    aid=item['assetId'];file='image.png';label=item['name']
+                else:
+                    key=pose;aid=record['portraitSets'][key]['portraitAssetId'];file='portrait.png';label=pose
+                    need(any(p.get('assetId')==aid for p in record['portraits']))
+                need(aid==image_sha+'.png' and clean(label,120,480))
+                raw=fs.get(prefix+'assets/portraits/'+key+'/'+file,REFERENCE_IMAGE_MAX)
+            return 'character',image_sha,raw,f"{record['name']} ({label})"
+        except (OSError,KeyError,TypeError,ValueError,AttributeError) as exc:
+            code={'background-layer':'BACKGROUND_LAYER','prop':'PROP','portrait':'NPC_PORTRAIT'}[kind]
+            raise CinematicConflict(f'CINEMATIC_{code}_REFERENCE_UNAVAILABLE') from exc
+
     def source_reference_context(self,references):
         """Resolve only published scoped assets; keep storage authority inside PDS."""
         images=[];characters=[];story=None;size=0
@@ -277,10 +350,14 @@ class WorkflowCinematicProject(WorkflowCinematic):
                 story={'title':data['title'],'beats':beats}
                 if data.get('design',{}).get('kind')=='chapter':
                     need(not picks and bg is None and len(selected)==1)
-                    story['casting']='uncast'
+                    story['casting']='referenced' if references.get('images') else 'uncast'
                     story['parentStoryId']=data['design']['story']['id']
+                elif references.get('images'):
+                    need(False)
             except (Denied,FileNotFoundError,KeyError,TypeError,ValueError) as exc:
                 raise CinematicConflict('CINEMATIC_STORY_REFERENCE_REVISION_OR_BEATS_UNAVAILABLE') from exc
+        for image in references.get('images',()):
+            add(*self.direction_image(image))
         return {'images':images,'story':story,'characters':characters}
 
     def pixel_source(self,digest,include_bytes=False):
@@ -376,7 +453,7 @@ class WorkflowCinematicProject(WorkflowCinematic):
                          'parentRequestId':oid,'sourceSha256':source}
                 if self.mode==SOURCE and inp.get('references',{}).get('story'):
                     context=self.source_reference_context(inp['references'])
-                    if context['story'].get('casting')=='uncast':
+                    if context['story'].get('casting') in ('uncast','referenced'):
                         m['storyDirection']=inp['references']['story']
                         m['storyOwnerId']=context['story']['parentStoryId']
                 if source is not None:need(m['sha256']!=source)
