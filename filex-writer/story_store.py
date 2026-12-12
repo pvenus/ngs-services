@@ -2,11 +2,99 @@
 import hashlib
 import json
 import os
+from datetime import datetime, timezone
+import stat
+import time
 from story_contract import LIMIT,MARKDOWN_LIMIT,OFFICIAL,exact,match,revision,state,markdown_state,markdown_filename,character_link,wire,story_parts,script_markdown,restore_story_source,SCRIPT_SOURCE_LIMIT
 from server import Conflict
 from types import SimpleNamespace
-from single_target_delete import PinnedDeleteRejected,SingleTargetDelete,validate_target
+from single_target_delete import PinnedDeleteRejected,SingleTargetDelete,STAMP,validate_target
 STORY_DELETE_ROOT='canonical-files/binari/stories'
+
+def recovery_id(root,operation):
+    return hashlib.sha256(json.dumps([root,operation],separators=(',',':')).encode()).hexdigest()
+
+
+def document_recovery(store,root,archive_root,operation,*,create=False):
+    """A single private timestamp slot per exact published deletion.
+
+    Caller holds the Filex lock. Write the stable pointer before moving any
+    source so a process interruption cannot allocate a different slot.
+    """
+    rid=recovery_id(root,operation['operationId'])
+    pointer=archive_root(store,'.version-operations',rid+'.json')
+    current=canonical_read(store,pointer,4096)
+    if current is None and create:
+        stamp=document_version_slot(store,archive_root)
+        current={'version':stamp,**operation}
+        store.write(pointer,wire(current)+b'\n')
+    if current is None:return None
+    need(exact(current,('version','operationId','target')) and
+         type(current['version']) is str and STAMP.fullmatch(current['version']) and
+         current=={'version':current['version'],**operation})
+    stamp=current['version']
+    return SingleTargetDelete(SimpleNamespace(root=archive_root(store)),root,archive='.versions',slot=stamp),archive_root(store,'.versions',stamp)
+
+
+def document_version_slot(store,archive_root):
+    versions=archive_root(store,'.versions')
+    versions.mkdir(mode=0o700,exist_ok=True)
+    st=versions.lstat()
+    need(stat.S_ISDIR(st.st_mode) and st.st_uid==os.getuid() and stat.S_IMODE(st.st_mode)==0o700)
+    now=time.time_ns()//1_000_000
+    for offset in range(1000):
+        ms=now+offset
+        stamp=datetime.fromtimestamp(ms//1000,timezone.utc).strftime('%Y%m%dT%H%M%S')+f'.{ms%1000:03d}Z'
+        slot=archive_root(store,'.versions',stamp)
+        try:slot.mkdir(mode=0o700)
+        except FileExistsError:continue
+        fd=os.open(versions,os.O_RDONLY|os.O_NOFOLLOW|os.O_DIRECTORY)
+        try:os.fsync(fd)
+        finally:os.close(fd)
+        return stamp
+    raise Conflict('document version time collision')
+
+
+def document_migration_snapshot(store,archive_root,kind,source,files):
+    """Archive exact before-images of an explicit storage migration.
+
+    Never called by ordinary publication/regeneration. A stable plan key and
+    digest record make reruns idempotent and detect divergence before cleanup.
+    """
+    need(source and all(type(name) is str and name and not name.startswith('.') and '/' not in name
+                        and type(data) is bytes for name,data in files.items()) and files)
+    hashes={name:hashlib.sha256(data).hexdigest() for name,data in files.items()}
+    key=hashlib.sha256(wire([kind,source,hashes])).hexdigest()
+    pointer=archive_root(store,'.version-migrations',key+'.json')
+    summary=canonical_read(store,pointer,4096)
+    expected={'operation':'migrate','kind':kind,'source':source,'entries':hashes}
+    if summary is None:
+        summary={**expected,'version':document_version_slot(store,archive_root)}
+        store.write(pointer,wire(summary)+b'\n')
+    need(type(summary.get('version')) is str and STAMP.fullmatch(summary['version'])
+         and summary=={**expected,'version':summary['version']})
+    target=archive_root(store,'.versions',summary['version'],'target')
+    for name,data in files.items():
+        path=target/name
+        if path.exists():need(store._read(path,len(data))==data)
+        else:store.write(path,data)
+    need({child.name for child in target.iterdir()}==set(files))
+    record=target.parent/'record.json'
+    exists=canonical_read(store,record,4096)
+    if exists is None:store.write(record,wire(summary)+b'\n')
+    else:need(exists==summary)
+    return summary['version']
+
+
+def document_delete_record(store,slot,operation,row,recovery):
+    """Archival bookkeeping only: never duplicate the Markdown in JSON."""
+    record={'operation':'remove','version':slot.name,**operation,
+            'document':publication_proof(row),'recoveryId':recovery}
+    path=slot/'record.json'
+    existing=canonical_read(store,path,4096)
+    if existing is None:store.write(path,wire(record)+b'\n')
+    else:need(existing==record)
+
 
 def retirement(store,sid):
     return story_path(store,'.deleted',sid+'.json')
@@ -47,8 +135,13 @@ def remove_story_folder(store,command):
         try:
             marker=retirement(store,sid);frozen=canonical_read(store,marker,4096)
             need(frozen is None or frozen==command)
-            folder=story_head_path(store,sid).parent
-            if folder.name=='overview':folder=folder.parent
+            alias=canonical_read(store,story_parent_path(store,sid),4096)
+            head=story_head_path(store,sid)
+            if alias and head==story_path(store,sid,'metadata.json') and not head.exists():
+                folder=story_path(store,alias['parentId'],alias['kind']+'s',sid)
+            else:
+                folder=head.parent
+                if folder.name=='overview':folder=folder.parent
             if folder.exists():
                 need(not story_path(store,'.pending',sid+'.json').exists())
                 row=read_story(store,sid)
@@ -61,8 +154,29 @@ def remove_story_folder(store,command):
             if frozen is None:store.write(marker,wire(command)+b'\n')
         except (FileNotFoundError,NotADirectoryError,ValueError) as e:
             raise PinnedDeleteRejected('story revision no longer matches') from e
-        return SingleTargetDelete(SimpleNamespace(root=folder.parent),STORY_DELETE_ROOT).remove_locked(
-            {'operationId':command['operationId'],'target':target})
+        # The public target still uses one story ID. The storage primitive
+        # receives the exact resolved relative path under the same project root.
+        root=story_path(store)
+        operation={'operationId':command['operationId'],'target':{**target,'path':folder.relative_to(root).as_posix()}}
+        version=document_recovery(store,STORY_DELETE_ROOT,story_path,operation,create=folder.exists())
+        if version is None:
+            # Read-only proof for deletions completed before the archive cutover.
+            legacy={'operationId':command['operationId'],'target':target}
+            deleter=SingleTargetDelete(SimpleNamespace(root=folder.parent),STORY_DELETE_ROOT)
+            rid=recovery_id(STORY_DELETE_ROOT,operation['operationId'])
+            need(deleter.verify_recovery_locked(legacy,rid))
+            return {'ok':True,'operationId':operation['operationId'],'targetAbsent':True,'recoveryId':rid}
+        deleter,slot=version
+        result=deleter.remove_locked(operation)
+        need(deleter.verify_recovery_locked(operation,result['recoveryId']))
+        backup=slot/'target'
+        head=backup/'overview'/'metadata.json'
+        if not head.is_file():head=backup/'metadata.json'
+        saved=read(store,head,sid)
+        need(saved is not None and all(saved[k]==v for k,v in pin.items()))
+        need(receipt(store,sid,saved['officialRequestId'],saved['revision'])[1]==publication_proof(saved))
+        document_delete_record(store,slot,operation,saved,result['recoveryId'])
+        return result
 
 
 def need(ok):
@@ -200,9 +314,14 @@ def remove_character_plan_folder(store,command):
             head=character_path(store,owner,'plans',pid,'metadata.json')
             need(character_head_path(store,pid)==head)
             need(not character_path(store,'.pending',pid+'.json').exists())
-            deleter=SingleTargetDelete(SimpleNamespace(root=root),CHARACTER_PLAN_DELETE_ROOT)
-            recovery=hashlib.sha256(json.dumps([CHARACTER_PLAN_DELETE_ROOT,operation['operationId']],separators=(',',':')).encode()).hexdigest()
-            backup=character_path(store,'.storage-quarantine',recovery,'target','metadata.json')
+            version=document_recovery(store,CHARACTER_PLAN_DELETE_ROOT,character_path,operation)
+            recovery=recovery_id(CHARACTER_PLAN_DELETE_ROOT,operation['operationId'])
+            if version is None:
+                deleter=SingleTargetDelete(SimpleNamespace(root=root),CHARACTER_PLAN_DELETE_ROOT)
+                backup=character_path(store,'.storage-quarantine',recovery,'target','metadata.json')
+            else:
+                deleter,slot=version
+                backup=slot/'target'/'metadata.json'
             source=head if head.parent.exists() else backup
             row=read(store,source,pid,True)
             need(row is not None and row['character']['kind']=='plan' and row['character']['base']['id']==owner and 'markdown' in row)
@@ -214,9 +333,16 @@ def remove_character_plan_folder(store,command):
                 raise PinnedDeleteRejected('published story refers to character plan')
         except (FileNotFoundError,NotADirectoryError,KeyError,AttributeError,ValueError,TypeError) as e:
             raise PinnedDeleteRejected('character plan revision or scope changed') from e
+        if version is None and source==head:
+            deleter,slot=document_recovery(store,CHARACTER_PLAN_DELETE_ROOT,character_path,operation,create=True)
+            backup=slot/'target'/'metadata.json'
+        if source==backup and version is None:
+            need(deleter.verify_recovery_locked(operation,recovery))
+            return {'ok':True,'operationId':operation['operationId'],'targetAbsent':True,'recoveryId':recovery}
         result=deleter.remove_locked(operation)
         need(deleter.verify_recovery_locked(operation,result['recoveryId']))
         need(read(store,backup,pid,True)==row)
+        document_delete_record(store,slot,operation,row,result['recoveryId'])
         return result
 
 def publication_proof(value):

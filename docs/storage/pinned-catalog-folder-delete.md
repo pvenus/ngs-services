@@ -147,3 +147,28 @@ unselected plans, overview bytes and previous request evidence are untouched.
 Retries of the same deletion may prove the exact saved recovery, not move
 another live item. Until the official publication and replica sync finish,
 the list can still show the selected record.
+
+## Story and Character Design recovery
+
+Story and Character Design align with the Master Concept archive boundary:
+one live Markdown and metadata per item; ordinary regeneration only advances
+the live revision and its publication receipt. It does not copy a new
+Markdown snapshot to history.
+
+- Successful official Story (including chapter/dialogue) or Character Plan
+  deletion moves the exact source folder to its category's private
+  `.versions/<UTC timestamp>/target/`. The archive's `operation.json`
+  proves the storage move and `record.json` pins the removed document.
+  The request's recovery ID stays stable across retries.
+- The per-category `.version-operations` index binds the stable operation ID
+  to its archive slot before the move. A Story `.deleted` entry is only a
+  retirement guard; it is not a backup. Existing no-cascade, publication
+  proof, and reference checks remain in force.
+- Explicit storage migrations snapshot the previous source and metadata with
+  checksums in `.versions/<timestamp>/`. Migration bookkeeping and receipts
+  are outside the active catalog and are not public document versions.
+- `filex-writer/document_versions_migration.py --cinematics <root>` previews
+  eligible existing flat recovery folders; `--apply` is a separately
+  authorized maintenance step. It validates the exact move receipts and tree
+  before consolidating them, keeps original inode/recovery identity, and
+  refuses unknown archive contents. It never restores a deleted document.

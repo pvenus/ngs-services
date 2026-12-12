@@ -10,7 +10,7 @@ from pathlib import Path
 
 from media_store import CinematicProjectStore
 from story_contract import LIMIT, MARKDOWN_LIMIT, OFFICIAL, empty_bindings, exact, legacy_main_markdown, markdown, match, state, wire
-from story_store import canonical_read, need, publication_proof, read, receipt, retirement, story_path
+from story_store import canonical_read, need, publication_proof, read, receipt, retirement, story_path, story_head_path, document_migration_snapshot
 from assembly_store import base, head as assembly_head, retirement as assembly_retirement, revision as assembly_revision
 
 
@@ -29,7 +29,7 @@ def migrate(store, sid, *, apply=False):
     need(match(sid,OFFICIAL))
     with store.lock():
         need(not retirement(store,sid).exists() and not story_path(store,'.pending',sid+'.json').exists())
-        path=story_path(store,sid,'metadata.json');source_path=story_path(store,sid,'story.md')
+        path=story_head_path(store,sid);source_path=path.with_name('story.md')
         marker_path=story_path(store,'.markdown-migrations',sid+'.json')
         marker=canonical_read(store,marker_path,4096)
         original=canonical_read(store,path,LIMIT)
@@ -62,6 +62,8 @@ def migrate(store, sid, *, apply=False):
         need(existing is None or existing==raw)
         if not apply:return {'state':'ready',**after}
         receipt_path,_=receipt(store,sid,original['officialRequestId'],original['revision'])
+        document_migration_snapshot(store,story_path,'story-markdown',path.parent.relative_to(story_path(store)).as_posix(),
+                                    {'metadata.json':store._read(path,LIMIT)})
         if marker is None:store.write(marker_path,wire(plan)+b'\n')
         if existing is None:store.write(source_path,raw)
         metadata={k:v for k,v in converted.items() if k!='markdown'}|{'markdownSha256':hashlib.sha256(raw).hexdigest()}

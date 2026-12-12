@@ -5,7 +5,7 @@ from pathlib import Path
 from media_store import CinematicProjectStore,source_entry,source_image,CINEMATIC_MAX
 from story_contract import LIMIT, OFFICIAL, markdown_filename, match, story_parts, wire
 from story_store import (canonical_read,need,publication_proof,read,read_story,receipt,
-                         retirement,story_parent_path,story_path,story_payload)
+                         retirement,story_parent_path,story_path,story_payload,document_migration_snapshot)
 
 def migrate(store,*,apply=False):
     with store.lock():
@@ -60,11 +60,11 @@ def migrate(store,*,apply=False):
                 if alias is not None and not alias.exists():store.write(alias,wire(pin)+b'\n')
                 need(read_story(store,record['storyId'])==record)
                 # Keep the previous head in backup, outside the live catalog.
-                archive=story_path(store,'.previous-layout',record['storyId'],'metadata.json')
+                snapshot={'metadata.json':store._read(old,LIMIT)}
                 if was_markdown:
                     legacy=old.with_name(markdown_filename(record))
-                    store.write(archive.with_name(legacy.name),store._read(legacy,80*1024))
-                store.write(archive,store._read(old,LIMIT))
+                    snapshot[legacy.name]=store._read(legacy,80*1024)
+                document_migration_snapshot(store,story_path,'story-nested-layout',old.parent.relative_to(root).as_posix(),snapshot)
                 old.unlink()
                 if was_markdown:legacy.unlink()
                 if not any(old.parent.iterdir()):old.parent.rmdir()
@@ -73,6 +73,8 @@ def migrate(store,*,apply=False):
                 if not png.exists():store.write(png,image)
                 if not path.exists():store.write(path,wire(manifest))
                 need(store._result_source(manifest['officialRequestId'])==manifest)
+                document_migration_snapshot(store,story_path,'story-nested-layout',old.parent.relative_to(root).as_posix(),
+                                            {'metadata.json':store._read(old,8192),'source.png':image})
                 old.unlink();old.with_name('source.png').unlink()
                 if not any(old.parent.iterdir()):old.parent.rmdir()
         return {'documents':len(docs),'directions':len(directions)}

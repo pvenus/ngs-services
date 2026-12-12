@@ -77,7 +77,7 @@ console.log(JSON.stringify({officialRequestId,projectId:'binari',taskId:task.tas
         root=self.data/'character-plans';published=root/target['path']
         original={p.name:p.read_bytes() for p in published.iterdir()}
         siblings={p:p.read_bytes() for path in (root/owner/'overview',root/owner/'plans'/sibling) for p in path.iterdir()}
-        self.assertFalse((root/'.storage-quarantine').exists())
+        self.assertFalse((root/'.versions').exists())
         except_ref={k:v for k,v in story.items() if k!='references'}|{'officialRequestId':OID('f'),'revision':2}
         publish(except_ref,{'officialRequestId':sid,'revision':1})
         active=stage('0',{'schemaVersion':'ngs.character-design','projectId':'binari','action':'regenerate-plan',
@@ -104,10 +104,14 @@ console.log(JSON.stringify(await runDeleteFromPath({dbPath,taskId,officialReques
         self.assertFalse(published.exists())
         self.assertEqual({p:p.read_bytes() for p in siblings},siblings)
         recovery=hashlib.sha256(json.dumps([CHARACTER_PLAN_ROOT,final['taskId']],separators=(',',':')).encode()).hexdigest()
-        backup=root/'.storage-quarantine'/recovery/'target'
+        slot,=list((root/'.versions').iterdir())
+        backup=slot/'target'
+        self.assertRegex(slot.name,r'^\d{8}T\d{6}\.\d{3}Z$')
+        self.assertFalse((root/'.storage-quarantine').exists())
         self.assertEqual({p.name:p.read_bytes() for p in backup.iterdir()},original)
         direct={'operationId':final['taskId'],'target':target,'expected':expected}
         replay=json.loads(self.call(writer_delete,'media',direct))
         self.assertEqual(replay['recoveryId'],recovery)
         self.assertTrue(replay['targetAbsent'])
+        self.assertEqual(list((root/'.versions').iterdir()),[slot])
         publish(plan,status=409)

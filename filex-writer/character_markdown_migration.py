@@ -7,7 +7,7 @@ from pathlib import Path
 from media_store import CinematicProjectStore
 from story_contract import LIMIT, MARKDOWN_LIMIT, OFFICIAL, legacy_character_markdown, link_references, markdown_filename, match, state, wire
 from story_store import (canonical_read, character_head_path, character_path, need, publication_proof, read,
-                         receipt, retirement, story_path)
+                         receipt, retirement, story_path, story_head_path, document_migration_snapshot)
 
 
 def _entry(store, aid, path, character):
@@ -45,7 +45,7 @@ def _entry(store, aid, path, character):
         return ('finish',old_path,after)
     need(proof==before and (journal is None or journal=={'before':before,'after':after}))
     meta={k:v for k,v in new.items() if k!='markdown'}|{'markdownSha256':hashlib.sha256(data).hexdigest()}
-    return ('publish',old_path,after,marker_path,{'before':before,'after':after},source if existing is None else None,data,path,meta)
+    return ('publish',old_path,after,marker_path,{'before':before,'after':after},source if existing is None else None,data,path,meta,character)
 
 
 def migrate(store, character_ids, story_id=None, *, apply=False):
@@ -59,13 +59,19 @@ def migrate(store, character_ids, story_id=None, *, apply=False):
             candidates.append(_entry(store,aid,head,True))
         if story_id is not None:
             need(match(story_id,OFFICIAL))
-            candidates.append(_entry(store,story_id,story_path(store,story_id,'metadata.json'),False))
+            candidates.append(_entry(store,story_id,story_head_path(store,story_id),False))
         # All requested documents are verified before touching any of them.
         for entry in candidates:
             if not apply or entry is None:continue
             mode,proof_path,proof,*rest=entry
             if mode=='publish':
-                marker_path,marker,source,body,head,metadata=rest
+                marker_path,marker,source,body,head,metadata,is_character=rest
+                archive=character_path if is_character else story_path
+                backup={'metadata.json':store._read(head,LIMIT)}
+                current_md=head.with_name(markdown_filename(metadata))
+                if current_md.exists():backup[current_md.name]=store._read(current_md,MARKDOWN_LIMIT)
+                document_migration_snapshot(store,archive,'character-markdown' if is_character else 'story-character-links',
+                                            head.parent.relative_to(archive(store)).as_posix(),backup)
                 store.write(marker_path,wire(marker)+b'\n')
                 if source:store.write(source,body)
                 store.write(head,wire(metadata)+b'\n')
