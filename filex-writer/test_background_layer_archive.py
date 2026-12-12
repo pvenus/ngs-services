@@ -47,7 +47,7 @@ class ArchiveTest(unittest.TestCase):
                 dump(store,f'background-layer-sets/{id}/source.json',row)
                 entries[id]={'sha256':sha(wire(row)),'revision':2,'officialRequestId':oid}
                 dump(store,CATALOG,{'schemaVersion':CATALOG_SCHEMA,'entries':entries,'itemIds':sorted(entries)})
-            add(bid,assets=[{'id':x,'role':x} for x in ('original','far','middle','near')])
+            add(bid,depthGroup='regenerate-three',assets=[{'id':x,'role':x} for x in ('original','far','middle','near')])
             add(other,reference={'bundleId':bid})
             with self.assertRaises(PinnedDeleteRejected):
                 remove_background_layer_folder(store,{**command,'expected':{**command['expected'],'revision':1}})
@@ -61,7 +61,7 @@ class ArchiveTest(unittest.TestCase):
                 call(store,'set',{'parentId':oid,'bundleId':bid})
 
 
-    def test_reference_chain_survives_archiving_base_and_intermediate(self):
+    def test_reference_chain_protects_base_but_allows_intermediate_and_later_variations(self):
         from single_target_delete import PinnedDeleteRejected
         with tempfile.TemporaryDirectory() as tmp:
             store=CinematicProjectStore(tmp)
@@ -87,11 +87,23 @@ class ArchiveTest(unittest.TestCase):
             add('b',assets=assets,depthGroup='regenerate-three',reference=ref('a'),sourceDepthSha256=source_depth)
             add('c',assets=assets,depthGroup='regenerate-three',reference=ref('b'),sourceDepthSha256=source_depth)
             self.assertTrue(delete('b')['targetAbsent'])
-            self.assertTrue(delete('a')['targetAbsent'])
+            with self.assertRaisesRegex(PinnedDeleteRejected,'initial 3-layer split'):
+                delete('a')
+            self.assertTrue(store.layout_path(f'background-layer-sets/{ids["a"]}/source.json').exists())
+            self.assertFalse(store.layout_path(f'background-layer-sets/.deleted/{ids["a"]}.json').exists())
             kept=store.layout_path(f'background-layer-sets/{ids["c"]}/source.json')
             self.assertTrue(kept.exists())
             self.assertIn(ids["b"],kept.read_text())
             self.assertTrue(delete('c')['targetAbsent'])
+
+    def test_protects_whole_ground_baseline_with_or_without_props(self):
+        from background_layer_store import protected_three_layer_baseline,WHOLE_SPLIT_SLOTS
+        for count in (2,3):
+            layers=[{'id':i,'role':r} for i,r in WHOLE_SPLIT_SLOTS[:count]]
+            source={'layers':layers,'assets':[{'id':'original','role':'original'},*layers]}
+            if count==2:source['skippedLayers']={'whole-props':'no_props'}
+            self.assertTrue(protected_three_layer_baseline(source))
+            self.assertFalse(protected_three_layer_baseline({**source,'depthGroup':'regenerate-three'}))
 
     def test_archiving_ordinary_set_retains_normal_comparison_in_vision_set(self):
         import json

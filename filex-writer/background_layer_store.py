@@ -567,6 +567,24 @@ def archive(store,packet):
     return proof
 
 
+def protected_three_layer_baseline(row):
+    # Only the original split is protected. Ownership comes from verified source.json,
+    # not titles, dates, revision numbers, catalog order or surviving descendants.
+    if any(row.get(field) for field in ('depthGroup','reference','decomposition','aspectRatio')):
+        return False
+    assets=row.get('assets') or []
+    if not assets or (assets[0].get('id'),assets[0].get('role'))!=('original','original'):
+        return False
+    legacy=(('far','far'),('middle','middle'),('near','near'))
+    layers=row.get('layers') or []
+    slots=tuple((x.get('id'),x.get('role')) for x in layers)
+    skipped=row.get('skippedLayers')
+    spec=WHOLE_SPLIT_SLOTS if slots==WHOLE_SPLIT_SLOTS and not skipped else (
+        WHOLE_SPLIT_SLOTS[:2] if slots==WHOLE_SPLIT_SLOTS[:2] and skipped=={'whole-props':'no_props'} else legacy)
+    return any(tuple((a.get('id'),a.get('role')) for a in collection)==spec
+               for collection in (row.get('previewAssets') or [],assets[1:]))
+
+
 def remove_background_layer_folder(store,command):
     """Delete exactly the selected published folder through the common recoverable move."""
     from types import SimpleNamespace
@@ -594,7 +612,9 @@ def remove_background_layer_folder(store,command):
                 current=json.loads(raw)
                 need(entry.get('sha256')==sha(raw) and current.get('id')==bid and
                      all(current.get(k)==v and entry.get(k)==v for k,v in expected.items()))
-                # Publication pins are lineage, not delete locks. Keep the ordinary comparison
+                if protected_three_layer_baseline(current):
+                    raise PinnedDeleteRejected('initial 3-layer split is protected')
+                # Publication pins alone are lineage, not delete locks. Keep the ordinary comparison
                 # pixels inside any surviving vision result before archiving its source.
                 for other in catalog['itemIds']:
                     if other==bid:continue
@@ -616,6 +636,8 @@ def remove_background_layer_folder(store,command):
                             store.write(store.layout_path(asset_path(other,value)),read_asset(store,bid,value))
             else:
                 need(frozen is not None)
+        except PinnedDeleteRejected:
+            raise
         except (FileNotFoundError,NotADirectoryError,ValueError,TypeError,KeyError,Conflict) as exc:
             raise PinnedDeleteRejected('stale layer set or unverified comparison assets before moving') from exc
         if frozen is None:dump(store,marker,command)
