@@ -5,7 +5,7 @@ from hashlib import sha256
 from .filex_read import canonical,digest
 from .workflow_cinematic import WorkflowCinematic,keys,match,need,OFFICIAL,HASH
 from .workflow_cinematic_sequence import exact_claim,strict_json
-from .workflow_save_reservation import save_handoff
+from .workflow_save_reservation import inspect_save
 from .workflow_framework import Route,Artifact
 from .workflow_named_portrait import valid_text
 from .domain_contracts.legacy_http import NPC_TEXT_FIELDS
@@ -100,12 +100,13 @@ class WorkflowNPCDesign(WorkflowCinematic):
                 return {'kind':b['kind'],'intent':inp['intent'],'npcId':b['npcId'],**out}
             expect=result_ref(b)
             packet={'binding':b,'claimStamp':claim['claimStamp']}
-            with save_handoff(self.planner,claim,require_reservation=True) as reservation:
+            # Recovery and live publishing share the reservation lock. Do
+            # not acquire a new save marker when merely checking a receipt.
+            with inspect_save(claim['taskId']):
                 with self.writer_factory() as tx:out=tx.call('POST',RPC+'/reconcile',packet)
-                if out=={'state':'absent_fenced'}:return out
-                need(out=={'state':'published','resultRef':expect})
-                reservation.complete(expect)
-                return out
+            if out=={'state':'absent_fenced'}:return out
+            need(out=={'state':'published','resultRef':expect})
+            return out
 
     @contextmanager
     def publish_claim(self,p):
