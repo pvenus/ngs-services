@@ -88,9 +88,9 @@ class WorkflowStory(WorkflowCinematic):
             raise CinematicConflict('STORY_REVISION_OR_PIN_CONFLICT')
         return expected,prior
 
-    def read_design_pin(self,pin,is_character=False):
+    def read_design_pin(self,pin,is_character=False,is_prop=False):
         v=self.storage('result',{'storyId':pin['id'],'revision':pin['revision'],
-                                 'officialRequestId':pin['officialRequestId'],'current':True,**({'character':True} if is_character else {})},missing=True)
+                                 'officialRequestId':pin['officialRequestId'],'current':True,**({'character':True} if is_character else {'propDocument':True} if is_prop else {})},missing=True)
         if not state(v) or any(v[k]!=pin[p] for k,p in [('storyId','id'),('revision','revision'),('officialRequestId','officialRequestId')]):
             raise CinematicConflict('STORY_REVISION_OR_PIN_CONFLICT')
         return v
@@ -207,6 +207,11 @@ class WorkflowStory(WorkflowCinematic):
         if op=='context':
             need(exact(packet,('claim',)))
             with exact_claim(self.planner,packet['claim'],planned) as (_,p):
+                if p['schemaVersion']==MAP['prop.document']:
+                    need(p['action'] in ('generate','regenerate'))
+                    prior=self.read_design_pin(p['source'],is_prop=True) if p['source'] else None
+                    need(prior is None or 'propDocument' in prior and 'markdown' in prior)
+                    return {'priorMarkdown':prior['markdown'] if prior else None}
                 if p['schemaVersion']==MAP['character.design']:
                     need(p['action']!='link-npc')
                     return self.character_context(p)[0]
@@ -229,13 +234,14 @@ class WorkflowStory(WorkflowCinematic):
                 _,task,p=planned(db,oid,historical=True)
                 is_character,sid,revision=request_identity(p,oid)
                 parent=character_parent(p)
-                expected_ref=result_ref(sid,is_character,parent,p.get('design'))
+                is_prop=p['schemaVersion']==MAP['prop.document']
+                expected_ref=result_ref(sid,is_character,parent,p.get('design'),is_prop)
                 stored_result_ref=task['result_ref']
                 # Old completed task rows are immutable; prove them at the relocated head.
                 legacy_kind='character-designs' if is_character else 'stories'
                 historical_ref=f'binari/cinematics/{legacy_kind}/{sid}/metadata.json'
-                need(task['status']=='completed' and stored_result_ref in (expected_ref,historical_ref,*(() if is_character else (f'binari/stories/{sid}/metadata.json',))))
-            published=self.storage('result',{'storyId':sid,'officialRequestId':oid,'revision':revision+1,**({'character':True} if is_character else {})},missing=True)
+                need(task['status']=='completed' and stored_result_ref in ((expected_ref,) if is_prop else (expected_ref,historical_ref,*(() if is_character else (f'binari/stories/{sid}/metadata.json',)))))
+            published=self.storage('result',{'storyId':sid,'officialRequestId':oid,'revision':revision+1,**({'character':True} if is_character else {'propDocument':True} if is_prop else {})},missing=True)
             if published is None:raise FileNotFoundError('Story publication not found')
             if exact(published,('storyId','officialRequestId','revision','sha256')):
                 need(published['storyId']==sid and published['officialRequestId']==oid and
@@ -245,16 +251,17 @@ class WorkflowStory(WorkflowCinematic):
             need(op=='publish' and exact(packet,('claim','content')) and type(packet['content'])is dict)
             with exact_claim(self.planner,packet['claim'],planned) as (oid,p), save_handoff(self.planner,packet['claim'],require_reservation=True) as reserved:
                 is_character,sid,revision=request_identity(p,oid)
+                is_prop=p['schemaVersion']==MAP['prop.document']
                 expect=None;intent=p.get('intent');title=p.get('title');bindings=empty_bindings()
                 md=None;authored=None;cast=None
                 main=p['schemaVersion'] in (MAP['story.generate'],MAP['story.revise'])
                 chapter_md=p.get('design',{}).get('kind')=='chapter'
-                resource_edit='propReferences' in p or 'backgroundReferences' in p
+                resource_edit=any(k in p for k in ('propReferences','backgroundReferences','propDocumentReferences'))
                 reference_edit=resource_edit or 'characterReferences' in p
                 content=packet['content']
-                link_edit=is_character and p['action']=='link-npc'
+                link_edit=(is_character and p['action']=='link-npc') or (is_prop and p['action']=='link-images')
                 if link_edit:need(exact(content,()))
-                elif main or is_character or chapter_md:
+                elif main or is_character or is_prop or chapter_md:
                     need(exact(content,('markdown',)) and markdown(content['markdown']))
                     md=content['markdown']
                 elif reference_edit:need(exact(content,()))
@@ -272,6 +279,13 @@ class WorkflowStory(WorkflowCinematic):
                         expect={'revision':base['revision'],'officialRequestId':base['officialRequestId']}
                         need(p['title']==base['title'])
                         title=base['title'];intent=base['intent']
+                if is_prop:
+                    base=self.read_design_pin(p['source'],is_prop=True) if p['source'] else None
+                    if base:
+                        need('propDocument' in base and 'markdown' in base and base['title']==p['title'])
+                        expect={'revision':base['revision'],'officialRequestId':base['officialRequestId']}
+                        title=base['title'];intent=base['intent']
+                    if link_edit:md=base['markdown']
                 if 'storyId' in p:
                     expect,prior=self.current_base(p)
                     intent=prior['intent'];title=prior['title']
@@ -304,9 +318,10 @@ class WorkflowStory(WorkflowCinematic):
                                                'sourceNpcId':p['sourceNpcId'] or (base['character']['sourceNpcId'] if base else None)}
                         if p['action']=='regenerate' and 'imageNpcIds' in base['character']:
                             proposed['character']['imageNpcIds']=base['character']['imageNpcIds']
+                if is_prop:proposed['propDocument']={'imagePropIds':p['imagePropIds'] if link_edit else base['propDocument']['imagePropIds'] if base else []}
                 if cast is not None:proposed['cast']=cast
                 if 'storyId' in p and not chapter_md:
-                    for key in ('propReferences','backgroundReferences'):
+                    for key in ('propReferences','backgroundReferences','propDocumentReferences'):
                         links=p[key] if key in p else prior.get(key)
                         if links:proposed[key]=links
                 if 'characterReferences' in p:
@@ -335,13 +350,18 @@ class WorkflowStory(WorkflowCinematic):
                 self.verify(p,oid,published)
                 need(published['title']==title and published['intent']==intent)
                 parent=character_parent(p)
-                stored_result_ref=result_ref(sid,is_character,parent,p.get('design'))
+                stored_result_ref=result_ref(sid,is_character,parent,p.get('design'),is_prop)
                 reserved.complete(stored_result_ref)
         return {'ok':True,'resultRef':stored_result_ref}
 
     @staticmethod
     def verify(p,oid,v):
         is_character,sid,revision=request_identity(p,oid)
+        if p['schemaVersion']==MAP['prop.document']:
+            need(state(v) and v['storyId']==sid and v['officialRequestId']==oid and v['revision']==revision+1 and
+                 'propDocument' in v and 'markdown' in v and v['title']==p['title'] and
+                 (p['action']!='link-images' or v['propDocument']['imagePropIds']==p['imagePropIds']))
+            return
         if is_character:
             need(state(v) and v['storyId']==sid and v['officialRequestId']==oid and v['revision']==revision+1 and
                  v['character']['kind']==('plan' if p['action'] in ('plan','regenerate-plan') else 'overview') and
@@ -353,10 +373,11 @@ class WorkflowStory(WorkflowCinematic):
         need(state(v) and v['storyId']==sid and v['officialRequestId']==oid and
              v['revision']==revision+1 and
              ('backgroundReferences' not in p or 'markdown' in v and v.get('backgroundReferences',[])==p['backgroundReferences']) and
+             ('propDocumentReferences' not in p or 'markdown' in v and v.get('propDocumentReferences',[])==p['propDocumentReferences']) and
              ('propReferences' not in p or 'markdown' in v and v.get('propReferences',[])==p['propReferences']) and
              ('characterReferences' not in p or [r for r in v.get('references',[]) if r['kind'].startswith('character-')]==p['characterReferences']) and
              ('markdown' in v or 'cast' not in p or v.get('cast')==p['cast']) and v.get('design')==p.get('design') and ('references' not in p or v.get('references')==(link_references(p['references']) if 'markdown' in v else p['references'])) and
-             (v.get('script')==p['script'] and v.get('bindings')==p['bindings'] if p['schemaVersion']==MAP['story.update'] and 'characterReferences' not in p and 'propReferences' not in p and 'backgroundReferences' not in p else
+             (v.get('script')==p['script'] and v.get('bindings')==p['bindings'] if p['schemaVersion']==MAP['story.update'] and 'characterReferences' not in p and 'propReferences' not in p and 'backgroundReferences' not in p and 'propDocumentReferences' not in p else
               'storyId' in p or v['title']==p['title'] and v['intent']==p['intent'] and v.get('bindings',empty_bindings())==empty_bindings()))
 
 def serve(handler):

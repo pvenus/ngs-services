@@ -76,6 +76,19 @@ class Tests(unittest.TestCase):
                              {'scope':'binari','folders':['alpha','zeta']})
         self.assertTrue(self.tool('npc_project_sync_folders',scope='binari/zeta')['isError'])
 
+    def test_prop_documents_replica_includes_exact_sources_not_private_journals(self):
+        project=self.file.parent
+        scope=project/'prop-documents'
+        item='request.official.'+'a'*64
+        published=scope/item/'overview';published.mkdir(parents=True)
+        (published/'metadata.json').write_bytes(b'{}')
+        (published/'overview.md').write_bytes(b'# Exact source')
+        private=scope/'.receipts';private.mkdir();(private/'internal.json').write_bytes(b'{}')
+        self.assertIn('prop-documents',self.value('npc_project_sync_folders',scope='binari',catalogScopes=3)['folders'])
+        view=self.value('npc_folders_compare',scope='binari',folder='prop-documents',files=[])
+        self.assertEqual(sorted(row['path'] for group in view['groups'] for row in group['files']),[
+            'prop-documents/'+item+'/overview/metadata.json','prop-documents/'+item+'/overview/overview.md'])
+
     def test_folder_compare_confines_inventory_and_deletion(self):
         project=self.file.parent
         (project/'target'/'nested').mkdir(parents=True)

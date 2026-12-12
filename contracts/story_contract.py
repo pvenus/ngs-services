@@ -6,8 +6,8 @@ PATH='/v1/stories/ownership/workflow-story'
 CAP='workflow.story.v1'
 WRITER='/v1/workflow/stories'
 TASK='story_script'
-REQUEST=('story.generate','story.update','story.revise','story.derive','character.design')
-MAP={'story.generate':'ngs.story-generate.v1','story.update':'ngs.story-update.v1','story.revise':'ngs.story-revise.v1','story.derive':'ngs.story-derive','character.design':'ngs.character-design'}
+REQUEST=('story.generate','story.update','story.revise','story.derive','character.design','prop.document')
+MAP={'story.generate':'ngs.story-generate.v1','story.update':'ngs.story-update.v1','story.revise':'ngs.story-revise.v1','story.derive':'ngs.story-derive','character.design':'ngs.character-design','prop.document':'ngs.prop-document'}
 STATE='ngs.story-metadata.v1'
 OFFICIAL=r'request\.official\.[a-f0-9]{64}'
 SLUG=r'[a-z][a-z0-9_-]{0,63}'
@@ -105,6 +105,7 @@ def link_references(refs):
     return [({'kind':r['kind'],'id':r['id']} if r['kind'].startswith('character-') else r) for r in refs]
 
 def markdown_filename(v):
+    if 'propDocument' in v:return 'overview.md'
     if 'character' not in v:return v.get('design',{}).get('kind','story')+'.md'
     return 'overview.md' if v['character']['kind']=='overview' else 'plan.md'
 
@@ -120,11 +121,28 @@ def prop_ids(v):
     return (type(v)is list and len(v)<=128 and all(type(x)is str and 2<=len(x)<=80 and
             match(x,r'[a-z0-9]+(?:[-._][a-z0-9]+)*') for x in v) and len(set(v))==len(v))
 
+def prop_document_ids(v):
+    return type(v)is list and len(v)<=128 and all(match(x,OFFICIAL) for x in v) and len(set(v))==len(v)
+
 def background_ids(v):
     return (type(v)is list and len(v)<=128 and all(match(x,r'background\.layers\.[a-f0-9]{64}') for x in v)
             and len(set(v))==len(v))
 
 def request(v,kind,*,historical=False):
+    if kind=='prop.document':
+        if type(v)is not dict:return False
+        mode=v.get('action')
+        return (mode in ('generate','regenerate','link-images') and
+                exact(v,('schemaVersion','projectId','action','title','intent','source')+(('imagePropIds',) if mode=='link-images' else ())) and
+                v['schemaVersion']==MAP[kind] and v['projectId']=='binari' and text(v['title'],100) and text(v['intent'],4000) and
+                (v['source'] is None if mode=='generate' else design_pin(v['source'])) and
+                (mode!='link-images' or prop_ids(v['imagePropIds'])))
+    if type(v)is dict and 'propDocumentReferences' in v:
+        refs=v['propDocumentReferences']
+        return (kind=='story.update' and exact(v,('schemaVersion','projectId','storyId','expectedRevision','expectedOfficialRequestId','propDocumentReferences')) and
+                v['schemaVersion']==MAP[kind] and v['projectId']=='binari' and match(v['storyId'],OFFICIAL) and
+                revision(v['expectedRevision'],SAFE_INT-1) and match(v['expectedOfficialRequestId'],OFFICIAL) and
+                prop_document_ids(refs))
     if kind=='character.design':
         if type(v)is not dict:return False
         mode=v.get('action')
@@ -184,13 +202,16 @@ def markdown(v):
 def markdown_state(v,*,stored=False):
     field='markdownSha256' if stored else 'markdown'
     keys=('schemaVersion','projectId','storyId','officialRequestId','revision','title','intent',field)
-    return (exact(v,keys+tuple(k for k in ('references','character','design','propReferences','backgroundReferences') if type(v)is dict and k in v)) and
+    return (exact(v,keys+tuple(k for k in ('references','character','design','propReferences','backgroundReferences','propDocument','propDocumentReferences') if type(v)is dict and k in v)) and
             v['schemaVersion']==STATE and v['projectId']=='binari' and match(v['storyId'],OFFICIAL) and
             match(v['officialRequestId'],OFFICIAL) and revision(v['revision']) and
             (v['revision']!=1 or v['storyId']==v['officialRequestId']) and text(v['title'],100) and text(v['intent'],4000) and
             ('references' not in v or 'character' not in v and stored_references(v['references']) and all(r['id']!=v['storyId'] for r in v['references'])) and
             ('backgroundReferences' not in v or 'character' not in v and 'design' not in v and background_ids(v['backgroundReferences'])) and
             ('propReferences' not in v or 'character' not in v and 'design' not in v and prop_ids(v['propReferences'])) and
+            ('propDocument' not in v or exact(v['propDocument'],('imagePropIds',)) and prop_ids(v['propDocument']['imagePropIds']) and
+             not any(k in v for k in ('character','design','references','propReferences','backgroundReferences','propDocumentReferences'))) and
+            ('propDocumentReferences' not in v or not any(k in v for k in ('character','design','propDocument')) and prop_document_ids(v['propDocumentReferences'])) and
             ('character' not in v or character(v['character'])) and
             ('design' not in v or design(v['design']) and v['design']['kind']=='chapter' and v['design']['story']['id']!=v['storyId'] and 'character' not in v and 'references' not in v) and
             (match(v[field],HASH) if stored else markdown(v[field])) and len(wire(v))<LIMIT-1)
@@ -212,7 +233,8 @@ def state(v):
          revision(v['revision']) and (v['revision']!=1 or v['storyId']==v['officialRequestId'] and v['bindings']==empty_bindings()) and
          ('character' not in v or 'design' not in v and character(v['character'])) and ('references' not in v or (references(v['references']) if 'design' in v or 'character' in v else stored_references(v['references'])) and all(r['id']!=v['storyId'] for r in v['references'])) and ('design' not in v or design(v['design']) and v['design']['story']['id']!=v['storyId']) and text(v['title'],100) and text(v['intent'],4000) and script(v['script']) and bindings(v['bindings'],v['script']) and ('cast' not in v or cast(v['cast']) and {r['id'] for r in v['cast']}<={r['id'] for r in v['script']['roles']}) and len(wire(v))<LIMIT-1)
 
-def result_ref(sid,is_character=False,parent=None,design=None):
+def result_ref(sid,is_character=False,parent=None,design=None,is_prop=False):
+    if is_prop:return f'binari/prop-documents/{sid}/overview/metadata.json'
     if not is_character:
         return 'binari/stories/'+ '/'.join(story_parts(sid,design))
     return f"binari/character-plans/{parent}/plans/{sid}/metadata.json" if parent else f"binari/character-plans/{sid}/overview/metadata.json"
@@ -225,7 +247,8 @@ def character_parent(p):
 
 def request_identity(p,oid):
     is_character=p['schemaVersion']==MAP['character.design']
-    editing=is_character and p['action'] in ('regenerate','regenerate-plan','link-npc')
+    is_prop=p['schemaVersion']==MAP['prop.document']
+    editing=(is_prop or is_character) and p['action'] in ('regenerate','regenerate-plan','link-npc','link-images')
     return is_character,p['source']['id'] if editing else p.get('storyId',oid),p['source']['revision'] if editing else p.get('expectedRevision',0)
 
 def story_parts(sid,design=None):

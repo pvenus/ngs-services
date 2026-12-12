@@ -189,15 +189,15 @@ def canonical_read(store,path,maximum):
     need(raw==wire(record)+b'\n')
     return record
 
-def read(store,path,aid,is_character=False):
+def read(store,path,aid,is_character=False,is_prop=False):
     record=canonical_read(store,path,LIMIT)
     if type(record)is dict and 'markdownSha256' in record:
-        need(('character' in record)==is_character)
+        need(('character' in record)==is_character and ('propDocument' in record)==is_prop)
         adjacent=path.with_name(markdown_filename(record))
         need(not adjacent.is_symlink())
         content=store._read(adjacent,SCRIPT_SOURCE_LIMIT)
         record=restore_story_source(record,content)
-    need(record is None or state(record) and record['storyId']==aid and ('character' in record)==is_character)
+    need(record is None or state(record) and record['storyId']==aid and ('character' in record)==is_character and ('propDocument' in record)==is_prop)
     return record
 
 def _project_path(store,root,*segments):
@@ -211,6 +211,12 @@ def _project_path(store,root,*segments):
 
 def story_path(store,*segments):
     return _project_path(store,'stories',*segments)
+
+def prop_document_path(store,*segments):
+    return _project_path(store,'prop-documents',*segments)
+
+def read_prop_document(store,aid):
+    return read(store,prop_document_path(store,aid,'overview','metadata.json'),aid,is_prop=True)
 
 def story_parent_path(store,sid):
     return story_path(store,'.story-parents',sid+'.json')
@@ -349,8 +355,9 @@ def publication_proof(value):
     return {'storyId':value['storyId'],'officialRequestId':value['officialRequestId'],
             'revision':value['revision'],'sha256':hashlib.sha256(wire(value)+b'\n').hexdigest()}
 
-def receipt(store,aid,oid,revision_num,is_character=False):
-    path=character_path(store,'.receipts',aid,oid+'.json') if is_character else story_path(store,'.receipts',aid,oid+'.json')
+def receipt(store,aid,oid,revision_num,is_character=False,is_prop=False):
+    scope=prop_document_path if is_prop else character_path if is_character else story_path
+    path=scope(store,'.receipts',aid,oid+'.json')
     value=canonical_read(store,path,LIMIT)
     if value is None and is_character:
         value=canonical_read(store,store.layout_path(f'.character-design-receipts/{aid}/{oid}.json'),LIMIT)
@@ -373,7 +380,7 @@ def require_base(current,v,expected):
     elif current is None or current['revision']!=expected['revision'] or current['officialRequestId']!=expected['officialRequestId'] or current['intent']!=v['intent'] or current['title']!=v['title']:
         raise Conflict('story revision changed')
 
-def finish_pending(store,path,pending,packet,aid,is_character=False):
+def finish_pending(store,path,pending,packet,aid,is_character=False,is_prop=False):
     """Recover only a previously authorized, durable write; never accept stale CAS."""
     v=packet['state']
     need(packet_ok(packet) and v['storyId']==aid)
@@ -387,8 +394,8 @@ def finish_pending(store,path,pending,packet,aid,is_character=False):
         except FileNotFoundError:previous=None
         if previous!=raw:store.write(source_path,raw)
         store.write(path,wire(metadata)+b'\n')
-    need(read(store,path,aid,is_character)==v)
-    stored_path,stored=receipt(store,aid,v['officialRequestId'],v['revision'],is_character)
+    need(read(store,path,aid,is_character,is_prop)==v)
+    stored_path,stored=receipt(store,aid,v['officialRequestId'],v['revision'],is_character,is_prop)
     proof=publication_proof(v)
     need(stored is None or stored==proof)
     if stored is None:store.write(stored_path,wire(proof)+b'\n')
@@ -438,12 +445,13 @@ def call(store,operation,packet):
     if operation=='result':
         head=type(packet)is dict and packet.get('current') is True
         is_character=type(packet)is dict and packet.get('character') is True
-        need(exact(packet,('storyId','officialRequestId','revision')+(('current',) if head else ())+(('character',) if is_character else ())) and match(packet['storyId'],OFFICIAL) and
+        is_prop=type(packet)is dict and packet.get('propDocument') is True
+        need(not (is_character and is_prop) and exact(packet,('storyId','officialRequestId','revision')+(('current',) if head else ())+(('character',) if is_character else ('propDocument',) if is_prop else ())) and match(packet['storyId'],OFFICIAL) and
              match(packet['officialRequestId'],OFFICIAL) and revision(packet['revision']))
         aid,oid,n=packet['storyId'],packet['officialRequestId'],packet['revision']
         with store.lock():
-            current=read_character(store,aid) if is_character else read_story(store,aid)
-            _,saved=receipt(store,aid,oid,n,is_character)
+            current=read_prop_document(store,aid) if is_prop else read_character(store,aid) if is_character else read_story(store,aid)
+            _,saved=receipt(store,aid,oid,n,is_character,is_prop)
             if current is None or saved is None or current['revision']<n:
                 raise FileNotFoundError('story not published')
             if current['revision']==n:
@@ -454,18 +462,20 @@ def call(store,operation,packet):
     need(operation=='publish' and packet_ok(packet))
     expect=packet['expected'];v=packet['state'];aid,oid,n=v['storyId'],v['officialRequestId'],v['revision']
     is_character='character' in v
+    is_prop='propDocument' in v
     with store.lock():
-        if not is_character and retirement(store,aid).exists():raise Conflict('story retired')
+        if not is_character and not is_prop and retirement(store,aid).exists():raise Conflict('story retired')
         parent=v['character']['base']['id'] if is_character and v['character']['kind']=='plan' else None
-        path=(character_path(store,parent,'plans',aid,'metadata.json') if parent else character_path(store,aid,'overview','metadata.json')) if is_character else story_path(store,*story_parts(aid,v.get('design')))
-        pending=character_path(store,'.pending',aid+'.json') if is_character else story_path(store,'.pending',aid+'.json')
+        path=prop_document_path(store,aid,'overview','metadata.json') if is_prop else (character_path(store,parent,'plans',aid,'metadata.json') if parent else character_path(store,aid,'overview','metadata.json')) if is_character else story_path(store,*story_parts(aid,v.get('design')))
+        scope=prop_document_path if is_prop else character_path if is_character else story_path
+        pending=scope(store,'.pending',aid+'.json')
         journal=canonical_read(store,pending,LIMIT+1024)
         if journal is not None:
             need(packet_ok(journal))
-            finish_pending(store,path,pending,journal,aid,is_character)
-        current=read_character(store,aid) if is_character else read_story(store,aid)
-        if not is_character and current is not None and not path.exists():raise Conflict('story storage migration required')
-        _,saved=receipt(store,aid,oid,n,is_character)
+            finish_pending(store,path,pending,journal,aid,is_character,is_prop)
+        current=read_prop_document(store,aid) if is_prop else read_character(store,aid) if is_character else read_story(store,aid)
+        if not is_character and not is_prop and current is not None and not path.exists():raise Conflict('story storage migration required')
+        _,saved=receipt(store,aid,oid,n,is_character,is_prop)
         if saved is not None:
             # There is only one full Story file. Replays for a superseded
             # request can use their read-only proof, but cannot republish.
@@ -477,7 +487,15 @@ def call(store,operation,packet):
         require_base(current,v,expect)
         prior_refs=current.get('references',[]) if current else []
         require_design_bases(store,v.get('design'),[r for r in v.get('references',[]) if r not in prior_refs])
+        new_docs=set(v.get('propDocumentReferences',[]))-set((current or {}).get('propDocumentReferences',[]))
+        for doc_id in sorted(new_docs):
+            doc=read_prop_document(store,doc_id)
+            if doc is None:raise Conflict('story prop document not published')
+            _,proof=receipt(store,doc_id,doc['officialRequestId'],doc['revision'],is_prop=True)
+            if proof!=publication_proof(doc):raise Conflict('story prop document not published')
         new_props=set(v.get('propReferences',[]))-set((current or {}).get('propReferences',[]))
+        if is_prop:
+            new_props=set(v['propDocument']['imagePropIds'])-set((current or {}).get('propDocument',{}).get('imagePropIds',[]))
         if new_props:
             from prop_package_store import PropPackageStore
             try:
@@ -533,4 +551,4 @@ def call(store,operation,packet):
             need(prior is None or prior==binding)
             if prior is None:store.write(alias,wire(binding)+b'\n')
         store.write(pending,wire(packet)+b'\n')
-        return finish_pending(store,path,pending,packet,aid,is_character)
+        return finish_pending(store,path,pending,packet,aid,is_character,is_prop)

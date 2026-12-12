@@ -1,9 +1,9 @@
-export const storyTypes=Object.freeze(['story.generate','story.update','story.revise','story.derive','character.design']);
-export const storySchemas=Object.freeze(['ngs.story-generate.v1','ngs.story-update.v1','ngs.story-revise.v1','ngs.story-derive','ngs.character-design']);
+export const storyTypes=Object.freeze(['story.generate','story.update','story.revise','story.derive','character.design','prop.document']);
+export const storySchemas=Object.freeze(['ngs.story-generate.v1','ngs.story-update.v1','ngs.story-revise.v1','ngs.story-derive','ngs.character-design','ngs.prop-document']);
 export const storyTask='story_script';
 export const storyPds='/v1/stories/ownership/workflow-story';
 export const storyRef=(id,isCharacter=false)=>'binari/'+(isCharacter?'cinematics/character-designs':'stories')+'/'+id+'/metadata.json';
-export const storyRequestId=(p,oid)=>['regenerate','regenerate-plan','link-npc'].includes(p.action)&&p.schemaVersion===storySchemas[4]?p.source.id:p.storyId??oid;
+export const storyRequestId=(p,oid)=>['regenerate','regenerate-plan','link-npc','link-images'].includes(p.action)&&[storySchemas[4],storySchemas[5]].includes(p.schemaVersion)?p.source.id:p.storyId??oid;
 export const storyCharacterParent=p=>p.schemaVersion===storySchemas[4]&&p.action==='plan'?p.source.id:
  p.schemaVersion===storySchemas[4]&&p.action==='regenerate-plan'?p.parentId:null;
 const slugPattern='^[a-z][a-z0-9_-]{0,63}$';
@@ -59,7 +59,21 @@ const characterLinks=v=>Array.isArray(v)&&v.length<=16&&new Set(v.map(r=>r?.id))
 const propIds=v=>Array.isArray(v)&&v.length<=128&&new Set(v).size===v.length&&v.every(id=>typeof id==='string'&&id.length>=2&&id.length<=80&&id===id.trim()&&/^[a-z0-9]+(?:[-._][a-z0-9]+)*$/u.test(id));
 const backgroundIds=v=>Array.isArray(v)&&v.length<=128&&new Set(v).size===v.length&&v.every(id=>typeof id==='string'&&id.length===82&&/^background\.layers\.[a-f0-9]{64}$/u.test(id));
 
+const propDocumentIds=v=>Array.isArray(v)&&v.length<=128&&v.every((x=>ident(x,official)))&&new Set(v).size===v.length;
 export function validateStory(v,type){
+ if(type===storyTypes[5]){
+  const mode=v?.action;
+  if(!(['generate','regenerate','link-images'].includes(mode)&&exact(v,['schemaVersion','projectId','action','title','intent','source',...(mode==='link-images'?['imagePropIds']:[])])&&
+   v.schemaVersion===storySchemas[5]&&v.projectId==='binari'&&txt(v.title,100)&&txt(v.intent,4000)&&
+   (mode==='generate'?v.source===null:designPin(v.source))&&(mode!=='link-images'||propIds(v.imagePropIds))))throw Error('NGS_STORY_PAYLOAD_INVALID');
+  return canonical(v);
+ }
+ if(v&&Object.hasOwn(v,'propDocumentReferences')){
+  if(!(type===storyTypes[1]&&exact(v,['schemaVersion','projectId','storyId','expectedRevision','expectedOfficialRequestId','propDocumentReferences'])&&
+   v.schemaVersion===storySchemas[1]&&v.projectId==='binari'&&(x=>ident(x,official))(v.storyId)&&(x=>ident(x,official))(v.expectedOfficialRequestId)&&
+   Number.isSafeInteger(v.expectedRevision)&&v.expectedRevision>=1&&v.expectedRevision<Number.MAX_SAFE_INTEGER&&propDocumentIds(v.propDocumentReferences)))throw Error('NGS_STORY_PAYLOAD_INVALID');
+  return canonical(v);
+ }
  if(v&&Object.hasOwn(v,'propReferences')){
   if(!(type===storyTypes[1]&&exact(v,['schemaVersion','projectId','storyId','expectedRevision','expectedOfficialRequestId','propReferences'])&&
    v.schemaVersion===storySchemas[1]&&v.projectId==='binari'&&(x=>ident(x,official))(v.storyId)&&(x=>ident(x,official))(v.expectedOfficialRequestId)&&
@@ -159,7 +173,8 @@ export const storyPayloadSchemas=[
   if(i===3)return {oneOf:[...v.oneOf.slice(0,2),withReferences(v.oneOf[2],referencesSchema)]};
   if(i!==1)return withReferences(v,i===0?initialReferencesSchema:referencesSchema);
   const {script,bindings,...base}=v.properties;
-  return {oneOf:[v,obj({...base,characterReferences:array(obj({id,kind:{enum:['character-overview','character-plan']}}),0,16)})]};
+  return {oneOf:[v,obj({...base,characterReferences:array(obj({id,kind:{enum:['character-overview','character-plan']}}),0,16)}),
+   obj({...base,propDocumentReferences:array(id,0,128)})]};
  }),
  {oneOf:[
   envelope(4,{...primary,action:{enum:['generate','regenerate','plan']},
@@ -167,7 +182,11 @@ export const storyPayloadSchemas=[
   envelope(4,{...primary,action:{const:'link-npc'},source:designPinSchema,sourceNpcId:{type:'null'},imageNpcIds:{type:'array',items:match('^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$'),uniqueItems:true}}),
   envelope(4,{...primary,action:{const:'regenerate-plan'},source:designPinSchema,sourceNpcId:{type:'null'},parentId:id}),
  ]},
-
+ {oneOf:[
+  envelope(5,{...primary,action:{const:'generate'},source:{type:'null'}}),
+  envelope(5,{...primary,action:{const:'regenerate'},source:designPinSchema}),
+  envelope(5,{...primary,action:{const:'link-images'},source:designPinSchema,imagePropIds:array(match('^[a-z0-9]+(?:[-._][a-z0-9]+)*$'),0,128)}),
+ ]},
 ];
 
 export const characterRoot='cinematics/character-designs';
