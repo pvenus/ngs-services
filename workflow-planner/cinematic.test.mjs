@@ -310,7 +310,7 @@ test('Story direction ordered pins pass both Request and Planner and plan one im
  const {cinematicSourceType,cinematicSourceRequestSchema}=planner;
  const images=[
   {kind:'portrait',npcId:'npc.seojin',posePreset:'named-testing',sha256:'a'.repeat(64)},
-  {kind:'background-layer',bundleId:'background.layers.'+'b'.repeat(64),revision:2,officialRequestId:oid,sha256:'c'.repeat(64)},
+  {kind:'background-composite',bundleId:'background.layers.'+'b'.repeat(64),revision:2,officialRequestId:oid,sha256:'c'.repeat(64)},
   {kind:'prop',propId:'jar-01',revision:1,sha256:'d'.repeat(64),assetSha256:'e'.repeat(64)},
  ];
  const refs={story:{storyId:oid,revision:1,beatIds:['chapter-source']},characters:[],backgroundSha256:null,images};
@@ -326,6 +326,7 @@ test('Story direction ordered pins pass both Request and Planner and plan one im
   {...refs,images:[images[0],{...images[2],assetSha256:images[0].sha256}]},
   {...refs,images:[{...images[0],posePreset:'sixway-idle'}]},
   {...refs,images:[{...images[1],sourceUrl:'file:///'}]},
+  {...refs,images:[{...images[1],kind:'background-layer'}]},
   {...refs,images:Array.from({length:13},(_,i)=>({...images[2],propId:'prop-'+i}))}]) {
    for (const v of [rs,planner]) assert.throws(()=>v.validateExtraCinematic({...core,references:bad},'binari',cinematicSourceType),/NGS_CINEMATIC_PAYLOAD_INVALID/);
  }

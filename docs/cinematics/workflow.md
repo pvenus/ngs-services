@@ -83,11 +83,17 @@ shows the extra one-column trim required for exact integer 2:1.
 
 Story direction uses the same one-image worker and pins a chapter revision and
 one beat (use `chapter-source` for a Markdown chapter). Its optional ordered
-visual references are published 3-layer background planes, a prop release's
-original or variation PNG, or an NPC's original center portrait. The prompt
-can address them as `[이미지 1]`, `[이미지 2]` and so on. The request stores only
-the selected pins; PDS resolves and verifies the images, limited to 12 pins,
-5 MiB each and 22 MiB combined. No six-way, manual prop scale, or detail
+visual references are a selected published 3-layer background version,
+a prop original or variation PNG, or an NPC's original center portrait.
+The background attachment is one alpha composite, back-to-front: far, ground
+and props (or the published legacy far/middle/near order). The request pins
+the bundle revision and the ordered plane hashes as one digest. Filex verifies
+those bytes and composes before rendering; PDS and the image worker verify the
+attachment bytes separately. No individual layer is attached or numbered.
+The scene prompt can reference each attachment as `[이미지 1]`, `[이미지 2]`, etc.
+The existing limits are 12 pins, 5 MiB per image and 22 MiB combined. The
+background composite keeps QHD where it fits, otherwise it scales down at the
+same aspect ratio. No six-way, manual prop scale, or detail
 background atlas serves as a reference. Direction results publish independently
 at `binari/stories/<storyId>/directions/<requestId>/metadata.json` regardless of
 whether pictures were selected.

@@ -105,6 +105,62 @@ def decode_adaptive_pixels(data):
             out.append(converted)
     return w,h,out
 
+def compose_direction_background(plates, maximum):
+    """Alpha-over the published full-canvas plates, in their declared back-to-front order."""
+    if len(plates) not in (2,3):
+        raise ValueError('BACKGROUND_DIRECTION_PLATE_COUNT')
+    w,h,back=decode_adaptive_pixels(plates[0])
+    if (w,h)!=QHD:
+        raise ValueError('BACKGROUND_DIRECTION_GEOMETRY')
+    canvas=[bytearray(row) for row in back]
+    del back
+    for raw in plates[1:]:
+        fw,fh,front=decode_adaptive_pixels(raw)
+        if (fw,fh)!=(w,h):
+            raise ValueError('BACKGROUND_DIRECTION_GEOMETRY')
+        for dst,src in zip(canvas,front,strict=True):
+            for offset,alpha in enumerate(src[3::4]):
+                if alpha==0:
+                    continue
+                i=offset*4
+                old_alpha=dst[i+3]
+                if alpha==255 or old_alpha==0:
+                    dst[i:i+4]=src[i:i+4]
+                else:
+                    under=old_alpha*(255-alpha)
+                    over=alpha*255
+                    total=over+under
+                    for c in range(i,i+3):
+                        dst[c]=(src[c]*over+dst[c]*under+total//2)//total
+                    dst[i+3]=(total+127)//255
+        del front
+    opaque=all(row[3::4].count(255)==w for row in canvas)
+    def chunk(kind,blob):
+        return struct.pack('>I',len(blob))+kind+blob+struct.pack('>I',zlib.crc32(kind+blob))
+    def encode(ow,oh):
+        compressor=zlib.compressobj()
+        scan=[]
+        for y in range(oh):
+            row=canvas[y*h//oh]
+            if ow!=w:
+                row=b''.join(row[(x*w//ow)*4:(x*w//ow)*4+4] for x in range(ow))
+            if opaque:
+                rgb=bytearray(ow*3)
+                for c in range(3):
+                    rgb[c::3]=row[c::4]
+                row=rgb
+            scan.append(compressor.compress(b'\0'+row))
+        scan.append(compressor.flush())
+        return (b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',ow,oh,8,2 if opaque else 6,0,0,0))+
+                chunk(b'IDAT',b''.join(scan))+chunk(b'IEND',b''))
+    # Keep QHD unless the existing image attachment contract requires a smaller PNG.
+    for ow,oh in ((w,h),(1920,1080),(1280,720)):
+        out=encode(ow,oh)
+        if len(out)<=maximum:
+            return out
+    raise ValueError('BACKGROUND_DIRECTION_COMPOSITE_TOO_LARGE')
+
+
 def verify_adaptive_pixels(value,read):
     spec=value['decomposition']
     w,h=spec['width'],spec['height']

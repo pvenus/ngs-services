@@ -141,7 +141,7 @@ const imageRevision={type:'integer',minimum:1,maximum:Number.MAX_SAFE_INTEGER};
 const referenceBundle=/^background[.]layers[.][a-f0-9]{64}$/u;
 const referencePose=/^(?:representative|idle|combat|named-[a-z0-9][a-z0-9_-]{0,47})$/u;
 const imageFields={
- 'background-layer':{bundleId:{type:'string',pattern:referenceBundle.source},revision:imageRevision,officialRequestId:{type:'string',pattern:sequenceId.source},sha256:hashSchema},
+ 'background-composite':{bundleId:{type:'string',pattern:referenceBundle.source},revision:imageRevision,officialRequestId:{type:'string',pattern:sequenceId.source},sha256:hashSchema},
  prop:{propId:slugSchema,revision:imageRevision,sha256:hashSchema,assetSha256:hashSchema},
  portrait:{npcId:{type:'string',pattern:referenceNpc.source},posePreset:{type:'string',pattern:referencePose.source},sha256:hashSchema},
 };

@@ -8,7 +8,7 @@ import time
 
 import struct
 from media_validation import _png
-from background_layer_png import inspect_background_layer_png, MAX_BYTES, PROP_ATLAS_MAX_BYTES, RATIO_WIDTH, verify_adaptive_pixels, split_background_prop_sheet, verify_prop_atlas_alpha
+from background_layer_png import inspect_background_layer_png, MAX_BYTES, PROP_ATLAS_MAX_BYTES, RATIO_WIDTH, verify_adaptive_pixels, split_background_prop_sheet, verify_prop_atlas_alpha, compose_direction_background
 from server import Conflict
 
 ROUTE = '/v1/workflow/background-layers'
@@ -659,29 +659,33 @@ def direction_reference(store,packet):
     need(exact(packet,('bundleId','revision','officialRequestId','sha256')) and bundle(packet['bundleId']) and
          _placement_pin({k:packet[k] for k in ('revision','officialRequestId')}) and digest(packet['sha256']))
     bid=packet['bundleId']
-    # The active catalog proves these are published, not partial render files;
-    # only actual three-layer planes may be used, never the original or detail atlas.
-    row,_=_placement_published(store,bid)
-    if row['revision']!=packet['revision'] or row['officialRequestId']!=packet['officialRequestId']:
-        raise FileNotFoundError('BACKGROUND_DIRECTION_REFERENCE_STALE')
-    assets=row['previewAssets'] if 'previewAssets' in row else row['assets'][1:]
-    slots=tuple((a.get('id'),a.get('role')) for a in assets)
-    legacy=tuple((r,r) for r in ('far','middle','near'))
-    valid_slots=slots in (legacy,WHOLE_SPLIT_SLOTS) or (slots==WHOLE_SPLIT_SLOTS[:2] and row.get('skippedLayers')=={'whole-props':'no_props'})
-    matches=[a for a in assets if a.get('sha256')==packet['sha256']] if valid_slots else []
-    limit=5*1024*1024
-    if len(matches)!=1 or not 33<=matches[0].get('bytes',0)<=limit:
-        raise FileNotFoundError('BACKGROUND_DIRECTION_REFERENCE_UNAVAILABLE')
-    raw=store._read(store.layout_path(asset_path(bid,packet['sha256'])),limit)
-    need(len(raw)==matches[0]['bytes'] and sha(raw)==packet['sha256'] and raw.startswith(b'\x89PNG\r\n\x1a\n'))
-    return {'sha256':packet['sha256'],'base64':base64.b64encode(raw).decode('ascii'),
-            'title':row['title'],'layerId':matches[0]['id']}
+    # Only one exact published family, never the original or unrelated plates.
+    # Capture verified immutable bytes under the lock; do pixel work outside it.
+    with store.lock():
+        row,_=_placement_published(store,bid)
+        if row['revision']!=packet['revision'] or row['officialRequestId']!=packet['officialRequestId']:
+            raise FileNotFoundError('BACKGROUND_DIRECTION_REFERENCE_STALE')
+        assets=row['previewAssets'] if 'previewAssets' in row else row['assets'][1:]
+        slots=tuple((a.get('id'),a.get('role')) for a in assets)
+        legacy=tuple((r,r) for r in ('far','middle','near'))
+        valid_slots=slots in (legacy,WHOLE_SPLIT_SLOTS) or (slots==WHOLE_SPLIT_SLOTS[:2] and row.get('skippedLayers')=={'whole-props':'no_props'})
+        if not valid_slots or hash_parts([a['sha256'] for a in assets])!=packet['sha256']:
+            raise FileNotFoundError('BACKGROUND_DIRECTION_REFERENCE_UNAVAILABLE')
+        plates=[]
+        for asset in assets:
+            need(33<=asset.get('bytes',0)<=MAX_BYTES)
+            raw=store._read(store.layout_path(asset_path(bid,asset['sha256'])),MAX_BYTES)
+            need(len(raw)==asset['bytes'] and sha(raw)==asset['sha256'])
+            plates.append(raw)
+    image=compose_direction_background(plates,5*1024*1024)
+    return {'sourceSha256':packet['sha256'],'sha256':sha(image),'base64':base64.b64encode(image).decode('ascii'),
+            'title':row['title']}
 
 
 def call(store, operation, packet):
+    if operation=='direction-reference':return direction_reference(store,packet)
     with store.lock():
         if operation=='archive':return archive(store,packet)
-        if operation=='direction-reference':return direction_reference(store,packet)
         if operation=='prop-reference':
             need(exact(packet,('bundleId','revision','officialRequestId','sha256')) and bundle(packet['bundleId']) and
                  _placement_pin({k:packet[k] for k in ('revision','officialRequestId')}) and digest(packet['sha256']))

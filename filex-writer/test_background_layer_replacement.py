@@ -54,12 +54,22 @@ class BackgroundLayerReplacement(unittest.TestCase):
             with self.assertRaises(FileNotFoundError):
                 layers.call(self.store,'prop-reference',{**packet,**other})
 
-    def test_direction_reference_accepts_only_published_three_layer_planes(self):
-        packet={**self.reference,'revision':1,'sha256':layers.sha(self.base_data['whole-ground'])}
+    def test_direction_reference_composites_only_the_pinned_published_set(self):
+        from background_layer_png import decode_adaptive_pixels
+        hashes=[layers.sha(self.base_data[name]) for name in ('far','whole-ground','whole-props')]
+        packet={**self.reference,'revision':1,'sha256':layers.hash_parts(hashes)}
         result=layers.call(self.store,'direction-reference',packet)
-        self.assertEqual(result['layerId'],'whole-ground')
-        self.assertEqual(base64.b64decode(result['base64']),self.base_data['whole-ground'])
+        image=base64.b64decode(result['base64'])
+        self.assertEqual(result['sourceSha256'],packet['sha256'])
+        self.assertEqual(result['sha256'],layers.sha(image))
+        self.assertNotIn(result['sha256'],hashes)
+        w,h,rgba=decode_adaptive_pixels(image)
+        self.assertEqual((w,h),(2560,1440))
+        self.assertEqual(rgba[0][:4],decode_adaptive_pixels(self.base_data['whole-props'])[2][0][:4])
+        self.assertEqual(rgba[0][4:8],decode_adaptive_pixels(self.base_data['far'])[2][0][4:8])
+        self.assertLessEqual(len(image),5*1024*1024)
         for change in ({'revision':2},{'officialRequestId':self.initial},{'sha256':self.reference['sha256']},
+                       {'sha256':hashes[1]},{'sha256':layers.hash_parts(hashes[::-1])},
                        {'bundleId':self.detail,'officialRequestId':self.initial,'sha256':self.first['assets'][1]['sha256']}):
             with self.assertRaises(FileNotFoundError):
                 layers.call(self.store,'direction-reference',{**packet,**change})

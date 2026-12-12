@@ -52,7 +52,7 @@ class StoryDirectionImages(TestCase):
     def setUp(self):
         self.background=MagicMock()
         self.background.__enter__.return_value=self.background
-        self.background.call.return_value={'sha256':hs(BACKGROUND),'base64':b64(BACKGROUND),'title':'방','layerId':'whole-ground'}
+        self.background.call.return_value={'sha256':hs(BACKGROUND),'base64':b64(BACKGROUND),'title':'방','sourceSha256':'a'*64}
         self.props=MagicMock()
         self.props.__enter__.return_value=self.props
         def prop_call(method,path,body,**kwargs):
@@ -66,8 +66,8 @@ class StoryDirectionImages(TestCase):
         self.obj=WorkflowCinematicProject(None,SOURCE,writer_factory=lambda:self.background,source_reader=Reader)
         self.refs={'backgroundSha256':None,'characters':[],'story':{'storyId':CHAPTER,'revision':1,'beatIds':['open']},
                    'images':[{'kind':'portrait','npcId':NPC,'posePreset':'named-night','sha256':hs(PORTRAIT)},
-                             {'kind':'background-layer','bundleId':'background.layers.'+'a'*64,'revision':2,
-                              'officialRequestId':oid('5'),'sha256':hs(BACKGROUND)},
+                             {'kind':'background-composite','bundleId':'background.layers.'+'a'*64,'revision':2,
+                              'officialRequestId':oid('5'),'sha256':'a'*64},
                              {'kind':'prop','propId':'jar-variation','revision':1,'sha256':digest(PROP_MANIFEST),'assetSha256':hs(PROP)}]}
         self.inp={'title':'연출','prompt':'[이미지 3]은 왼쪽으로. [이미지 1]은 오른쪽으로.','references':self.refs}
 
@@ -75,7 +75,7 @@ class StoryDirectionImages(TestCase):
         self.assertEqual(validate_input(SOURCE,self.inp),self.inp)
         self.assertEqual(self.obj.source_reference_context(self.refs),{
             'images':[{'kind':'character','sha256':hs(PORTRAIT),'base64':b64(PORTRAIT),'label':'서진 (밤)'},
-                      {'kind':'background','sha256':hs(BACKGROUND),'base64':b64(BACKGROUND),'label':'방 (whole-ground)'},
+                      {'kind':'background','sha256':hs(BACKGROUND),'base64':b64(BACKGROUND),'label':'방 (레이어 합성본)','sourceSha256':'a'*64},
                       {'kind':'prop','sha256':hs(PROP),'base64':b64(PROP),'label':'흙 묻은 항아리'}],
             'characters':[],'story':{'title':'밤','beats':[BEAT],'casting':'referenced','parentStoryId':PARENT},
         })
@@ -90,6 +90,11 @@ class StoryDirectionImages(TestCase):
         with self.assertRaisesRegex(CinematicConflict,'PROP_REFERENCE'):
             self.obj.source_reference_context(self.refs)
         self.assertFalse(any(call.args[1].endswith('/asset') for call in self.props.call.call_args_list))
+
+    def test_rejects_mismatched_composite_source_pin(self):
+        self.background.call.return_value['sourceSha256']='0'*64
+        with self.assertRaisesRegex(CinematicConflict,'BACKGROUND_LAYER_REFERENCE'):
+            self.obj.source_reference_context(self.refs)
 
     def test_parent_scoped_result_for_referenced_and_uncast(self):
         @contextmanager

@@ -46,7 +46,7 @@ def validate_aggregate(request,request_type):
       type(story['beatIds'])is not list or len(story['beatIds'])>24 or not all(m(r'[a-z][a-z0-9_-]{0,63}',b) for b in story['beatIds']) or
       len(set(story['beatIds']))!=len(story['beatIds'])):raise ValueError('NGS_CINEMATIC_PAYLOAD_INVALID')
   if 'images' in v:
-   fields={'background-layer':('bundleId','revision','officialRequestId','sha256'),
+   fields={'background-composite':('bundleId','revision','officialRequestId','sha256'),
            'prop':('propId','revision','sha256','assetSha256'),'portrait':('npcId','posePreset','sha256')}
    def valid_image(p):
     if type(p)is not dict or type(p.get('kind'))is not str or p['kind'] not in fields:return False

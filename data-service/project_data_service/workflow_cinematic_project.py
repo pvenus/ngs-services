@@ -75,7 +75,7 @@ REFERENCE_IMAGE_MAX=5*1024*1024
 REFERENCE_TOTAL_MAX=22*1024*1024
 REFERENCE_POSE=r'(?:representative|idle|combat|named-[a-z0-9][a-z0-9_-]{0,47})'
 REFERENCE_FIELDS={
-    'background-layer':('bundleId','revision','officialRequestId','sha256'),
+    'background-composite':('bundleId','revision','officialRequestId','sha256'),
     'prop':('propId','revision','sha256','assetSha256'),
     'portrait':('npcId','posePreset','sha256'),
 }
@@ -259,13 +259,14 @@ class WorkflowCinematicProject(WorkflowCinematic):
     def direction_image(self,pin):
         kind=pin['kind'];image_sha=pin.get('assetSha256',pin['sha256'])
         try:
-            if kind=='background-layer':
+            if kind=='background-composite':
                 with direction_background_reference_reader(),self.writer_factory() as tx:
                     row=tx.call('POST',DIRECTION_BACKGROUND_REFERENCE_READ,
                                 {k:pin[k] for k in REFERENCE_FIELDS[kind]},missing=True)
-                need(keys(row,('sha256','base64','title','layerId')) and row['sha256']==image_sha and
-                     row['layerId'] in ('far','middle','near','whole-ground','whole-props') and prop_title(row['title']))
-                return 'background',image_sha,base64.b64decode(row['base64'],validate=True),f"{row['title']} ({row['layerId']})"
+                need(keys(row,('sourceSha256','sha256','base64','title')) and row['sourceSha256']==image_sha and
+                     match(row['sha256'],HASH) and prop_title(row['title']))
+                return ('background',row['sha256'],base64.b64decode(row['base64'],validate=True),
+                        f"{row['title']} (레이어 합성본)",image_sha)
             if kind=='prop':
                 package={k:pin[k] for k in ('propId','revision','sha256')}
                 with scoped_writer('props') as tx:
@@ -298,19 +299,21 @@ class WorkflowCinematicProject(WorkflowCinematic):
                 raw=fs.get(prefix+'assets/portraits/'+key+'/'+file,REFERENCE_IMAGE_MAX)
             return 'character',image_sha,raw,f"{record['name']} ({label})"
         except (OSError,KeyError,TypeError,ValueError,AttributeError) as exc:
-            code={'background-layer':'BACKGROUND_LAYER','prop':'PROP','portrait':'NPC_PORTRAIT'}[kind]
+            code={'background-composite':'BACKGROUND_LAYER','prop':'PROP','portrait':'NPC_PORTRAIT'}[kind]
             raise CinematicConflict(f'CINEMATIC_{code}_REFERENCE_UNAVAILABLE') from exc
 
     def source_reference_context(self,references):
         """Resolve only published scoped assets; keep storage authority inside PDS."""
         images=[];characters=[];story=None;size=0
-        def add(kind,pin,raw,label):
+        def add(kind,pin,raw,label,source=None):
             nonlocal size
             if not (33<=len(raw)<=REFERENCE_IMAGE_MAX and raw[:8]==b'\x89PNG\r\n\x1a\n' and
-                    sha256(raw).hexdigest()==pin and size+len(raw)<=REFERENCE_TOTAL_MAX):
+                    sha256(raw).hexdigest()==pin and size+len(raw)<=REFERENCE_TOTAL_MAX and
+                    all(image['sha256']!=pin for image in images)):
                 raise CinematicConflict('CINEMATIC_REFERENCE_IMAGE_MISMATCH_OR_TOO_LARGE')
             size+=len(raw)
-            images.append({'kind':kind,'sha256':pin,'base64':base64.b64encode(raw).decode('ascii'),'label':label})
+            images.append({'kind':kind,'sha256':pin,'base64':base64.b64encode(raw).decode('ascii'),'label':label,
+                           **({'sourceSha256':source} if source else {})})
         bg=references['backgroundSha256']
         if bg is not None:
             try:
