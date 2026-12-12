@@ -45,6 +45,15 @@ class BackgroundLayerReplacement(unittest.TestCase):
                                 reference=self.reference,depthGroup='detail-prop-sheet')
         self.old_head=self.save_layout(self.first)
 
+    def test_prop_reference_accepts_only_the_current_published_set_original(self):
+        packet={**self.reference,'revision':1}
+        result=layers.call(self.store,'prop-reference',packet)
+        self.assertEqual(base64.b64decode(result['base64']),self.base_data['original'])
+        for other in ({'revision':2},{'officialRequestId':self.initial},
+                      {'sha256':layers.sha(self.base_data['far'])}):
+            with self.assertRaises(FileNotFoundError):
+                layers.call(self.store,'prop-reference',{**packet,**other})
+
     @staticmethod
     def atlas(variant):
         w,h=2560,1440

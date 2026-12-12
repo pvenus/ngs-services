@@ -314,22 +314,23 @@ class RealPropAuthority:
     def reference_artifact(self,pin):
         # References come only from the exact active CREATE claim, never paths,
         # arbitrary uploads or a current-version substitution.
-        if keys(pin,('backgroundSha256','prop')):
-            scene=self.reference_artifact({'backgroundSha256':pin['backgroundSha256']})
+        if keys(pin,('backgroundLayer','prop')):
+            scene=self.reference_artifact({'backgroundLayer':pin['backgroundLayer']})
             prop=self.reference_artifact(pin['prop'])
             if sum(len(item['base64']) for item in (scene,prop)) > 4*((MAX_IMAGE_REFERENCE+2)//3):
                 raise ReferenceChanged()
             return {'pin':pin,'background':scene,'prop':prop}
-        if keys(pin,('backgroundSha256',)):
-            from .workflow_cinematic_project import WorkflowCinematicProject,SOURCE
-            from .workflow_cinematic import Denied as CinematicDenied
-            scene_sha=pin['backgroundSha256']
+        if keys(pin,('backgroundLayer',)):
+            from .filex_writer_binding import writer as connect
+            from .workflow_framework import PROP_BACKGROUND_REFERENCE_READ,prop_background_reference_reader
+            layer=pin['backgroundLayer'];scene_sha=layer['sha256']
             try:
-                scene=WorkflowCinematicProject(self.planner.claim,SOURCE).scene_reference(scene_sha)
+                with prop_background_reference_reader(),connect('cinematics') as tx:
+                    scene=tx.call('POST',PROP_BACKGROUND_REFERENCE_READ,layer,missing=True)
                 raw=base64.b64decode(scene['base64'],validate=True)
                 need(scene['sha256']==scene_sha and 33<=len(raw)<=MAX_IMAGE_REFERENCE and
                      raw.startswith(b'\x89PNG\r\n\x1a\n') and sha(raw)==scene_sha)
-            except (CinematicDenied,ValueError,FileNotFoundError,KeyError,TypeError):
+            except (ValueError,FileNotFoundError,KeyError,TypeError):
                 raise ReferenceChanged() from None
             return {'pin':pin,'assetId':scene_sha+'.png','sha256':scene_sha,'base64':scene['base64']}
         def confirm_head():

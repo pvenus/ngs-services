@@ -17,11 +17,15 @@ const fields=['schemaVersion','projectId','propId','intent','designContextSha256
 const referenceFields=['propId','revision','sha256'];
 const validPropPin=(ref,target)=>exactProp(ref,referenceFields)&&
  slug(ref.propId)&&ref.propId!==target&&sourcePin({revision:ref.revision,sha256:ref.sha256});
+const layerFields=['bundleId','officialRequestId','revision','sha256'];
+const bundlePattern='^background[.]layers[.][a-f0-9]{64}$',officialPattern='^request[.]official[.][a-f0-9]{64}$';
+const validLayerPin=v=>exactProp(v,layerFields)&&typeof v.bundleId==='string'&&new RegExp(bundlePattern,'u').test(v.bundleId)&&
+ typeof v.officialRequestId==='string'&&new RegExp(officialPattern,'u').test(v.officialRequestId)&&sourcePin({revision:v.revision,sha256:v.sha256});
 export const validPropGenerateReference=(ref,target)=>validPropPin(ref,target)||
- exactProp(ref,['backgroundSha256'])&&propHash(ref.backgroundSha256)||
- exactProp(ref,['backgroundSha256','prop'])&&propHash(ref.backgroundSha256)&&validPropPin(ref.prop,target);
-const canonicalRef=r=>Object.hasOwn(r,'backgroundSha256')?
- {backgroundSha256:r.backgroundSha256,...(r.prop?{prop:canonicalRef(r.prop)}:{})}:
+ exactProp(ref,['backgroundLayer'])&&validLayerPin(ref.backgroundLayer)||
+ exactProp(ref,['backgroundLayer','prop'])&&validLayerPin(ref.backgroundLayer)&&validPropPin(ref.prop,target);
+const canonicalRef=r=>Object.hasOwn(r,'backgroundLayer')?
+ {backgroundLayer:Object.fromEntries(layerFields.map(f=>[f,r.backgroundLayer[f]])),...(r.prop?{prop:canonicalRef(r.prop)}:{})}:
  Object.fromEntries(referenceFields.map(f=>[f,r[f]]));
 export function validatePropGenerate(v,project){
  const motion=Object.hasOwn(v??{},'motion'),reference=Object.hasOwn(v??{},'reference');
@@ -44,9 +48,12 @@ const generateProperties={
 const hashSchema={type:'string',pattern:'^[a-f0-9]{64}$'};
 const propPinSchema={type:'object',properties:{propId:generateProperties.propId,revision:{type:'integer',minimum:1,maximum:Number.MAX_SAFE_INTEGER-1},
  sha256:hashSchema},required:referenceFields,additionalProperties:false};
+const layerPinSchema={type:'object',properties:{bundleId:{type:'string',pattern:bundlePattern},
+ revision:propPinSchema.properties.revision,officialRequestId:{type:'string',pattern:officialPattern},sha256:hashSchema},
+ required:layerFields,additionalProperties:false};
 export const propGeneratePayloadSchema={type:'object',properties:{...generateProperties,scalePercents:scaleSchema,
- reference:{oneOf:[propPinSchema,{type:'object',properties:{backgroundSha256:hashSchema},required:['backgroundSha256'],additionalProperties:false},
- {type:'object',properties:{backgroundSha256:hashSchema,prop:propPinSchema},required:['backgroundSha256','prop'],additionalProperties:false}]},
+ reference:{oneOf:[propPinSchema,{type:'object',properties:{backgroundLayer:layerPinSchema},required:['backgroundLayer'],additionalProperties:false},
+ {type:'object',properties:{backgroundLayer:layerPinSchema,prop:propPinSchema},required:['backgroundLayer','prop'],additionalProperties:false}]},
 },required:fields,additionalProperties:false,if:{required:['scalePercents']},
  then:{required:['presentationProfile'],properties:{presentationProfile:{const:pixelSourcePresentationProfile}}}};
 

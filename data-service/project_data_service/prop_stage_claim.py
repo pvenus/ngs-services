@@ -7,6 +7,8 @@ from .workflow_delete_claim import ClaimDenied,PrivatePlannerClaim,SAFE_INT
 from .workflow_motion_2d import strict_json
 from .workflow_prop_package import Denied,keys,match,need,pin,prop_id
 
+from .workflow_background_layers import bid as background_bundle,oid as background_request
+
 P='binari'
 GENERATE='prop.generate'
 REGENERATE='prop.regenerate'
@@ -57,9 +59,12 @@ def payload_valid(p,kind):
     need(keys(p,required) and p['schemaVersion']==FAMILIES[kind] and p['projectId']==P and prop_id(p['propId']))
     if 'reference' in p:
         ref=p['reference']
-        if keys(ref,('backgroundSha256','prop')):
-            need(match(ref['backgroundSha256'],HASH) and pin(ref['prop'])['propId']!=p['propId'])
-        elif keys(ref,('backgroundSha256',)):need(match(ref['backgroundSha256'],HASH))
+        if keys(ref,('backgroundLayer','prop')) or keys(ref,('backgroundLayer',)):
+            layer=ref['backgroundLayer']
+            need(keys(layer,('bundleId','revision','officialRequestId','sha256')) and
+                 background_bundle(layer['bundleId']) and background_request(layer['officialRequestId']) and
+                 type(layer['revision']) is int and 1<=layer['revision']<SAFE_INT and match(layer['sha256'],HASH))
+            if 'prop' in ref:need(pin(ref['prop'])['propId']!=p['propId'])
         else:need(pin(ref)['propId']!=p['propId'])
     if 'source' in p:pin({'propId':p['propId'],**p['source']});need(keys(p['source'],('revision','sha256')) and p['source']['revision']<SAFE_INT-1)
     if kind==APPEND:

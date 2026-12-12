@@ -636,6 +636,19 @@ def assert_bundle_live(store,bid):
 def call(store, operation, packet):
     with store.lock():
         if operation=='archive':return archive(store,packet)
+        if operation=='prop-reference':
+            need(exact(packet,('bundleId','revision','officialRequestId','sha256')) and bundle(packet['bundleId']) and
+                 _placement_pin({k:packet[k] for k in ('revision','officialRequestId')}) and digest(packet['sha256']))
+            row,_=_placement_published(store,packet['bundleId'])
+            originals=[a for a in row.get('assets',[]) if a.get('id')=='original' and a.get('role')=='original']
+            if row['revision']!=packet['revision'] or row['officialRequestId']!=packet['officialRequestId'] or len(originals)!=1:
+                raise FileNotFoundError('BACKGROUND_PROP_REFERENCE_STALE')
+            original=originals[0];limit=8*1024*1024
+            if original.get('sha256')!=packet['sha256'] or not 0<original.get('bytes',0)<=limit:
+                raise FileNotFoundError('BACKGROUND_PROP_REFERENCE_STALE')
+            raw=store._read(store.layout_path(asset_path(packet['bundleId'],packet['sha256'])),limit)
+            need(len(raw)==original['bytes'] and sha(raw)==packet['sha256'] and raw.startswith(b'\x89PNG\r\n\x1a\n'))
+            return {'sha256':packet['sha256'],'base64':base64.b64encode(raw).decode('ascii')}
         if operation=='pin':
             need(exact(packet,('officialRequestId','design')) and oid(packet['officialRequestId']) and valid_pin(packet['design']))
             assert_not_archived(store,packet['officialRequestId'])

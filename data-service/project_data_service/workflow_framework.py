@@ -23,6 +23,16 @@ MAP_START_WRITER='/v1/workflow/map-start'
 PLACEMENT_FILEX_POSTS=frozenset(base+'/'+op for base in (PLACEMENT_WRITER,MAP_START_WRITER) for op in ('metadata-update','revision'))
 
 
+PROP_BACKGROUND_REFERENCE_READ='/v1/workflow/background-layers/prop-reference'
+
+
+@contextmanager
+def prop_background_reference_reader():
+    token=_ACTIVE_ARTIFACT_ROUTE.set(PROP_BACKGROUND_REFERENCE_READ)
+    try:yield
+    finally:_ACTIVE_ARTIFACT_ROUTE.reset(token)
+
+
 @contextmanager
 def sprite_scale_writer(path):
     if path not in SPRITE_SCALE_FILEX_POSTS:
