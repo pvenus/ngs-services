@@ -85,7 +85,7 @@ class TtsFolderDelete(UnifiedFixture):
 
     def test_voice_cascade_protects_story_bound_child_and_recovers_after_move(self):
         child=self.dialogue('c')
-        (self.data/'cinematics'/'stories'/ident('d')).mkdir(parents=True)
+        (self.data/'stories'/ident('d')).mkdir(parents=True)
         with patch('story_store.read',return_value={'bindings':{'tts':[{'voiceId':ident('c')}]}}):
             with self.assertRaisesRegex(PinnedDeleteRejected,'used by story'):
                 self.store.remove_tts(self.cmd('a'))
@@ -131,8 +131,8 @@ class TtsFolderDelete(UnifiedFixture):
         self.assertEqual(self.store._catalog('tts')['itemIds'],[ident('b')])
 
     def test_actor_and_story_heads_protect_pins(self):
-        for name in ('actors','stories'):
-            (self.data/'cinematics'/name/ident('c')).mkdir(parents=True)
+        for folder in (self.data/'cinematics'/'actors',self.data/'stories'):
+            (folder/ident('c')).mkdir(parents=True)
         cases=[
             ('actor_store.read',{'settings':{'tts':{'id':ident('a')}}}, 'actor'),
             ('story_store.read',{'bindings':{'tts':[{'voiceId':ident('a')}] }},'story')]

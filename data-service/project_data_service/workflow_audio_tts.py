@@ -219,7 +219,7 @@ class AudioTtsDialogue:
                     title=actor['settings']['name']+' · 직접 입력 대사'
                 else:
                     sid=p['story']['id']
-                    story_raw=src.get('canonical-files/binari/cinematics/stories/'+sid+'/metadata.json',128*1024)
+                    story_raw=src.get('canonical-files/binari/stories/'+sid+'/metadata.json',128*1024)
                     story=json.loads(story_raw)
                     need(valid_story(story) and story['storyId']==sid and sha256(story_raw).hexdigest()==p['story']['sha256'])
                     lines=[line for line in story['script']['beats'] if line['id']==p['lineId'] and line['kind']=='dialogue']

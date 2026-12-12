@@ -266,7 +266,7 @@ class WorkflowCinematicProject(WorkflowCinematic):
         if pin is not None:
             try:
                 with self.source_reader() as fs:
-                    data=strict_json(fs.get('canonical-files/binari/cinematics/stories/'+pin['storyId']+'/metadata.json',STORY_LIMIT))
+                    data=strict_json(fs.get('canonical-files/binari/stories/'+pin['storyId']+'/metadata.json',STORY_LIMIT))
                 need(story_state(data) and data['storyId']==pin['storyId'] and data['revision']==pin['revision'])
                 selected=set(pin['beatIds'])
                 beats=[b for b in data['script']['beats'] if not selected or b['id'] in selected]

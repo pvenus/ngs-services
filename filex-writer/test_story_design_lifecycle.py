@@ -22,7 +22,8 @@ def pin(v):return {'id':v['storyId'],'revision':v['revision'],'officialRequestId
 class StoryDesignLifecycle(TestCase):
     def test_ordered_typed_references_and_pins(self):
         with TemporaryDirectory() as temp:
-            store=CinematicProjectStore(temp)
+            cinematics=Path(temp)/'cinematics';cinematics.mkdir()
+            store=CinematicProjectStore(cinematics)
             publish=lambda v:call(store,'publish',{'expected':None,'state':v})
             main=publish(row('a','메인'))
             chapter=publish({**row('b','챕터'),'design':{'kind':'chapter','story':pin(main),'chapter':None}})

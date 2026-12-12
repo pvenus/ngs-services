@@ -201,8 +201,10 @@ class WorkflowStory(WorkflowCinematic):
                 parent=p['source']['id'] if is_character and p['action']=='plan' else None
                 expected_ref=result_ref(sid,is_character,parent)
                 stored_result_ref=task['result_ref']
-                need(task['status']=='completed' and (stored_result_ref==expected_ref or is_character and
-                     stored_result_ref==f'binari/cinematics/character-designs/{sid}/metadata.json'))
+                # Old completed task rows are immutable; prove them at the relocated head.
+                legacy_kind='character-designs' if is_character else 'stories'
+                historical_ref=f'binari/cinematics/{legacy_kind}/{sid}/metadata.json'
+                need(task['status']=='completed' and stored_result_ref in (expected_ref,historical_ref))
             published=self.storage('result',{'storyId':sid,'officialRequestId':oid,'revision':revision+1,**({'character':True} if is_character else {})},missing=True)
             if published is None:raise FileNotFoundError('Story publication not found')
             if exact(published,('storyId','officialRequestId','revision','sha256')):

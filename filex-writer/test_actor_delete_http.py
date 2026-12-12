@@ -71,7 +71,7 @@ console.log(JSON.stringify({officialRequestId,projectId:'binari',taskId:task.tas
         self.assertTrue(published.is_file());self.assertFalse((root/'.actor-deleted').exists())
         unbound={**story,'officialRequestId':OID('e'),'revision':3}
         self.call(stories,'media',{'expected':{'revision':2,'officialRequestId':OID('c')},'state':unbound})
-        pending=root/'.story-pending'/(sid+'.json');pending.parent.mkdir(exist_ok=True)
+        pending=self.data/'stories'/'.pending'/(sid+'.json');pending.parent.mkdir(exist_ok=True)
         buffered={**blocked,'officialRequestId':OID('f'),'revision':4}
         pending.write_bytes(wire({'expected':{'revision':3,'officialRequestId':OID('e')},'state':buffered})+b'\n')
         self.assertEqual(call(PATH,{'claim':stage('1'),'target':target},409),{'error':'STORAGE_DELETE_STALE_TARGET'})
@@ -89,8 +89,8 @@ console.log(JSON.stringify(await runDeleteFromPath({dbPath,taskId,officialReques
             self.assertEqual(worked['state'],'completed',worked)
         else:self.assertEqual(call(PATH,{'claim':final,'target':target})['targetAbsent'],True)
         self.assertFalse(published.exists())
-        self.assertEqual(json.loads((root/'stories'/sid/'metadata.json').read_bytes()),unbound)
+        self.assertEqual(json.loads((self.data/'stories'/sid/'metadata.json').read_bytes()),unbound)
         self.assertTrue((root/'actors'/'.storage-quarantine').is_dir())
         self.call(actors,'media',{'expected':None,'state':actor},status=409)
         self.call(stories,'media',{'expected':{'revision':3,'officialRequestId':OID('e')},'state':buffered},status=409)
-        self.assertEqual(json.loads((root/'stories'/sid/'metadata.json').read_bytes()),unbound)
+        self.assertEqual(json.loads((self.data/'stories'/sid/'metadata.json').read_bytes()),unbound)

@@ -4,7 +4,7 @@ export const storyTask='story_script';
 export const storyPds='/v1/stories/ownership/workflow-story';
 export const storyRef=(id,isCharacter=false,parent=null)=>isCharacter?
  'binari/character-plans/'+(parent?parent+'/plans/'+id:id+'/overview')+'/metadata.json':
- 'binari/cinematics/stories/'+id+'/metadata.json';
+ 'binari/stories/'+id+'/metadata.json';
 export const storyRequestId=(p,oid)=>p.action==='regenerate'&&p.schemaVersion===storySchemas[4]?p.source.id:p.storyId??oid;
 const slugPattern='^[a-z][a-z0-9_-]{0,63}$';
 const officialPattern='^request\\.official\\.[a-f0-9]{64}$',hashPattern='^[a-f0-9]{64}$';

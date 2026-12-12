@@ -68,21 +68,21 @@ def retirement(store,aid):
 def check_story_references(store,aid):
     # Story publication uses this same cinematic writer lock. Include durable
     # in-flight Story journals so later recovery cannot create a dangling pin.
-    from story_store import read as story_read,packet_ok as story_packet
+    from story_store import read as story_read,packet_ok as story_packet, story_path
     from story_contract import LIMIT as story_limit
-    for folder,journal in [('stories',False),('.story-pending',True)]:
-        root=store.layout_path(folder)
+    for folder,journal in [((),False),(('.pending',),True)]:
+        root=story_path(store,*folder)
         if not root.exists():continue
         for path in root.iterdir():
             sid=path.stem if journal and path.suffix=='.json' else path.name if not journal else ''
             if not match(sid,OFFICIAL):continue
             if journal:
-                packet=canonical_read(store,store.layout_path(f'{folder}/{sid}.json'),story_limit+1024)
+                packet=canonical_read(store,story_path(store,*folder,sid+'.json'),story_limit+1024)
                 if packet is None:continue
                 need(story_packet(packet) and packet['state']['storyId']==sid)
                 record=packet['state']
             else:
-                record=story_read(store,store.layout_path(f'{folder}/{sid}/metadata.json'),sid)
+                record=story_read(store,story_path(store,*folder,sid,'metadata.json'),sid)
                 if record is None:continue
             if any(row['actorId']==aid for row in record['bindings']['actors']):
                 raise PinnedDeleteRejected('Actor is referenced by a published or staged Story')

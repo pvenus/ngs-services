@@ -1279,9 +1279,9 @@ class CinematicProjectStore(CinematicPlaybackStore):
     else:raise Conflict('background source retired')
    else:self._ensure_unretired_source(s)
    if 'storyDirection' in m:
-    from story_store import read as read_story
+    from story_store import read as read_story, story_path
     pin=m['storyDirection']
-    chapter=read_story(self,self.layout_path('stories/'+pin['storyId']+'/metadata.json'),pin['storyId'])
+    chapter=read_story(self,story_path(self,pin['storyId'],'metadata.json'),pin['storyId'])
     require(chapter is not None and chapter['revision']==pin['revision'] and chapter.get('design',{}).get('kind')=='chapter' and
             pin['beatIds'][0] in {b['id'] for b in chapter['script']['beats']},'story direction chapter changed')
    _,fence=self._source_fence(oid,background)

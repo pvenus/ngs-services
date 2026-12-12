@@ -2,7 +2,7 @@ export const storyTypes=Object.freeze(['story.generate','story.update','story.re
 export const storySchemas=Object.freeze(['ngs.story-generate.v1','ngs.story-update.v1','ngs.story-revise.v1','ngs.story-derive','ngs.character-design']);
 export const storyTask='story_script';
 export const storyPds='/v1/stories/ownership/workflow-story';
-export const storyRef=(id,isCharacter=false)=>'binari/cinematics/'+(isCharacter?'character-designs':'stories')+'/'+id+'/metadata.json';
+export const storyRef=(id,isCharacter=false)=>'binari/'+(isCharacter?'cinematics/character-designs':'stories')+'/'+id+'/metadata.json';
 export const storyRequestId=(p,oid)=>p.action==='regenerate'&&p.schemaVersion===storySchemas[4]?p.source.id:p.storyId??oid;
 const slugPattern='^[a-z][a-z0-9_-]{0,63}$';
 const officialPattern='^request\\.official\\.[a-f0-9]{64}$',hashPattern='^[a-f0-9]{64}$';

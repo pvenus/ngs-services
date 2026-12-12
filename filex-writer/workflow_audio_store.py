@@ -143,13 +143,15 @@ def assert_unused(cine, targets):
     """Check published and in-flight heads for any member of the atomic delete."""
     from single_target_delete import PinnedDeleteRejected
     from actor_store import canonical_read, read as read_actor, packet_ok as actor_packet, LIMIT as actor_limit
-    from story_store import read as read_story, packet_ok as story_packet, LIMIT as story_limit
+    from story_store import read as read_story, packet_ok as story_packet, LIMIT as story_limit, story_path
     for kind, read, valid_packet, limit, extract in (
         ('actor', read_actor, actor_packet, actor_limit, lambda m: [m['settings']['tts']['id']] if m['settings']['tts'] else []),
         ('story', read_story, story_packet, story_limit, lambda m: [x['voiceId'] for x in m['bindings']['tts']]),
     ):
         for group, pending in ((kind+'s' if kind=='actor' else 'stories', False), ('.'+kind+'-pending', True)):
-            directory = cine.layout_path(group)
+            folder=('.pending',) if pending else ()
+            locate=(lambda *parts:story_path(cine,*folder,*parts)) if kind=='story' else (lambda *parts:cine.layout_path('/'.join((group,*parts))))
+            directory=locate()
             if not directory.exists():
                 continue
             for path in directory.iterdir():
@@ -157,14 +159,14 @@ def assert_unused(cine, targets):
                 if not match(ident, OFFICIAL):
                     continue
                 if pending:
-                    pkt = canonical_read(cine, cine.layout_path(f'{group}/{ident}.json'), limit+1024)
+                    pkt = canonical_read(cine, locate(ident+'.json'), limit+1024)
                     if pkt is None:
                         continue
                     if not valid_packet(pkt) or pkt['state'][kind+'Id'] != ident:
                         raise Conflict('TTS reference journal invalid')
                     m = pkt['state']
                 else:
-                    m = read(cine, cine.layout_path(f'{group}/{ident}/metadata.json'), ident)
+                    m = read(cine, locate(ident,'metadata.json'), ident)
                     if m is None:
                         continue
                 if targets.intersection(extract(m)):

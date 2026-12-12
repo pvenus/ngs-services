@@ -99,11 +99,11 @@ console.log(JSON.stringify(result));"""
             published={'ok':True,'resultRef':worked['resultRef']}
         else:
             published=call(PATH,{'claim':first,'content':notes})
-        ref=f'binari/cinematics/stories/{OID("a")}/metadata.json'
+        ref=f'binari/stories/{OID("a")}/metadata.json'
         self.assertEqual(published,{'ok':True,'resultRef':ref})
         self.assertEqual(call(PATH+'/result',{'officialRequestId':OID('a')}),published)
         self.call('/v1/scopes/ui/workflow/stories','media',{},status=404)
-        f=self.data/'cinematics'/'stories'/OID('a')/'metadata.json'
+        f=self.data/'stories'/OID('a')/'metadata.json'
         record=json.loads(f.read_bytes())
         empty={'actors':[],'cinematics':[],'tts':[]}
         self.assertEqual(record,{'schemaVersion':'ngs.story-metadata.v1','projectId':'binari','storyId':OID('a'),
@@ -309,7 +309,7 @@ s.close();"""
             self.assertEqual(out['state'],'completed',out)
         else:
             call(PATH,{'claim':attach,'content':{'script':subj}})
-        attached=json.loads((self.data/'cinematics'/'stories'/parent_id/'metadata.json').read_bytes())
+        attached=json.loads((self.data/'stories'/parent_id/'metadata.json').read_bytes())
         self.assertEqual((attached['references'],attached['revision'],attached['script']),([previous,fresh,*plan_refs],2,subj))
         self.assertTrue(call(PATH+'/result',{'officialRequestId':unique('attach-global-cast')})['ok'])
         future={**create,'references':attached['references']}
@@ -319,7 +319,7 @@ s.close();"""
         clear=stage('clear-global-cast',{**patch,'expectedRevision':2,'expectedOfficialRequestId':unique('attach-global-cast'),
                     'characterReferences':[]},'story.update')
         call(PATH,{'claim':clear,'content':{'script':subj}})
-        detached=json.loads((self.data/'cinematics'/'stories'/parent_id/'metadata.json').read_bytes())
+        detached=json.loads((self.data/'stories'/parent_id/'metadata.json').read_bytes())
         self.assertEqual((detached['references'],detached['revision'],detached['script']),([previous],3,subj))
 
 
@@ -330,7 +330,7 @@ s.close();"""
         from story_store import call as storage
         from media_store import CinematicProjectStore
         root=self.data/'cinematics';s=CinematicProjectStore(root)
-        sid=OID('a');head=root/'stories'/sid/'metadata.json';pending=root/'.story-pending'/(sid+'.json')
+        sid=OID('a');head=self.data/'stories'/sid/'metadata.json';pending=self.data/'stories'/'.pending'/(sid+'.json')
         script={'roles':[],'beats':[{'id':'opening','kind':'direction','roleId':None,'text':'','direction':'문을 연다.'}]}
         record={'schemaVersion':'ngs.story-metadata.v1','projectId':'binari','storyId':sid,'officialRequestId':sid,
                 'revision':1,'title':'첫 장면','intent':'길 안내','script':script,

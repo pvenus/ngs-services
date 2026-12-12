@@ -45,6 +45,8 @@ class UnifiedFixture(unittest.TestCase):
                     if bearer!=auth:self.call(path,bearer,status=401)
         self.call('/v1/capabilities','concept',status=404)
         self.call('/v1/scopes/not-approved/capabilities','concept',status=404)
+        self.assertEqual(json.loads(self.call('/v1/scopes/stories/capabilities','media')),{'namespace':'canonical-files/binari/stories/'})
+        self.call('/v1/scopes/stories/workflow/stories','media',{},status=404)
         caps=json.loads(self.call('/v1/scopes/character-plans/capabilities','media'))
         self.assertEqual(caps,{'namespace':'canonical-files/binari/character-plans/'})
         self.call('/v1/scopes/character-plans/capabilities','concept',status=401)

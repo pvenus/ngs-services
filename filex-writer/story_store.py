@@ -6,10 +6,10 @@ from story_contract import LIMIT,OFFICIAL,exact,match,revision,state,wire
 from server import Conflict
 from types import SimpleNamespace
 from single_target_delete import PinnedDeleteRejected,SingleTargetDelete,validate_target
-STORY_DELETE_ROOT='canonical-files/binari/cinematics/stories'
+STORY_DELETE_ROOT='canonical-files/binari/stories'
 
 def retirement(store,sid):
-    return store.layout_path(f'.story-deleted/{sid}.json')
+    return story_path(store,'.deleted',sid+'.json')
 
 def require_no_story_dependents(store,sid):
     from assembly_store import head,revision as assembly_revision,retirement as assembly_retirement,base
@@ -21,10 +21,10 @@ def require_no_story_dependents(store,sid):
             pin=head(store,folder)
             if pin and (assembly_revision(store,folder,pin['revision']).get('storyFlow') or {}).get('storyId')==sid:
                 raise PinnedDeleteRejected('story is connected to published assembly')
-    stories=store.layout_path('stories')
+    stories=story_path(store)
     for child in stories.iterdir():
         if child.name==sid or not match(child.name,OFFICIAL):continue
-        record=read(store,store.layout_path(f'stories/{child.name}/metadata.json'),child.name)
+        record=read(store,story_path(store,child.name,'metadata.json'),child.name)
         if record and (any(ref['id']==sid for ref in record.get('references',[])) or any((ref or {}).get('id')==sid for key,ref in record.get('design',{}).items() if key in ('story','chapter'))):
             raise PinnedDeleteRejected('story has a published chapter or dialogue')
 
@@ -40,10 +40,10 @@ def remove_story_folder(store,command):
         try:
             marker=retirement(store,sid);frozen=canonical_read(store,marker,4096)
             need(frozen is None or frozen==command)
-            folder=store.layout_path(f'stories/{sid}')
+            folder=story_path(store,sid)
             if folder.exists():
-                need(not store.layout_path(f'.story-pending/{sid}.json').exists())
-                row=read(store,store.layout_path(f'stories/{sid}/metadata.json'),sid)
+                need(not story_path(store,'.pending',sid+'.json').exists())
+                row=read(store,story_path(store,sid,'metadata.json'),sid)
                 need(row is not None and all(row[k]==v for k,v in pin.items()))
                 _,saved=receipt(store,sid,row['officialRequestId'],row['revision'])
                 need(saved==publication_proof(row))
@@ -72,14 +72,20 @@ def read(store,path,aid,is_character=False):
     need(record is None or state(record) and record['storyId']==aid and ('character' in record)==is_character)
     return record
 
-def character_path(store,*segments):
-    path=store.root.parent/'character-plans'
+def _project_path(store,root,*segments):
+    path=store.root.parent/root
     need(not path.is_symlink())
     for part in segments:
         need(part not in ('','.','..') and '/' not in part)
         path=path/part
         need(not path.is_symlink())
     return path
+
+def story_path(store,*segments):
+    return _project_path(store,'stories',*segments)
+
+def character_path(store,*segments):
+    return _project_path(store,'character-plans',*segments)
 
 def character_head_path(store,aid):
     alias=canonical_read(store,character_path(store,'.plan-parents',aid+'.json'),4096)
@@ -101,7 +107,7 @@ def publication_proof(value):
             'revision':value['revision'],'sha256':hashlib.sha256(wire(value)+b'\n').hexdigest()}
 
 def receipt(store,aid,oid,revision_num,is_character=False):
-    path=character_path(store,'.receipts',aid,oid+'.json') if is_character else store.layout_path(f'.story-receipts/{aid}/{oid}.json')
+    path=character_path(store,'.receipts',aid,oid+'.json') if is_character else story_path(store,'.receipts',aid,oid+'.json')
     value=canonical_read(store,path,LIMIT)
     if value is None and is_character:
         value=canonical_read(store,store.layout_path(f'.character-design-receipts/{aid}/{oid}.json'),LIMIT)
@@ -146,7 +152,7 @@ def finish_pending(store,path,pending,packet,aid,is_character=False):
 def require_design_bases(store,design,refs):
     def source(pin):
         is_character=pin.get('kind','').startswith('character-')
-        row=read_character(store,pin['id']) if is_character else read(store,store.layout_path(f"stories/{pin['id']}/metadata.json"),pin['id'])
+        row=read_character(store,pin['id']) if is_character else read(store,story_path(store,pin['id'],'metadata.json'),pin['id'])
         if row is None or row['revision']!=pin['revision'] or row['officialRequestId']!=pin['officialRequestId']:
             raise Conflict('story source revision changed')
         _,saved=receipt(store,row['storyId'],row['officialRequestId'],row['revision'],is_character)
@@ -187,7 +193,7 @@ def call(store,operation,packet):
              match(packet['officialRequestId'],OFFICIAL) and revision(packet['revision']))
         aid,oid,n=packet['storyId'],packet['officialRequestId'],packet['revision']
         with store.lock():
-            current=read_character(store,aid) if is_character else read(store,store.layout_path(f'stories/{aid}/metadata.json'),aid)
+            current=read_character(store,aid) if is_character else read(store,story_path(store,aid,'metadata.json'),aid)
             _,saved=receipt(store,aid,oid,n,is_character)
             if current is None or saved is None or current['revision']<n:
                 raise FileNotFoundError('story not published')
@@ -202,8 +208,8 @@ def call(store,operation,packet):
     with store.lock():
         if not is_character and retirement(store,aid).exists():raise Conflict('story retired')
         parent=v['character']['base']['id'] if is_character and v['character']['kind']=='plan' else None
-        path=(character_path(store,parent,'plans',aid,'metadata.json') if parent else character_path(store,aid,'overview','metadata.json')) if is_character else store.layout_path(f'stories/{aid}/metadata.json')
-        pending=character_path(store,'.pending',aid+'.json') if is_character else store.layout_path(f'.story-pending/{aid}.json')
+        path=(character_path(store,parent,'plans',aid,'metadata.json') if parent else character_path(store,aid,'overview','metadata.json')) if is_character else story_path(store,aid,'metadata.json')
+        pending=character_path(store,'.pending',aid+'.json') if is_character else story_path(store,'.pending',aid+'.json')
         journal=canonical_read(store,pending,LIMIT+1024)
         if journal is not None:
             need(packet_ok(journal))

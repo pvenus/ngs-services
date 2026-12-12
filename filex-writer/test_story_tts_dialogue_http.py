@@ -84,7 +84,7 @@ class DialogueFixture(UnifiedFixture):
             entries=store._catalog('tts')['entries'];entries[voice_id]['sha256']=sha(raw)
             store._save_index('tts',entries)
         voice_raw=voice_path.read_bytes()
-        story_path='canonical-files/binari/cinematics/stories/'+story_id+'/metadata.json'
+        story_path='canonical-files/binari/stories/'+story_id+'/metadata.json'
         published=lambda v:canonical(v)+b'\n'
         files={
             'canonical-files/binari/cinematics/actors/'+actor_id+'/metadata.json':published(actor),
