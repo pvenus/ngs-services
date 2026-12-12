@@ -486,6 +486,20 @@ def call(store,operation,packet):
                     raise FileNotFoundError('prop head unavailable')
             except FileNotFoundError as exc:
                 raise Conflict('story prop not published') from exc
+        new_backgrounds=set(v.get('backgroundReferences',[]))-set((current or {}).get('backgroundReferences',[]))
+        if new_backgrounds:
+            from background_layer_store import BASE,CATALOG,CATALOG_SCHEMA,load
+            catalog=load(store,CATALOG)
+            if not catalog or catalog.get('schemaVersion')!=CATALOG_SCHEMA:
+                raise Conflict('story background catalog unavailable')
+            for bid in sorted(new_backgrounds):
+                entry=catalog.get('entries',{}).get(bid)
+                if bid not in catalog.get('itemIds',[]) or not entry:
+                    raise Conflict('story background not published')
+                try:raw=store._read(store.layout_path(f'{BASE}/{bid}/source.json'),64*1024)
+                except FileNotFoundError as exc:raise Conflict('story background not published') from exc
+                if hashlib.sha256(raw).hexdigest()!=entry.get('sha256') or json.loads(raw).get('id')!=bid:
+                    raise Conflict('story background publication does not match')
         if is_character:
             need(current is None or current['character']['kind']==v['character']['kind'])
             if v['character']['kind']=='plan':

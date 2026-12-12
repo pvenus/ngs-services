@@ -500,6 +500,36 @@ s.close();"""
             service.operate('publish',{'claim':missing,'content':{}})
         self.assertEqual(json.loads(head.read_text())['propReferences'],['oil-lamp'])
 
+        from background_layer_store import BASE,CATALOG,CATALOG_SCHEMA
+        from hashlib import sha256
+        layers=self.data/'cinematics'
+        ids=['background.layers.'+n*64 for n in ('1','2','3')]
+        entries={}
+        for bid in ids:
+            f=layers/BASE/bid/'source.json'
+            f.parent.mkdir(parents=True)
+            raw=wire({'id':bid});f.write_bytes(raw)
+            entries[bid]={'sha256':sha256(raw).hexdigest()}
+        catalog=layers/CATALOG;catalog.parent.mkdir(parents=True)
+        catalog.write_bytes(wire({'schemaVersion':CATALOG_SCHEMA,'itemIds':ids,'entries':entries}))
+        claim=stage('8',{**update,'expectedRevision':6,'expectedOfficialRequestId':OID('f'),
+                         'backgroundReferences':ids},'story.update')
+        service.operate('publish',{'claim':claim,'content':{}})
+        meta=json.loads(head.read_text())
+        self.assertEqual(meta['backgroundReferences'],ids)
+        self.assertEqual(meta['propReferences'],['oil-lamp'])
+        claim=stage('9',{**update,'expectedRevision':7,'expectedOfficialRequestId':OID('8'),
+                         'backgroundReferences':[ids[2]]},'story.update')
+        service.operate('publish',{'claim':claim,'content':{}})
+        self.assertEqual(json.loads(head.read_text())['backgroundReferences'],[ids[2]])
+        self.assertEqual(json.loads(head.read_text())['propReferences'],['oil-lamp'])
+        self.assertEqual(source.stat().st_mtime_ns,stat.st_mtime_ns)
+        missing=stage('1',{**update,'expectedRevision':8,'expectedOfficialRequestId':OID('9'),
+                         'backgroundReferences':['background.layers.'+'f'*64]},'story.update')
+        with self.assertRaises(CinematicConflict):
+            service.operate('publish',{'claim':missing,'content':{}})
+        self.assertTrue(all((layers/BASE/bid/'source.json').exists() for bid in ids))
+
     def test_chapter_single_source_and_regeneration(self):
         from hashlib import sha256
         from project_data_service.workflow_cinematic import CinematicConflict

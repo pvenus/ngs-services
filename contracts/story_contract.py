@@ -120,6 +120,10 @@ def prop_ids(v):
     return (type(v)is list and len(v)<=128 and all(type(x)is str and 2<=len(x)<=80 and
             match(x,r'[a-z0-9]+(?:[-._][a-z0-9]+)*') for x in v) and len(set(v))==len(v))
 
+def background_ids(v):
+    return (type(v)is list and len(v)<=128 and all(match(x,r'background\.layers\.[a-f0-9]{64}') for x in v)
+            and len(set(v))==len(v))
+
 def request(v,kind,*,historical=False):
     if kind=='character.design':
         if type(v)is not dict:return False
@@ -139,6 +143,12 @@ def request(v,kind,*,historical=False):
                 v['schemaVersion']==MAP[kind] and v['projectId']=='binari' and match(v['storyId'],OFFICIAL) and
                 revision(v['expectedRevision'],SAFE_INT-1) and match(v['expectedOfficialRequestId'],OFFICIAL) and
                 prop_ids(refs))
+    if type(v)is dict and 'backgroundReferences' in v:
+        refs=v['backgroundReferences']
+        return (kind=='story.update' and exact(v,('schemaVersion','projectId','storyId','expectedRevision','expectedOfficialRequestId','backgroundReferences')) and
+                v['schemaVersion']==MAP[kind] and v['projectId']=='binari' and match(v['storyId'],OFFICIAL) and
+                revision(v['expectedRevision'],SAFE_INT-1) and match(v['expectedOfficialRequestId'],OFFICIAL) and
+                background_ids(refs))
     if type(v)is dict and 'characterReferences' in v:
         refs=v['characterReferences']
         return (kind=='story.update' and exact(v,('schemaVersion','projectId','storyId','expectedRevision','expectedOfficialRequestId','characterReferences')) and
@@ -174,11 +184,12 @@ def markdown(v):
 def markdown_state(v,*,stored=False):
     field='markdownSha256' if stored else 'markdown'
     keys=('schemaVersion','projectId','storyId','officialRequestId','revision','title','intent',field)
-    return (exact(v,keys+tuple(k for k in ('references','character','design','propReferences') if type(v)is dict and k in v)) and
+    return (exact(v,keys+tuple(k for k in ('references','character','design','propReferences','backgroundReferences') if type(v)is dict and k in v)) and
             v['schemaVersion']==STATE and v['projectId']=='binari' and match(v['storyId'],OFFICIAL) and
             match(v['officialRequestId'],OFFICIAL) and revision(v['revision']) and
             (v['revision']!=1 or v['storyId']==v['officialRequestId']) and text(v['title'],100) and text(v['intent'],4000) and
             ('references' not in v or 'character' not in v and stored_references(v['references']) and all(r['id']!=v['storyId'] for r in v['references'])) and
+            ('backgroundReferences' not in v or 'character' not in v and 'design' not in v and background_ids(v['backgroundReferences'])) and
             ('propReferences' not in v or 'character' not in v and 'design' not in v and prop_ids(v['propReferences'])) and
             ('character' not in v or character(v['character'])) and
             ('design' not in v or design(v['design']) and v['design']['kind']=='chapter' and v['design']['story']['id']!=v['storyId'] and 'character' not in v and 'references' not in v) and
