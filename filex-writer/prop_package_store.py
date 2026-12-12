@@ -36,7 +36,8 @@ def refs(m,scope,members):
         x=members[key];need(x['ref'].startswith('prop.'+prefix+'.'))
         if media:need(x['ref']=='prop.'+prefix+'.'+media['sha256'])
     if scope.get('operation') is None or scope.get('operation')=='regenerate':
-        check('prop_detail','detail-rgba',m['media']['detail']);check('prop_pixel','pixel-rgba',m['media']['pixel'])
+        check('prop_detail','detail-rgba',m['media']['detail'])
+        if 'pixel' in m['media']:check('prop_pixel','pixel-rgba',m['media']['pixel'])
         if 'spirit' in m['media']:check('prop_spirit','spirit-rgba',m['media']['spirit'])
     if scope.get('motion')=='subtle' or scope.get('operation')=='append-animation':
         clip=m['animations'][-1]
@@ -54,10 +55,13 @@ def validate_candidate(c,m):
     scope=c['scope'];op=scope.get('operation') if type(scope) is dict else False
     base=('officialRequestId','projectId','propId','requestSha256')
     profile=type(scope)is dict and 'presentationProfile' in scope
-    if profile:need(op in (None,'regenerate') and scope['presentationProfile'] in ('spirit-v1','spirit-v2'))
+    original=(op is None and scope.get('presentationProfile')=='original')
+    if profile:need(original or op in (None,'regenerate') and scope['presentationProfile'] in ('spirit-v1','spirit-v2'))
+    source_prop=original and 'sourceProp' in scope
+    if op is None:need(original==('pixel' not in m['media']) and scope.get('sourceProp')==m.get('sourceProp'))
     scales='scalePercents' in scope if type(scope)is dict else False
     need(scales==(op in ('append-scales','replace-scales') or op is None and 'scaleVariants' in m) and (op is not None or scales or 'scaleSourcePixel' not in m))
-    need(op in (None,'regenerate','append-animation','remove-animation','append-scales','replace-scales') and keys(scope,base+(('presentationProfile',) if profile else ())+(('scalePercents',) if scales else ())+(
+    need(op in (None,'regenerate','append-animation','remove-animation','append-scales','replace-scales') and keys(scope,base+(('presentationProfile',) if profile else ())+(('scalePercents',) if scales else ())+(('sourceProp',) if source_prop else ())+(
         ('designContextSha256','motion') if op is None else
         ('operation','source','motion','designContextSha256') if op=='regenerate' else
         ('operation','source','motionIds') if op=='remove-animation' else
@@ -72,7 +76,7 @@ def validate_candidate(c,m):
         need(set(values)==actual if op is None else set(values)<=actual)
     if op is None:
         need(scope['motion'] in ('still','subtle') and m['revision']==1 and m['parentSha256'] is None)
-        expected=['prop_design','prop_base','prop_detail','prop_pixel']
+        expected=['prop_design','prop_base','prop_detail']+([] if original else ['prop_pixel'])
         initial=scope['motion']=='subtle';need(len(m['animations'])==int(initial))
         if initial:need(m['animations'][0]['id']=='initial')
     else:
@@ -92,10 +96,10 @@ def validate_candidate(c,m):
             need(type(ids)is list and 1<=len(ids)<=30 and all(prop_id(i) for i in ids) and len(set(ids))==len(ids))
             expected=[];initial=False
     if op not in ('append-animation','remove-animation','append-scales','replace-scales'):
-        need(scope['designContextSha256']==m['designContextSha256'] and profile==('spirit' in m['media']))
+        need(scope['designContextSha256']==m['designContextSha256'] and (profile and not original)==('spirit' in m['media']))
         if scope.get('presentationProfile')=='spirit-v2':
             expected[3:3]=['prop_pixel_source','prop_pixel_detail']
-        if profile:expected.append('prop_spirit')
+        if profile and not original:expected.append('prop_spirit')
     if initial:
         expected+=['prop_motion','prop_animation_detail','prop_animation_pixel']
         clip=m['animations'][-1]
@@ -129,7 +133,7 @@ def successor(a,b,scope):
     if scope['operation'] in ('append-animation','remove-animation'):
         need(all(a.get(k)==b.get(k) for k in ('scaleVariants','scaleSourcePixel')))
     if scope['operation'] in ('append-scales','replace-scales'):
-        need(all(a.get(k)==b.get(k) for k in ('media','title','interaction','designContextSha256','animations','scaleSourcePixel')))
+        need(all(a.get(k)==b.get(k) for k in ('media','title','interaction','designContextSha256','animations','scaleSourcePixel','sourceProp')))
         old={r['scalePercent']:r for r in a.get('scaleVariants',[])}
         new={r['scalePercent']:r for r in b['scaleVariants']}
         selected=set(scope['scalePercents'])
@@ -287,9 +291,11 @@ class PropPackageStore(Store):
     def head_locked(self,prop):
         try:row=read_json(self.beneath(prop,'metadata.json'),8192)
         except FileNotFoundError:return None
-        need(keys(row,('schemaVersion','projectId','title',*PIN_KEYS)) and row['schemaVersion']==HEAD_SCHEMA and
+        need(keys(row,('schemaVersion','projectId','title',*PIN_KEYS,*(('sourceProp',) if 'sourceProp' in row else ()))) and row['schemaVersion']==HEAD_SCHEMA and
              row['projectId']=='binari' and title(row['title']) and row['propId']==prop)
-        pin({k:row[k] for k in PIN_KEYS});return row
+        pin({k:row[k] for k in PIN_KEYS})
+        if 'sourceProp' in row:need(pin(row['sourceProp'])['propId']!=prop)
+        return row
     def remove_package(self,command):
         from single_target_delete import PinnedDeleteRejected,SingleTargetDelete,validate_target
         root='canonical-files/binari/props'
@@ -400,7 +406,7 @@ class PropPackageStore(Store):
         m=read_json(self.beneath(prop,'releases',str(n),'manifest.json'),MAX_MANIFEST)
         d=sha(manifest(m));need(m['propId']==prop and m['revision']==n)
         if d!=q['sha256']:raise FileNotFoundError('prop pin not present')
-        if n==head['revision']:need(head['sha256']==q['sha256'] and head['title']==m['title'])
+        if n==head['revision']:need(head['sha256']==q['sha256'] and head['title']==m['title'] and head.get('sourceProp')==m.get('sourceProp'))
         return m
     def asset_locked(self,prop,m,asset):
         member=all_media(m).get(asset)
@@ -508,7 +514,7 @@ class PropPackageStore(Store):
                 finally:
                     if staging.exists():shutil.rmtree(staging)
             pointer={'schemaVersion':HEAD_SCHEMA,'projectId':'binari','propId':prop,'title':m['title'],
-                     'revision':n,'sha256':c['manifestSha256']}
+                     'revision':n,'sha256':c['manifestSha256'],**({'sourceProp':m['sourceProp']} if 'sourceProp' in m else {})}
             if modern:
                 with self._meta_lock():
                     self._start_catalog_tx(prop,sha(wire(pointer)))

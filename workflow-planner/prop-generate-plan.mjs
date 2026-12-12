@@ -70,6 +70,11 @@ export function buildPropGeneratePlan(run,{splitScales=true,replaceScales=splitS
  task(propKeys.base,propKeys.design,{designTaskId:id(propKeys.design),
   ...(run.requestType===propGenerateType&&payload.reference?{reference:payload.reference}:{})});
  task(propKeys.detail,propKeys.base,{designTaskId:id(propKeys.design),baseTaskId:id(propKeys.base),sourceTaskId:id(propKeys.base)});
+ if(profile==='original'){
+  const dependsOnTaskIds=tasks.map(row=>row.id);
+  task(propKeys.publish,propKeys.detail,{dependsOnTaskIds});
+  return tasks;
+ }
  if(pixelSource){
   task(propKeys.pixelSource,propKeys.detail,{designTaskId:id(propKeys.design),detailTaskId:id(propKeys.detail)});
   task(propKeys.pixelDetail,propKeys.pixelSource,{designTaskId:id(propKeys.design),sourceTaskId:id(propKeys.pixelSource)});

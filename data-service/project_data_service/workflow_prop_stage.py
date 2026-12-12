@@ -44,7 +44,7 @@ def rect(r,canvas,action):
     return {'action':action,'x':x,'y':y,'width':far_x-x,'height':far_y-y}
 
 def expected_interaction(design,media):
-    return {'pixelOpen':rect(design['interaction']['pixelOpen'],media['pixel'],'open'),
+    return {'pixelOpen':rect(design['interaction']['pixelOpen'],media['pixel'],'open') if 'pixel' in media else None,
             'detailTrigger':rect(design['interaction']['detailTrigger'],media['detail'],'activate')}
 
 def canvas_of(m):return {k:m[k] for k in ('width','height')}
@@ -163,6 +163,10 @@ class RealPropAuthority:
                     design=self.stored(run,rows,DESIGN)['artifact']
                     need(m['title']==design['title'] and m['interaction']==expected_interaction(design,m['media']))
                     if 'presentationProfile' in p:scope['presentationProfile']=p['presentationProfile']
+                    ref=p.get('reference',{})
+                    source_prop=ref.get('prop',ref if 'propId' in ref else None) if p.get('presentationProfile')=='original' else None
+                    need(m.get('sourceProp')==source_prop)
+                    if source_prop:scope['sourceProp']=source_prop
                     if 'scalePercents' in p:scope['scalePercents']=p['scalePercents']
                 d=digest(m);return {'scope':scope,'members':members,'manifestSha256':d,'resultRef':ref_name(PUBLISH,d)}
             yield prepare
@@ -206,6 +210,9 @@ class RealPropAuthority:
                 'requestSha256':run['payload_sha256'],'designContextSha256':p['designContextSha256'],'title':design['title'],
                 'parentSha256':None,'media':media,'animations':[],
                 'interaction':expected_interaction(design,media)}
+            ref=p.get('reference',{})
+            source_prop=ref.get('prop',ref if 'propId' in ref else None) if p.get('presentationProfile')=='original' else None
+            if source_prop:out['sourceProp']=source_prop
             if 'scalePercents' in p:
                 variants,_,basis=self.derive_scales(run,rows,p,read_bytes=False)
                 out['scaleVariants']=variants
@@ -224,8 +231,8 @@ class RealPropAuthority:
             old=prior.get('scaleVariants',[])
             if not _replace_scales(rows) and any(v['scalePercent'] in p['scalePercents'] for v in old):raise Stale()
             basis=prior.get('scaleSourcePixel')
-            pixel=saved(basis or prior['media']['pixel'])
             spirit=saved(prior['media']['detail'])
+            pixel=saved(basis or prior['media']['pixel']) if basis or 'pixel' in prior['media'] else spirit
         else:
             old=[]
             pixel=staged(PIXEL_DETAIL if PIXEL_DETAIL in rows else PIXEL)
@@ -316,15 +323,15 @@ class RealPropAuthority:
         if keys(pin,('backgroundSha256',)):
             from .workflow_cinematic_project import WorkflowCinematicProject,SOURCE
             from .workflow_cinematic import Denied as CinematicDenied
-            digest=pin['backgroundSha256']
+            scene_sha=pin['backgroundSha256']
             try:
-                scene=WorkflowCinematicProject(self.planner.claim,SOURCE).scene_reference(digest)
+                scene=WorkflowCinematicProject(self.planner.claim,SOURCE).scene_reference(scene_sha)
                 raw=base64.b64decode(scene['base64'],validate=True)
-                need(scene['sha256']==digest and 33<=len(raw)<=MAX_IMAGE_REFERENCE and
-                     raw.startswith(b'\x89PNG\r\n\x1a\n') and sha(raw)==digest)
+                need(scene['sha256']==scene_sha and 33<=len(raw)<=MAX_IMAGE_REFERENCE and
+                     raw.startswith(b'\x89PNG\r\n\x1a\n') and sha(raw)==scene_sha)
             except (CinematicDenied,ValueError,FileNotFoundError,KeyError,TypeError):
                 raise ReferenceChanged() from None
-            return {'pin':pin,'assetId':digest+'.png','sha256':digest,'base64':scene['base64']}
+            return {'pin':pin,'assetId':scene_sha+'.png','sha256':scene_sha,'base64':scene['base64']}
         def confirm_head():
             if _pointer(self.writer(WRITER+'/head',{'propId':pin['propId']})['pointer']) != {
                     'revision':pin['revision'],'sha256':pin['sha256']}:
@@ -334,6 +341,7 @@ class RealPropAuthority:
             manifest=self.writer(WRITER+'/read',pin)['manifest']
             need(manifest['propId']==pin['propId'] and manifest['revision']==pin['revision'] and
                  digest(manifest)==pin['sha256'])
+            need(not manifest.get('sourceProp'))
             m=manifest['media']['detail']
             need(m['mediaType']=='image/png' and 0<m['bytes']<=MAX_IMAGE_REFERENCE and m['assetId']==m['sha256']+'.png')
             asset=self.writer(WRITER+'/asset',{'pin':pin,'assetId':m['assetId']})

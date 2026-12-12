@@ -7,7 +7,7 @@ export const exactProp=(value,keys)=>value!==null&&typeof value==='object'&&!Arr
 export const propHash=v=>typeof v==='string'&&v.length===64&&/^[0-9a-f]{64}$/u.test(v);
 const slug=v=>typeof v==='string'&&v.length>=2&&v.length<=80&&v.trim()===v&&/^[a-z0-9]+(?:[-._][a-z0-9]+)*$/u.test(v);
 export const spiritPresentationProfile='spirit-v1',pixelSourcePresentationProfile='spirit-v2';
-export const propPresentationProfiles=Object.freeze([spiritPresentationProfile,pixelSourcePresentationProfile]);
+export const propPresentationProfiles=Object.freeze([spiritPresentationProfile,pixelSourcePresentationProfile,'original']);
 const presentation=v=>Object.hasOwn(v??{},'presentationProfile');
 export const propScaleType='prop.scale.generate',propScaleSchema='ngs.prop-scale-generate.v1';
 export const scalePercents=Object.freeze([5,10,20,30,40,50,60,70,80,90,100]);
@@ -27,6 +27,7 @@ export function validatePropGenerate(v,project){
  const motion=Object.hasOwn(v??{},'motion'),reference=Object.hasOwn(v??{},'reference');
  if(!exactProp(v,[...fields,...(motion?['motion']:[]),...(reference?['reference']:[]),...(presentation(v)?['presentationProfile']:[]),...(Object.hasOwn(v??{},'scalePercents')?['scalePercents']:[])])||v.schemaVersion!==propGenerateSchema||
     Object.hasOwn(v,'scalePercents')&&(!validPropScalePercents(v.scalePercents)||v.presentationProfile!==pixelSourcePresentationProfile)||
+    v.presentationProfile==='original'&&v.motion==='subtle'||
     reference&&!validPropGenerateReference(v.reference,v.propId)||
     presentation(v)&&!propPresentationProfiles.includes(v.presentationProfile)||
     project!=='binari'||v.projectId!==project||!slug(v.propId)||!propHash(v.designContextSha256)||

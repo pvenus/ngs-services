@@ -46,13 +46,14 @@ class StageFixture(PropFixture,TestCase):
                              workflow_prop_stage=actual)
         self.actual=actual
 
-    def register_generate(self,db,profile=False,scales=None):
+    def register_generate(self,db,profile=False,scales=None,prop=PROP,marker=None,reference=None):
         blob={
-          'schemaVersion':'ngs.prop-generate.v1','projectId':'binari','propId':PROP,
+          'schemaVersion':'ngs.prop-generate.v1','projectId':'binari','propId':prop,
           'intent':'테스트 등롱','designContextSha256':DESIGN_HASH}
         if profile:blob['presentationProfile']=profile
         if scales is not None:blob['scalePercents']=scales
-        self.oid='request.official.'+('c' if profile else 'b')*64
+        if reference is not None:blob['reference']=reference
+        self.oid='request.official.'+(marker or ('c' if profile else 'b'))*64
         subprocess.run(['node','--input-type=module','-e',"""import {PlannerStore} from './workflow-planner/planner.mjs';
 import {canonical,sha} from './workflow-planner/envelope.mjs';
 const [db,id,raw]=process.argv.slice(1),payload=JSON.parse(raw);
@@ -105,6 +106,7 @@ console.log(JSON.stringify(await runPropDesignFromPath({dbPath:db,officialReques
     def test_python_claim_dag_matches_actual_js_planner_for_every_operation(self):
         source={'revision':1,'sha256':'c'*64};all_rows=[]
         for kind,extra,schema in (
+            ('prop.generate',{'presentationProfile':'original'},'ngs.prop-generate.v1'),
             ('prop.generate',{'motion':'subtle'},'ngs.prop-generate.v1'),
             ('prop.generate',{'presentationProfile':'spirit-v1'},'ngs.prop-generate.v1'),
             ('prop.generate',{'presentationProfile':'spirit-v2'},'ngs.prop-generate.v1'),
@@ -251,6 +253,65 @@ console.log(JSON.stringify(JSON.parse(arg).map(([requestType,payload])=>buildPla
                              ('failed',3,3,out['revision']))
             self.assertEqual(dict(db.execute("SELECT task_key,status FROM workflow_tasks")),
                              {'prop_design':'completed','prop_base':'completed','prop_detail':'failed','prop_pixel':'pending','prop_pack_publish':'pending'})
+
+    def test_original_and_variant_publish_without_automatic_pixel_or_scale(self):
+        def produce(prop,marker,ref=None):
+            self.register_generate(self.db,profile='original',prop=prop,marker=marker,reference=ref)
+            graph=build_graph(self.oid,'prop.generate',self.payload)
+            self.assertEqual(list(graph),['prop_design','prop_base','prop_detail','prop_pack_publish'])
+            doc={'schemaVersion':'ngs.prop-design-spec.v1','propId':prop,'designContextSha256':DESIGN_HASH,
+                 'title':prop,'appearancePrompt':'태항아리','motion':'still','motionPrompt':None,
+                 'interaction':{'pixelOpen':None,'detailTrigger':None}}
+            claim=self.mark('prop_design',2)
+            r=self.stage(DESIGN_ROUTE,'',{'claim':claim,'artifact':doc})
+            self.mark('prop_design',2,r['resultRef'])
+            for i,key in enumerate(('prop_base','prop_detail'),3):
+                claim=self.mark(key,i)
+                media,raw=artifact_store(32,32,i+(100 if ref else 0))
+                if ref and key=='prop_base':
+                    self.assertEqual(self.stage(STAGE,'/read',{'claim':claim})['reference']['sha256'],parent['media']['detail']['sha256'])
+                if key=='prop_base':media={k:media[k] for k in ('sha256','bytes','width','height','mediaType')}
+                r=self.stage(STAGE,'',{'claim':claim,'artifact':{'media':media,'base64':base64.b64encode(raw).decode()}})
+                self.mark(key,i,r['resultRef'])
+            final=self.mark('prop_pack_publish',5)
+            m=self.api('/prepare',{'claim':final})['manifest']
+            self.assertEqual(set(m['media']),{'detail'})
+            self.assertEqual(m.get('sourceProp'),ref)
+            self.assertNotIn('scaleVariants',m)
+            published=self.api('',{'claim':final,'manifest':m})
+            self.mark('prop_pack_publish',5,published['resultRef'])
+            self.assertEqual(self.api('/read',self.pin(m))['manifest'],m)
+            return m
+        parent=produce(PROP,'c')
+        child=produce('broken-test-prop','d',self.pin(parent))
+        self.assertNotEqual(parent['media']['detail']['sha256'],child['media']['detail']['sha256'])
+        self.assertEqual(self.filex_writer(WRITER+'/head',{'propId':'broken-test-prop'})['pointer']['sourceProp'],self.pin(parent))
+        selected=self.pin(child)
+        payload={'schemaVersion':'ngs.prop-scale-generate.v1','projectId':'binari','propId':child['propId'],
+                 'source':{k:v for k,v in selected.items() if k!='propId'},'scalePercents':[20]}
+        self.oid='request.official.'+'e'*64
+        self.payload_sha=digest(payload)
+        subprocess.run(['node','--input-type=module','-e',"""import {PlannerStore} from './workflow-planner/planner.mjs';
+import {canonical,sha} from './workflow-planner/envelope.mjs';
+const [db,id,raw]=process.argv.slice(1),payload=JSON.parse(raw);
+const s=new PlannerStore(db,{propGenerateEnabled:true,propMutationsEnabled:true,readPropPublication:async()=>null});
+s.stage({officialRequestId:id,requestType:'prop.scale.generate',projectId:'binari',schemaVersion:payload.schemaVersion,
+ payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:2});
+s.acknowledge(id);s.close();
+""",str(self.db),self.oid,json.dumps(payload)],cwd=REPO,check=True,capture_output=True)
+        self.run_scale(20,7)
+        final=self.mark('prop_pack_publish',8)
+        scaled=self.api('/prepare',{'claim':final})['manifest']
+        self.assertEqual(scaled['media'],child['media'])
+        self.assertEqual(scaled['sourceProp'],self.pin(parent))
+        self.assertEqual(set(scaled['media']),{'detail'})
+        self.assertEqual(scaled['scaleVariants'][0]['pixel'],scaled['scaleVariants'][0]['spirit'])
+        self.assertNotEqual(scaled['scaleVariants'][0]['spirit']['sha256'],scaled['media']['detail']['sha256'])
+        published=self.api('',{'claim':final,'manifest':scaled})
+        self.mark('prop_pack_publish',8,published['resultRef'])
+        self.assertEqual(self.api('/read',self.pin(scaled))['manifest'],scaled)
+        self.assertEqual(self.api('/read',self.pin(parent))['manifest'],parent)
+
 
     def test_spirit_v1_static_assets(self):
         self.exercise_three_static_assets('spirit-v1')

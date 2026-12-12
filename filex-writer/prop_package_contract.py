@@ -42,12 +42,24 @@ def pair(v,animated,small=False):
     need(bw<=aw and bh<=ah and bw*bh<aw*ah and abs(bw*ah-bh*aw)<=max(aw,ah) and a['frameDurationsMs']==b['frameDurationsMs'])
 
 def manifest(v):
-    need(type(v)is dict and keys(v,KEYS|({'scaleVariants'} if 'scaleVariants' in v else set())|({'scaleSourcePixel'} if 'scaleSourcePixel' in v else set())) and v['schemaVersion']=='ngs.prop-package.v1' and v['projectId']=='binari' and
+    need(type(v)is dict)
+    original=keys(v.get('media'),('detail',))
+    need(keys(v,KEYS|({'sourceProp'} if 'sourceProp' in v else set())|({'scaleVariants'} if 'scaleVariants' in v else set())|({'scaleSourcePixel'} if 'scaleSourcePixel' in v else set())) and v['schemaVersion']=='ngs.prop-package.v1' and v['projectId']=='binari' and
          prop_id(v['propId']) and number(v['revision'],1,MAX_REVISION) and official(v['officialRequestId']) and
          hex64(v['requestSha256']) and hex64(v['designContextSha256']) and title(v['title']) and
          (v['parentSha256'] is None if v['revision']==1 else hex64(v['parentSha256'])) and
          type(v['animations']) is list and len(v['animations'])<=1024 and keys(v['interaction'],('pixelOpen','detailTrigger')))
-    media=v['media'];pair(media,False)
+    media=v['media']
+    if 'sourceProp' in v:
+        ref=v['sourceProp'];need(original and keys(ref,('propId','revision','sha256')) and
+            prop_id(ref['propId']) and ref['propId']!=v['propId'] and number(ref['revision'],1,MAX_REVISION) and hex64(ref['sha256']))
+    if original:
+        a=media['detail']
+        need(keys(a,('assetId','sha256','bytes','width','height','mediaType','frameDurationsMs')) and
+            hex64(a['sha256']) and a['assetId']==a['sha256']+'.png' and number(a['bytes'],57,MAX_MEDIA) and
+            number(a['width'],12,2048) and number(a['height'],12,2048) and a['mediaType']=='image/png' and a['frameDurationsMs']==[] and
+            not v['animations'] and v['interaction']['pixelOpen'] is None and 'scaleSourcePixel' not in v)
+    else:pair(media,False)
     if 'scaleSourcePixel' in v:
         a=v['scaleSourcePixel']
         need(keys(a,('assetId','sha256','bytes','width','height','mediaType','frameDurationsMs')) and
@@ -67,8 +79,9 @@ def manifest(v):
                      all(number(a[d],1,2048) and a[d]==max(1,(media['detail'][d]*n+50)//100) for d in ('width','height')) and
                      a['mediaType']=='image/png' and a['frameDurationsMs']==[])
     for key,action,lane in (('pixelOpen','open','pixel'),('detailTrigger','activate','detail')):
-        r=v['interaction'][key];m=media[lane]
+        r=v['interaction'][key]
         if r is None:continue
+        m=media[lane]
         need(keys(r,('action','x','y','width','height')) and r['action']==action and
              number(r['x'],0,m['width']-1) and number(r['y'],0,m['height']-1) and
              number(r['width'],1,m['width']-r['x']) and number(r['height'],1,m['height']-r['y']))

@@ -15,6 +15,8 @@ function binding(run,rows){
  return {officialRequestId,projectId,propId:payload.propId,requestSha256:payloadSha256,
   ...(payload.scalePercents?{scalePercents:payload.scalePercents}:{}),
   ...(payload.presentationProfile?{presentationProfile:payload.presentationProfile}:{}),
+  ...(payload.presentationProfile==='original'&&(payload.reference?.prop||payload.reference?.propId)?
+    {sourceProp:payload.reference.prop??payload.reference}:{}),
   ...(requestType===propGenerateType?{designContextSha256:payload.designContextSha256,motion:payload.motion==='subtle'?'subtle':'still'}:
    requestType===propRegenerateType?{operation:'regenerate',source:payload.source,designContextSha256:payload.designContextSha256,motion:payload.motion==='subtle'?'subtle':'still'}:
    requestType===propScaleType?{operation:rows.some(r=>r.task_key===propKeys.publish&&r.task_type===propScaleReplacePublish)?
@@ -66,11 +68,19 @@ function checkClip(clip,base,members){
 }
 function checkGeneralManifest(m){
  need(exactProp(m,['schemaVersion','officialRequestId','projectId','propId','requestSha256','designContextSha256',
-  'revision','title','media','interaction','parentSha256','animations',...(Object.hasOwn(m??{},'scaleVariants')?['scaleVariants']:[]),...(Object.hasOwn(m??{},'scaleSourcePixel')?['scaleSourcePixel']:[])])&&m.schemaVersion==='ngs.prop-package.v1'&&
+  'revision','title','media','interaction','parentSha256','animations',...(Object.hasOwn(m??{},'sourceProp')?['sourceProp']:[]),...(Object.hasOwn(m??{},'scaleVariants')?['scaleVariants']:[]),...(Object.hasOwn(m??{},'scaleSourcePixel')?['scaleSourcePixel']:[])])&&m.schemaVersion==='ngs.prop-package.v1'&&
   m.projectId==='binari'&&clipId(m.propId)&&validId(m.officialRequestId)&&propHash(m.requestSha256)&&propHash(m.designContextSha256)&&
   positive(m.revision,Number.MAX_SAFE_INTEGER-1)&&(m.revision===1?m.parentSha256===null:propHash(m.parentSha256))&&cleanTitle(m.title)&&
   exactProp(m.interaction,['pixelOpen','detailTrigger'])&&Array.isArray(m.animations)&&m.animations.length<=1024);
- checkPair(m.media,'still');
+ if(exactProp(m.media,['detail'])){
+  checkMedia(m.media.detail,'still','detail');
+  need(m.interaction.pixelOpen===null&&!m.animations.length&&!m.scaleSourcePixel);
+ }else{need(!Object.hasOwn(m,'sourceProp'));checkPair(m.media,'still');}
+ if(Object.hasOwn(m,'sourceProp')){
+  const pin=m.sourceProp;
+  need(exactProp(pin,['propId','revision','sha256'])&&clipId(pin.propId)&&pin.propId!==m.propId&&
+    positive(pin.revision,Number.MAX_SAFE_INTEGER-1)&&propHash(pin.sha256));
+ }
  if(Object.hasOwn(m,'scaleSourcePixel'))checkMedia(m.scaleSourcePixel,'still','detail',true);
  if(Object.hasOwn(m,'scaleVariants')){
   need(Array.isArray(m.scaleVariants)&&validPropScalePercents(m.scaleVariants.map(v=>v?.scalePercent)));
@@ -94,11 +104,13 @@ function checkManifest(m,scope,members,prior){
  need(verifyPropScaleRefs(m,members));
  need(['officialRequestId','projectId','propId','requestSha256'].every(key=>scope[key]===m[key]));
  if(!scope.operation||scope.operation==='regenerate')
-  need(Object.hasOwn(m.media,'spirit')===propPresentationProfiles.includes(scope.presentationProfile));
+  need(Object.hasOwn(m.media,'spirit')===(propPresentationProfiles.includes(scope.presentationProfile)&&scope.presentationProfile!=='original')&&
+   (scope.presentationProfile==='original')===exactProp(m.media,['detail'])&&matches(scope.sourceProp??null,m.sourceProp??null));
  if(!scope.operation){
   need(prior===undefined&&m.designContextSha256===scope.designContextSha256&&m.revision===1&&m.parentSha256===null&&
    m.animations.length===(scope.motion==='subtle'?1:0));
-  checkPair(m.media,'still',members,propKeys.detail,propKeys.pixel);
+  if(scope.presentationProfile==='original')need(members.some(x=>x.key===propKeys.detail&&x.ref===propRef(propKeys.detail,m.media.detail.sha256)));
+  else checkPair(m.media,'still',members,propKeys.detail,propKeys.pixel);
   need(matches(m.scaleVariants?.map(x=>x.scalePercent)??[],[...(scope.scalePercents??[])].sort((a,b)=>a-b)));
   if(scope.scalePercents)need(m.scaleSourcePixel);
   if(m.scaleSourcePixel)need(scope.presentationProfile===pixelSourcePresentationProfile&&scope.scalePercents&&
@@ -123,7 +135,7 @@ function checkManifest(m,scope,members,prior){
     checkClip(clip,m.media,members);
    }
   }else if(['append-scales','replace-scales'].includes(scope.operation)){
-   for(const field of ['media','designContextSha256','title','interaction','animations','scaleSourcePixel'])need(matches(m[field],prior[field]));
+   for(const field of ['media','designContextSha256','title','interaction','animations','scaleSourcePixel','sourceProp'])need(matches(m[field],prior[field]));
    const old=new Map((prior.scaleVariants??[]).map(x=>[x.scalePercent,x]));
    const next=new Map((m.scaleVariants??[]).map(x=>[x.scalePercent,x]));
    const selected=new Set(scope.scalePercents);

@@ -51,7 +51,7 @@ def payload_valid(p,kind):
         from .prop_scale import percents
         required.add('scalePercents');need(percents(p.get('scalePercents')) and (kind==SCALE or p.get('presentationProfile')=='spirit-v2'))
     if kind not in (APPEND,SCALE) and 'presentationProfile' in p:
-        required.add('presentationProfile');need(p['presentationProfile'] in ('spirit-v1','spirit-v2'))
+        required.add('presentationProfile');need(p['presentationProfile'] in ('spirit-v1','spirit-v2') or kind==GENERATE and p['presentationProfile']=='original' and p.get('motion','still')=='still')
     if kind not in (APPEND,SCALE) and 'motion' in p:required.add('motion')
     if kind==GENERATE and 'reference' in p:required.add('reference')
     need(keys(p,required) and p['schemaVersion']==FAMILIES[kind] and p['projectId']==P and prop_id(p['propId']))
@@ -102,6 +102,9 @@ def build_graph(oid,kind,p,*,split_scales=True,replace_scales=None):
         add(DESIGN,None,{'intent':p['intent'],'motion':m})
         add(BASE,DESIGN,{'designTaskId':design,**({'reference':p['reference']} if kind==GENERATE and 'reference' in p else {})})
         add(DETAIL,BASE,{'designTaskId':design,'baseTaskId':base,'sourceTaskId':base})
+        if p.get('presentationProfile')=='original':
+            add(PUBLISH,DETAIL,{'dependsOnTaskIds':[x['task_id'] for x in rows.values()]})
+            return rows
         v2=p.get('presentationProfile')=='spirit-v2'
         if v2:
             add(PIXEL_SOURCE,DETAIL,{'designTaskId':design,'detailTaskId':make_id(DETAIL)})
