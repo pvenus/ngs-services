@@ -228,7 +228,7 @@ s.close();"""
         self.assertEqual(list(f.parent.iterdir()),[f])
         mk={'schemaVersion':'ngs.character-design','projectId':'binari','action':'generate','title':'서진',
             'intent':'아버지이자 무당인 주인공.','source':None,'sourceNpcId':'npc.seojin'}
-        subj={'roles':script['roles'],'beats':[{'id':'persona','kind':'direction','roleId':None,'text':'','direction':'## 성격\n필요한 말만 한다.'}]}
+        subj='# 서진\n\n## 성격\n필요한 말만 한다.\n'
         overview_id=unique('character-overview')
         create_doc=stage('character-overview',mk,'character.design',claim=not worker_root)
         if worker_root:
@@ -237,42 +237,35 @@ s.close();"""
                 return JSON.parse(notes);
             }""")
             out=json.loads(subprocess.check_output(['node','--input-type=module','-e',char_worker,str(db),overview_id,
-                create_doc['taskId'],origin+PATH,'character.design',json.dumps({'script':subj})],cwd=worker_root))
+                create_doc['taskId'],origin+PATH,'character.design',json.dumps({'markdown':subj})],cwd=worker_root))
             self.assertEqual(out['state'],'completed',out)
         else:
             self.assertEqual(call(PATH+'/context',{'claim':create_doc})['seedNpc']['profile']['name'],'서진')
-            call(PATH,{'claim':create_doc,'content':{'script':subj}})
+            call(PATH,{'claim':create_doc,'content':{'markdown':subj}})
         overview=call(PATH+'/result',{'officialRequestId':overview_id})
         self.assertEqual(overview['resultRef'],f'binari/character-plans/{overview_id}/overview/metadata.json')
         char_dir=self.data/'character-plans'
         first_pin={'id':overview_id,'revision':1,'officialRequestId':overview_id}
         head_path=char_dir/overview_id/'overview'/'metadata.json'
         original_bytes=head_path.read_bytes()
-        legacy_head=self.data/'cinematics'/'character-designs'/overview_id/'metadata.json'
-        legacy_head.parent.mkdir(parents=True)
-        head_path.rename(legacy_head)
-        proof=char_dir/'.receipts'/overview_id/(overview_id+'.json')
-        legacy_proof=self.data/'cinematics'/'.character-design-receipts'/overview_id/(overview_id+'.json')
-        legacy_proof.parent.mkdir(parents=True)
-        proof.rename(legacy_proof)
-        with sqlite3.connect(db) as c:
-            c.execute("UPDATE workflow_tasks SET result_ref=? WHERE official_request_id=?",
-                      ('binari/cinematics/character-designs/'+overview_id+'/metadata.json',overview_id))
-        self.assertTrue(call(PATH+'/result',{'officialRequestId':overview_id})['ok'])
+        source_path=head_path.with_name('overview.md')
+        self.assertEqual(source_path.read_text(),subj)
         for name in ('plan-a','plan-b'):
             pkg={**mk,'title':name,'action':'plan','source':first_pin,'sourceNpcId':None}
             c=stage(name,pkg,'character.design')
-            self.assertEqual(call(PATH+'/context',{'claim':c})['priorCharacter']['script'],subj)
-            call(PATH,{'claim':c,'content':{'script':subj}})
+            self.assertEqual(call(PATH+'/context',{'claim':c})['priorCharacter']['markdown'],subj)
+            call(PATH,{'claim':c,'content':{'markdown':subj}})
             row=json.loads((char_dir/overview_id/'plans'/unique(name)/'metadata.json').read_bytes())
             self.assertEqual((row['character']['category'],row['character']['base']),(None,first_pin))
+            self.assertNotIn('script',row)
+            self.assertEqual((char_dir/overview_id/'plans'/unique(name)/'plan.md').read_text(),subj)
         self.assertEqual(head_path.read_bytes(),original_bytes)
-        self.assertEqual(legacy_head.read_bytes(),original_bytes)
+        self.assertEqual(source_path.read_text(),subj)
         regen={**mk,'action':'regenerate','source':first_pin,'intent':'말투만 더 구체화.'}
         rp=stage('char-revision',regen,'character.design')
-        call(PATH,{'claim':rp,'content':{'script':subj}})
+        call(PATH,{'claim':rp,'content':{'markdown':subj}})
         head=char_dir/overview_id/'overview'/'metadata.json'
-        self.assertEqual({x.name for x in head.parent.iterdir()},{'metadata.json'})
+        self.assertEqual({x.name for x in head.parent.iterdir()},{'metadata.json','overview.md'})
         self.assertEqual(json.loads(head.read_bytes())['revision'],2)
         stale_doc=stage('stale-char-plan',{**mk,'action':'plan','title':'구버전','source':first_pin,'sourceNpcId':None},'character.design')
         call(PATH+'/context',{'claim':stale_doc},409)
@@ -289,8 +282,9 @@ s.close();"""
         result_story=stage('story-with-continuity',{**create,'references':[previous,fresh]},'story.generate')
         call(PATH,{'claim':result_story,'content':{'markdown':text}})
         parent_id=unique('story-with-continuity')
+        links=[{'kind':r['kind'],'id':r['id']} for r in [fresh,*plan_refs]]
         patch={'schemaVersion':'ngs.story-update.v1','projectId':'binari','storyId':parent_id,
-               'expectedRevision':1,'expectedOfficialRequestId':parent_id,'characterReferences':[fresh,*plan_refs]}
+               'expectedRevision':1,'expectedOfficialRequestId':parent_id,'characterReferences':links}
         attach=stage('attach-global-cast',patch,'story.update',claim=not worker_root)
         if worker_root:
             no_model=worker.replace('render:async()=>JSON.parse(notes)',"render:async()=>{throw Error('reference edit must not generate')}")
@@ -300,9 +294,9 @@ s.close();"""
         else:
             call(PATH,{'claim':attach,'content':{}})
         attached=json.loads((self.data/'stories'/parent_id/'metadata.json').read_bytes())
-        self.assertEqual((attached['references'],attached['revision']),([previous,fresh,*plan_refs],2))
+        self.assertEqual((attached['references'],attached['revision']),([previous,*links],2))
         self.assertTrue(call(PATH+'/result',{'officialRequestId':unique('attach-global-cast')})['ok'])
-        future={**create,'references':attached['references']}
+        future={**create,'references':[previous,fresh,*plan_refs]}
         use_cast=stage('use-global-cast',future,'story.generate')
         self.assertEqual([r['kind'] for r in call(PATH+'/context',{'claim':use_cast})['continuity']],
                          ['story','character-overview','character-plan','character-plan'])
@@ -442,3 +436,41 @@ s.close();"""
         self.assertNotIn('script',json.loads((folder/'metadata.json').read_bytes()))
         history=json.loads((self.data/'stories'/'.markdown-migrations'/(OID('b')+'.json')).read_bytes())
         self.assertEqual(history['before'],original_proof)
+
+    def test_character_markdown_migration_preserves_source_and_turns_story_references_into_links(self):
+        from character_markdown_migration import migrate
+        from story_contract import legacy_character_markdown
+        from story_store import call as storage
+        from media_store import CinematicProjectStore
+        s=CinematicProjectStore(self.data/'cinematics')
+        def identity(i):
+            return {'schemaVersion':'ngs.story-metadata.v1','projectId':'binari','storyId':OID(i),
+                    'officialRequestId':OID(i),'revision':1,'title':'명선','intent':'요청'}
+        story_body='# 스토리\n\n원문.'
+        old={'id':OID('a'),'kind':'character-overview','revision':1,'officialRequestId':OID('a')}
+        published={'kind':'overview','category':None,'sourceNpcId':None,'base':None}
+        cast={'roles':[{'id':'ms','label':'명선','description':'선대'}],
+              'beats':[{'id':'setup','kind':'direction','roleId':None,'text':'','direction':'## 성격\n인자하다.'}]}
+        char={**identity('a'),'character':published,'script':cast,'bindings':{'actors':[],'cinematics':[],'tts':[]}}
+        plan={**identity('c'),'character':{**published,'kind':'plan','base':{k:v for k,v in old.items() if k!='kind'}},
+              'script':cast,'bindings':char['bindings']}
+        story={**identity('b'),'markdown':story_body,'references':[old]}
+        for row in (char,plan,story):storage(s,'publish',{'expected':None,'state':row})
+        scope=self.data/'stories'/OID('b')
+        before=(scope/'story.md').stat()
+        self.assertEqual(migrate(s,[OID('a'),OID('c')],OID('b'))['changed'],3)
+        self.assertEqual(migrate(s,[OID('a'),OID('c')],OID('b'),apply=True)['changed'],3)
+        self.assertEqual(migrate(s,[OID('a'),OID('c')],OID('b'),apply=True)['changed'],0)
+        root=self.data/'character-plans'/OID('a')
+        self.assertEqual((root/'overview'/'overview.md').read_text(),legacy_character_markdown(char))
+        self.assertEqual((root/'plans'/OID('c')/'plan.md').read_text(),legacy_character_markdown(plan))
+        self.assertEqual((scope/'story.md').stat().st_mtime_ns,before.st_mtime_ns)
+        self.assertEqual(json.loads((scope/'metadata.json').read_text())['references'],[{'kind':'character-overview','id':OID('a')}])
+        latest={**identity('a'),'character':published,'revision':2,'officialRequestId':OID('d'),'markdown':'# 명선\n\n개요 갱신'}
+        storage(s,'publish',{'expected':{'revision':1,'officialRequestId':OID('a')},'state':latest})
+        ref=storage(s,'result',{'storyId':OID('b'),'officialRequestId':OID('b'),'revision':1})['references'][0]
+        self.assertEqual(ref,{'kind':'character-overview','id':OID('a')})
+        self.assertEqual((root/'overview'/'overview.md').read_text(),latest['markdown'])
+        wrong={**identity('e'),'markdown':'# 문서','references':[{'kind':'character-overview','id':OID('f')}]}
+        from server import Conflict
+        with self.assertRaises(Conflict):storage(s,'publish',{'expected':None,'state':wrong})

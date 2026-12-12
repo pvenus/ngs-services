@@ -53,6 +53,9 @@ export function validStoryBindings(v,script){
  }
  return true;
 }
+const characterLinks=v=>Array.isArray(v)&&v.length<=16&&new Set(v.map(r=>r?.id)).size===v.length&&
+ v.every(r=>exact(r,['kind','id'])&&['character-overview','character-plan'].includes(r.kind)&&ident(r.id,official));
+
 export function validateStory(v,type){
  if(type===storyTypes[4]){
   if(!characterRequest(v))throw Error('NGS_STORY_PAYLOAD_INVALID');
@@ -63,8 +66,7 @@ export function validateStory(v,type){
   if(type!==storyTypes[1]||!exact(v,['schemaVersion','projectId','storyId','expectedRevision','expectedOfficialRequestId','characterReferences'])||
     v.schemaVersion!==storySchemas[1]||v.projectId!=='binari'||!ident(v.storyId,official)||!ident(v.expectedOfficialRequestId,official)||
     !Number.isSafeInteger(v.expectedRevision)||v.expectedRevision<1||v.expectedRevision>=Number.MAX_SAFE_INTEGER||
-    !Array.isArray(characterReferences)||characterReferences.length&&
-    (!validStoryReferences(characterReferences)||characterReferences.some(r=>r.id===v.storyId||!r.kind.startsWith('character-'))))
+    !characterLinks(characterReferences)||characterReferences.some(r=>r.id===v.storyId))
    throw Error('NGS_STORY_PAYLOAD_INVALID');
   return canonical(v);
  }
@@ -136,8 +138,7 @@ export const storyPayloadSchemas=[
  ...baseStoryPayloadSchemas.map((v,i)=>{
   if(i!==1)return withReferences(v);
   const {script,bindings,...base}=v.properties;
-  return {oneOf:[v,obj({...base,characterReferences:array(obj({...designPinSchema.properties,
-   kind:{enum:['character-overview','character-plan']}}),0,16)})]};
+  return {oneOf:[v,obj({...base,characterReferences:array(obj({id,kind:{enum:['character-overview','character-plan']}}),0,16)})]};
  }),
  envelope(4,{...primary,action:{enum:['generate','regenerate','plan']},
   source:{oneOf:[designPinSchema,{type:'null'}]},sourceNpcId:{oneOf:[match('^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$'),{type:'null'}]}}),

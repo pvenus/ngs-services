@@ -91,6 +91,23 @@ def references(v):
         exact(r,('id','revision','officialRequestId','kind')) and r['kind'] in ('story','chapter','dialogue','character-overview','character-plan') and
         design_pin({k:r[k] for k in ('id','revision','officialRequestId')}) for r in v) and len({r['id'] for r in v})==len(v)
 
+def character_link(v):
+    return exact(v,('kind','id')) and v['kind'] in ('character-overview','character-plan') and match(v['id'],OFFICIAL)
+
+def character_links(v):
+    return type(v)is list and len(v)<=16 and all(character_link(r) for r in v) and len({r['id'] for r in v})==len(v)
+
+def stored_references(v):
+    return (type(v)is list and 1<=len(v)<=16 and all(character_link(r) or references([r]) for r in v) and
+            len({r['id'] for r in v})==len(v))
+
+def link_references(refs):
+    return [({'kind':r['kind'],'id':r['id']} if r['kind'].startswith('character-') else r) for r in refs]
+
+def markdown_filename(v):
+    if 'character' not in v:return 'story.md'
+    return 'overview.md' if v['character']['kind']=='overview' else 'plan.md'
+
 def character(v):
     return exact(v,('kind','category','base','sourceNpcId')) and (v['sourceNpcId'] is None or match(v['sourceNpcId'],NPC)) and (
         v['category'] is None and v['base'] is None if v['kind']=='overview' else v['kind']=='plan' and (v['category'] is None or text(v['category'],100)) and design_pin(v['base']))
@@ -104,7 +121,7 @@ def request(v,kind):
         return (kind=='story.update' and exact(v,('schemaVersion','projectId','storyId','expectedRevision','expectedOfficialRequestId','characterReferences')) and
                 v['schemaVersion']==MAP[kind] and v['projectId']=='binari' and match(v['storyId'],OFFICIAL) and
                 revision(v['expectedRevision'],SAFE_INT-1) and match(v['expectedOfficialRequestId'],OFFICIAL) and
-                type(refs)is list and (not refs or references(refs) and all(r['id']!=v['storyId'] and r['kind'].startswith('character-') for r in refs)))
+                character_links(refs) and all(r['id']!=v['storyId'] for r in refs))
     if type(v)is dict and 'references' in v:
         refs=v['references']
         return kind!='story.update' and references(refs) and all(r['id']!=v.get('storyId') for r in refs) and len(wire(v))<=44*1024 and request({k:x for k,x in v.items() if k!='references'},kind)
@@ -129,11 +146,12 @@ def markdown(v):
 def markdown_state(v,*,stored=False):
     field='markdownSha256' if stored else 'markdown'
     keys=('schemaVersion','projectId','storyId','officialRequestId','revision','title','intent',field)
-    return (exact(v,keys+(('references',) if type(v)is dict and 'references' in v else ())) and
+    return (exact(v,keys+tuple(k for k in ('references','character') if type(v)is dict and k in v)) and
             v['schemaVersion']==STATE and v['projectId']=='binari' and match(v['storyId'],OFFICIAL) and
             match(v['officialRequestId'],OFFICIAL) and revision(v['revision']) and
             (v['revision']!=1 or v['storyId']==v['officialRequestId']) and text(v['title'],100) and text(v['intent'],4000) and
-            ('references' not in v or references(v['references']) and all(r['id']!=v['storyId'] for r in v['references'])) and
+            ('references' not in v or 'character' not in v and stored_references(v['references']) and all(r['id']!=v['storyId'] for r in v['references'])) and
+            ('character' not in v or character(v['character'])) and
             (match(v[field],HASH) if stored else markdown(v[field])) and len(wire(v))<LIMIT-1)
 
 def legacy_main_markdown(v):
@@ -143,12 +161,15 @@ def legacy_main_markdown(v):
     lines.extend(b['direction'] for b in v['script']['beats'] if b['kind']!='dialogue')
     return '\n\n'.join(lines)
 
+def legacy_character_markdown(v):
+    return '\n\n'.join(b['direction'] for b in v['script']['beats'])
+
 def state(v):
     if type(v)is dict and 'markdown' in v:return markdown_state(v)
     return (exact(v,('schemaVersion','projectId','storyId','officialRequestId','revision','title','intent','script','bindings')+(('cast',) if type(v)is dict and 'cast' in v else ())+(('design',) if type(v)is dict and 'design' in v else ())+(('references',) if type(v)is dict and 'references' in v else ())+(('character',) if type(v)is dict and 'character' in v else ())) and
          v['schemaVersion']==STATE and v['projectId']=='binari' and match(v['storyId'],OFFICIAL) and match(v['officialRequestId'],OFFICIAL) and
          revision(v['revision']) and (v['revision']!=1 or v['storyId']==v['officialRequestId'] and v['bindings']==empty_bindings()) and
-         ('character' not in v or 'design' not in v and character(v['character'])) and ('references' not in v or references(v['references']) and all(r['id']!=v['storyId'] for r in v['references'])) and ('design' not in v or design(v['design']) and v['design']['story']['id']!=v['storyId']) and text(v['title'],100) and text(v['intent'],4000) and script(v['script']) and bindings(v['bindings'],v['script']) and ('cast' not in v or cast(v['cast']) and {r['id'] for r in v['cast']}<={r['id'] for r in v['script']['roles']}) and len(wire(v))<LIMIT-1)
+         ('character' not in v or 'design' not in v and character(v['character'])) and ('references' not in v or (references(v['references']) if 'design' in v or 'character' in v else stored_references(v['references'])) and all(r['id']!=v['storyId'] for r in v['references'])) and ('design' not in v or design(v['design']) and v['design']['story']['id']!=v['storyId']) and text(v['title'],100) and text(v['intent'],4000) and script(v['script']) and bindings(v['bindings'],v['script']) and ('cast' not in v or cast(v['cast']) and {r['id'] for r in v['cast']}<={r['id'] for r in v['script']['roles']}) and len(wire(v))<LIMIT-1)
 
 def result_ref(sid,is_character=False,parent=None):
     if not is_character:return f"binari/stories/{sid}/metadata.json"

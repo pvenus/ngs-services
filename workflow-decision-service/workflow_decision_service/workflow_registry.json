@@ -3,7 +3,7 @@
   {
     "candidateCount": 1,
     "dependsOn": [],
-    "description": "캐릭터 개요 한 장 생성·재생성 또는 개요를 참조해 카테고리별 기획 버전을 생성한다.",
+    "description": "캐릭터 개요 또는 기획을 Markdown 원본 한 파일로 작성한다. 메타에는 문서 식별과 리비전, 기획의 개요 연결만 남긴다.",
     "generationKind": "structure",
     "id": "character.design",
     "inputs": [
@@ -18,7 +18,7 @@
       "authorization": "same-authorized-actor-target-and-action-or-fail"
     },
     "outputs": [
-      "published Story metadata"
+      "one published overview.md or plan.md with revision metadata"
     ],
     "provides": [
       "story.metadata"

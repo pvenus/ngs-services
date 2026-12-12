@@ -1,6 +1,6 @@
 """PDS-owned Story publication, tied to the exact planned document claim."""
 import hashlib
-from .story_contract import PATH,CAP,WRITER,TASK,REQUEST,MAP,STATE,OFFICIAL,LIMIT,NPC,exact,match,request,state,script,markdown,legacy_main_markdown,empty_bindings,result_ref,request_identity
+from .story_contract import PATH,CAP,WRITER,TASK,REQUEST,MAP,STATE,OFFICIAL,LIMIT,NPC,exact,match,request,state,script,markdown,legacy_main_markdown,legacy_character_markdown,link_references,empty_bindings,result_ref,request_identity
 from .filex_read import FilexRead, STORY_GUIDE_BODY, STORY_GUIDE_ID, TTS_GUIDE_INDEX, STORY_NPC_ROOT, STORY_NPC_INDEX, digest
 from .filex_writer_binding import writer as connect
 from .workflow_cinematic import WorkflowCinematic,CinematicConflict,need,serve as serve_workflow
@@ -99,7 +99,13 @@ class WorkflowStory(WorkflowCinematic):
             v=self.read_design_pin(pin,pin['kind'].startswith('character-'))
             found='character-'+v['character']['kind'] if v.get('character') else v.get('design',{}).get('kind','story')
             need(pin['kind']==found)
-            result.append({'kind':pin['kind'],'title':v['title'],**({'markdown':v['markdown'] if 'markdown' in v else legacy_main_markdown(v)} if found=='story' else {'script':v['script']})})
+            item={'kind':pin['kind'],'title':v['title']}
+            if found=='story':
+                item['markdown']=v['markdown'] if 'markdown' in v else legacy_main_markdown(v)
+            elif found.startswith('character-'):
+                item['markdown']=v['markdown'] if 'markdown' in v else legacy_character_markdown(v)
+            else:item['script']=v['script']
+            result.append(item)
         return result
 
     def design_sources(self,design):
@@ -122,7 +128,7 @@ class WorkflowStory(WorkflowCinematic):
         source=self.read_design_pin(p['source'],True) if p['source'] else None
         if source:
             need(source.get('character',{}).get('kind')=='overview')
-        prior={'title':source['title'],'script':source['script'],'intent':source['intent']} if source else None
+        prior={'title':source['title'],'markdown':source['markdown'] if 'markdown' in source else legacy_character_markdown(source),'intent':source['intent']} if source else None
         seed=p['sourceNpcId']
         npc=self.npc_context([{'npcId':seed}])[0] if seed else None
         return {'priorCharacter':prior,'seedNpc':npc},source
@@ -221,7 +227,7 @@ class WorkflowStory(WorkflowCinematic):
                 main=p['schemaVersion'] in (MAP['story.generate'],MAP['story.revise'])
                 reference_edit='characterReferences' in p
                 content=packet['content']
-                if main:
+                if main or is_character:
                     need(exact(content,('markdown',)) and markdown(content['markdown']))
                     md=content['markdown']
                 elif reference_edit:need(exact(content,()))
@@ -234,8 +240,6 @@ class WorkflowStory(WorkflowCinematic):
                         expect={'revision':base['revision'],'officialRequestId':base['officialRequestId']}
                         need(p['title']==base['title'])
                         title=base['title'];intent=base['intent']
-                    need(len(authored['roles'])==1 and all(b['kind']=='direction' for b in authored['beats']) and
-                         any(b['direction'].startswith('## ') for b in authored['beats']))
                 if 'storyId' in p:
                     expect,prior=self.current_base(p)
                     intent=prior['intent'];title=prior['title']
@@ -264,13 +268,12 @@ class WorkflowStory(WorkflowCinematic):
                     old=prior.get('references',[])
                     selected=p['characterReferences']
                     merged=[r for r in old if not r['kind'].startswith('character-')]+selected
-                    self.ordered_references([r for r in selected if r not in old])
                     if merged:proposed['references']=merged
                 elif p.get('references'):
                     self.ordered_references(p['references'])
-                    proposed['references']=p['references']
+                    proposed['references']=link_references(p['references']) if main else p['references']
                 elif 'storyId' in p and p['schemaVersion'] in (MAP['story.update'],MAP['story.revise']) and 'references' in prior:
-                    proposed['references']=prior['references']
+                    proposed['references']=link_references(prior['references'])
                 if p['schemaVersion']==MAP['story.derive']:
                     self.derived_context(p)
                     proposed['design']=p['design']
@@ -302,7 +305,7 @@ class WorkflowStory(WorkflowCinematic):
         need(state(v) and v['storyId']==sid and v['officialRequestId']==oid and
              v['revision']==revision+1 and
              ('characterReferences' not in p or [r for r in v.get('references',[]) if r['kind'].startswith('character-')]==p['characterReferences']) and
-             ('markdown' in v or 'cast' not in p or v.get('cast')==p['cast']) and v.get('design')==p.get('design') and ('references' not in p or v.get('references')==p['references']) and
+             ('markdown' in v or 'cast' not in p or v.get('cast')==p['cast']) and v.get('design')==p.get('design') and ('references' not in p or v.get('references')==(link_references(p['references']) if 'markdown' in v else p['references'])) and
              (v.get('script')==p['script'] and v.get('bindings')==p['bindings'] if p['schemaVersion']==MAP['story.update'] and 'characterReferences' not in p else
               'storyId' in p or v['title']==p['title'] and v['intent']==p['intent'] and v.get('bindings',empty_bindings())==empty_bindings()))
 

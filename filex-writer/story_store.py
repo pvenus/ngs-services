@@ -2,7 +2,7 @@
 import hashlib
 import json
 import os
-from story_contract import LIMIT,MARKDOWN_LIMIT,OFFICIAL,exact,match,revision,state,markdown_state,wire
+from story_contract import LIMIT,MARKDOWN_LIMIT,OFFICIAL,exact,match,revision,state,markdown_state,markdown_filename,character_link,wire
 from server import Conflict
 from types import SimpleNamespace
 from single_target_delete import PinnedDeleteRejected,SingleTargetDelete,validate_target
@@ -72,8 +72,10 @@ def canonical_read(store,path,maximum):
 def read(store,path,aid,is_character=False):
     record=canonical_read(store,path,LIMIT)
     if type(record)is dict and 'markdownSha256' in record:
-        need(not is_character and markdown_state(record,stored=True))
-        content=store._read(story_path(store,aid,'story.md'),MARKDOWN_LIMIT)
+        need(markdown_state(record,stored=True) and ('character' in record)==is_character)
+        adjacent=path.with_name(markdown_filename(record))
+        need(not adjacent.is_symlink())
+        content=store._read(adjacent,MARKDOWN_LIMIT)
         need(hashlib.sha256(content).hexdigest()==record['markdownSha256'])
         record={k:v for k,v in record.items() if k!='markdownSha256'}|{'markdown':content.decode('utf-8')}
     need(record is None or state(record) and record['storyId']==aid and ('character' in record)==is_character)
@@ -148,7 +150,8 @@ def finish_pending(store,path,pending,packet,aid,is_character=False):
         current=canonical_read(store,path,LIMIT)
         if current!=metadata:
             require_base(current,v,packet['expected'])
-            source_path=story_path(store,aid,'story.md')
+            source_path=path.with_name(markdown_filename(v))
+            need(not source_path.is_symlink())
             try:previous=store._read(source_path,MARKDOWN_LIMIT)
             except FileNotFoundError:previous=None
             if previous!=raw:store.write(source_path,raw)
@@ -173,8 +176,8 @@ def require_design_bases(store,design,refs):
     def source(pin):
         is_character=pin.get('kind','').startswith('character-')
         row=read_character(store,pin['id']) if is_character else read(store,story_path(store,pin['id'],'metadata.json'),pin['id'])
-        if row is None or row['revision']!=pin['revision'] or row['officialRequestId']!=pin['officialRequestId']:
-            raise Conflict('story source revision changed')
+        if row is None or (not character_link(pin) and (row['revision']!=pin['revision'] or row['officialRequestId']!=pin['officialRequestId'])):
+            raise Conflict('story source revision changed or character link unavailable')
         _,saved=receipt(store,row['storyId'],row['officialRequestId'],row['revision'],is_character)
         need(saved==publication_proof(row))
         return row
@@ -254,7 +257,9 @@ def call(store,operation,packet):
                 head=character_path(store,parent,'overview','metadata.json')
                 if not head.exists():
                     # Promote the verified, byte-identical preexisting overview.
-                    store.write(head,wire(read_character(store,parent))+b'\n')
+                    previous=read_character(store,parent)
+                    need('markdown' not in previous) # Only the truly legacy flat JSON can be promoted here.
+                    store.write(head,wire(previous)+b'\n')
                 alias=character_path(store,'.plan-parents',aid+'.json')
                 prior=canonical_read(store,alias,4096)
                 need(prior is None or prior=={'parentId':parent})
