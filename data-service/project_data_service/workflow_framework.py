@@ -55,8 +55,6 @@ def require_registered_artifact_writer(method,path):
     legacy=('/v1/workflow/animation-scale/publish',
             '/v1/workflow/npc-spritesheet/publish','/v1/workflow/npc-i2v/publish')
     if method!='POST' or not path.startswith('/v1/workflow/'):return
-    if path in tuple('/v1/workflow/assembly-props/'+op for op in ('pin','pinned','reference','reference-check','head','result','source','set')):
-        return require_workflow_entry('workflow_assembly_props')
     if path in LAYER_FILEX_CONTROL_POSTS:
         return require_workflow_entry('workflow_background_layers')
     if path in LEGACY_FILEX_WORKFLOW_POSTS or path in legacy:return

@@ -1,5 +1,4 @@
 import {requestType as adaptiveLayerType, schemaVersion as adaptiveLayerSchema,validateAdaptiveRequest,buildAdaptivePlan} from './adaptive-background-plan.mjs';
-import {assemblyPropTypes,assemblyPropSchemas,validateAssemblyProp,assemblyPropInvalid,assemblyPropUnavailable,buildAssemblyPropWorkflow,assemblyPropId,assemblyPropResultRef} from './prop-assembly-envelope.mjs';
 import {layerCreateType,isRetiredLayerCreation,retiredLayerCreateReason,layerTypes,layerSchemas,layerImageType,layerPublicTypes,layerImageKey,layerUnavailable,layerInvalid,validateLayer,layerManifest,layerHash} from './background-layer-envelope.mjs';
 import {buildSingleLayerWorkflow,backgroundDetailJobs,withPropAtlasUpscale,propAtlasUpscale} from './background-layer-single-workflow-plan.mjs';
 import {coordinateBackgroundLayers} from './background-layer-coordinator.mjs';
@@ -69,14 +68,9 @@ export function checkRow(row,{historical=false}={}){
  const site=exact(row,[...rowKeys,'sourceId','sourceKey'])&&row.sourceId==='space'&&
   typeof row.sourceKey==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(row.sourceKey)&&
   row.officialRequestId==='request.official.'+sha(canonical(['request.official.v1','space',row.projectId,row.sourceKey]));
- ensure((exact(row,rowKeys)||site)&&typeof row.officialRequestId==='string'&&identity.test(row.officialRequestId)&&!(site&&(row.requestType===adaptiveLayerType||assemblyPropTypes.includes(row.requestType)||row.requestType===layerImageType))&&[adaptiveLayerType,...assemblyPropTypes,...layerTypes,redrawType,spriteType,spriteUpscaleType,npcI2vType,'npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,eightType,directionRepairType,audioRequestType,audioEffectType,...ttsTypes,audioDeleteType,fileDeleteType,...npcScaleTypes,fileUpdateType,audioSeparateType,motionFbxType,motion2DRequestType,npcAnimationRegenerateType,npcAnimationGenerateType,propImageType,...allCinematicTypes,...uiAssetTypes,...propTypes,...mapTypes,...assemblyTypes,titleType,...actorTypes,...storyTypes].includes(row.requestType)&&row.projectId==='binari'&&
+ ensure((exact(row,rowKeys)||site)&&typeof row.officialRequestId==='string'&&identity.test(row.officialRequestId)&&!(site&&(row.requestType===adaptiveLayerType||row.requestType===layerImageType))&&[adaptiveLayerType,...layerTypes,redrawType,spriteType,spriteUpscaleType,npcI2vType,'npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,eightType,directionRepairType,audioRequestType,audioEffectType,...ttsTypes,audioDeleteType,fileDeleteType,...npcScaleTypes,fileUpdateType,audioSeparateType,motionFbxType,motion2DRequestType,npcAnimationRegenerateType,npcAnimationGenerateType,propImageType,...allCinematicTypes,...uiAssetTypes,...propTypes,...mapTypes,...assemblyTypes,titleType,...actorTypes,...storyTypes].includes(row.requestType)&&row.projectId==='binari'&&
    row.status==='registered'&&Number.isSafeInteger(row.registeredAt)&&row.registeredAt>=0&&
    typeof row.payloadSha256==='string'&&/^[a-f0-9]{64}$/.test(row.payloadSha256),'WORKFLOW_ROW_INVALID');
- if(assemblyPropTypes.includes(row.requestType)){
-  const body=canonical(validateAssemblyProp(row.requestType,row.payload,row.projectId));
-  ensure(row.schemaVersion===assemblyPropSchemas[row.requestType]&&sha(body)===row.payloadSha256,assemblyPropInvalid);
-  return body;
- }
  if(row.requestType===adaptiveLayerType){
   const body=canonical(validateAdaptiveRequest(row.payload));
   ensure(row.schemaVersion===adaptiveLayerSchema&&sha(body)===row.payloadSha256,'BACKGROUND_ADAPTIVE_REQUEST_INVALID');
@@ -155,7 +149,6 @@ export function buildPlan(row,{pixelPortraits=true,multiDependencies=false,split
 }
 
 function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true,legacyBackgroundBatch=false,historicalV2vGraph=false,historicalPropAtlas=false){
- if(assemblyPropTypes.includes(row.requestType))return {payload,tasks:buildAssemblyPropWorkflow(JSON.parse(payload),row.officialRequestId)};
  if(row.requestType===adaptiveLayerType)return {payload,tasks:buildAdaptivePlan(JSON.parse(payload),row.officialRequestId).tasks};
  if(layerPublicTypes.includes(row.requestType)){
   const p=JSON.parse(payload),images=buildSingleLayerWorkflow(p,row.officialRequestId,'0'.repeat(64),{nearThree:!legacyBackgroundBatch}).tasks;
@@ -589,7 +582,6 @@ function hasExhaustedPortraitGraph(run,readTasks){
  });
 }
 const failurePolicies=new Map([
- ...assemblyPropTypes.map(type=>[type,hasExhaustedPortraitGraph]),
  [layerImageType,hasExhaustedSingleTask],
  [adaptiveLayerType,hasExhaustedPortraitGraph],
  ...layerPublicTypes.map(type=>[type,hasExhaustedPortraitGraph]),
@@ -647,8 +639,7 @@ export class PlannerStore{
  #multiDependencies;
  #backgroundLayerPorts;
  #adaptiveBackgroundResult;
- #assemblyPropPublish;
- constructor(path,{propImageEnabled=false,propGenerateEnabled=false,propGenerateMotionEnabled=false,propAnimationEnabled=propGenerateMotionEnabled,propMutationsEnabled=false,readPropPublication,cinematicEnabled=false,readCinematicPublication,multiDependencies=false,backgroundLayerPorts,assemblyPropPublish,adaptiveBackgroundResult}={}){
+ constructor(path,{propImageEnabled=false,propGenerateEnabled=false,propGenerateMotionEnabled=false,propAnimationEnabled=propGenerateMotionEnabled,propMutationsEnabled=false,readPropPublication,cinematicEnabled=false,readCinematicPublication,multiDependencies=false,backgroundLayerPorts,adaptiveBackgroundResult}={}){
   if(propGenerateEnabled===true&&typeof readPropPublication!=='function')throw Error(propGenerateUnavailable);
   this.#propGenerateEnabled=propGenerateEnabled===true;
   this.#propGenerateMotionEnabled=propGenerateMotionEnabled===true;
@@ -659,7 +650,6 @@ export class PlannerStore{
   this.#cinematicEnabled=cinematicEnabled===true;
   this.#readCinematicPublication=readCinematicPublication;
   this.#multiDependencies=multiDependencies===true;
-  this.#assemblyPropPublish=assemblyPropPublish;
   this.#adaptiveBackgroundResult=typeof adaptiveBackgroundResult==='function'?adaptiveBackgroundResult:null;
   this.#backgroundLayerPorts=backgroundLayerPorts&&['pinParent','readPublication','publishSet'].every(k=>typeof backgroundLayerPorts[k]==='function')?backgroundLayerPorts:null;
   this.db=new DatabaseSync(path);
@@ -679,7 +669,6 @@ export class PlannerStore{
  stage(row){
   const persistedRetired=isRetiredTtsVoice(row)&&this.db.prepare('SELECT 1 FROM workflow_runs WHERE official_request_id=?').get(row.officialRequestId);
   const payload=checkRow(row,{historical:Boolean(persistedRetired)});
-  if(assemblyPropTypes.includes(row.requestType)&&!this.#assemblyPropPublish)throw Error(assemblyPropUnavailable);
   if(row.requestType===adaptiveLayerType&&!this.#adaptiveBackgroundResult)throw Error(layerUnavailable);
   if(layerTypes.includes(row.requestType)&&!this.#backgroundLayerPorts)throw Error(layerUnavailable);
   if(propTypes.includes(row.requestType)){
@@ -759,15 +748,6 @@ export class PlannerStore{
     ORDER BY r.registered_at,r.official_request_id`).all();
    const evidence=this.db.prepare('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT ?');
    for(const row of candidates){
-    if(assemblyPropTypes.includes(row.request_type)){
-     if(!this.#assemblyPropPublish)continue;
-     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,3),byId=new Map(rows.map(t=>[t.task_id,t]));
-     const p=JSON.parse(row.payload),bundle=p.targetId??assemblyPropId(row.official_request_id);
-     if(!plan||rows.length!==2||!plan.tasks.every(t=>exactStoredTask(byId.get(t.id),t)&&
-       byId.get(t.id).result_ref===assemblyPropResultRef(bundle,row.official_request_id,t.input.index,t.input.id)))continue;
-     result.push({official_request_id:row.official_request_id,publication:{family:'assembly-prop',officialRequestId:row.official_request_id,bundleId:bundle,revision:(p.expectedRevision??0)+1}});
-     continue;
-    }
     if(row.request_type===adaptiveLayerType){
      if(!this.#adaptiveBackgroundResult)continue;
      const plan=restoreStoredPlan(row),payload=JSON.parse(row.payload),graph=buildAdaptivePlan(payload,row.official_request_id);
@@ -1026,11 +1006,6 @@ export class PlannerStore{
  }
  async verifyCompletion({publication}){
   if(!publication)return true;
-  if(publication.family==='assembly-prop'){
-   try{const proof=await this.#assemblyPropPublish?.({officialRequestId:publication.officialRequestId});
-    return proof?.ok===true&&proof.bundleId===publication.bundleId&&proof.count===2&&proof.revision===publication.revision;
-   }catch{return false;}
-  }
   if(publication.family===adaptiveLayerType){
    try{
     const p=await this.#adaptiveBackgroundResult?.({officialRequestId:publication.officialRequestId});
@@ -1190,8 +1165,8 @@ export async function pollOnce(store,rs){
       }catch{pollError=true;}
       continue;
      }
-     if([assemblyPropUnavailable,layerUnavailable,cinematicUnavailable,'WORKFLOW_COMBAT_NOT_SUPPORTED',propImageUnavailable,propGenerateUnavailable,propGenerateMotionUnavailable,propMutationUnavailable].includes(e.message)){unsupported++;continue;}
-     if(![assemblyPropInvalid,layerInvalid,ttsInvalid,audioEffectInvalid,cinematicInvalid,propImageInvalid,propGenerateInvalid,'WORKFLOW_ROW_INVALID','WORKFLOW_PAYLOAD_BINDING_CHANGED','WORKFLOW_REPLAY_CHANGED','NGS_TITLE_PAYLOAD_INVALID','NGS_NPC_SPRITESHEET_PAYLOAD_INVALID','NGS_NPC_SPRITESHEET_UPSCALE_PAYLOAD_INVALID','NGS_NPC_SPRITESHEET_UPSCALE_SOURCE_INVALID','NGS_ONE_STOP_PAYLOAD_INVALID','NGS_CONCEPT_CATEGORY_PAYLOAD_INVALID','NGS_NPC_PLANNING_UPDATE_PAYLOAD_INVALID','NGS_NPC_PLANNING_ADD_PAYLOAD_INVALID','NGS_AUDIO_GENERATE_PAYLOAD_INVALID','NGS_AUDIO_DELETE_PAYLOAD_INVALID','NGS_AUDIO_SEPARATE_PAYLOAD_INVALID','NGS_MOTION_PRESET_CONVERT_2D_PAYLOAD_INVALID','NGS_MOTION_PRESET_FBX_INVALID','NGS_NPC_ANIMATION_REGENERATE_PAYLOAD_INVALID'].includes(e.message))throw e;
+     if([layerUnavailable,cinematicUnavailable,'WORKFLOW_COMBAT_NOT_SUPPORTED',propImageUnavailable,propGenerateUnavailable,propGenerateMotionUnavailable,propMutationUnavailable].includes(e.message)){unsupported++;continue;}
+     if(![layerInvalid,ttsInvalid,audioEffectInvalid,cinematicInvalid,propImageInvalid,propGenerateInvalid,'WORKFLOW_ROW_INVALID','WORKFLOW_PAYLOAD_BINDING_CHANGED','WORKFLOW_REPLAY_CHANGED','NGS_TITLE_PAYLOAD_INVALID','NGS_NPC_SPRITESHEET_PAYLOAD_INVALID','NGS_NPC_SPRITESHEET_UPSCALE_PAYLOAD_INVALID','NGS_NPC_SPRITESHEET_UPSCALE_SOURCE_INVALID','NGS_ONE_STOP_PAYLOAD_INVALID','NGS_CONCEPT_CATEGORY_PAYLOAD_INVALID','NGS_NPC_PLANNING_UPDATE_PAYLOAD_INVALID','NGS_NPC_PLANNING_ADD_PAYLOAD_INVALID','NGS_AUDIO_GENERATE_PAYLOAD_INVALID','NGS_AUDIO_DELETE_PAYLOAD_INVALID','NGS_AUDIO_SEPARATE_PAYLOAD_INVALID','NGS_MOTION_PRESET_CONVERT_2D_PAYLOAD_INVALID','NGS_MOTION_PRESET_FBX_INVALID','NGS_NPC_ANIMATION_REGENERATE_PAYLOAD_INVALID'].includes(e.message))throw e;
      invalid++;
     }
    }

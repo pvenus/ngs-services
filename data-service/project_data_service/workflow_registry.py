@@ -40,7 +40,6 @@ def workflows():
     from .workflow_npc_animation_scale import ROUTES as scale_routes,serve as npc_scale
     from .workflow_background_layers import WORKFLOW_ROUTES
     from .workflow_adaptive_background_stage import WORKFLOW_ROUTES as ADAPTIVE_ROUTES
-    from .workflow_assembly_props import WORKFLOW_ROUTES as ASSEMBLY_PROP_ROUTES
     from .workflow_plan_idle import serve as workflow_plan_idle
     from .workflow_portrait_representative import serve as workflow_portrait
     from .workflow_plan_representative import serve as workflow_plan_representative
@@ -96,4 +95,4 @@ def workflows():
         ('direction','direction'),('combat','combat-reference'),('combat_direction','combat-direction')):
         path='/v1/npcs/ownership/workflow-portrait-'+suffix
         legacy.append(((path,path+'/read'),partial(workflow_portrait,mode=mode)))
-    return Registry((*WORKFLOW_ROUTES,*ASSEMBLY_PROP_ROUTES,*ADAPTIVE_ROUTES,*MOTION_FBX_ROUTES),legacy,legacy_allowed=LEGACY_WORKFLOW_PATHS)
+    return Registry((*WORKFLOW_ROUTES,*ADAPTIVE_ROUTES,*MOTION_FBX_ROUTES),legacy,legacy_allowed=LEGACY_WORKFLOW_PATHS)

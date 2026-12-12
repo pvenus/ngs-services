@@ -1,5 +1,4 @@
 import {requestType as adaptiveLayerType, schemaVersion as adaptiveLayerSchema, validateAdaptiveRequest,adaptiveRequestJsonSchema} from '../workflow-planner/adaptive-background-plan.mjs';
-import {assemblyPropTypes,assemblyPropSchemas,validateAssemblyProp,assemblyPropInvalid,assemblyPropUnavailable,buildAssemblyPropWorkflow,assemblyPropId,assemblyPropResultRef} from './prop-assembly-envelope.mjs';
 import {layerTypes,layerSchemas,layerImageType,validateLayer} from './background-layer-envelope.mjs';
 import {storyTypes,storySchemas,validateStory} from './story-contract.mjs';
 import {actorTypes,actorSchemas,validateActor} from './actor-contract.mjs';
@@ -40,7 +39,6 @@ import {cinematicType,cinematicSchema,validateCinematic,cinematicSequenceType,ci
 const fields=['sourceId','requestType','idempotencyKey','payload'];
 const workflowFamilies=new Map([
  [adaptiveLayerType,{schemas:[adaptiveLayerSchema],validate:p=>canonical(validateAdaptiveRequest(p))}],
- ...assemblyPropTypes.map(type=>[type,{schemas:[assemblyPropSchemas[type]],validate:(p,project)=>canonical(validateAssemblyProp(type,p,project))}]),
  ...layerTypes.map(type=>[type,{schemas:[layerSchemas[type]],validate:(p,project)=>canonical(validateLayer(type,p,project))}]),
  ...storyTypes.map((type,i)=>[type,{schemas:[storySchemas[i]],validate:v=>validateStory(v,type)}]),
  ...actorTypes.map((type,i)=>[type,{schemas:[actorSchemas[i]],validate:v=>validateActor(v,type)}]),
@@ -83,7 +81,9 @@ const workflowFamilies=new Map([
 // All SQL fragments derive only from these fixed service constants, never
 // the caller's type, schema or target. Bind every request value separately.
 // Retain existing import rows for history and lifecycle tooling, never for new intake.
-const historiedFamilies=[...workflowFamilies,[uiAssetImportType,{schemas:['ngs.ui-asset-import.v1']}],
+const historiedFamilies=[...workflowFamilies,
+ ['prop.assembly.generate',{schemas:['ngs.prop-assembly-generate.v1']}],
+ ['prop.assembly.revise',{schemas:['ngs.prop-assembly-revise.v1']}],[uiAssetImportType,{schemas:['ngs.ui-asset-import.v1']}],
  ['background.source.generate',{schemas:['ngs.background-source-generate.v1']}]];
 export const workflowScopeSql='('+historiedFamilies.map(([type,{schemas}])=>
  "(request_type='"+type+"' AND schema_version IN ("+schemas.map(schema=>"'"+schema+"'").join(',')+"))").join(' OR ')+')';
@@ -126,5 +126,5 @@ export const validateVerifiedSpaceSubmit=value=>{
  if(type===eightType&&p?.schemaVersion!==sixExpansionSchema||
     type===directionRepairType&&['e','w'].includes(p?.target?.direction))
    throw Error('NGS_NPC_PORTRAIT_SIX_WAY_REQUIRED');
- return validateSubmit(value,'space',type=>type!==adaptiveLayerType&&!assemblyPropTypes.includes(type)&&type!==layerImageType&&!npcScaleTypes.includes(type));
+ return validateSubmit(value,'space',type=>type!==adaptiveLayerType&&type!==layerImageType&&!npcScaleTypes.includes(type));
 };

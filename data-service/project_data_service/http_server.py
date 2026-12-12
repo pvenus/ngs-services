@@ -848,7 +848,7 @@ def serve(storage_root: Path, host: str, port: int):
         from .workflow_cinematic import WorkflowCinematic
         server.workflow_cinematic=WorkflowCinematic(planner)
         from .workflow_background_layers import WorkflowBackgroundLayers
-        from .background_layer_runtime import active_background_layer_runtime,active_assembly_prop_runtime,active_adaptive_background_runtime
+        from .background_layer_runtime import active_background_layer_runtime,active_adaptive_background_runtime
         server.workflow_background_layers=WorkflowBackgroundLayers(planner,app.concept.current,
             activation=lambda:active_background_layer_runtime(planner.path))
         if os.environ.get('PDS_ADAPTIVE_BACKGROUND_WORKFLOW')!='0':
@@ -869,9 +869,6 @@ def serve(storage_root: Path, host: str, port: int):
                 planner,AdaptiveCheckpoints(os.environ.get('PDS_ADAPTIVE_BACKGROUND_STAGE_ROOT',str(planner.path.parent/'adaptive-background-stage'))),
                 activation=adaptive_activation,design=lambda:get_design(app.concept.current()),
                 resolver=adaptive_existing_source,publish=partial(publish_with_filex,lambda:writer('cinematics')))
-        from .workflow_assembly_props import WorkflowAssemblyProps
-        server.workflow_assembly_props=WorkflowAssemblyProps(planner,app.concept.current,
-            activation=lambda:active_assembly_prop_runtime(planner.path))
         from .workflow_npc_i2v import WorkflowNpcI2v
         server.workflow_npc_i2v=WorkflowNpcI2v(planner)
         from .workflow_npc_spritesheet import WorkflowNpcSprite,WorkflowNpcSpriteUpscale

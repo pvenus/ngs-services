@@ -49,9 +49,6 @@ def active_background_layer_runtime(planner_path):
     return (live_marker(planner_path.parent/FILE,'planner') and
             any(live_marker(IMAGE_ROOT/str(slot)/FILE,'image') for slot in range(1,5)) and request_service_live())
 
-def active_assembly_prop_runtime(planner_path):
-    return (live_marker(planner_path.parent/FILE,'planner') and request_service_live() and
-            any(live_marker(IMAGE_ROOT/str(slot)/'prop-assembly-runtime.json','image',schema='ngs.prop-assembly-runtime.v1') for slot in range(1,5)))
 
 def active_adaptive_background_runtime(planner_path):
     schema='ngs.adaptive-background-runtime.v1'
