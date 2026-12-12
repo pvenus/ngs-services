@@ -498,8 +498,11 @@ def call(store,operation,packet):
                     raise Conflict('story background not published')
                 try:raw=store._read(store.layout_path(f'{BASE}/{bid}/source.json'),64*1024)
                 except FileNotFoundError as exc:raise Conflict('story background not published') from exc
-                if hashlib.sha256(raw).hexdigest()!=entry.get('sha256') or json.loads(raw).get('id')!=bid:
+                background=json.loads(raw)
+                if hashlib.sha256(raw).hexdigest()!=entry.get('sha256') or background.get('id')!=bid:
                     raise Conflict('story background publication does not match')
+                if background.get('depthGroup') or background.get('reference'):
+                    raise Conflict('story background references must select a main background')
         if is_character:
             need(current is None or current['character']['kind']==v['character']['kind'])
             if v['character']['kind']=='plan':

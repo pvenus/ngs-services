@@ -529,6 +529,18 @@ s.close();"""
         with self.assertRaises(CinematicConflict):
             service.operate('publish',{'claim':missing,'content':{}})
         self.assertTrue(all((layers/BASE/bid/'source.json').exists() for bid in ids))
+        derived='background.layers.'+'4'*64
+        target=layers/BASE/derived/'source.json';target.parent.mkdir(parents=True)
+        derived_bytes=wire({'id':derived,'depthGroup':'regenerate-three','reference':{'bundleId':ids[0]}})
+        target.write_bytes(derived_bytes)
+        entries[derived]={'sha256':sha256(derived_bytes).hexdigest()}
+        catalog.write_bytes(wire({'schemaVersion':CATALOG_SCHEMA,'itemIds':[ *ids, derived ],'entries':entries}))
+        variant=stage('2',{**update,'expectedRevision':8,'expectedOfficialRequestId':OID('9'),
+                         'backgroundReferences':[ids[2],derived]},'story.update')
+        with self.assertRaises(CinematicConflict):
+            service.operate('publish',{'claim':variant,'content':{}})
+        self.assertEqual(json.loads(head.read_text())['backgroundReferences'],[ids[2]])
+
 
     def test_chapter_single_source_and_regeneration(self):
         from hashlib import sha256
