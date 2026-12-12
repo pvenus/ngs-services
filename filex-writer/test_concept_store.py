@@ -48,3 +48,54 @@ class ScopedConcurrency(unittest.TestCase):
    self.assertEqual(store.snapshot()['documents']['metadata.json']['revision'],3)
    self.assertEqual({p.name for p in (root/'.locks').iterdir()},{'character.lock','expression.lock','meta.lock'})
    self.assertFalse((root/'.versions').exists())
+
+class ConceptItemSidecars(unittest.TestCase):
+ def test_split_migration_preserves_snapshot_bytes_and_independent_revisions(self):
+  from unittest.mock import patch
+  import sys
+  import json
+  from concept_markdown import encoded,sha
+  with patch.object(sys,'path',[str(Path(__file__).resolve().parents[1]/'tools'),*sys.path]):
+   from migrate_concept_item_metadata import convert
+  with tempfile.TemporaryDirectory() as directory:
+   base=Path(directory).resolve();root=base/'concept';root.mkdir(mode=0o700)
+   store=ConceptStore(root)
+   docs={'story':'# 줄거리\n\n공백 유지.\n','expression':'# 미술\n\n시각 규칙.\n'}
+   rows={}
+   for i,(cid,body) in enumerate(docs.items(),1):
+    store.write(store.md_path(cid),body.encode())
+    rows[cid]={'title':cid,'mode':'authored','sha256':sha(body.encode()),'priority':i}
+   catalog={'revision':123,'savedAt':'then','sectionIds':list(docs),'document':{},'_markdownSections':rows}
+   index=root/'meta'/'content.json';store.write(index,encoded(catalog))
+   store.write(root/'.versions'/'fixture'/'record.json',b'{}')
+   old=store.snapshot()
+   self.assertFalse(convert(root,base/'backup')['applied'])
+   self.assertFalse((root/'story'/'metadata.json').exists())
+   self.assertTrue(convert(root,base/'backup',True)['applied'])
+   new=store.snapshot()
+   self.assertEqual(new,old)
+   self.assertEqual(convert(root,base/'backup'),{'alreadyApplied':True,'items':2})
+   physical=json.loads(index.read_bytes())
+   self.assertNotIn('_markdownSections',physical)
+   self.assertEqual(physical['revision'],123)
+   before=index.read_bytes()
+   body=docs['story']
+   for cid in docs:
+    self.assertEqual(store.md_path(cid).read_bytes(),docs[cid].encode())
+    self.assertEqual(store.read_item_metadata(cid)['revision'],123)
+   self.assertEqual((root/'.versions'/'fixture'/'record.json').read_bytes(),b'{}')
+   req='workflow.task.'+'a'*64
+   p=dict(requestId=req,inputHash='b'*64,operation='update',categoryId='story',
+    sourceVersion=new['sourceVersion'],metadata={'savedAt':'now'},content=body+'추가\n',backup=None,
+    expectedSourceSha256=sha(body.encode()))
+   first=store.markdown_commit(p)
+   self.assertEqual(store.markdown_commit(p),first)
+   self.assertEqual(index.read_bytes(),before)
+   self.assertEqual(store.read_item_metadata('expression')['revision'],123)
+   self.assertEqual(store.read_item_metadata('story')['revision'],124)
+   self.assertEqual(store.read_item_metadata('story')['lastRequestId'],req)
+   self.assertEqual(store.markdown_current('story')['source'],p['content'])
+   self.assertEqual(store.get(CONCEPT_PREFIX+'story/metadata.json'),encoded(store.read_item_metadata('story')))
+   with self.assertRaises(Conflict):store.markdown_commit({**p,'requestId':'workflow.task.'+'c'*64})
+   store.item_metadata_path('story').unlink()
+   with self.assertRaises(FileNotFoundError):store.snapshot()

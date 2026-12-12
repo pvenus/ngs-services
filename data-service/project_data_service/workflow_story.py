@@ -1,7 +1,7 @@
 """PDS-owned Story publication, tied to the exact planned document claim."""
 import hashlib
 from .story_contract import PATH,CAP,WRITER,TASK,REQUEST,MAP,STATE,OFFICIAL,LIMIT,NPC,exact,match,request,state,script,markdown,legacy_main_markdown,legacy_character_markdown,link_references,empty_bindings,result_ref,request_identity,character_parent
-from .filex_read import FilexRead, STORY_GUIDE_BODY, STORY_GUIDE_ID, TTS_GUIDE_INDEX, STORY_NPC_ROOT, STORY_NPC_INDEX, digest
+from .filex_read import FilexRead, STORY_GUIDE_BODY, STORY_GUIDE_ID, TTS_GUIDE_INDEX, STORY_NPC_ROOT, STORY_NPC_INDEX, concept_guide_marker, digest
 from .filex_writer_binding import writer as connect
 from .workflow_cinematic import WorkflowCinematic,CinematicConflict,need,serve as serve_workflow
 from .workflow_cinematic_sequence import exact_claim,strict_json
@@ -34,7 +34,7 @@ class WorkflowStory(WorkflowCinematic):
         with self.source_reader() as source:
             index=strict_json(source.get(TTS_GUIDE_INDEX,256*1024))
             try:
-                summary=index['_markdownSections'][STORY_GUIDE_ID]
+                summary=concept_guide_marker(source,index,STORY_GUIDE_ID)
                 hierarchy=index['document']['hierarchy']
                 need(STORY_GUIDE_ID in index['sectionIds'] and STORY_GUIDE_ID not in hierarchy['archivedCategoryIds'] and
                      summary.get('mode')=='authored' and summary.get('title')=='스토리 작성 가이드')

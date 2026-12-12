@@ -12,6 +12,15 @@ TTS_GUIDE_INDEX=TTS_GUIDE_ROOT+'meta/content.json'
 TTS_GUIDE_BODY=TTS_GUIDE_ROOT+TTS_GUIDE_ID+'/content.md'
 STORY_GUIDE_ID='category.add.1d5ca97eb9ef44f4a442631af787469b'
 STORY_GUIDE_BODY=TTS_GUIDE_ROOT+STORY_GUIDE_ID+'/content.md'
+CONCEPT_GUIDES_META={cid:TTS_GUIDE_ROOT+cid+'/metadata.json' for cid in (TTS_GUIDE_ID,STORY_GUIDE_ID)}
+
+def concept_guide_marker(reader,index,cid):
+ if '_sectionStorage' not in index:return index['_markdownSections'][cid]
+ require(index['_sectionStorage']=='item-metadata' and '_markdownSections' not in index,'FILEX_CONCEPT_AUTHORITIES')
+ row=json.loads(reader.get(CONCEPT_GUIDES_META[cid],64*1024))
+ require(type(row)is dict and set(row)=={'id','title','mode','sha256','revision','savedAt','lastRequestId'} and row['id']==cid,
+         'FILEX_CONCEPT_GUIDE_METADATA')
+ return row
 STORY_NPC_ROOT='canonical-files/binari/npcs/'
 STORY_NPC_INDEX=STORY_NPC_ROOT+'meta/content.json'
 STORY_NPC_READ=re.compile(re.escape(STORY_NPC_ROOT)+r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}/(?:metadata\.json|planning/[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}(?:\.json|/content\.md))')
@@ -59,7 +68,7 @@ class FilexRead:
   finally:self.token=None;self.jar.clear()
  def get(self,key,limit=None):
   nested_story=re.fullmatch(r'canonical-files/binari/stories/(?:[.]story-parents/request[.]official[.][a-f0-9]{64}[.]json|request[.]official[.][a-f0-9]{64}/(?:story[.]md|overview/(?:metadata[.]json|story[.]md)|chapters/request[.]official[.][a-f0-9]{64}/(?:metadata[.]json|chapter[.]md)|dialogues/request[.]official[.][a-f0-9]{64}/(?:metadata[.]json|dialogue[.]md)))',key)
-  require(nested_story or (key in (TTS_GUIDE_INDEX,TTS_GUIDE_BODY,STORY_GUIDE_BODY,STORY_NPC_INDEX) or STORY_NPC_READ.fullmatch(key) or CINEMATIC_NPC_PORTRAIT.fullmatch(key) or key.startswith((PREFIX,'canonical-files/binari/knowledge/')) or re.fullmatch(r'canonical-files/binari/(?:(?:cinematics/actors|stories)/request\.official\.[a-f0-9]{64}/metadata\.json|tts/request\.official\.[a-f0-9]{64}/(?:metadata\.json|audio\.wav))',key)) and all(re.fullmatch('[A-Za-z0-9][A-Za-z0-9._-]*',p) and p not in ('.','..') for p in key.split('/')),'FILEX_READ_KEY')
+  require(nested_story or (key in (TTS_GUIDE_INDEX,TTS_GUIDE_BODY,STORY_GUIDE_BODY,STORY_NPC_INDEX) or key in CONCEPT_GUIDES_META.values() or STORY_NPC_READ.fullmatch(key) or CINEMATIC_NPC_PORTRAIT.fullmatch(key) or key.startswith((PREFIX,'canonical-files/binari/knowledge/')) or re.fullmatch(r'canonical-files/binari/(?:(?:cinematics/actors|stories)/request\.official\.[a-f0-9]{64}/metadata\.json|tts/request\.official\.[a-f0-9]{64}/(?:metadata\.json|audio\.wav))',key)) and all(re.fullmatch('[A-Za-z0-9][A-Za-z0-9._-]*',p) and p not in ('.','..') for p in key.split('/')),'FILEX_READ_KEY')
   try:return self.call('GET','/api/files/manager?'+urllib.parse.urlencode({'action':'download','path':self.prefix+key}),limit=limit)
   except urllib.error.HTTPError as exc:
    if exc.code==404:raise FileNotFoundError(key) from exc

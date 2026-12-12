@@ -17,6 +17,8 @@ def encoded(v):
 def digest(v):return hashlib.sha256(encoded(v)).hexdigest()
 def sha(b):return hashlib.sha256(b).hexdigest()
 INDEX='_markdownSections'
+ITEM_STORAGE='_sectionStorage'
+ITEM_METADATA='item-metadata'
 RANKS='_sectionOrderAuthoritative'
 LIMIT=1024*1024
 CID=re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}')
@@ -43,16 +45,47 @@ class ConceptMarkdown:
         p=self.path(self.namespace+'metadata.json')
         return json.loads(p.read_bytes()) if p.exists() else {}
 
-    def md_index(self):
-        return self._physical_root_metadata().get(INDEX,{})
+    def item_metadata_path(self,cid):
+        self.md_path(cid)
+        return self.lifecycle_internal(cid+'/metadata.json')
+
+    def read_item_metadata(self,cid):
+        raw=self.item_metadata_path(cid).read_bytes()
+        if len(raw)>64*1024:raise Conflict('concept item metadata too large')
+        v=json.loads(raw)
+        if (type(v)is not dict or set(v)!={'id','title','mode','sha256','revision','savedAt','lastRequestId'} or
+                v['id']!=cid or type(v['title']) is not str or not v['title'].strip() or
+                v['mode'] not in ('authored','structured') or type(v['sha256']) is not str or
+                not re.fullmatch('[a-f0-9]{64}',v['sha256']) or type(v['revision']) is not int or v['revision']<1 or
+                type(v['savedAt']) is not str or v['lastRequestId'] is not None and
+                (type(v['lastRequestId']) is not str or not re.fullmatch(r'workflow[.]task[.][a-f0-9]{64}',v['lastRequestId']))):
+            raise Conflict('invalid concept item metadata')
+        return v
+
+    def md_index(self,root=None):
+        root=self._physical_root_metadata() if root is None else root
+        if ITEM_STORAGE not in root:return root.get(INDEX,{})
+        if root[ITEM_STORAGE]!=ITEM_METADATA or INDEX in root:raise Conflict('duplicate or invalid concept metadata authority')
+        ids=root['sectionIds']
+        if type(ids)is not list or len(ids)!=len(set(ids)):raise Conflict('invalid concept roster')
+        if root.get(RANKS) is not True:raise Conflict('invalid concept roster order authority')
+        return {cid:{**self.read_item_metadata(cid),'priority':i} for i,cid in enumerate(ids,1)}
+
+    def item_metadata_change(self,cid,value):
+        rel=cid+'/metadata.json'
+        raw=encoded({k:v for k,v in value.items() if k!='priority'})
+        existing=self.item_metadata_path(cid)
+        return dict(path=rel,beforeHash=sha(existing.read_bytes()) if existing.exists() else None,
+                    after=raw.decode(),afterHash=sha(raw))
 
     def modern_concept_authority(self):
         root=self._physical_root_metadata()
-        return bool(root.get(INDEX)) or root.get(RANKS) is True
+        return bool(root.get(INDEX)) or root.get(RANKS) is True or ITEM_STORAGE in root
 
-    def md_snapshot_projection(self,documents,read=None):
+    def md_snapshot_projection(self,documents,read=None,*,item_index=None):
         metadata=documents.get('metadata.json',{})
-        idx=metadata.pop(INDEX,{})
+        idx=metadata.pop(INDEX,{}) if item_index is None else item_index
+        metadata.pop(ITEM_STORAGE,None)
         ranked=metadata.pop(RANKS,False)
         if ranked is not False and ranked is not True:raise Conflict('concept rank projection')
         proofs={}
@@ -286,17 +319,23 @@ class ConceptMarkdown:
             journal=self.lifecycle_internal('.concept-markdown.json')
             with self.lock():
                 root=self._physical_root_metadata()
-                idx=root[INDEX]
-                if idx.get(cid)!=current:raise Conflict('concept overwrite index changed')
-                idx[cid]={**current,'sha256':new_hash}
-                # No catalog fields supplied by an overwrite may alter hierarchy or order.
-                root.update(revision=root['revision']+1,savedAt=p['metadata']['savedAt'],
-                            note='Master category workflow update')
-                marker=self.lifecycle_internal('meta/content.json')
-                metadata=encoded(root)
-                changes=[dict(path=cid+'/content.md',beforeHash=expected,staged=staged,afterHash=new_hash),
-                         dict(path='meta/content.json',beforeHash=sha(marker.read_bytes()),
-                              after=metadata.decode(),afterHash=sha(metadata))]
+                idx=self.md_index(root)
+                latest=idx.get(cid)
+                # Roster moves do not stale a content update; only item metadata can.
+                basis=lambda v:{k:x for k,x in (v or {}).items() if k!='priority'}
+                if basis(latest)!=basis(current):raise Conflict('concept overwrite index changed')
+                changes=[dict(path=cid+'/content.md',beforeHash=expected,staged=staged,afterHash=new_hash)]
+                if root.get(ITEM_STORAGE)==ITEM_METADATA:
+                    changes.append(self.item_metadata_change(cid,{**latest,'sha256':new_hash,'revision':latest['revision']+1,
+                                    'savedAt':p['metadata']['savedAt'],'lastRequestId':rid}))
+                else:
+                    idx[cid]={**latest,'sha256':new_hash}
+                    root.update(revision=root['revision']+1,savedAt=p['metadata']['savedAt'],
+                                note='Master category workflow update')
+                    marker=self.lifecycle_internal('meta/content.json')
+                    metadata=encoded(root)
+                    changes.append(dict(path='meta/content.json',beforeHash=sha(marker.read_bytes()),
+                                        after=metadata.decode(),afterHash=sha(metadata)))
                 receipt=dict(requestId=rid,inputHash=h,operation='update',categoryId=cid,
                              status='committed',markdownSha256=new_hash,backupHash=None)
                 self.write(journal,encoded(dict(changes=changes,receipt=receipt,backup=None,
@@ -363,7 +402,9 @@ class ConceptMarkdown:
             if unselected(before_doc)!=unselected(after_doc):raise Conflict('concept markdown unrelated hierarchy')
             if op in ('migrate','update') and (before_ids!=new_ids or before_doc!=after_doc):
                 raise Conflict('concept migration changed metadata')
-            index=self.md_index();current=index.get(cid)
+            physical=self._physical_root_metadata()
+            split=physical.get(ITEM_STORAGE)==ITEM_METADATA
+            index=self.md_index(physical);current=index.get(cid)
             if (current is not None)!=target.is_file():raise Conflict('concept markdown unexpected physical target')
             base='sections/'+cid+'/'
             scoped={k:v for k,v in docs.items() if k.startswith(base)}
@@ -405,7 +446,13 @@ class ConceptMarkdown:
                 elif k!=cid:
                     rel='sections/'+k+'/metadata.json';v=docs[rel]
                     if v['priority']!=i:changes[rel.removeprefix('sections/')]=encoded({**v,'priority':i}).decode()
-            changes['meta/content.json']=encoded({**meta,INDEX:index,**({RANKS:True} if ranked else {})}).decode()
+            if split:
+                if text is not None:
+                    item={'id':cid,'revision':1,'savedAt':meta['savedAt'],'lastRequestId':rid,**index[cid]}
+                    changes[cid+'/metadata.json']=encoded({k:v for k,v in item.items() if k!='priority'}).decode()
+                changes['meta/content.json']=encoded({**meta,ITEM_STORAGE:ITEM_METADATA,RANKS:True}).decode()
+            else:
+                changes['meta/content.json']=encoded({**meta,INDEX:index,**({RANKS:True} if ranked else {})}).decode()
             record=[]
             for rel,body in sorted(changes.items(),key=lambda pair:pair[0]!=cid+'/content.md' or pair[1] is None):
                 disk=self.lifecycle_internal(rel)

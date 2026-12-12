@@ -551,11 +551,11 @@ class AudioResult:
         grouped=[g['id'] for g in hierarchy['groups'] if cid in g['categoryIds']]
         require(root['sectionIds'].count(cid)==1 and grouped==['group.sound'] and cid not in hierarchy.get('archivedCategoryIds',[]))
         archived={x['itemId'] for x in hierarchy.get('archivedItems',[]) if x['categoryId']==cid}
-        marker=root.get('_markdownSections',{}).get(cid)
+        marker=self.store.md_index(root).get(cid)
         base='sections/'+cid+'/'
         md=self.store.md_path(cid)
         if marker is not None:
-            if self.store.path(self.store.namespace+base+'metadata.json').exists():
+            if '_sectionStorage' not in root and self.store.path(self.store.namespace+base+'metadata.json').exists():
                 raise Conflict('audio concept has conflicting authorities')
             raw=bytes_of(md,1024*1024)
             require(sha(raw)==marker['sha256'] and marker['mode'] in ('authored','structured'))

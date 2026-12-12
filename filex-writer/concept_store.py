@@ -11,7 +11,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from server import Store, Conflict
 from concept_lifecycle import ConceptLifecycle
-from concept_markdown import ConceptMarkdown
+from concept_markdown import ConceptMarkdown, ITEM_STORAGE
 
 CONCEPT_PREFIX='canonical-files/binari/concept/'
 CATALOG='meta/content.json'
@@ -115,9 +115,10 @@ class ConceptStore(ConceptMarkdown, ConceptLifecycle, Store):
         items=set(root.get('sectionIds',[]))
         if not root:
             items.update(x.name for x in self.root.iterdir() if x.is_dir() and not x.name.startswith('.') and x.name not in ('meta','sections'))
+        item_index=self.md_index(root) if ITEM_STORAGE in root else None
         for cid in sorted(items):
             self.category_id(cid)
-            if cid in root.get('_markdownSections',{}):
+            if cid in (item_index if item_index is not None else root.get('_markdownSections',{})):
                 fd=os.open(self.md_path(cid),os.O_RDONLY|os.O_NOFOLLOW)
                 stack.callback(os.close,fd)
                 bodies[cid]=fd
@@ -129,13 +130,13 @@ class ConceptStore(ConceptMarkdown, ConceptLifecycle, Store):
                 key='sections/'+path.relative_to(self.root).as_posix()
                 if any(k.startswith('.') for k in path.relative_to(self.root).parts):continue
                 documents[key]=json.loads(self.path(self.namespace+key).read_bytes())
-        return documents,bodies
+        return documents,bodies,item_index
 
-    def finish_snapshot(self,documents,bodies):
+    def finish_snapshot(self,documents,bodies,item_index=None):
         def read(cid):
             with os.fdopen(os.dup(bodies[cid]),'rb') as source:
                 return source.read()
-        md=self.md_snapshot_projection(documents,read)
+        md=self.md_snapshot_projection(documents,read,item_index=item_index)
         hashes={p:digest(v) for p,v in documents.items()}
         return {'sourceVersion':digest(hashes),'manifestHash':digest(hashes),'documents':documents,'hashes':hashes,'hashMode':'canonical-json','markdownSections':md}
 
@@ -154,6 +155,13 @@ class ConceptStore(ConceptMarkdown, ConceptLifecycle, Store):
             relative=key.removeprefix(self.namespace)
             match=re.fullmatch(r'([A-Za-z0-9][A-Za-z0-9._-]{0,127})/content\.md',relative)
             if match:return self.markdown_current(match[1])['source'].encode()
+            item_meta=re.fullmatch(r'([A-Za-z0-9][A-Za-z0-9._-]{0,127})/metadata[.]json',relative)
+            if item_meta:
+                with self.lock():
+                    root=self._physical_root_metadata()
+                    cid=item_meta[1]
+                    if ITEM_STORAGE not in root or cid not in root['sectionIds']:raise FileNotFoundError(key)
+                    return encoded(self.read_item_metadata(cid))
             if relative==CATALOG:
                 with self.lock():
                     return self.lifecycle_internal(CATALOG).read_bytes()

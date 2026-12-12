@@ -105,6 +105,55 @@ class Tests(unittest.TestCase):
         # No fallback to stale JSON after exact Markdown authority is registered.
         (self.data/'expression'/'content.md').write_text('tampered')
         with self.assertRaises(ValueError):self.source.current()
+    def test_independent_item_layout_formal_add_update_remove_archives_both_files(self):
+        from project_data_service.workflow_concept_category import as_markdown
+        from concept_markdown import sha
+        import importlib.util
+        script=Path(__file__).resolve().parents[1]/'tools'/'migrate_concept_item_metadata.py'
+        with patch.object(sys,'path',[str(script.parent),*sys.path]):
+            spec=importlib.util.spec_from_file_location('concept_item_migration',script)
+            tool=importlib.util.module_from_spec(spec);spec.loader.exec_module(tool)
+        meta=self.data/'meta'/'content.json'
+        roster=json.loads(meta.read_bytes())
+        rows={}
+        # Seed an exact analogue of the active Markdown-only pre-migration layout.
+        for i,section in enumerate(self.original['sections'],1):
+            cid=section['id'];body=as_markdown(section)
+            folder=self.data/cid
+            for old in folder.rglob('*.json'):old.unlink()
+            self.writer.write(folder/'content.md',body.encode())
+            rows[cid]={'title':section['title'],'mode':'structured','sha256':sha(body.encode()),'priority':i}
+        self.writer.write(meta,encoded({**roster,'_markdownSections':rows}))
+        baseline=self.source.current()
+        self.assertTrue(tool.convert(self.data,self.data.parent/'backup',True)['applied'])
+        self.assertEqual(self.source.current(),baseline)
+        cid='category.add.'+'9'*32
+        added=self.claim('add',cid,'New independent section','category_generate',group='sample')
+        body='# New independent section\n\n먼저.'
+        self.assertEqual(self.publish(added,'New independent section',body),(200,{'ok':True}))
+        p=self.data/cid/'metadata.json';first=json.loads(p.read_bytes())
+        self.assertEqual((first['id'],first['revision']),(cid,1))
+        old=meta.read_bytes()
+        next_=self.claim('update',cid,'New independent section','category_generate',oid='request.official.'+'a'*64)
+        newer=body+'\n나중.'
+        write=dict(claim=next_,artifact=dict(schemaVersion='workflow.concept-category-markdown.v1',
+                 categoryId=cid,title='New independent section',content=newer,expectedSourceSha256=first['sha256']))
+        self.assertEqual(self.request(write),(200,{'ok':True}))
+        self.assertEqual(meta.read_bytes(),old)
+        self.assertEqual(json.loads(p.read_bytes())['revision'],2)
+        expected=p.read_bytes()
+        self.attach_single_target()
+        delete=self.claim('remove',cid,'New independent section','category_delete',oid='request.official.'+'b'*64)
+        self.assertEqual(self.generic_request(delete)[0],200)
+        self.assertFalse(p.exists())
+        self.assertNotIn(cid,json.loads(meta.read_bytes())['sectionIds'])
+        receipts=list((self.data/'.versions').glob('*/record.json'))
+        self.assertEqual(len(receipts),1)
+        archive=receipts[0].parent/'target'
+        self.assertEqual((archive/'metadata.json').read_bytes(),expected)
+        self.assertEqual((archive/'content.md').read_text(),newer)
+        self.assertEqual(self.generic_request(delete)[0],200)
+
     def test_replace_one_category_scoped_backup_then_add_and_denial(self):
         built=self.original['sections'][0]
         protected=self.claim('remove',built['id'],built['title'],'category_delete',oid='request.official.'+'9'*64)

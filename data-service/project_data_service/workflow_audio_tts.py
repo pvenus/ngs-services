@@ -10,7 +10,7 @@ import sqlite3
 import unicodedata
 
 from .filex_cas_transport import AudioPrewriteRejected
-from .filex_read import TTS_GUIDE_BODY,TTS_GUIDE_ID,TTS_GUIDE_INDEX,canonical,digest
+from .filex_read import TTS_GUIDE_BODY,TTS_GUIDE_ID,TTS_GUIDE_INDEX,canonical,digest,concept_guide_marker
 from .filex_writer_binding import AUDIO_NAMESPACE
 from .workflow_audio import OFFICIAL,SHA,match,need,Rejected
 from .workflow_delete_claim import ClaimDenied
@@ -256,7 +256,7 @@ class AudioTtsDialogue:
         try:
             with self.source_reader() as src:
                 index=json.loads(src.get(TTS_GUIDE_INDEX,256*1024))
-                summary=index['_markdownSections'][TTS_GUIDE_ID]
+                summary=concept_guide_marker(src,index,TTS_GUIDE_ID)
                 hierarchy=index['document']['hierarchy']
                 need(TTS_GUIDE_ID in index['sectionIds'] and TTS_GUIDE_ID not in hierarchy['archivedCategoryIds']
                      and summary.get('mode')=='authored' and summary.get('title')=='TTS 연기 가이드')
