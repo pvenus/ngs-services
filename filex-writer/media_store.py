@@ -1230,9 +1230,10 @@ class CinematicProjectStore(CinematicPlaybackStore):
   require(cinematic_match(oid,CINEMATIC_ID) and folder in ('.source-receipts','.source-abandoned','.archive-receipts','.background-receipts','.background-abandoned'),'cinematic receipt')
   directory=self.root/folder;require(not directory.is_symlink(),'cinematic receipt folder')
   return directory/(oid+'.json')
- def _direction_path(self,m,leaf):
+ def _direction_path(self,m,leaf,*,historical=False):
   from story_store import story_path
-  return story_path(self,'directions',m['officialRequestId'],leaf)
+  path=story_path(self,m['storyOwnerId'],'directions',m['officialRequestId'],leaf)
+  return story_path(self,'directions',m['officialRequestId'],leaf) if historical and not path.exists() else path
  def _source_receipt(self,oid,background=False,*,direction=False):
   old=self._private_result('.background-receipts' if background else '.source-receipts',oid)
   if background:return old
@@ -1245,9 +1246,9 @@ class CinematicProjectStore(CinematicPlaybackStore):
   raw=self._read(receipt,8192);m=source_entry(json.loads(raw),background)
   require(wire(m)==raw and m['officialRequestId']==oid,'source receipt integrity')
   direction='storyDirection' in m
-  p=self._direction_path(m,'source.png') if direction else self._path('backgrounds',m['sha256']+'.png') if background else self._source_path(m['sha256'],'png')
+  p=self._direction_path(m,'source.png',historical=True) if direction else self._path('backgrounds',m['sha256']+'.png') if background else self._source_path(m['sha256'],'png')
   source_image(self._read(p,BACKGROUND_MAX if background else CINEMATIC_MAX),m)
-  public=self._read(self._direction_path(m,'metadata.json') if direction else self._path('backgrounds',m['sha256']+'.json') if background else self._source_path(m['sha256'],'json'),8192)
+  public=self._read(self._direction_path(m,'metadata.json',historical=True) if direction else self._path('backgrounds',m['sha256']+'.json') if background else self._source_path(m['sha256'],'json'),8192)
   alias=source_entry(json.loads(public),background)
   require(wire(alias)==public and all(alias[k]==m[k] for k in ('sha256','bytes','width','height')) and
           (alias==m or not direction and BACKGROUND_VARIANT_SCHEMA not in (alias['schemaVersion'],m['schemaVersion'])),'source alias integrity')
@@ -1293,13 +1294,13 @@ class CinematicProjectStore(CinematicPlaybackStore):
    direction='storyDirection' in m
    if not background and not direction:self._ensure_unretired_source(s)
    if direction:
-    from story_store import read as read_story, story_path
+    from story_store import read_story
     pin=m['storyDirection']
-    chapter=read_story(self,story_path(self,pin['storyId'],'metadata.json'),pin['storyId'])
+    chapter=read_story(self,pin['storyId'])
     require(chapter is not None and chapter['revision']==pin['revision'] and chapter.get('design',{}).get('kind')=='chapter' and
             chapter['design']['story']['id']==m['storyOwnerId'] and
-            pin['beatIds'][0] in {b['id'] for b in chapter['script']['beats']},'story direction chapter changed')
-    owner=read_story(self,story_path(self,m['storyOwnerId'],'metadata.json'),m['storyOwnerId'])
+            pin['beatIds'][0] in ({'chapter-source'} if 'markdown' in chapter else {b['id'] for b in chapter['script']['beats']}),'story direction chapter changed')
+    owner=read_story(self,m['storyOwnerId'])
     require(owner is not None and 'design' not in owner,'story direction owner missing')
    _,fence=self._source_fence(oid,background)
    if p['claimStamp']<=fence:raise Conflict('source claim fenced')

@@ -105,7 +105,7 @@ def link_references(refs):
     return [({'kind':r['kind'],'id':r['id']} if r['kind'].startswith('character-') else r) for r in refs]
 
 def markdown_filename(v):
-    if 'character' not in v:return 'story.md'
+    if 'character' not in v:return v.get('design',{}).get('kind','story')+'.md'
     return 'overview.md' if v['character']['kind']=='overview' else 'plan.md'
 
 def character(v):
@@ -132,8 +132,13 @@ def request(v,kind,*,historical=False):
                 character_links(refs) and all(r['id']!=v['storyId'] for r in refs))
     if type(v)is dict and 'references' in v:
         refs=v['references']
-        return kind!='story.update' and references(refs) and all(r['id']!=v.get('storyId') and (historical or kind!='story.generate' or not r['kind'].startswith('character-')) for r in refs) and len(wire(v))<=44*1024 and request({k:x for k,x in v.items() if k!='references'},kind)
+        return kind!='story.update' and (not isinstance(v.get('design'),dict) or v['design'].get('kind')!='chapter') and references(refs) and all(r['id']!=v.get('storyId') and (historical or kind!='story.generate' or not r['kind'].startswith('character-')) for r in refs) and len(wire(v))<=44*1024 and request({k:x for k,x in v.items() if k!='references'},kind)
     if kind=='story.derive':
+        if type(v)is dict and type(v.get('design'))is dict and v['design'].get('kind')=='chapter' and (not historical or 'cast' not in v):
+            editing='storyId' in v
+            return (exact(v,('schemaVersion','projectId','title','intent','design')+(('storyId','expectedRevision','expectedOfficialRequestId') if editing else ())) and
+                    v['schemaVersion']==MAP[kind] and v['projectId']=='binari' and text(v['title'],100) and text(v['intent'],4000) and design(v['design']) and
+                    (not editing or match(v['storyId'],OFFICIAL) and v['storyId']!=v['design']['story']['id'] and revision(v['expectedRevision'],SAFE_INT-1) and match(v['expectedOfficialRequestId'],OFFICIAL)) and len(wire(v))<=44*1024)
         return exact(v,('schemaVersion','projectId','title','intent','design','cast')) and v['schemaVersion']==MAP[kind] and v['projectId']=='binari' and text(v['title'],100) and text(v['intent'],4000) and design(v['design']) and cast(v['cast']) and (
             (v['design']['kind']=='chapter' or bool(v['cast'])) and len({r['npcId'] for r in v['cast'] if r['npcId'] is not None})==sum(r['npcId'] is not None for r in v['cast'])) and len(wire(v))<=44*1024
     if type(v)is not dict or kind not in REQUEST:return False
@@ -154,12 +159,13 @@ def markdown(v):
 def markdown_state(v,*,stored=False):
     field='markdownSha256' if stored else 'markdown'
     keys=('schemaVersion','projectId','storyId','officialRequestId','revision','title','intent',field)
-    return (exact(v,keys+tuple(k for k in ('references','character') if type(v)is dict and k in v)) and
+    return (exact(v,keys+tuple(k for k in ('references','character','design') if type(v)is dict and k in v)) and
             v['schemaVersion']==STATE and v['projectId']=='binari' and match(v['storyId'],OFFICIAL) and
             match(v['officialRequestId'],OFFICIAL) and revision(v['revision']) and
             (v['revision']!=1 or v['storyId']==v['officialRequestId']) and text(v['title'],100) and text(v['intent'],4000) and
             ('references' not in v or 'character' not in v and stored_references(v['references']) and all(r['id']!=v['storyId'] for r in v['references'])) and
             ('character' not in v or character(v['character'])) and
+            ('design' not in v or design(v['design']) and v['design']['kind']=='chapter' and v['design']['story']['id']!=v['storyId'] and 'character' not in v and 'references' not in v) and
             (match(v[field],HASH) if stored else markdown(v[field])) and len(wire(v))<LIMIT-1)
 
 def legacy_main_markdown(v):
@@ -179,8 +185,9 @@ def state(v):
          revision(v['revision']) and (v['revision']!=1 or v['storyId']==v['officialRequestId'] and v['bindings']==empty_bindings()) and
          ('character' not in v or 'design' not in v and character(v['character'])) and ('references' not in v or (references(v['references']) if 'design' in v or 'character' in v else stored_references(v['references'])) and all(r['id']!=v['storyId'] for r in v['references'])) and ('design' not in v or design(v['design']) and v['design']['story']['id']!=v['storyId']) and text(v['title'],100) and text(v['intent'],4000) and script(v['script']) and bindings(v['bindings'],v['script']) and ('cast' not in v or cast(v['cast']) and {r['id'] for r in v['cast']}<={r['id'] for r in v['script']['roles']}) and len(wire(v))<LIMIT-1)
 
-def result_ref(sid,is_character=False,parent=None):
-    if not is_character:return f"binari/stories/{sid}/metadata.json"
+def result_ref(sid,is_character=False,parent=None,design=None):
+    if not is_character:
+        return 'binari/stories/'+ '/'.join(story_parts(sid,design))
     return f"binari/character-plans/{parent}/plans/{sid}/metadata.json" if parent else f"binari/character-plans/{sid}/overview/metadata.json"
 
 def character_parent(p):
@@ -193,3 +200,84 @@ def request_identity(p,oid):
     is_character=p['schemaVersion']==MAP['character.design']
     editing=is_character and p['action'] in ('regenerate','regenerate-plan')
     return is_character,p['source']['id'] if editing else p.get('storyId',oid),p['source']['revision'] if editing else p.get('expectedRevision',0)
+
+def story_parts(sid,design=None):
+    if design is None:return (sid,'overview','metadata.json')
+    return (design['story']['id'],design['kind']+'s',sid,'metadata.json')
+
+# The Markdown contains the creative text exactly once. Invisible block markers
+# store only stable scene/role identities and byte lengths for lossless readback.
+SCRIPT_MARKER=b'<!-- ngs:story-source -->\n'
+SCRIPT_SOURCE_LIMIT=80*1024
+
+def script_markdown(v):
+    rows=[SCRIPT_MARKER,b'# '+v['title'].encode()+b'\n\n']
+    def entry(kind,ident,role,*parts):
+        pieces=[p.encode() for p in parts]
+        sizes=' '.join(str(len(piece)) for piece in pieces)
+        rows.append(f'<!-- ngs:{kind} {ident} {role} {sizes} -->\n'.encode())
+        rows.extend(piece+b'\n\n' for piece in pieces)
+    for r in v['script']['roles']:entry('role',r['id'],'-',r['label'],r['description'])
+    for b in v['script']['beats']:entry(b['kind'],b['id'],b['roleId'] or '-',b['direction'],b['text'])
+    return b''.join(rows)
+
+def decode_script_markdown(raw,meta):
+    if not raw.startswith(SCRIPT_MARKER) or len(raw)>SCRIPT_SOURCE_LIMIT:raise ValueError('story source format')
+    prefix=SCRIPT_MARKER+b'# '+meta['title'].encode()+b'\n\n'
+    if not raw.startswith(prefix):raise ValueError('story source title')
+    pos=len(prefix);roles=[];beats=[]
+    while pos<len(raw):
+        m=re.match(rb'<!-- ngs:(role|direction|cinematic|dialogue) ([a-z][a-z0-9_-]{0,63}) (-|[a-z][a-z0-9_-]{0,63}) ([0-9]{1,5}) ([0-9]{1,5}) -->\n',raw[pos:])
+        if not m:raise ValueError('story source block')
+        kind,ident,rid=map(bytes.decode,m.groups()[:3])
+        pos+=m.end();parts=[]
+        for n in map(int,m.groups()[3:]):
+            end=pos+n
+            if raw[end:end+2]!=b'\n\n':raise ValueError('story source length')
+            parts.append(raw[pos:end].decode());pos=end+2
+        if kind=='role':roles.append(dict(id=ident,label=parts[0],description=parts[1]))
+        else:beats.append(dict(id=ident,kind=kind,roleId=None if rid=='-' else rid,direction=parts[0],text=parts[1]))
+    return {'roles':roles,'beats':beats}
+
+def restore_story_source(meta,raw):
+    import hashlib
+    if hashlib.sha256(raw).hexdigest()!=meta.get('markdownSha256'):raise ValueError('story source hash')
+    row={k:v for k,v in meta.items() if k!='markdownSha256'}
+    if 'bindings' in row:
+        if 'script' in row or 'markdown' in row:raise ValueError('duplicate story source')
+        row['script']=decode_script_markdown(raw,meta)
+        if script_markdown(row)!=raw:raise ValueError('noncanonical story source')
+    else:
+        if not markdown_state(meta,stored=True):raise ValueError('story source metadata')
+        row['markdown']=raw.decode()
+    if not state(row):raise ValueError('story source state')
+    return row
+
+def read_story_source(fetch,sid,*,with_metadata=False):
+    # Legacy published results remain readable; no legacy write route.
+    base='canonical-files/binari/stories/'
+    def get(path,limit):
+        try:return fetch(base+path,limit)
+        except FileNotFoundError:return None
+    raw=get(sid+'/overview/metadata.json',LIMIT)
+    location=sid+'/overview/'
+    if raw is None:
+        idx=get('.story-parents/'+sid+'.json',4096)
+        if idx is not None:
+            pin=json.loads(idx)
+            if not exact(pin,('parentId','kind')) or not match(pin['parentId'],OFFICIAL) or pin['parentId']==sid or pin['kind'] not in ('chapter','dialogue'):
+                raise ValueError('invalid story parent')
+            location=pin['parentId']+'/'+pin['kind']+'s/'+sid+'/'
+            raw=get(location+'metadata.json',LIMIT)
+    if raw is None:
+        location=sid+'/'
+        raw=get(location+'metadata.json',LIMIT)
+    if raw is None:raise FileNotFoundError(sid)
+    row=json.loads(raw)
+    if 'markdownSha256' in row:
+        content=get(location+markdown_filename(row),SCRIPT_SOURCE_LIMIT)
+        if content is None:raise FileNotFoundError('story Markdown')
+        row=restore_story_source(row,content)
+    if not state(row) or row['storyId']!=sid or 'character' in row:raise ValueError('invalid story source')
+    if location not in (sid+'/', '/'.join(story_parts(sid,row.get('design'))[:-1])+'/'):raise ValueError('invalid story source owner')
+    return (row,raw) if with_metadata else row

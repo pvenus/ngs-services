@@ -5,7 +5,7 @@ import json
 from hashlib import sha256
 from .workflow_save_reservation import optionally_save, save_handoff
 from .filex_read import digest, FilexRead, STORY_NPC_ROOT, STORY_NPC_INDEX
-from .story_contract import NPC, SLUG, revision, state as story_state, LIMIT as STORY_LIMIT
+from .story_contract import read_story_source,NPC, SLUG, revision, state as story_state, LIMIT as STORY_LIMIT
 from .workflow_story import WorkflowStory
 from .workflow_cinematic import (WorkflowCinematic, CinematicConflict, Denied, BAD_TEXT, JS_ENDS, HASH, OFFICIAL, need, keys, match,
                                  serve as serve_cinematic)
@@ -160,7 +160,7 @@ def source_result(m,oid,title,mode=SOURCE,*,parent=None,source=None):
           1<=m['width']<=4096 and 1<=m['height']<=4096 and m['width']*m['height']<=8388608 and
           (not raw_draft or abs(m['width']*9-m['height']*16)<=8 or (m['width'],m['height'])==(1536,1024))))
     if 'storyDirection' in m:
-        return f"binari/stories/directions/{oid}/metadata.json"
+        return f"binari/stories/{m['storyOwnerId']}/directions/{oid}/metadata.json"
     return 'binari/cinematics/'+('backgrounds' if (mode in ALL_PIXEL_MODES) else 'sources')+'/'+m['sha256']+'.json'
 
 
@@ -268,10 +268,11 @@ class WorkflowCinematicProject(WorkflowCinematic):
         if pin is not None:
             try:
                 with self.source_reader() as fs:
-                    data=strict_json(fs.get('canonical-files/binari/stories/'+pin['storyId']+'/metadata.json',STORY_LIMIT))
+                    data=read_story_source(fs.get,pin['storyId'])
                 need(story_state(data) and data['storyId']==pin['storyId'] and data['revision']==pin['revision'])
                 selected=set(pin['beatIds'])
-                beats=[b for b in data['script']['beats'] if not selected or b['id'] in selected]
+                source_beats=data['script']['beats'] if 'script' in data else [{'id':'chapter-source','kind':'direction','roleId':None,'text':'','direction':data['markdown'].strip()}]
+                beats=[b for b in source_beats if not selected or b['id'] in selected]
                 need(not selected or len(beats)==len(selected))
                 story={'title':data['title'],'beats':beats}
                 if data.get('design',{}).get('kind')=='chapter':
@@ -322,7 +323,8 @@ class WorkflowCinematicProject(WorkflowCinematic):
         else:
             expected={**p,**inp};need(self.provider('/result',expected,missing=True)==expected)
             ref=RESULT_ARCHIVE;out={**inp}
-        need(task['result_ref']==ref)
+        need(task['result_ref']==ref or self.mode==SOURCE and out.get('manifest',{}).get('storyDirection') and task['result_ref']==f'binari/stories/directions/{save_id}/metadata.json')
+        ref=task['result_ref']
         return {'ok':True,'resultRef':ref,**out}
     def operate(self,op,p):
         if op=='result':return self.result(p)

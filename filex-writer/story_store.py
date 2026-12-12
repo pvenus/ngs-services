@@ -2,7 +2,7 @@
 import hashlib
 import json
 import os
-from story_contract import LIMIT,MARKDOWN_LIMIT,OFFICIAL,exact,match,revision,state,markdown_state,markdown_filename,character_link,wire
+from story_contract import LIMIT,MARKDOWN_LIMIT,OFFICIAL,exact,match,revision,state,markdown_state,markdown_filename,character_link,wire,story_parts,script_markdown,restore_story_source,SCRIPT_SOURCE_LIMIT
 from server import Conflict
 from types import SimpleNamespace
 from single_target_delete import PinnedDeleteRejected,SingleTargetDelete,validate_target
@@ -21,10 +21,15 @@ def require_no_story_dependents(store,sid):
             pin=head(store,folder)
             if pin and (assembly_revision(store,folder,pin['revision']).get('storyFlow') or {}).get('storyId')==sid:
                 raise PinnedDeleteRejected('story is connected to published assembly')
-    stories=story_path(store)
-    for child in stories.iterdir():
-        if child.name==sid or not match(child.name,OFFICIAL):continue
-        record=read(store,story_path(store,child.name,'metadata.json'),child.name)
+    # Keep descendants safe: moving assets beneath their story must never
+    # turn a single-target deletion into an implicit cascade.
+    for kind in ('chapters','dialogues','directions'):
+        folder=story_path(store,sid,kind)
+        if folder.is_dir() and any(folder.iterdir()):
+            raise PinnedDeleteRejected('story folder contains independently published content')
+    for ident in story_ids(store):
+        if ident==sid:continue
+        record=read_story(store,ident)
         # Dialogue's source pins are generation-time provenance, not live dependencies.
         if record and record.get('design',{}).get('kind')=='dialogue':continue
         if record and (any(ref['id']==sid for ref in record.get('references',[])) or any((ref or {}).get('id')==sid for key,ref in record.get('design',{}).items() if key in ('story','chapter'))):
@@ -42,10 +47,11 @@ def remove_story_folder(store,command):
         try:
             marker=retirement(store,sid);frozen=canonical_read(store,marker,4096)
             need(frozen is None or frozen==command)
-            folder=story_path(store,sid)
+            folder=story_head_path(store,sid).parent
+            if folder.name=='overview':folder=folder.parent
             if folder.exists():
                 need(not story_path(store,'.pending',sid+'.json').exists())
-                row=read(store,story_path(store,sid,'metadata.json'),sid)
+                row=read_story(store,sid)
                 need(row is not None and all(row[k]==v for k,v in pin.items()))
                 _,saved=receipt(store,sid,row['officialRequestId'],row['revision'])
                 need(saved==publication_proof(row))
@@ -72,12 +78,11 @@ def canonical_read(store,path,maximum):
 def read(store,path,aid,is_character=False):
     record=canonical_read(store,path,LIMIT)
     if type(record)is dict and 'markdownSha256' in record:
-        need(markdown_state(record,stored=True) and ('character' in record)==is_character)
+        need(('character' in record)==is_character)
         adjacent=path.with_name(markdown_filename(record))
         need(not adjacent.is_symlink())
-        content=store._read(adjacent,MARKDOWN_LIMIT)
-        need(hashlib.sha256(content).hexdigest()==record['markdownSha256'])
-        record={k:v for k,v in record.items() if k!='markdownSha256'}|{'markdown':content.decode('utf-8')}
+        content=store._read(adjacent,SCRIPT_SOURCE_LIMIT)
+        record=restore_story_source(record,content)
     need(record is None or state(record) and record['storyId']==aid and ('character' in record)==is_character)
     return record
 
@@ -92,6 +97,44 @@ def _project_path(store,root,*segments):
 
 def story_path(store,*segments):
     return _project_path(store,'stories',*segments)
+
+def story_parent_path(store,sid):
+    return story_path(store,'.story-parents',sid+'.json')
+
+def story_head_path(store,sid):
+    alias=canonical_read(store,story_parent_path(store,sid),4096)
+    if alias is not None:
+        need(exact(alias,('parentId','kind')) and match(alias['parentId'],OFFICIAL) and
+             alias['parentId']!=sid and alias['kind'] in ('chapter','dialogue'))
+        path=story_path(store,alias['parentId'],alias['kind']+'s',sid,'metadata.json')
+        if path.exists():return path
+    overview=story_path(store,sid,'overview','metadata.json')
+    if overview.exists():return overview
+    return story_path(store,sid,'metadata.json')
+
+def read_story(store,sid):
+    path=story_head_path(store,sid)
+    row=read(store,path,sid)
+    if row is not None and path.parent.name!=sid or row is not None and path.parent.parent.name in ('chapters','dialogues'):
+        need(path==story_path(store,*story_parts(sid,row.get('design'))))
+    return row
+
+def story_ids(store):
+    for child in story_path(store).iterdir():
+        if match(child.name,OFFICIAL):yield child.name
+    index=story_path(store,'.story-parents')
+    if index.is_dir():
+        for child in index.iterdir():
+            if child.suffix=='.json' and match(child.stem,OFFICIAL):yield child.stem
+
+def story_payload(v):
+    if 'markdown' in v:
+        raw=v['markdown'].encode()
+        meta={k:x for k,x in v.items() if k!='markdown'}
+    else:
+        raw=script_markdown(v)
+        meta={k:x for k,x in v.items() if k!='script'}
+    return raw, meta|{'markdownSha256':hashlib.sha256(raw).hexdigest()}
 
 def character_path(store,*segments):
     return _project_path(store,'character-plans',*segments)
@@ -143,24 +186,16 @@ def finish_pending(store,path,pending,packet,aid,is_character=False):
     """Recover only a previously authorized, durable write; never accept stale CAS."""
     v=packet['state']
     need(packet_ok(packet) and v['storyId']==aid)
-    if 'markdown' in v:
-        raw=v['markdown'].encode('utf-8')
-        metadata={k:x for k,x in v.items() if k!='markdown'}|{'markdownSha256':hashlib.sha256(raw).hexdigest()}
-        # Compare the commit marker, even when the sidecar was already written by an interrupted attempt.
-        current=canonical_read(store,path,LIMIT)
-        if current!=metadata:
-            require_base(current,v,packet['expected'])
-            source_path=path.with_name(markdown_filename(v))
-            need(not source_path.is_symlink())
-            try:previous=store._read(source_path,MARKDOWN_LIMIT)
-            except FileNotFoundError:previous=None
-            if previous!=raw:store.write(source_path,raw)
-            store.write(path,wire(metadata)+b'\n')
-    else:
-        current=read_character(store,aid) if is_character else read(store,path,aid)
-        if current!=v:
-            require_base(current,v,packet['expected'])
-            store.write(path,wire(v)+b'\n')
+    raw,metadata=story_payload(v)
+    current=canonical_read(store,path,LIMIT)
+    if current!=metadata:
+        require_base(current,v,packet['expected'])
+        source_path=path.with_name(markdown_filename(v))
+        need(not source_path.is_symlink())
+        try:previous=store._read(source_path,SCRIPT_SOURCE_LIMIT)
+        except FileNotFoundError:previous=None
+        if previous!=raw:store.write(source_path,raw)
+        store.write(path,wire(metadata)+b'\n')
     need(read(store,path,aid,is_character)==v)
     stored_path,stored=receipt(store,aid,v['officialRequestId'],v['revision'],is_character)
     proof=publication_proof(v)
@@ -175,7 +210,7 @@ def finish_pending(store,path,pending,packet,aid,is_character=False):
 def require_design_bases(store,design,refs):
     def source(pin):
         is_character=pin.get('kind','').startswith('character-')
-        row=read_character(store,pin['id']) if is_character else read(store,story_path(store,pin['id'],'metadata.json'),pin['id'])
+        row=read_character(store,pin['id']) if is_character else read_story(store,pin['id'])
         if row is None or (not character_link(pin) and (row['revision']!=pin['revision'] or row['officialRequestId']!=pin['officialRequestId'])):
             raise Conflict('story source revision changed or character link unavailable')
         _,saved=receipt(store,row['storyId'],row['officialRequestId'],row['revision'],is_character)
@@ -216,7 +251,7 @@ def call(store,operation,packet):
              match(packet['officialRequestId'],OFFICIAL) and revision(packet['revision']))
         aid,oid,n=packet['storyId'],packet['officialRequestId'],packet['revision']
         with store.lock():
-            current=read_character(store,aid) if is_character else read(store,story_path(store,aid,'metadata.json'),aid)
+            current=read_character(store,aid) if is_character else read_story(store,aid)
             _,saved=receipt(store,aid,oid,n,is_character)
             if current is None or saved is None or current['revision']<n:
                 raise FileNotFoundError('story not published')
@@ -231,13 +266,14 @@ def call(store,operation,packet):
     with store.lock():
         if not is_character and retirement(store,aid).exists():raise Conflict('story retired')
         parent=v['character']['base']['id'] if is_character and v['character']['kind']=='plan' else None
-        path=(character_path(store,parent,'plans',aid,'metadata.json') if parent else character_path(store,aid,'overview','metadata.json')) if is_character else story_path(store,aid,'metadata.json')
+        path=(character_path(store,parent,'plans',aid,'metadata.json') if parent else character_path(store,aid,'overview','metadata.json')) if is_character else story_path(store,*story_parts(aid,v.get('design')))
         pending=character_path(store,'.pending',aid+'.json') if is_character else story_path(store,'.pending',aid+'.json')
         journal=canonical_read(store,pending,LIMIT+1024)
         if journal is not None:
             need(packet_ok(journal))
             finish_pending(store,path,pending,journal,aid,is_character)
-        current=read_character(store,aid) if is_character else read(store,path,aid)
+        current=read_character(store,aid) if is_character else read_story(store,aid)
+        if not is_character and current is not None and not path.exists():raise Conflict('story storage migration required')
         _,saved=receipt(store,aid,oid,n,is_character)
         if saved is not None:
             # There is only one full Story file. Replays for a superseded
@@ -273,5 +309,11 @@ def call(store,operation,packet):
             from workflow_audio_store import require_published_tts
             for pin in v['bindings']['tts']:
                 require_published_tts(store.root.parent/'tts',pin['voiceId'],pin['sha256'])
+        if v.get('design'):
+            alias=story_parent_path(store,aid)
+            binding={'parentId':v['design']['story']['id'],'kind':v['design']['kind']}
+            prior=canonical_read(store,alias,4096)
+            need(prior is None or prior==binding)
+            if prior is None:store.write(alias,wire(binding)+b'\n')
         store.write(pending,wire(packet)+b'\n')
         return finish_pending(store,path,pending,packet,aid,is_character)

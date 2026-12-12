@@ -872,9 +872,9 @@ export class PlannerStore{
      const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,2);
      if(!plan||rows.length!==1||!exactStoredTask(rows[0],plan.tasks[0]))continue;
      const input=plan.tasks[0].input,isCharacter=row.request_type==='character.design',id=storyRequestId(input,row.official_request_id);
-     const expectedRef=storyRef(id,isCharacter,storyCharacterParent(input));
+     const expectedRef=storyRef(id,isCharacter,storyCharacterParent(input),input.design);
      const resultRef=rows[0].result_ref;
-     if(resultRef===expectedRef||isCharacter&&resultRef==='binari/cinematics/character-designs/'+id+'/metadata.json')result.push({official_request_id:row.official_request_id,
+     if(resultRef===expectedRef||isCharacter&&resultRef==='binari/cinematics/character-designs/'+id+'/metadata.json'||!isCharacter&&[`binari/stories/${id}/metadata.json`,`binari/cinematics/stories/${id}/metadata.json`].includes(resultRef))result.push({official_request_id:row.official_request_id,
       publication:{family:row.request_type,officialRequestId:row.official_request_id,resultRef}});
      continue;
     }

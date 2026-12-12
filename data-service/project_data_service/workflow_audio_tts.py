@@ -204,7 +204,7 @@ class AudioTtsDialogue:
     def source(self,claim,*,asset=False):
         from hashlib import sha256
         from .actor_contract import state as valid_actor
-        from .story_contract import state as valid_story
+        from .story_contract import read_story_source,state as valid_story
         p=self.selected(claim)
         aid,vid=p['actorId'],p['voice']['id']
         direct=p.get('mode')=='direct'
@@ -219,8 +219,7 @@ class AudioTtsDialogue:
                     title=actor['settings']['name']+' · 직접 입력 대사'
                 else:
                     sid=p['story']['id']
-                    story_raw=src.get('canonical-files/binari/stories/'+sid+'/metadata.json',128*1024)
-                    story=json.loads(story_raw)
+                    story,story_raw=read_story_source(src.get,sid,with_metadata=True)
                     need(valid_story(story) and story['storyId']==sid and sha256(story_raw).hexdigest()==p['story']['sha256'])
                     lines=[line for line in story['script']['beats'] if line['id']==p['lineId'] and line['kind']=='dialogue']
                     need(len(lines)==1);line=lines[0]

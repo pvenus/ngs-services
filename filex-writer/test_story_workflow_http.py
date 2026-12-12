@@ -95,7 +95,7 @@ console.log(JSON.stringify(result));"""
         # Preserve readback and binding tests for a preexisting playable document.
         from media_store import CinematicProjectStore
         from story_store import call as canonical_storage
-        ref=f'binari/stories/{OID("a")}/metadata.json'
+        ref=f'binari/stories/{OID("a")}/overview/metadata.json'
         empty={'actors':[],'cinematics':[],'tts':[]}
         record={'schemaVersion':'ngs.story-metadata.v1','projectId':'binari','storyId':OID('a'),
                 'officialRequestId':OID('a'),'revision':1,'title':create['title'],'intent':create['intent'],'bindings':empty,**notes}
@@ -105,20 +105,22 @@ console.log(JSON.stringify(result));"""
         published={'ok':True,'resultRef':ref}
         self.assertEqual(call(PATH+'/result',{'officialRequestId':OID('a')}),published)
         self.call('/v1/scopes/ui/workflow/stories','media',{},status=404)
-        f=self.data/'stories'/OID('a')/'metadata.json'
+        f=self.data/'stories'/OID('a')/'overview'/'metadata.json'
+        from story_store import read_story
+        load_main=lambda:read_story(CinematicProjectStore(self.data/'cinematics'),OID('a'))
         main_pin={'id':OID('a'),'revision':1,'officialRequestId':OID('a')}
         role={'id':'guide','label':'서진','description':'길잡이','npcId':'npc.seojin'}
         chapter_payload={'schemaVersion':'ngs.story-derive','projectId':'binari','title':'챕터 하나','intent':'앞뒤 연결',
-                         'design':{'kind':'chapter','story':main_pin,'chapter':None},'cast':[role]}
+                         'design':{'kind':'chapter','story':main_pin,'chapter':None}}
         chap=stage('chapter-one',chapter_payload,'story.derive')
-        chapter_script={'roles':script['roles'],'beats':[script['beats'][1]]}
+        chapter_md='# 챕터 하나\n\n서진이 마을을 바라본다.'
         from project_data_service.story_contract import legacy_main_markdown
         self.assertEqual(call(PATH+'/context',{'claim':chap})['mainStory']['markdown'],legacy_main_markdown(record))
-        chapter_result=call(PATH,{'claim':chap,'content':{'script':chapter_script}})
+        chapter_result=call(PATH,{'claim':chap,'content':{'markdown':chapter_md}})
         self.assertEqual(call(PATH+'/result',{'officialRequestId':unique('chapter-one')}),chapter_result)
         chapter_pin={'id':unique('chapter-one'),'revision':1,'officialRequestId':unique('chapter-one')}
         ordered=[{**chapter_pin,'kind':'chapter'},{**main_pin,'kind':'story'}]
-        dialogue_payload={**chapter_payload,'title':'대사 하나','design':{'kind':'dialogue','story':main_pin,'chapter':chapter_pin},'references':ordered}
+        dialogue_payload={**chapter_payload,'cast':[role],'title':'대사 하나','design':{'kind':'dialogue','story':main_pin,'chapter':chapter_pin},'references':ordered}
         dialogue_script={'roles':script['roles'],'beats':[script['beats'][0]]}
         dclaim=stage('dialogue-one',dialogue_payload,'story.derive',claim=not worker_root)
         if worker_root:
@@ -135,7 +137,7 @@ console.log(JSON.stringify(result));"""
             self.assertEqual([x['kind'] for x in ctx['continuity']],['chapter','story'])
             self.assertEqual(ctx['npcs'][0]['overview'],'위험 앞에서도 딸을 먼저 생각한다.')
             call(PATH,{'claim':dclaim,'content':{'script':dialogue_script}})
-        child=f.parent.parent/unique('dialogue-one')/'metadata.json'
+        child=f.parent.parent/'dialogues'/unique('dialogue-one')/'metadata.json'
         self.assertEqual(json.loads(child.read_bytes())['references'],ordered)
         revised={**script,'beats':[dict(script['beats'][0],text='이 길을 따라오세요.'),script['beats'][1]]}
         from base64 import b64encode
@@ -179,13 +181,13 @@ console.log(JSON.stringify(result));"""
                 'expectedOfficialRequestId':OID('a'),'script':revised,'bindings':bindings}
         next_=stage('b',update,'story.update')
         call(PATH,{'claim':next_,'content':notes},403)
-        self.assertEqual(json.loads(f.read_bytes()),record)
+        self.assertEqual(load_main(),record)
         for idx,changed in [('6',{**bindings,'actors':[dict(bindings['actors'][0],actorId=OID('5'))]}),
                             ('7',{**bindings,'cinematics':[dict(bindings['cinematics'][0],cinematicId=OID('5'))]}),
                             ('8',{**bindings,'tts':[dict(bindings['tts'][0],sha256='6'*64)]})]:
             bad=stage(idx,{**update,'bindings':changed},'story.update')
             call(PATH,{'claim':bad,'content':{'script':revised}},409)
-            self.assertEqual(json.loads(f.read_bytes()),record)
+            self.assertEqual(load_main(),record)
         for idx,changes in [('2',{'bindings':{**bindings,'tts':[dict(bindings['tts'][0],voiceId=OID('9'),sha256=voice_info['sha256'])]}}),
                             ('3',{'script':{**revised,'beats':[dict(revised['beats'][0],text='저쪽입니다.'),revised['beats'][1]]}}),
                             ('4',{'script':{**revised,'beats':[dict(revised['beats'][0],direction='다급하게'),revised['beats'][1]]}}),
@@ -193,10 +195,10 @@ console.log(JSON.stringify(result));"""
             bad_update={**update,**changes}
             claim=stage(idx,bad_update,'story.update')
             call(PATH,{'claim':claim,'content':{'script':bad_update['script']}},409)
-            self.assertEqual(json.loads(f.read_bytes()),record)
+            self.assertEqual(load_main(),record)
         next_=stage('c',update,'story.update')
         self.assertEqual(call(PATH,{'claim':next_,'content':{'script':revised}}),published)
-        current=json.loads(f.read_bytes())
+        current=load_main()
         self.assertEqual(current,{**record,'revision':2,'officialRequestId':OID('c'),'script':revised,'bindings':bindings})
         self.assertEqual(call(PATH+'/result',{'officialRequestId':OID('c')}),published)
         self.assertEqual(call(PATH+'/result',{'officialRequestId':OID('a')}),published)
@@ -213,7 +215,7 @@ s.close();"""
         self.assertEqual(sorted(settled),sorted([[i,True] for i in [OID('a'),OID('c'),unique('chapter-one'),unique('dialogue-one')]]))
         stale=stage('d',update,'story.update')
         call(PATH,{'claim':stale,'content':{'script':revised}},409)
-        self.assertEqual(json.loads(f.read_bytes()),current)
+        self.assertEqual(load_main(),current)
         new_cast=[{'id':'guide','label':'서진','description':'먼저 위험을 살핀다.','npcId':'npc.seojin'}]
         request={'schemaVersion':'ngs.story-revise.v1','projectId':'binari','storyId':OID('a'),'expectedRevision':2,
                  'expectedOfficialRequestId':OID('c'),'instructions':'더 짧고 무거운 말투로 바꾼다.','cast':new_cast}
@@ -224,8 +226,8 @@ s.close();"""
         self.assertIn('딸을 먼저',ctx['npcs'][0]['overview'])
         # Bound playable content cannot be silently changed into a planning document.
         call(PATH,{'claim':claim,'content':{'markdown':'# 교체\n'}},403)
-        self.assertEqual(json.loads(f.read_bytes()),current)
-        self.assertEqual(list(f.parent.iterdir()),[f])
+        self.assertEqual(load_main(),current)
+        self.assertEqual(set(f.parent.iterdir()),{f,f.with_name('story.md')})
         mk={'schemaVersion':'ngs.character-design','projectId':'binari','action':'generate','title':'서진',
             'intent':'아버지이자 무당인 주인공.','source':None,'sourceNpcId':'npc.seojin'}
         subj='# 서진\n\n## 성격\n필요한 말만 한다.\n'
@@ -291,7 +293,7 @@ s.close();"""
             self.assertEqual(out['state'],'completed',out)
         else:
             call(PATH,{'claim':attach,'content':{}})
-        attached=json.loads((self.data/'stories'/parent_id/'metadata.json').read_bytes())
+        attached=json.loads((self.data/'stories'/parent_id/'overview'/'metadata.json').read_bytes())
         self.assertEqual((attached['references'],attached['revision']),([previous,*links],2))
         self.assertTrue(call(PATH+'/result',{'officialRequestId':unique('attach-global-cast')})['ok'])
         future={'schemaVersion':'ngs.story-revise.v1','projectId':'binari','storyId':parent_id,
@@ -303,9 +305,9 @@ s.close();"""
         clear=stage('clear-global-cast',{**patch,'expectedRevision':2,'expectedOfficialRequestId':unique('attach-global-cast'),
                     'characterReferences':[]},'story.update')
         call(PATH,{'claim':clear,'content':{}})
-        detached=json.loads((self.data/'stories'/parent_id/'metadata.json').read_bytes())
+        detached=json.loads((self.data/'stories'/parent_id/'overview'/'metadata.json').read_bytes())
         self.assertEqual((detached['references'],detached['revision']),([previous],3))
-        self.assertEqual((self.data/'stories'/parent_id/'story.md').read_text(),text)
+        self.assertEqual((self.data/'stories'/parent_id/'overview'/'story.md').read_text(),text)
         # The plan keeps the old overview as creation provenance even after that overview is regenerated.
         plan_id=unique('plan-a');plan_dir=char_dir/overview_id/'plans'/plan_id
         before=json.loads((plan_dir/'metadata.json').read_bytes());overview_bytes=head.read_bytes()
@@ -347,7 +349,7 @@ s.close();"""
         from story_store import call as storage
         from media_store import CinematicProjectStore
         root=self.data/'cinematics';s=CinematicProjectStore(root)
-        sid=OID('a');head=self.data/'stories'/sid/'metadata.json';pending=self.data/'stories'/'.pending'/(sid+'.json')
+        sid=OID('a');head=self.data/'stories'/sid/'overview'/'metadata.json';pending=self.data/'stories'/'.pending'/(sid+'.json')
         script={'roles':[],'beats':[{'id':'opening','kind':'direction','roleId':None,'text':'','direction':'문을 연다.'}]}
         record={'schemaVersion':'ngs.story-metadata.v1','projectId':'binari','storyId':sid,'officialRequestId':sid,
                 'revision':1,'title':'첫 장면','intent':'길 안내','script':script,
@@ -373,7 +375,7 @@ s.close();"""
         from media_store import CinematicProjectStore
         s=CinematicProjectStore(self.data/'cinematics')
         sid=OID('b')
-        folder=self.data/'stories'/sid
+        folder=self.data/'stories'/sid/'overview'
         path=folder/'story.md';head=folder/'metadata.json'
         md='# 첫 장면\n\n## 등장인물\n명선이 문을 연다.\n'
         record={'schemaVersion':'ngs.story-metadata.v1','projectId':'binari','storyId':sid,'officialRequestId':sid,
@@ -410,7 +412,7 @@ s.close();"""
                 'tokenFile':str(self.secret/'media'/'writer_token'),'writerScope':'cinematics'})
         service=WorkflowStory(planner,writer_factory=writer)
         raw='# 초안\n\n## 등장인물\n명선\n'
-        head=self.data/'stories'/OID('a')/'metadata.json'
+        head=self.data/'stories'/OID('a')/'overview'/'metadata.json'
         source=head.with_name('story.md')
         service.operate('publish',{'claim':claim,'content':{'markdown':raw}})
         self.assertEqual(source.read_bytes(),raw.encode())
@@ -429,7 +431,56 @@ s.close();"""
         self.assertEqual(source.read_bytes(),updated.encode())
         self.assertEqual(source.stat().st_mtime_ns,stat.st_mtime_ns)
         self.assertEqual(json.loads(head.read_text())['revision'],3)
-        self.assertEqual(service.operate('result',{'officialRequestId':OID('c')})['resultRef'],f"binari/stories/{OID('a')}/metadata.json")
+        self.assertEqual(service.operate('result',{'officialRequestId':OID('c')})['resultRef'],f"binari/stories/{OID('a')}/overview/metadata.json")
+
+    def test_chapter_single_source_and_regeneration(self):
+        from hashlib import sha256
+        from project_data_service.workflow_cinematic import CinematicConflict
+        db=self.root/'chapter-planner.sqlite'
+        def stage(mark,p,kind='story.derive'):
+            return json.loads(subprocess.check_output(['node','--input-type=module','-e',SCRIPT,str(db),OID(mark),
+                json.dumps(p),kind,'1'],cwd=REPO))
+        main={'schemaVersion':'ngs.story-generate.v1','projectId':'binari','title':'명선 오프닝','intent':'한 세대의 숙명'}
+        claim=stage('a',main,'story.generate')
+        db.chmod(0o600);st=db.stat()
+        def writer():
+            return FilexCASTransport({'schemaVersion':'pds-filex-cas.v1','projectId':'binari','enabled':True,'endpoint':self.origin,
+                'tokenFile':str(self.secret/'media'/'writer_token'),'writerScope':'cinematics'})
+        service=WorkflowStory(PrivatePlannerClaim(str(db),st.st_dev,st.st_ino),writer_factory=writer)
+        story='# 명선 오프닝\n\n굿판에 선 명선.\n'
+        service.operate('publish',{'claim':claim,'content':{'markdown':story}})
+        pp={'id':OID('a'),'revision':1,'officialRequestId':OID('a')}
+        chapter={**main,'schemaVersion':'ngs.story-derive','title':'아이를 받던 새벽','intent':'태항아리의 역할',
+                 'design':{'kind':'chapter','story':pp,'chapter':None}}
+        first=stage('b',chapter)
+        self.assertEqual(service.operate('context',{'claim':first}),
+                         {'mainStory':{'title':main['title'],'markdown':story},'priorMarkdown':None})
+        text='# 아이를 받던 새벽\n\n## 필수 프랍\n태항아리는 기억을 여는 매개다.\n'
+        service.operate('publish',{'claim':first,'content':{'markdown':text}})
+        folder=self.data/'stories'/OID('a')/'chapters'/OID('b')
+        source=folder/'chapter.md'; meta=folder/'metadata.json'
+        self.assertEqual(source.read_bytes(),text.encode())
+        pin={'storyId':OID('b'),'expectedRevision':1,'expectedOfficialRequestId':OID('b')}
+        revision={**chapter,**pin,'intent':'기억의 시작을 더 명확하게'}
+        second=stage('c',revision)
+        self.assertEqual(service.operate('context',{'claim':second})['priorMarkdown'],text)
+        new=text.replace('매개다','유일한 매개다')
+        ack=service.operate('publish',{'claim':second,'content':{'markdown':new}})
+        self.assertEqual(source.read_bytes(),new.encode())
+        self.assertEqual(sorted(p.name for p in folder.iterdir()),['chapter.md','metadata.json'])
+        stored=json.loads(meta.read_text())
+        self.assertEqual((stored['storyId'],stored['revision'],stored['officialRequestId']), (OID('b'),2,OID('c')))
+        self.assertEqual(stored['markdownSha256'],sha256(new.encode()).hexdigest())
+        self.assertFalse({'script','markdown','bindings','cast','references'}&stored.keys())
+        self.assertEqual(service.operate('result',{'officialRequestId':OID('c')}),ack)
+        alternative=stage('e',{**chapter,'intent':'같은 제목의 별도 콘셉트'})
+        service.operate('publish',{'claim':alternative,'content':{'markdown':text}})
+        self.assertEqual((folder.parent/OID('e')/'chapter.md').read_bytes(),text.encode())
+        self.assertEqual(source.read_bytes(),new.encode())
+        stale=stage('d',revision)
+        with self.assertRaises(CinematicConflict):
+            service.operate('context',{'claim':stale})
+        self.assertEqual(source.read_bytes(),new.encode())
 
     def test_existing_main_migration_preserves_id_revision_references_and_renders_exactly(self):
         from unittest.mock import patch
@@ -450,6 +501,11 @@ s.close();"""
         storage(s,'publish',{'expected':None,'state':original})
         proof={'storyId':OID('b'),'officialRequestId':OID('b'),'revision':1}
         folder=self.data/'stories'/OID('b')
+        head=folder/'overview'
+        (head/'story.md').unlink()
+        (head/'metadata.json').unlink()
+        head.rmdir()
+        s.write(folder/'metadata.json',wire(original)+b'\n')
         self.assertEqual(migrate(s,OID('b'))['state'],'ready')
         self.assertFalse((folder/'story.md').exists())
         self.assertEqual(storage(s,'result',proof),original)
@@ -488,7 +544,14 @@ s.close();"""
               'script':cast,'bindings':char['bindings']}
         story={**identity('b'),'markdown':story_body,'references':[old]}
         for row in (char,plan,story):storage(s,'publish',{'expected':None,'state':row})
+        for row, head in ((char,self.data/'character-plans'/OID('a')/'overview'),
+                          (plan,self.data/'character-plans'/OID('a')/'plans'/OID('c'))):
+            for source in head.glob('*.md'):source.unlink()
+            s.write(head/'metadata.json',wire(row)+b'\n')
         scope=self.data/'stories'/OID('b')
+        for filename in ('story.md','metadata.json'):
+            (scope/'overview'/filename).rename(scope/filename)
+        (scope/'overview').rmdir()
         before=(scope/'story.md').stat()
         self.assertEqual(migrate(s,[OID('a'),OID('c')],OID('b'))['changed'],3)
         self.assertEqual(migrate(s,[OID('a'),OID('c')],OID('b'),apply=True)['changed'],3)

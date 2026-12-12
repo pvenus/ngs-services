@@ -58,5 +58,9 @@ class FilexRead:
    if self.token:self.call('POST','/api/auth/logout',b'{}')
   finally:self.token=None;self.jar.clear()
  def get(self,key,limit=None):
-  require((key in (TTS_GUIDE_INDEX,TTS_GUIDE_BODY,STORY_GUIDE_BODY,STORY_NPC_INDEX) or STORY_NPC_READ.fullmatch(key) or CINEMATIC_NPC_PORTRAIT.fullmatch(key) or key.startswith((PREFIX,'canonical-files/binari/knowledge/')) or re.fullmatch(r'canonical-files/binari/(?:(?:cinematics/actors|stories)/request\.official\.[a-f0-9]{64}/metadata\.json|tts/request\.official\.[a-f0-9]{64}/(?:metadata\.json|audio\.wav))',key)) and all(re.fullmatch('[A-Za-z0-9][A-Za-z0-9._-]*',p) and p not in ('.','..') for p in key.split('/')),'FILEX_READ_KEY')
-  return self.call('GET','/api/files/manager?'+urllib.parse.urlencode({'action':'download','path':self.prefix+key}),limit=limit)
+  nested_story=re.fullmatch(r'canonical-files/binari/stories/(?:[.]story-parents/request[.]official[.][a-f0-9]{64}[.]json|request[.]official[.][a-f0-9]{64}/(?:story[.]md|overview/(?:metadata[.]json|story[.]md)|chapters/request[.]official[.][a-f0-9]{64}/(?:metadata[.]json|chapter[.]md)|dialogues/request[.]official[.][a-f0-9]{64}/(?:metadata[.]json|dialogue[.]md)))',key)
+  require(nested_story or (key in (TTS_GUIDE_INDEX,TTS_GUIDE_BODY,STORY_GUIDE_BODY,STORY_NPC_INDEX) or STORY_NPC_READ.fullmatch(key) or CINEMATIC_NPC_PORTRAIT.fullmatch(key) or key.startswith((PREFIX,'canonical-files/binari/knowledge/')) or re.fullmatch(r'canonical-files/binari/(?:(?:cinematics/actors|stories)/request\.official\.[a-f0-9]{64}/metadata\.json|tts/request\.official\.[a-f0-9]{64}/(?:metadata\.json|audio\.wav))',key)) and all(re.fullmatch('[A-Za-z0-9][A-Za-z0-9._-]*',p) and p not in ('.','..') for p in key.split('/')),'FILEX_READ_KEY')
+  try:return self.call('GET','/api/files/manager?'+urllib.parse.urlencode({'action':'download','path':self.prefix+key}),limit=limit)
+  except urllib.error.HTTPError as exc:
+   if exc.code==404:raise FileNotFoundError(key) from exc
+   raise

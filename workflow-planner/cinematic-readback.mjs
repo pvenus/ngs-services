@@ -138,7 +138,7 @@ export function verifyExtraCinematicReadback(candidate,value){
    (pixel?m.title===candidate.title+' · 픽셀 보정':m.title===candidate.title)&&(background?(m.width===1536&&m.height===1024||m.width===2560&&m.height===1440):[m.width,m.height].every(x=>Number.isInteger(x)&&x>=1&&x<=4096)&&m.width*m.height<=8388608)&&Number.isInteger(m.bytes)&&m.bytes>0&&m.bytes<=(background&&m.width===2560&&m.height===1440?16:8)*1024*1024&&
    (candidate.family!=='cinematic.source.crop'||(m.width===candidate.right-candidate.left&&m.height===candidate.bottom-candidate.top&&m.sha256!==candidate.sourceSha256))&&
    typeof m.sha256==='string'&&m.sha256.length===64&&/^[a-f0-9]{64}$/u.test(m.sha256)&&
-   candidate.resultRef===(m.storyDirection?`binari/stories/directions/${m.officialRequestId}/metadata.json`:
+   (m.storyDirection?[`binari/stories/${m.storyOwnerId}/directions/${m.officialRequestId}/metadata.json`,`binari/stories/directions/${m.officialRequestId}/metadata.json`].includes(candidate.resultRef):candidate.resultRef===
     'binari/cinematics/'+(background?'backgrounds':'sources')+'/'+m.sha256+'.json');
  }
  if(candidate.family===cinematicArchiveType)return keys==='ok,resultRef,sequenceIds'&&

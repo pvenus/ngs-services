@@ -105,6 +105,7 @@ class WorkflowStory(WorkflowCinematic):
                 item['markdown']=v['markdown'] if 'markdown' in v else legacy_main_markdown(v)
             elif found.startswith('character-'):
                 item['markdown']=v['markdown'] if 'markdown' in v else legacy_character_markdown(v)
+            elif 'markdown' in v:item['markdown']=v['markdown']
             else:item['script']=v['script']
             result.append(item)
         return result
@@ -116,11 +117,16 @@ class WorkflowStory(WorkflowCinematic):
         if chapter:
             need(chapter.get('design',{}).get('kind')=='chapter' and chapter['design']['story']['id']==parent['storyId'])
         return {'mainStory':{'title':parent['title'],'markdown':parent['markdown'] if 'markdown' in parent else legacy_main_markdown(parent)},
-                'chapter':{'title':chapter['title'],'script':chapter['script']} if chapter else None}
+                'chapter':{'title':chapter['title'],**({'markdown':chapter['markdown']} if 'markdown' in chapter else {'script':chapter['script']})} if chapter else None}
 
     def derived_context(self,p):
         context=self.design_sources(p['design'])
-        if context['chapter']:
+        if p['design']['kind']=='chapter':
+            if 'storyId' not in p:return {'mainStory':context['mainStory'],'priorMarkdown':None}
+            _,prior=self.current_base(p)
+            need(prior.get('design',{}).get('kind')=='chapter' and prior['design']['story']['id']==p['design']['story']['id'] and prior['title']==p['title'])
+            return {'mainStory':context['mainStory'],'priorMarkdown':prior['markdown'] if 'markdown' in prior else legacy_main_markdown(prior)}
+        if context['chapter'] and 'script' in context['chapter']:
             roles={r['id']:r for r in context['chapter']['script']['roles']}
             need(all(r['id'] in roles or r['npcId'] is not None for r in p['cast']))
         return {**context,'npcs':self.npc_context(p['cast'])}
@@ -210,12 +216,12 @@ class WorkflowStory(WorkflowCinematic):
                 _,task,p=planned(db,oid,historical=True)
                 is_character,sid,revision=request_identity(p,oid)
                 parent=character_parent(p)
-                expected_ref=result_ref(sid,is_character,parent)
+                expected_ref=result_ref(sid,is_character,parent,p.get('design'))
                 stored_result_ref=task['result_ref']
                 # Old completed task rows are immutable; prove them at the relocated head.
                 legacy_kind='character-designs' if is_character else 'stories'
                 historical_ref=f'binari/cinematics/{legacy_kind}/{sid}/metadata.json'
-                need(task['status']=='completed' and stored_result_ref in (expected_ref,historical_ref))
+                need(task['status']=='completed' and stored_result_ref in (expected_ref,historical_ref,*(() if is_character else (f'binari/stories/{sid}/metadata.json',))))
             published=self.storage('result',{'storyId':sid,'officialRequestId':oid,'revision':revision+1,**({'character':True} if is_character else {})},missing=True)
             if published is None:raise FileNotFoundError('Story publication not found')
             if exact(published,('storyId','officialRequestId','revision','sha256')):
@@ -229,9 +235,10 @@ class WorkflowStory(WorkflowCinematic):
                 expect=None;intent=p.get('intent');title=p.get('title');bindings=empty_bindings()
                 md=None;authored=None;cast=None
                 main=p['schemaVersion'] in (MAP['story.generate'],MAP['story.revise'])
+                chapter_md=p.get('design',{}).get('kind')=='chapter'
                 reference_edit='characterReferences' in p
                 content=packet['content']
-                if main or is_character:
+                if main or is_character or chapter_md:
                     need(exact(content,('markdown',)) and markdown(content['markdown']))
                     md=content['markdown']
                 elif reference_edit:need(exact(content,()))
@@ -251,6 +258,7 @@ class WorkflowStory(WorkflowCinematic):
                         need('design' not in prior and 'character' not in prior)
                         if 'markdown' in prior:md=prior['markdown']
                         else:authored=prior['script'];bindings=prior['bindings'];cast=prior.get('cast')
+                    elif chapter_md:need(prior.get('design',{}).get('kind')=='chapter')
                     elif main:
                         need('design' not in prior and 'character' not in prior and prior.get('bindings',empty_bindings())==empty_bindings()
                              and not any(b['kind']=='dialogue' for b in prior.get('script',{}).get('beats',[])))
@@ -284,8 +292,8 @@ class WorkflowStory(WorkflowCinematic):
                 if p['schemaVersion']==MAP['story.derive']:
                     self.derived_context(p)
                     proposed['design']=p['design']
-                    if p['design']['kind']=='chapter':
-                        need(all(b['kind']!='dialogue' for b in authored['beats']))
+                    if chapter_md:
+                        need(md is not None and authored is None and cast is None)
                     else:
                         ids={r['id'] for r in cast}
                         need({r['id'] for r in authored['roles']}==ids and
@@ -297,7 +305,7 @@ class WorkflowStory(WorkflowCinematic):
                 self.verify(p,oid,published)
                 need(published['title']==title and published['intent']==intent)
                 parent=character_parent(p)
-                stored_result_ref=result_ref(sid,is_character,parent)
+                stored_result_ref=result_ref(sid,is_character,parent,p.get('design'))
                 reserved.complete(stored_result_ref)
         return {'ok':True,'resultRef':stored_result_ref}
 

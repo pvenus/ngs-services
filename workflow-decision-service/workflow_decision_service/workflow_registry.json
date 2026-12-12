@@ -45,11 +45,11 @@
   {
     "candidateCount": 1,
     "dependsOn": [],
-    "description": "정확한 스토리 리비전에서 챕터를, 챕터와 지정 NPC 인물 프롬프트에서 대사 버전을 생성한다.",
+    "description": "스토리 원문으로 챕터 MD 한 장을 생성하고, 재생성은 현재 챕터 MD를 같은 항목에서 수정한다. 대사만 인물 참조를 사용한다.",
     "generationKind": "structure",
     "id": "story.derive",
     "inputs": [
-      "pinned main story; pinned chapter and published NPC prompt for dialogue"
+      "pinned main story; current chapter Markdown for regeneration; cast references only for dialogue"
     ],
     "modelCalls": 1,
     "outputPolicy": {
