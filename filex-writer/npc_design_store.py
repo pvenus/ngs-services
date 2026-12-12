@@ -30,7 +30,7 @@ def validate(b):
     check(exact(b,('officialRequestId','taskId','kind','npcId','source','name')) and match(b['officialRequestId'],OFFICIAL) and
           match(b['taskId'],r'workflow\.task\.[a-f0-9]{64}') and b['taskId']=='workflow.task.'+digest([b['officialRequestId'],'npc_design_generate']) and
           match(b['npcId'],NPC) and name(b['name']) and (b['kind']=='original' and b['npcId']==owner_for(b['officialRequestId']) and b['source'] is None
-              or b['kind'] in ('variant','portrait') and pin(b['source'])))
+              or b['kind'] in ('variant','portrait') and pin(b['source']) and b['source']['id']!='original'))
 
 def pixels(a,cutout=False):
     check(exact(a,('sha256','base64')) and match(a['sha256'],SHA) and

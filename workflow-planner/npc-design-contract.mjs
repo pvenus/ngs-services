@@ -3,7 +3,7 @@ export const designSchema='ngs.npc-design-generate';
 export const designTask='npc_design_generate';
 const kind=['original','variant','portrait'];
 const npc='^(?:npc|character)\\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}$';
-const id='^(?:original|(?:cutout|variant)-[a-f0-9]{64})$';
+const id='^(?:cutout|variant)-[a-f0-9]{64}$';
 const hash='^[a-f0-9]{64}$';
 const string=(value,pattern)=>typeof value==='string'&&value.trim()===value&&new RegExp(pattern,'u').test(value);
 const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));

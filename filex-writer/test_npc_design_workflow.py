@@ -81,7 +81,7 @@ class DesignTest(unittest.TestCase):
         self.store.write(self.store.safe(prefix+'.owned-assets.json'),encoded(plan(legacy,{'metadata.json':new})))
         self.store.write(self.store.safe(self.store.state_path(legacy)),encoded({'state':'active','npcId':legacy,'generationId':'0'*48,'leases':{}}))
         request={'entries':[{'npcId':legacy,'sha256':art['sha256'],'representativeRequestId':rid}],'apply':False}
-        pin=bind('d',{'kind':'portrait','intent':'이름: 그대로','npcId':legacy,'source':{'id':'original','sha256':art['sha256']}})
+        pin=bind('d',{'kind':'portrait','intent':'이름: 그대로','npcId':legacy,'source':{'id':'cutout-'+digest(['legacy-representative-cutout',legacy,art['sha256']]),'sha256':art['sha256']}})
         self.assertEqual(call(self.store,'read',{'binding':pin})['source']['base64'],art['base64'])
         self.assertEqual(migrate_legacy(self.store,request)['entries'][0]['status'],'ready')
         self.assertFalse(self.store.safe(prefix+'design/metadata.json').exists())

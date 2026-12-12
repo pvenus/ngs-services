@@ -21,7 +21,7 @@ CAP='workflow.npc-design-write'
 MAX=8*1024*1024
 BODY=2*4*((MAX+2)//3)+128*1024
 OWNER=r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}'
-IMAGE=r'(?:original|(?:cutout|variant)-[a-f0-9]{64})'
+IMAGE=r'(?:cutout|variant)-[a-f0-9]{64}'
 NEW_TITLE={'original':'', 'variant':'변형 이미지','portrait':'포트레이트'}
 
 def design_input(p):
