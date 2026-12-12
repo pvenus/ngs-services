@@ -251,9 +251,12 @@ def call(store,operation,packet):
         prior_refs=current.get('references',[]) if current else []
         require_design_bases(store,v.get('design'),[r for r in v.get('references',[]) if r not in prior_refs])
         if is_character:
-            need(current is None or current['character']['kind']==v['character']['kind']=='overview')
+            need(current is None or current['character']['kind']==v['character']['kind'])
             if v['character']['kind']=='plan':
-                require_design_bases(store,None,[{**v['character']['base'],'kind':'character-overview'}])
+                if current is not None:
+                    # Regeneration is guarded by the plan pin; its historic overview need not still be current.
+                    need(current['character']==v['character'])
+                else:require_design_bases(store,None,[{**v['character']['base'],'kind':'character-overview'}])
                 head=character_path(store,parent,'overview','metadata.json')
                 if not head.exists():
                     # Promote the verified, byte-identical preexisting overview.

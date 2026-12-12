@@ -5,7 +5,9 @@ export const storyPds='/v1/stories/ownership/workflow-story';
 export const storyRef=(id,isCharacter=false,parent=null)=>isCharacter?
  'binari/character-plans/'+(parent?parent+'/plans/'+id:id+'/overview')+'/metadata.json':
  'binari/stories/'+id+'/metadata.json';
-export const storyRequestId=(p,oid)=>p.action==='regenerate'&&p.schemaVersion===storySchemas[4]?p.source.id:p.storyId??oid;
+export const storyRequestId=(p,oid)=>['regenerate','regenerate-plan'].includes(p.action)&&p.schemaVersion===storySchemas[4]?p.source.id:p.storyId??oid;
+export const storyCharacterParent=p=>p.schemaVersion===storySchemas[4]&&p.action==='plan'?p.source.id:
+ p.schemaVersion===storySchemas[4]&&p.action==='regenerate-plan'?p.parentId:null;
 const slugPattern='^[a-z][a-z0-9_-]{0,63}$';
 const officialPattern='^request\\.official\\.[a-f0-9]{64}$',hashPattern='^[a-f0-9]{64}$';
 const slug=new RegExp(slugPattern,'u'),official=new RegExp(officialPattern,'u'),hash=new RegExp(hashPattern,'u');
@@ -72,7 +74,7 @@ export function validateStory(v,type){
  }
  if(v&&Object.hasOwn(v,'references')){
   const {references,...rest}=v;
-  if(type===storyTypes[1]||!validStoryReferences(references)||references.some(r=>r.id===rest.storyId)||
+  if(type===storyTypes[1]||!validStoryReferences(references)||references.some(r=>r.id===rest.storyId||type===storyTypes[0]&&r.kind.startsWith('character-'))||
      size(canonical(v))>44*1024)throw Error('NGS_STORY_PAYLOAD_INVALID');
   validateStory(rest,type);return canonical(v);
  }
@@ -133,15 +135,20 @@ export const validStoryReferences=refs=>Array.isArray(refs)&&refs.length>=1&&ref
   ['story','chapter','dialogue','character-overview','character-plan'].includes(r.kind)&&designPin({id:r.id,revision:r.revision,officialRequestId:r.officialRequestId}));
 
 const referencesSchema=array(obj({...designPinSchema.properties,kind:{enum:['story','chapter','dialogue','character-overview','character-plan']}}),1,16);
-const withReferences=v=>v.oneOf?{oneOf:v.oneOf.map(withReferences)}:{...v,properties:{...v.properties,references:referencesSchema}};
+const initialReferencesSchema=array(obj({...designPinSchema.properties,kind:{enum:['story','chapter','dialogue']}}),1,16);
+const withReferences=(v,refs)=>v.oneOf?{oneOf:v.oneOf.map(row=>withReferences(row,refs))}:{...v,properties:{...v.properties,references:refs}};
 export const storyPayloadSchemas=[
  ...baseStoryPayloadSchemas.map((v,i)=>{
-  if(i!==1)return withReferences(v);
+  if(i!==1)return withReferences(v,i===0?initialReferencesSchema:referencesSchema);
   const {script,bindings,...base}=v.properties;
   return {oneOf:[v,obj({...base,characterReferences:array(obj({id,kind:{enum:['character-overview','character-plan']}}),0,16)})]};
  }),
- envelope(4,{...primary,action:{enum:['generate','regenerate','plan']},
-  source:{oneOf:[designPinSchema,{type:'null'}]},sourceNpcId:{oneOf:[match('^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$'),{type:'null'}]}}),
+ {oneOf:[
+  envelope(4,{...primary,action:{enum:['generate','regenerate','plan']},
+   source:{oneOf:[designPinSchema,{type:'null'}]},sourceNpcId:{oneOf:[match('^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$'),{type:'null'}]}}),
+  envelope(4,{...primary,action:{const:'regenerate-plan'},source:designPinSchema,sourceNpcId:{type:'null'},parentId:id}),
+ ]},
+
 ];
 
 export const characterRoot='character-plans';
@@ -149,9 +156,11 @@ export const validCharacterRecord=v=>exact(v,['kind','category','base','sourceNp
  (v.sourceNpcId===null||storyNpcId(v.sourceNpcId))&&
  (v.kind==='overview'?v.category===null&&v.base===null:v.kind==='plan'&&(v.category===null||txt(v.category,100))&&designPin(v.base));
 function characterRequest(v){
- return exact(v,['schemaVersion','projectId','action','title','intent','source','sourceNpcId'])&&
+ const mode=v?.action;
+ return exact(v,['schemaVersion','projectId','action','title','intent','source','sourceNpcId',...(mode==='regenerate-plan'?['parentId']:[])])&&
  v.schemaVersion===storySchemas[4]&&v.projectId==='binari'&&txt(v.title,100)&&txt(v.intent,4000)&&
  (v.sourceNpcId===null||storyNpcId(v.sourceNpcId))&&
- (v.action==='generate'?v.source===null:v.action==='regenerate'?
-  designPin(v.source):v.action==='plan'&&designPin(v.source)&&v.sourceNpcId===null);
+ (mode==='generate'?v.source===null:mode==='regenerate'?designPin(v.source):
+  ['plan','regenerate-plan'].includes(mode)&&designPin(v.source)&&v.sourceNpcId===null&&
+  (mode==='plan'||designId(v.parentId)&&v.parentId!==v.source.id));
 }

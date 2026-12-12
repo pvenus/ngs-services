@@ -112,10 +112,18 @@ def character(v):
     return exact(v,('kind','category','base','sourceNpcId')) and (v['sourceNpcId'] is None or match(v['sourceNpcId'],NPC)) and (
         v['category'] is None and v['base'] is None if v['kind']=='overview' else v['kind']=='plan' and (v['category'] is None or text(v['category'],100)) and design_pin(v['base']))
 
-def request(v,kind):
+def request(v,kind,*,historical=False):
     if kind=='character.design':
-        return exact(v,('schemaVersion','projectId','action','title','intent','source','sourceNpcId')) and v['schemaVersion']==MAP[kind] and v['projectId']=='binari' and text(v['title'],100) and text(v['intent'],4000) and (v['sourceNpcId'] is None or match(v['sourceNpcId'],NPC)) and (
-            v['source'] is None if v['action']=='generate' else design_pin(v['source']) if v['action']=='regenerate' else v['action']=='plan' and design_pin(v['source']) and v['sourceNpcId'] is None)
+        if type(v)is not dict:return False
+        mode=v.get('action')
+        base=('schemaVersion','projectId','action','title','intent','source','sourceNpcId')
+        return (exact(v,base+(('parentId',) if mode=='regenerate-plan' else ())) and
+                v['schemaVersion']==MAP[kind] and v['projectId']=='binari' and text(v['title'],100) and text(v['intent'],4000) and
+                (v['sourceNpcId'] is None or match(v['sourceNpcId'],NPC)) and
+                (v['source'] is None if mode=='generate' else
+                 design_pin(v['source']) if mode=='regenerate' else
+                 mode in ('plan','regenerate-plan') and design_pin(v['source']) and v['sourceNpcId'] is None and
+                 (mode=='plan' or match(v['parentId'],OFFICIAL) and v['parentId']!=v['source']['id'])))
     if type(v)is dict and 'characterReferences' in v:
         refs=v['characterReferences']
         return (kind=='story.update' and exact(v,('schemaVersion','projectId','storyId','expectedRevision','expectedOfficialRequestId','characterReferences')) and
@@ -124,7 +132,7 @@ def request(v,kind):
                 character_links(refs) and all(r['id']!=v['storyId'] for r in refs))
     if type(v)is dict and 'references' in v:
         refs=v['references']
-        return kind!='story.update' and references(refs) and all(r['id']!=v.get('storyId') for r in refs) and len(wire(v))<=44*1024 and request({k:x for k,x in v.items() if k!='references'},kind)
+        return kind!='story.update' and references(refs) and all(r['id']!=v.get('storyId') and (historical or kind!='story.generate' or not r['kind'].startswith('character-')) for r in refs) and len(wire(v))<=44*1024 and request({k:x for k,x in v.items() if k!='references'},kind)
     if kind=='story.derive':
         return exact(v,('schemaVersion','projectId','title','intent','design','cast')) and v['schemaVersion']==MAP[kind] and v['projectId']=='binari' and text(v['title'],100) and text(v['intent'],4000) and design(v['design']) and cast(v['cast']) and (
             (v['design']['kind']=='chapter' or bool(v['cast'])) and len({r['npcId'] for r in v['cast'] if r['npcId'] is not None})==sum(r['npcId'] is not None for r in v['cast'])) and len(wire(v))<=44*1024
@@ -175,6 +183,13 @@ def result_ref(sid,is_character=False,parent=None):
     if not is_character:return f"binari/stories/{sid}/metadata.json"
     return f"binari/character-plans/{parent}/plans/{sid}/metadata.json" if parent else f"binari/character-plans/{sid}/overview/metadata.json"
 
+def character_parent(p):
+    if p['schemaVersion']!=MAP['character.design']:return None
+    if p['action']=='plan':return p['source']['id']
+    if p['action']=='regenerate-plan':return p['parentId']
+    return None
+
 def request_identity(p,oid):
     is_character=p['schemaVersion']==MAP['character.design']
-    return is_character,p['source']['id'] if is_character and p['action']=='regenerate' else p.get('storyId',oid),p['source']['revision'] if is_character and p['action']=='regenerate' else p.get('expectedRevision',0)
+    editing=is_character and p['action'] in ('regenerate','regenerate-plan')
+    return is_character,p['source']['id'] if editing else p.get('storyId',oid),p['source']['revision'] if editing else p.get('expectedRevision',0)

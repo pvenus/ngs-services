@@ -3,7 +3,7 @@ import {assemblyPropTypes,assemblyPropSchemas,validateAssemblyProp,assemblyPropI
 import {layerCreateType,isRetiredLayerCreation,retiredLayerCreateReason,layerTypes,layerSchemas,layerImageType,layerPublicTypes,layerImageKey,layerUnavailable,layerInvalid,validateLayer,layerManifest,layerHash} from './background-layer-envelope.mjs';
 import {buildSingleLayerWorkflow,backgroundDetailJobs,withPropAtlasUpscale,propAtlasUpscale} from './background-layer-single-workflow-plan.mjs';
 import {coordinateBackgroundLayers} from './background-layer-coordinator.mjs';
-import {storyTypes,storyTask,storyRef,storyRequestId,validateStory} from './story-contract.mjs';
+import {storyTypes,storyTask,storyRef,storyRequestId,storyCharacterParent,validateStory} from './story-contract.mjs';
 import {actorTypes,actorTask,actorRef,validateActor} from './actor-contract.mjs';
 import {redrawType,redrawTask,redrawKey,redrawRef,validateRedraw} from "./npc-spritesheet-redraw.mjs";
 import {spriteType,spriteTask,spriteFinish,spritePixel,spriteUpscale,spritePrepare,spriteSheet,spriteSheetUpscale,spriteAssemble,spriteDirections,spriteKey,spriteResultRef,validateSprite,spriteUpscaleType,spriteUpscaleKey,validateSpriteUpscale} from './npc-spritesheet-contract.mjs';
@@ -872,7 +872,7 @@ export class PlannerStore{
      const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,2);
      if(!plan||rows.length!==1||!exactStoredTask(rows[0],plan.tasks[0]))continue;
      const input=plan.tasks[0].input,isCharacter=row.request_type==='character.design',id=storyRequestId(input,row.official_request_id);
-     const expectedRef=storyRef(id,isCharacter,isCharacter&&input.action==='plan'?input.source.id:null);
+     const expectedRef=storyRef(id,isCharacter,storyCharacterParent(input));
      const resultRef=rows[0].result_ref;
      if(resultRef===expectedRef||isCharacter&&resultRef==='binari/cinematics/character-designs/'+id+'/metadata.json')result.push({official_request_id:row.official_request_id,
       publication:{family:row.request_type,officialRequestId:row.official_request_id,resultRef}});

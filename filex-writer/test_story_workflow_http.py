@@ -272,14 +272,12 @@ s.close();"""
         writer_id=unique('character-story')
         fresh={'id':overview_id,'revision':2,'officialRequestId':unique('char-revision'),'kind':'character-overview'}
         plan_refs=[{'id':unique(name),'officialRequestId':unique(name),'revision':1,'kind':'character-plan'} for name in ('plan-a','plan-b')]
-        use=stage('character-story',{**create,'references':[fresh,*plan_refs]},'story.generate')
-        context=call(PATH+'/context',{'claim':use})
-        self.assertEqual([x['kind'] for x in context['continuity']],['character-overview','character-plan','character-plan'])
+        use=stage('character-story',create,'story.generate')
         text='# 인물의 선택\n\n서진은 제자리를 지킨다.\n'
         call(PATH,{'claim':use,'content':{'markdown':text}})
         self.assertEqual(call(PATH+'/result',{'officialRequestId':writer_id})['ok'],True)
         previous={'id':OID('a'),'officialRequestId':OID('c'),'revision':2,'kind':'story'}
-        result_story=stage('story-with-continuity',{**create,'references':[previous,fresh]},'story.generate')
+        result_story=stage('story-with-continuity',{**create,'references':[previous]},'story.generate')
         call(PATH,{'claim':result_story,'content':{'markdown':text}})
         parent_id=unique('story-with-continuity')
         links=[{'kind':r['kind'],'id':r['id']} for r in [fresh,*plan_refs]]
@@ -296,8 +294,10 @@ s.close();"""
         attached=json.loads((self.data/'stories'/parent_id/'metadata.json').read_bytes())
         self.assertEqual((attached['references'],attached['revision']),([previous,*links],2))
         self.assertTrue(call(PATH+'/result',{'officialRequestId':unique('attach-global-cast')})['ok'])
-        future={**create,'references':[previous,fresh,*plan_refs]}
-        use_cast=stage('use-global-cast',future,'story.generate')
+        future={'schemaVersion':'ngs.story-revise.v1','projectId':'binari','storyId':parent_id,
+                'expectedRevision':2,'expectedOfficialRequestId':unique('attach-global-cast'),'instructions':'말투 반영',
+                'cast':[],'references':[previous,fresh,*plan_refs]}
+        use_cast=stage('use-global-cast',future,'story.revise')
         self.assertEqual([r['kind'] for r in call(PATH+'/context',{'claim':use_cast})['continuity']],
                          ['story','character-overview','character-plan','character-plan'])
         clear=stage('clear-global-cast',{**patch,'expectedRevision':2,'expectedOfficialRequestId':unique('attach-global-cast'),
@@ -306,6 +306,38 @@ s.close();"""
         detached=json.loads((self.data/'stories'/parent_id/'metadata.json').read_bytes())
         self.assertEqual((detached['references'],detached['revision']),([previous],3))
         self.assertEqual((self.data/'stories'/parent_id/'story.md').read_text(),text)
+        # The plan keeps the old overview as creation provenance even after that overview is regenerated.
+        plan_id=unique('plan-a');plan_dir=char_dir/overview_id/'plans'/plan_id
+        before=json.loads((plan_dir/'metadata.json').read_bytes());overview_bytes=head.read_bytes()
+        plan_request={**mk,'action':'regenerate-plan','title':'plan-a','intent':'말투의 호흡만 보완.',
+                      'sourceNpcId':None,'parentId':overview_id,'source':{'id':plan_id,'revision':1,'officialRequestId':plan_id}}
+        wrong=stage('plan-regen-wrong',{**plan_request,'parentId':unique('wrong-parent')},'character.design')
+        call(PATH+'/context',{'claim':wrong},403)
+        revised=stage('plan-regen',plan_request,'character.design',claim=not worker_root)
+        next_plan='# plan-a\n\n쉼을 두되 말끝은 단단히 한다.\n'
+        if worker_root:
+            regen_worker=worker.replace("readStoryGuide:claim=>call('/guide',{claim})","readStoryGuide:claim=>call('/guide',{claim}),readStoryContext:claim=>call('/context',{claim})").replace('render:async()=>JSON.parse(notes)',"""render:async input=>{
+              if(input.designMode!=='character-plan-revise'||!input.priorCharacter.markdown.includes('필요한 말만 한다.')||
+                 input.intent!=='말투의 호흡만 보완.')throw Error('old plan did not reach the prompt');
+              return JSON.parse(notes);
+            }""")
+            out=json.loads(subprocess.check_output(['node','--input-type=module','-e',regen_worker,str(db),unique('plan-regen'),
+                revised['taskId'],origin+PATH,'character.design',json.dumps({'markdown':next_plan})],cwd=worker_root))
+            self.assertEqual(out['state'],'completed',out)
+        else:
+            self.assertEqual(call(PATH+'/context',{'claim':revised})['priorCharacter']['markdown'],subj)
+            call(PATH,{'claim':revised,'content':{'markdown':next_plan}})
+        newest=json.loads((plan_dir/'metadata.json').read_bytes())
+        self.assertEqual(newest['character'],before['character'])
+        self.assertEqual(newest['storyId'],plan_id)
+        self.assertEqual(newest['revision'],2)
+        self.assertEqual((plan_dir/'plan.md').read_text(),next_plan)
+        self.assertEqual(head.read_bytes(),overview_bytes)
+        self.assertEqual(call(PATH+'/result',{'officialRequestId':unique('plan-regen')})['resultRef'],
+                         f'binari/character-plans/{overview_id}/plans/{plan_id}/metadata.json')
+        old_request=stage('plan-regen-stale',plan_request,'character.design')
+        call(PATH+'/context',{'claim':old_request},409)
+
 
 
 

@@ -1,6 +1,6 @@
 """PDS-owned Story publication, tied to the exact planned document claim."""
 import hashlib
-from .story_contract import PATH,CAP,WRITER,TASK,REQUEST,MAP,STATE,OFFICIAL,LIMIT,NPC,exact,match,request,state,script,markdown,legacy_main_markdown,legacy_character_markdown,link_references,empty_bindings,result_ref,request_identity
+from .story_contract import PATH,CAP,WRITER,TASK,REQUEST,MAP,STATE,OFFICIAL,LIMIT,NPC,exact,match,request,state,script,markdown,legacy_main_markdown,legacy_character_markdown,link_references,empty_bindings,result_ref,request_identity,character_parent
 from .filex_read import FilexRead, STORY_GUIDE_BODY, STORY_GUIDE_ID, TTS_GUIDE_INDEX, STORY_NPC_ROOT, STORY_NPC_INDEX, digest
 from .filex_writer_binding import writer as connect
 from .workflow_cinematic import WorkflowCinematic,CinematicConflict,need,serve as serve_workflow
@@ -9,15 +9,16 @@ from .workflow_save_reservation import save_handoff
 
 ROUTES=PATH,PATH+'/result',PATH+'/guide',PATH+'/context'
 
-def planned(db,oid):
+def planned(db,oid,*,historical=False):
     need(match(oid,OFFICIAL))
     r=db.execute('SELECT * FROM workflow_runs WHERE official_request_id=?',(oid,)).fetchone()
     need(r is not None and r['request_type'] in REQUEST and r['schema_version']==MAP[r['request_type']] and r['project_id']=='binari' and
          r['state']=='planned' and r['reason'] in (None,'RS_COMPLETED'))
     raw=r['payload'].encode();p=strict_json(raw)
-    need(request(p,r['request_type']) and hashlib.sha256(raw).hexdigest()==r['payload_sha256'])
+    need(hashlib.sha256(raw).hexdigest()==r['payload_sha256'])
     rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 2',(oid,)).fetchall()
     need(len(rows)==1);t=rows[0]
+    need(request(p,r['request_type'],historical=historical and t['status']=='completed'))
     need(t['task_id']=='workflow.task.'+digest([oid,TASK]) and t['task_key']==TASK and t['task_type']==r['request_type'] and
          t['worker_type']=='document' and all(t[col] is None for col in t.keys() if col.startswith('depends_on_task_id')) and
          t['task_input']==r['payload'])
@@ -127,7 +128,10 @@ class WorkflowStory(WorkflowCinematic):
     def character_context(self,p):
         source=self.read_design_pin(p['source'],True) if p['source'] else None
         if source:
-            need(source.get('character',{}).get('kind')=='overview')
+            subject=source.get('character',{})
+            if p['action']=='regenerate-plan':
+                need(subject.get('kind')=='plan' and subject['base']['id']==p['parentId'])
+            else:need(subject.get('kind')=='overview')
         prior={'title':source['title'],'markdown':source['markdown'] if 'markdown' in source else legacy_character_markdown(source),'intent':source['intent']} if source else None
         seed=p['sourceNpcId']
         npc=self.npc_context([{'npcId':seed}])[0] if seed else None
@@ -203,9 +207,9 @@ class WorkflowStory(WorkflowCinematic):
         if op=='result':
             need(exact(packet,('officialRequestId',)));oid=packet['officialRequestId']
             with self.planner.snapshot() as db:
-                _,task,p=planned(db,oid)
+                _,task,p=planned(db,oid,historical=True)
                 is_character,sid,revision=request_identity(p,oid)
-                parent=p['source']['id'] if is_character and p['action']=='plan' else None
+                parent=character_parent(p)
                 expected_ref=result_ref(sid,is_character,parent)
                 stored_result_ref=task['result_ref']
                 # Old completed task rows are immutable; prove them at the relocated head.
@@ -236,7 +240,7 @@ class WorkflowStory(WorkflowCinematic):
                     authored=content['script'];cast=p.get('cast')
                 if is_character:
                     _,base=self.character_context(p)
-                    if p['action']=='regenerate':
+                    if p['action'] in ('regenerate','regenerate-plan'):
                         expect={'revision':base['revision'],'officialRequestId':base['officialRequestId']}
                         need(p['title']==base['title'])
                         title=base['title'];intent=base['intent']
@@ -260,9 +264,12 @@ class WorkflowStory(WorkflowCinematic):
                           'revision':revision+1,'title':title,'intent':intent,
                           **({'markdown':md} if md is not None else {'script':authored,'bindings':bindings})}
                 if is_character:
-                    proposed['character']={'kind':'plan' if p['action']=='plan' else 'overview','category':None,
-                                           'base':p['source'] if p['action']=='plan' else None,
-                                           'sourceNpcId':p['sourceNpcId'] or (base['character']['sourceNpcId'] if base else None)}
+                    if p['action']=='regenerate-plan':
+                        proposed['character']=base['character']
+                    else:
+                        proposed['character']={'kind':'plan' if p['action']=='plan' else 'overview','category':None,
+                                               'base':p['source'] if p['action']=='plan' else None,
+                                               'sourceNpcId':p['sourceNpcId'] or (base['character']['sourceNpcId'] if base else None)}
                 if cast is not None:proposed['cast']=cast
                 if 'characterReferences' in p:
                     old=prior.get('references',[])
@@ -289,7 +296,7 @@ class WorkflowStory(WorkflowCinematic):
                 published=self.storage('',{'expected':expect,'state':proposed})
                 self.verify(p,oid,published)
                 need(published['title']==title and published['intent']==intent)
-                parent=p['source']['id'] if is_character and p['action']=='plan' else None
+                parent=character_parent(p)
                 stored_result_ref=result_ref(sid,is_character,parent)
                 reserved.complete(stored_result_ref)
         return {'ok':True,'resultRef':stored_result_ref}
@@ -299,8 +306,9 @@ class WorkflowStory(WorkflowCinematic):
         is_character,sid,revision=request_identity(p,oid)
         if is_character:
             need(state(v) and v['storyId']==sid and v['officialRequestId']==oid and v['revision']==revision+1 and
-                 v['character']['kind']==('plan' if p['action']=='plan' else 'overview') and
-                 v['character']['category'] is None and v['character']['base']==(p['source'] if p['action']=='plan' else None))
+                 v['character']['kind']==('plan' if p['action'] in ('plan','regenerate-plan') else 'overview') and
+                 (v['character']['base']['id']==p['parentId'] if p['action']=='regenerate-plan' else
+                  v['character']['category'] is None and v['character']['base']==(p['source'] if p['action']=='plan' else None)))
             return
         need(state(v) and v['storyId']==sid and v['officialRequestId']==oid and
              v['revision']==revision+1 and
