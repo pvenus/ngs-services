@@ -156,7 +156,7 @@ def call(store,op,p):
             source,package,virtual=read_source(store,b,docs,state)
         if op=='read':
             return {'source':None if source is None else {**b['source'],'base64':b64encode(source).decode('ascii')}}
-        writes={};meta=docs.get(meta_key);row={'id':'original','name':b['name'],'sha256':hashes['image']}
+        writes={};representative={};meta=docs.get(meta_key);row={'id':'original','name':b['name'],'sha256':hashes['image']}
         if b['kind']=='original':
             profile=p['profile']
             check(type(profile)is dict and profile.get('id')==npc and profile.get('name')==b['name'] and
@@ -180,6 +180,17 @@ def call(store,op,p):
                 check(key not in rows)
                 meta={**meta,'namedPortraits':{**rows,key:{'name':b['name'],'assetId':hashes['image']+'.png','officialRequestId':oid}}}
                 media={prefix+'assets/portraits/'+key+'/image.png':raw}
+                # The first design portrait is immediately usable by the
+                # standard representative/character consumers, while all
+                # named originals keep their independent canonical path.
+                sets=meta.get('portraitSets',{});aid=hashes['image']+'.png'
+                if 'representative' not in sets and meta.get('activePortraitId') is None:
+                    alias=prefix+'assets/portraits/representative/portrait.png'
+                    if store.safe(alias).exists():raise Conflict('NPC_DESIGN_REPRESENTATIVE_SLOT_EXISTS')
+                    representative[alias]=raw
+                    inventory=[r for r in meta.get('portraits',[]) if r.get('assetId')!=aid]
+                    meta={**meta,'portraitSets':{**sets,'representative':{'portraitAssetId':aid,'requestId':rid}},
+                          'portraits':[*inventory,{'assetId':aid,'label':b['name'],'sourceRef':rid}],'activePortraitId':aid}
         if b['kind']!='original':media={**virtual,**media}
         if any(store.safe(k).exists() for k in media):raise Conflict('NPC_DESIGN_SLOT_EXISTS')
         before={k.removeprefix(prefix):v for k,v in docs.items() if k.startswith(prefix)}
@@ -196,7 +207,7 @@ def call(store,op,p):
                   'savedAt':datetime.now(timezone.utc).isoformat(),'note':'NPC design image publish',
                   'operationHash':digest([b,hashes]),'documentHash':digest(document)}}
             writes.update({meta_key:encoded(meta),order_key:encoded(root)})
-        writes.update(media)
+        writes.update({**media,**representative})
         writes.update({marker:encoded(package),prefix+'.owned-assets.json':encoded(manifest)})
         receipt={**result,'requestId':rid,'status':'committed','npcDesignBinding':b,'hashes':hashes,
                  'generationId':state['generationId'],'paths':{k:sha256(v).hexdigest() for k,v in media.items()}}

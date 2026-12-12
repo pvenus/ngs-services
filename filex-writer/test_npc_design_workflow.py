@@ -62,6 +62,13 @@ class DesignTest(unittest.TestCase):
         q=self.write(portrait,{'image':image(191)})
         m=self.store.documents_unlocked()[self.npc+'/metadata.json']
         self.assertEqual(m['namedPortraits'][portrait_key(portrait['officialRequestId'])]['name'],'등 뒤의 바람')
+        representative=self.store.safe(self.npc+'/assets/portraits/representative/portrait.png')
+        self.assertEqual(representative.read_bytes(),base64.b64decode(image(191)['base64']))
+        self.assertEqual(m['portraitSets']['representative']['portraitAssetId'],image(191)['sha256']+'.png')
+        other=bind('e',{'kind':'portrait','intent':'다른 자세','npcId':self.npc,'source':source})
+        self.write(other,{'image':image(192)})
+        self.assertEqual(representative.read_bytes(),base64.b64decode(image(191)['base64']))
+        self.assertEqual(self.store.documents_unlocked()[self.npc+'/metadata.json']['activePortraitId'],image(191)['sha256']+'.png')
         self.assertEqual(call(self.store,'reconcile',{'binding':portrait,'claimStamp':3}),{'state':'published','resultRef':q['resultRef']})
         self.assertEqual(self.store.documents_unlocked()[self.npc+'/design/metadata.json'],updated)
         self.store.verify_owner_closure(self.npc,self.store.owner_files(self.npc))
