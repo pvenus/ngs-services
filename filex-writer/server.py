@@ -329,6 +329,10 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                         from story_store import remove_character_plan_folder
                         try:return self.reply(200,remove_character_plan_folder(store,command))
                         except PinnedDeleteRejected:return self.reply(409,{'error':'PINNED_DELETE_REJECTED_BEFORE_MOVE'})
+                    if cinematic and type(target) is dict and target.get('root')=='canonical-files/binari/prop-documents':
+                        from story_store import remove_prop_document_folder
+                        try:return self.reply(200,remove_prop_document_folder(store,command))
+                        except PinnedDeleteRejected:return self.reply(409,{'error':'PINNED_DELETE_REJECTED_BEFORE_MOVE'})
                     if cinematic and type(target) is dict and target.get('root')=='canonical-files/binari/stories':
                         from story_store import remove_story_folder
                         try:return self.reply(200,remove_story_folder(store,command))

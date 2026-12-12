@@ -179,6 +179,52 @@ def remove_story_folder(store,command):
         return result
 
 
+PROP_DOCUMENT_DELETE_ROOT='canonical-files/binari/prop-documents'
+
+def prop_document_retirement(store,ident):
+    return prop_document_path(store,'.deleted',ident+'.json')
+
+def remove_prop_document_folder(store,command):
+    try:
+        need(exact(command,('operationId','target','expected')))
+        target=validate_target(command['target']);ident=target['path'];pin=command['expected']
+        need(target['root']==PROP_DOCUMENT_DELETE_ROOT and target['kind']=='directory' and match(ident,OFFICIAL)
+             and match(command['operationId'],r'workflow\.task\.[a-f0-9]{64}') and expected_pin(pin))
+    except (KeyError,ValueError,TypeError) as exc:
+        raise PinnedDeleteRejected('prop document delete binding') from exc
+    with store.lock():
+        marker=prop_document_retirement(store,ident)
+        folder=prop_document_path(store,ident)
+        try:
+            frozen=canonical_read(store,marker,4096)
+            need(frozen is None or frozen==command)
+            if folder.exists():
+                need(not prop_document_path(store,'.pending',ident+'.json').exists())
+                row=read_prop_document(store,ident)
+                need(row is not None and all(row[k]==v for k,v in pin.items()))
+                need(receipt(store,ident,row['officialRequestId'],row['revision'],is_prop=True)[1]==publication_proof(row))
+                for story_id in story_ids(store):
+                    current=read_story(store,story_id)
+                    if current and ident in current.get('propDocumentReferences',[]):
+                        raise PinnedDeleteRejected('prop document linked to published story')
+            else:
+                need(frozen==command)
+            if frozen is None:store.write(marker,wire(command)+b'\n')
+        except (FileNotFoundError,NotADirectoryError,ValueError) as exc:
+            raise PinnedDeleteRejected('prop document revision no longer matches') from exc
+        operation={'operationId':command['operationId'],'target':target}
+        version=document_recovery(store,PROP_DOCUMENT_DELETE_ROOT,prop_document_path,operation,create=folder.exists())
+        need(version is not None)
+        deleter,slot=version
+        result=deleter.remove_locked(operation)
+        need(deleter.verify_recovery_locked(operation,result['recoveryId']))
+        saved=read(store,slot/'target'/'overview'/'metadata.json',ident,is_prop=True)
+        need(saved is not None and all(saved[k]==v for k,v in pin.items()))
+        need(receipt(store,ident,saved['officialRequestId'],saved['revision'],is_prop=True)[1]==publication_proof(saved))
+        document_delete_record(store,slot,operation,saved,result['recoveryId'])
+        return result
+
+
 def need(ok):
     if not ok:raise ValueError('STORY_STORAGE_INVALID')
 
@@ -465,6 +511,7 @@ def call(store,operation,packet):
     is_prop='propDocument' in v
     with store.lock():
         if not is_character and not is_prop and retirement(store,aid).exists():raise Conflict('story retired')
+        if is_prop and prop_document_retirement(store,aid).exists():raise Conflict('prop document retired')
         parent=v['character']['base']['id'] if is_character and v['character']['kind']=='plan' else None
         path=prop_document_path(store,aid,'overview','metadata.json') if is_prop else (character_path(store,parent,'plans',aid,'metadata.json') if parent else character_path(store,aid,'overview','metadata.json')) if is_character else story_path(store,*story_parts(aid,v.get('design')))
         scope=prop_document_path if is_prop else character_path if is_character else story_path

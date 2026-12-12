@@ -33,6 +33,7 @@ LAYER_ID=r'background\.layers\.[a-f0-9]{64}'
 MAP_ROOT='canonical-files/binari/cinematics/maps'
 ACTOR_ROOT='canonical-files/binari/cinematics/actors'
 STORY_ROOT='canonical-files/binari/stories'
+PROP_DOCUMENT_ROOT='canonical-files/binari/prop-documents'
 CHARACTER_PLAN_ROOT='canonical-files/binari/character-plans'
 ASSEMBLY_ROOT='canonical-files/binari/cinematics/assemblies'
 MAP_ID=r'request\.official\.[a-f0-9]{64}'
@@ -200,11 +201,20 @@ def authorize_for(planner,root):
                 )
               ) LIMIT 1""",(plan,)*4).fetchone()
             if active is not None:raise PinnedDeleteRejected('character plan in active use')
-        elif root in (MAP_ROOT,ASSEMBLY_ROOT,ACTOR_ROOT,STORY_ROOT,LAYER_ROOT,PROP_ASSEMBLY_ROOT):
+        elif root in (MAP_ROOT,ASSEMBLY_ROOT,ACTOR_ROOT,STORY_ROOT,PROP_DOCUMENT_ROOT,LAYER_ROOT,PROP_ASSEMBLY_ROOT):
             need(target['kind']=='directory' and re.fullmatch({LAYER_ROOT:LAYER_ID,PROP_ASSEMBLY_ROOT:PROP_ASSEMBLY_ID}.get(root,MAP_ID),target['path']) and
                  keys(expected,('revision','officialRequestId')) and type(expected['revision']) is int and
                  1<=expected['revision']<2**53 and type(expected['officialRequestId']) is str and
                  re.fullmatch(MAP_ID,expected['officialRequestId']))
+            if root==PROP_DOCUMENT_ROOT:
+                doc_id=target['path']
+                active=db.execute("""SELECT 1 FROM workflow_runs r LEFT JOIN workflow_tasks t USING(official_request_id)
+                  WHERE r.project_id='binari' AND r.reason IS NULL AND r.state IN ('awaiting_rs','planned')
+                  AND (t.status IS NULL OR t.status IN ('pending','running','saving') OR t.status='failed' AND t.retry_count<t.retry_limit)
+                  AND ((r.request_type='prop.document' AND (r.official_request_id=? OR json_extract(r.payload,'$.source.id')=?))
+                    OR (r.request_type='story.update' AND EXISTS(SELECT 1 FROM json_each(r.payload,'$.propDocumentReferences')
+                         WHERE type='text' AND value=?))) LIMIT 1""",(doc_id,doc_id,doc_id)).fetchone()
+                if active is not None:raise PinnedDeleteRejected('prop document in active use')
             if root==STORY_ROOT:
                 sid=target['path']
                 active=db.execute("""SELECT 1 FROM workflow_runs r JOIN workflow_tasks t USING(official_request_id)

@@ -672,7 +672,7 @@ def serve(storage_root: Path, host: str, port: int):
             def prop_delete_ready():
                 with writer('props') as conn:return conn.capabilities().get('workflowPinnedPropFolderDeleteV1') is True
             roots[PROP_ROOT]=storage_provider(planner,lambda:writer('props'),prop_delete_ready)
-        from .workflow_file_delete import BACKGROUND_ROOT,MAP_ROOT,LAYER_ROOT,PROP_ASSEMBLY_ROOT,ASSEMBLY_ROOT,ACTOR_ROOT,STORY_ROOT,CHARACTER_PLAN_ROOT,MOTION_ROOT,UI_ROOT,TITLE_ROOT,EFFECT_ROOT,TTS_ROOT,NPC_ANIMATION_ITEM_ROOT,NPC_PORTRAIT_GROUP_ROOT
+        from .workflow_file_delete import BACKGROUND_ROOT,MAP_ROOT,LAYER_ROOT,PROP_ASSEMBLY_ROOT,ASSEMBLY_ROOT,ACTOR_ROOT,STORY_ROOT,PROP_DOCUMENT_ROOT,CHARACTER_PLAN_ROOT,MOTION_ROOT,UI_ROOT,TITLE_ROOT,EFFECT_ROOT,TTS_ROOT,NPC_ANIMATION_ITEM_ROOT,NPC_PORTRAIT_GROUP_ROOT
         if background_delete=='1':
             from .workflow_file_delete import storage_provider
             from .filex_writer_binding import writer
@@ -711,6 +711,9 @@ def serve(storage_root: Path, host: str, port: int):
             def story_delete_ready():
                 with writer('cinematics') as conn:return conn.capabilities().get('workflowPinnedStoryFolderDelete') is True
             roots[STORY_ROOT]=storage_provider(planner,lambda:writer('cinematics'),story_delete_ready,root=STORY_ROOT)
+            def prop_document_delete_ready():
+                with writer('cinematics') as conn:return conn.capabilities().get('workflowPinnedPropDocumentDelete') is True
+            roots[PROP_DOCUMENT_ROOT]=storage_provider(planner,lambda:writer('cinematics'),prop_document_delete_ready,root=PROP_DOCUMENT_ROOT)
             def character_plan_delete_ready():
                 with writer('cinematics') as conn:return conn.capabilities().get('workflowPinnedCharacterPlanDelete') is True
             roots[CHARACTER_PLAN_ROOT]=storage_provider(planner,lambda:writer('cinematics'),character_plan_delete_ready,root=CHARACTER_PLAN_ROOT)
