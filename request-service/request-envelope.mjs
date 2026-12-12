@@ -1,3 +1,4 @@
+import {designType,designSchema,validateNPCDesign} from './npc-design-contract.mjs';
 import {requestType as adaptiveLayerType, schemaVersion as adaptiveLayerSchema, validateAdaptiveRequest,adaptiveRequestJsonSchema} from '../workflow-planner/adaptive-background-plan.mjs';
 import {layerTypes,layerSchemas,layerImageType,validateLayer} from './background-layer-envelope.mjs';
 import {storyTypes,storySchemas,validateStory} from './story-contract.mjs';
@@ -50,6 +51,7 @@ const workflowFamilies=new Map([
  ...npcScaleTypes.map(type=>[type,{schemas:[npcScaleSchema],validate:(body,project)=>canonicalNpcScale(body,project,type)}]),
  [directionRepairType,{schemas:[directionRepairSchema],validate:validateDirectionRepair}],
  [eightType,{schemas:[eightSchema,eightExpansionSchema,sixExpansionSchema],validate:validateEight}],
+ [designType,{schemas:[designSchema],validate:validateNPCDesign}],
  [namedPortraitType,{schemas:[namedPortraitAddSchema],validate:validateNamedPortrait}],
  [titleType,{schemas:[titleGenerateSchema],validate:validateTitleGenerate}],
  ...assemblyTypes.map((type,i)=>[type,{schemas:i===0?[assemblySchemas[0],...assemblySchemas.slice(2)]:[assemblySchemas[1]],validate:v=>validateAssembly(v,type)}]),

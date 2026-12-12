@@ -73,7 +73,9 @@ LAYER_UNIFIED_CLOSURE = SPRITE_UNIFIED_CLOSURE | set(BACKGROUND_LAYER_FILES)
 ASSEMBLY_PROP_FILES = ("assembly_prop_png.py", "assembly_prop_store.py")
 ASSEMBLY_PROP_UNIFIED_CLOSURE = LAYER_UNIFIED_CLOSURE | set(ASSEMBLY_PROP_FILES)
 RETIRED_ASSEMBLY_PROP_CLOSURE = LAYER_UNIFIED_CLOSURE | {"assembly_prop_store.py"}
-UNIFIED_CLOSURES = (LEGACY_UNIFIED_CLOSURE, UNIFIED_CLOSURE, ASSEMBLY_UNIFIED_CLOSURE, I2V_UNIFIED_CLOSURE,
+NPC_DESIGN_FILES = ("npc_design_manifest.py", "npc_design_store.py")
+NPC_DESIGN_UNIFIED_CLOSURE = RETIRED_ASSEMBLY_PROP_CLOSURE | set(NPC_DESIGN_FILES)
+UNIFIED_CLOSURES = (NPC_DESIGN_UNIFIED_CLOSURE, LEGACY_UNIFIED_CLOSURE, UNIFIED_CLOSURE, ASSEMBLY_UNIFIED_CLOSURE, I2V_UNIFIED_CLOSURE,
                     ACTOR_UNIFIED_CLOSURE, STORY_UNIFIED_CLOSURE, SPRITE_UNIFIED_CLOSURE, LAYER_UNIFIED_CLOSURE, ASSEMBLY_PROP_UNIFIED_CLOSURE, RETIRED_ASSEMBLY_PROP_CLOSURE)
 # This discriminator binds smoke and target kind, not the registry itself.
 # The exact registry blob is always separately covered by the source proof.
@@ -100,7 +102,7 @@ def closure(repo, head):
         path = path.decode()
         need(path.startswith(PREFIX), "FILEX_SOURCE_SCOPE_INVALID")
         name = path.removeprefix(PREFIX)
-        if name not in (UNIFIED_CLOSURE if head in LEGACY_ASSEMBLY_PACKAGING else ASSEMBLY_UNIFIED_CLOSURE if head in LEGACY_I2V_PACKAGING else ASSEMBLY_PROP_UNIFIED_CLOSURE):
+        if name not in (UNIFIED_CLOSURE if head in LEGACY_ASSEMBLY_PACKAGING else ASSEMBLY_UNIFIED_CLOSURE if head in LEGACY_I2V_PACKAGING else ASSEMBLY_PROP_UNIFIED_CLOSURE | set(NPC_DESIGN_FILES)):
             continue
         mode, kind, oid = flags.decode().split()
         need(mode == "100644" and kind == "blob" and matches(SHA, oid)
@@ -138,10 +140,12 @@ def closure(repo, head):
         need(has_layer == (b'from background_layer_store import ' in blobs['server.py']), 'FILEX_BACKGROUND_LAYER_SOURCE_MISSING')
         has_assembly_prop=set(ASSEMBLY_PROP_FILES).issubset(blobs)
         has_assembly_prop_archive='assembly_prop_store.py' in blobs
+        has_npc_design=set(NPC_DESIGN_FILES).issubset(blobs)
+        need(has_npc_design == (b'from npc_design_store import ' in blobs['server.py']), 'FILEX_NPC_DESIGN_SOURCE_MISSING')
         need(has_assembly_prop_archive == (b'from assembly_prop_store import ' in blobs['server.py']), 'FILEX_ASSEMBLY_PROP_SOURCE_MISSING')
         need(blobs['Dockerfile']==dockerfile('python:3.12-slim',unified=True,map_workflow=has_map,
                                             assembly_workflow=has_assembly,i2v_workflow=has_i2v,actor_workflow=has_actor,
-                                            story_workflow=has_story,sprite_redraw=has_redraw,background_layer=has_layer,assembly_prop=has_assembly_prop,assembly_prop_archive=has_assembly_prop_archive and not has_assembly_prop),'FILEX_DOCKERFILE_DRIFT')
+                                            story_workflow=has_story,sprite_redraw=has_redraw,background_layer=has_layer,assembly_prop=has_assembly_prop,assembly_prop_archive=has_assembly_prop_archive and not has_assembly_prop,npc_design=has_npc_design),'FILEX_DOCKERFILE_DRIFT')
         return root, blobs
     scoped = set(blobs) == PROP_CLOSURE
     need(scoped == (declared_capabilities(blobs["server.py"]) == PROP_CAP_DIGEST), "FILEX_SOURCE_CAPABILITIES_INVALID")
@@ -149,10 +153,10 @@ def closure(repo, head):
     return root, blobs
 
 
-def dockerfile(base, *, prop=False, unified=False, map_workflow=False, assembly_workflow=False, i2v_workflow=False, actor_workflow=False, story_workflow=False, sprite_redraw=False, background_layer=False, assembly_prop=False, assembly_prop_archive=False):
+def dockerfile(base, *, prop=False, unified=False, map_workflow=False, assembly_workflow=False, i2v_workflow=False, actor_workflow=False, story_workflow=False, sprite_redraw=False, background_layer=False, assembly_prop=False, assembly_prop_archive=False, npc_design=False):
     if unified:
         return (f"FROM {base}\nWORKDIR /app\n"
-                f"COPY server.py scope_registry.py scopes.json {' '.join(FILES[1:] + PROP_FILES + (('map_store.py',) if map_workflow else ()) + (ASSEMBLY_FILES if assembly_workflow else ()) + (I2V_FILES if i2v_workflow else ()) + (ACTOR_FILES if actor_workflow else ()) + (STORY_FILES if story_workflow else ()) + (SPRITE_REDRAW_FILES if sprite_redraw else ()) + (BACKGROUND_LAYER_FILES if background_layer else ()) + (ASSEMBLY_PROP_FILES if assembly_prop else ('assembly_prop_store.py',) if assembly_prop_archive else ()))} /app/\n"
+                f"COPY server.py scope_registry.py scopes.json {' '.join(FILES[1:] + PROP_FILES + (('map_store.py',) if map_workflow else ()) + (ASSEMBLY_FILES if assembly_workflow else ()) + (I2V_FILES if i2v_workflow else ()) + (ACTOR_FILES if actor_workflow else ()) + (STORY_FILES if story_workflow else ()) + (SPRITE_REDRAW_FILES if sprite_redraw else ()) + (BACKGROUND_LAYER_FILES if background_layer else ())  + (ASSEMBLY_PROP_FILES if assembly_prop else ('assembly_prop_store.py',) if assembly_prop_archive else ()) + (NPC_DESIGN_FILES if npc_design else ()))} /app/\n"
                 "ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1\n"
                 "USER 1000:1000\n"
                 'CMD ["python", "-B", "/app/server.py"]\n').encode()
@@ -302,9 +306,9 @@ def capability_smoke(profile):
             repr(PROP_ENV if profile == PROP_CAP_DIGEST else {}) + "\n").encode() + SMOKE
 
 
-def unified_smoke(rows, *, assembly=False, actor=False, story=False, sprite_redraw=False, background_layer=False, assembly_prop=False, assembly_prop_archive=False):
+def unified_smoke(rows, *, assembly=False, actor=False, story=False, sprite_redraw=False, background_layer=False, assembly_prop=False, assembly_prop_archive=False, npc_design=False):
     # No deployment secret or Filex host bind is visible to this isolated probe.
-    header = ('SCOPES = ' + repr(rows) + '\nASSEMBLY = ' + repr(assembly) + '\nACTOR = ' + repr(actor) + '\nSTORY = ' + repr(story) + '\nSPRITE_REDRAW = ' + repr(sprite_redraw) + '\nBACKGROUND_LAYER = ' + repr(background_layer) + '\nASSEMBLY_PROP = ' + repr(assembly_prop) + '\nASSEMBLY_PROP_ARCHIVE = ' + repr(assembly_prop_archive) + '\n')
+    header = ('SCOPES = ' + repr(rows) + '\nASSEMBLY = ' + repr(assembly) + '\nACTOR = ' + repr(actor) + '\nSTORY = ' + repr(story) + '\nSPRITE_REDRAW = ' + repr(sprite_redraw) + '\nBACKGROUND_LAYER = ' + repr(background_layer) + '\nASSEMBLY_PROP = ' + repr(assembly_prop) + '\nASSEMBLY_PROP_ARCHIVE = ' + repr(assembly_prop_archive) + '\nNPC_DESIGN = ' + repr(npc_design) + '\n')
     return (header + '''
 import hashlib,json,os,subprocess,sys,time
 from pathlib import Path
@@ -346,6 +350,12 @@ try:
         assert status==200 and body['namespace']=='canonical-files/binari/'+r['folder']+'/'
         wrong=next((v for k,v in tokens.items() if k!=r['credential']),None)
         assert wrong is None or probe(path,wrong)[0]==401
+    if NPC_DESIGN:
+        npc=next(r for r in SCOPES if r['id']=='npc')
+        token=tokens[npc['credential']]
+        assert probe('/v1/scopes/npc/capabilities',token)[1].get('workflowNPCDesign') is True
+        # Invalid bounded import trips validation, proving the lazy module and permission route.
+        assert probe('/v1/scopes/npc/workflow/npc-design/import-legacy',token,{'apply':False,'entries':[]})[0]==400
     if SPRITE_REDRAW:
         npc=next(r for r in SCOPES if r['id']=='npc')
         # A missing fixture portrait must yield a normal 404, not a
@@ -457,7 +467,8 @@ class IsolatedDocker:
                                   sprite_redraw=(context/'npc_spritesheet_redraw_store.py').is_file(),
                                   background_layer=(context/'background_layer_store.py').is_file(),
                                   assembly_prop=(context/'assembly_prop_png.py').is_file(),
-                                  assembly_prop_archive=(context/'assembly_prop_store.py').is_file() and not (context/'assembly_prop_png.py').is_file())
+                                  assembly_prop_archive=(context/'assembly_prop_store.py').is_file() and not (context/'assembly_prop_png.py').is_file(),
+                                  npc_design=all((context/name).is_file() for name in NPC_DESIGN_FILES))
         else:
             tmpfs = ["/"+path for path in (("canonical", "audio", "tmp", "props") if capability == PROP_CAP_DIGEST else ("canonical", "audio", "tmp"))]
             smoke = capability_smoke(capability)
@@ -530,7 +541,8 @@ def stage(github, repo, control, base, docker):
                                                sprite_redraw='npc_spritesheet_redraw_store.py' in sources,
                                                background_layer='background_layer_store.py' in sources,
                                                assembly_prop='assembly_prop_png.py' in sources,
-                                               assembly_prop_archive='assembly_prop_store.py' in sources and 'assembly_prop_png.py' not in sources)
+                                               assembly_prop_archive='assembly_prop_store.py' in sources and 'assembly_prop_png.py' not in sources,
+                                               npc_design=set(NPC_DESIGN_FILES).issubset(sources))
             for name, data in sources.items():
                 p = context / name
                 p.write_bytes(data)

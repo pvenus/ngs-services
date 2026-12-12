@@ -101,6 +101,11 @@ class OwnedNPCStore(NPCStore):
             meta=read(prefix+'metadata.json')
             if not isinstance(meta,dict) or meta.get('id')!=npc:raise ValueError('NPC_FILE_ID_MISMATCH')
             documents[prefix+'metadata.json']=meta
+            design=self.safe(prefix+'design/metadata.json')
+            if design.is_file():
+                from npc_design_manifest import LIMIT
+                if design.stat().st_size>LIMIT:raise ValueError('NPC_DESIGN_MANIFEST_SIZE')
+                documents[prefix+'design/metadata.json']=json.loads(design.read_bytes())
             for field,folder,pattern in fields:
                 for key in keys(meta.get(field,[]),pattern,field):
                     rel=f'{prefix}{folder}/{key}.json'
@@ -261,6 +266,7 @@ class OwnedNPCStore(NPCStore):
                 if key in keys or key not in read_set or item['expectedHash']!=read_set[key] or not isinstance(item['body'],dict):raise ValueError('batch contract')
                 rel=key.removeprefix(NPC_PREFIX);owner,_,target=rel.partition('/')
                 body=item['body']
+                if target=='design/metadata.json':raise ValueError('NPC design requires the exact workflow route')
                 if target.startswith('animation-items/') or rel.endswith('/metadata.json') and body.get('animationItems')!=before['documents'].get(rel,{}).get('animationItems'):
                     raise ValueError('named animations require the exact workflow route')
                 if PLANNING.fullmatch(rel) and (self.safe(markdown_path(rel)).exists() or

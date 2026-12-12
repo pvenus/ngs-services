@@ -24,6 +24,23 @@ def valid_portrait_direction_repair(request):
 def validate_aggregate(request,request_type):
  schema=request.get('schemaVersion')
 
+ if request_type=='npc.design.generate':
+  def match(pattern,value):return type(value)is str and re.fullmatch(pattern,value) is not None
+  kind=request.get('kind');intent=request.get('intent')
+  core={'schemaVersion','projectId','kind','intent'}
+  if (schema!='ngs.npc-design-generate' or request.get('projectId')!='binari' or kind not in ('original','variant','portrait') or
+      set(request)!=(core if kind=='original' else core|{'npcId','source'}) or
+      type(intent)is not str or not 1<=len(intent)<=2000 or intent.strip()!=intent or
+      re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]',intent) or len(intent.encode())>6000):
+   raise ValueError('NGS_NPC_DESIGN_INVALID')
+  if kind!='original':
+   source=request['source']
+   if (not match(r'(?:npc|character)[.][A-Za-z0-9][A-Za-z0-9._-]{0,120}',request['npcId']) or type(source)is not dict or
+       set(source)!={'id','sha256'} or not match(r'(?:original|(?:cutout|variant)-[a-f0-9]{64})',source['id']) or
+       not match(r'[a-f0-9]{64}',source['sha256'])):
+    raise ValueError('NGS_NPC_DESIGN_INVALID')
+  return
+
  if request_type=='cinematic.source.generate':
   def m(pattern,value):return type(value)is str and re.fullmatch(pattern,value) is not None
   def clean(v,n,k):return (type(v)is str and 1<=len(v)<=n and v.strip()==v and

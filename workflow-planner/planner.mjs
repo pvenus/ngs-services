@@ -1,3 +1,4 @@
+import {designType,designTask,validateNPCDesign,designResultRef} from './npc-design-contract.mjs';
 import {requestType as adaptiveLayerType, schemaVersion as adaptiveLayerSchema,validateAdaptiveRequest,buildAdaptivePlan} from './adaptive-background-plan.mjs';
 import {layerCreateType,isRetiredLayerCreation,retiredLayerCreateReason,layerTypes,layerSchemas,layerImageType,layerPublicTypes,layerImageKey,layerUnavailable,layerInvalid,validateLayer,layerManifest,layerHash} from './background-layer-envelope.mjs';
 import {buildSingleLayerWorkflow,backgroundDetailJobs,withPropAtlasUpscale,propAtlasUpscale} from './background-layer-single-workflow-plan.mjs';
@@ -68,7 +69,7 @@ export function checkRow(row,{historical=false}={}){
  const site=exact(row,[...rowKeys,'sourceId','sourceKey'])&&row.sourceId==='space'&&
   typeof row.sourceKey==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(row.sourceKey)&&
   row.officialRequestId==='request.official.'+sha(canonical(['request.official.v1','space',row.projectId,row.sourceKey]));
- ensure((exact(row,rowKeys)||site)&&typeof row.officialRequestId==='string'&&identity.test(row.officialRequestId)&&!(site&&(row.requestType===adaptiveLayerType||row.requestType===layerImageType))&&[adaptiveLayerType,...layerTypes,redrawType,spriteType,spriteUpscaleType,npcI2vType,'npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,eightType,directionRepairType,audioRequestType,audioEffectType,...ttsTypes,audioDeleteType,fileDeleteType,...npcScaleTypes,fileUpdateType,audioSeparateType,motionFbxType,motion2DRequestType,npcAnimationRegenerateType,npcAnimationGenerateType,propImageType,...allCinematicTypes,...uiAssetTypes,...propTypes,...mapTypes,...assemblyTypes,titleType,...actorTypes,...storyTypes].includes(row.requestType)&&row.projectId==='binari'&&
+ ensure((exact(row,rowKeys)||site)&&typeof row.officialRequestId==='string'&&identity.test(row.officialRequestId)&&!(site&&(row.requestType===adaptiveLayerType||row.requestType===layerImageType))&&[adaptiveLayerType,...layerTypes,redrawType,spriteType,spriteUpscaleType,npcI2vType,'npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,designType,eightType,directionRepairType,audioRequestType,audioEffectType,...ttsTypes,audioDeleteType,fileDeleteType,...npcScaleTypes,fileUpdateType,audioSeparateType,motionFbxType,motion2DRequestType,npcAnimationRegenerateType,npcAnimationGenerateType,propImageType,...allCinematicTypes,...uiAssetTypes,...propTypes,...mapTypes,...assemblyTypes,titleType,...actorTypes,...storyTypes].includes(row.requestType)&&row.projectId==='binari'&&
    row.status==='registered'&&Number.isSafeInteger(row.registeredAt)&&row.registeredAt>=0&&
    typeof row.payloadSha256==='string'&&/^[a-f0-9]{64}$/.test(row.payloadSha256),'WORKFLOW_ROW_INVALID');
  if(row.requestType===adaptiveLayerType){
@@ -131,6 +132,7 @@ export function checkRow(row,{historical=false}={}){
   row.requestType===audioRequestType?validateAudioGenerate:
   row.requestType===directionRepairType?validateDirectionRepair:
   row.requestType===eightType?validateEight:
+  row.requestType===designType?validateNPCDesign:
   row.requestType===namedPortraitType?validateNamedPortrait:
   row.requestType===npcPlanningAddType?validateNPCPlanningAdd:
   row.requestType===npcPlanningUpdateType?validateNPCPlanningUpdate:
@@ -209,6 +211,10 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
  if(row.requestType===eightType)return {payload,tasks:eightInputs(row.payload).map(({key,input})=>({
   id:'workflow.task.'+sha(canonical([row.officialRequestId,key])),key,type:eightType,workerType:'image',dependsOn:null,input
  }))};
+ if(row.requestType===designType){
+  const {schemaVersion,projectId,...input}=row.payload;
+  return {payload,tasks:[{id:'workflow.task.'+sha(canonical([row.officialRequestId,designTask])),key:designTask,type:designType,workerType:'image',dependsOn:null,input}]};
+ }
  if(row.requestType===namedPortraitType){
   const official=row.officialRequestId,id=key=>'workflow.task.'+sha(canonical([official,key]));
   const doc={id:id('planning_add'),key:'planning_add',type:'npc.planning.add',workerType:'document',dependsOn:null,
@@ -616,6 +622,7 @@ const failurePolicies=new Map([
  [eightType,hasExhaustedPortraitGraph],
  [directionRepairType,hasExhaustedPortraitGraph],
  [namedPortraitType,hasExhaustedPortraitGraph],
+ [designType,hasExhaustedSingleTask],
  [npcAnimationRegenerateType,hasExhaustedRegenerationGraph],
  [npcAnimationGenerateType,hasExhaustedRegenerationGraph],
  ...npcScaleTypes.map(type=>[type,hasExhaustedRegenerationGraph]),
@@ -861,6 +868,13 @@ export class PlannerStore{
       result.push({official_request_id:row.official_request_id});
      continue;
     }
+    if(row.request_type===designType){
+     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,2);
+     if(plan&&rows.length===1&&exactStoredTask(rows[0],plan.tasks[0])&&
+        rows[0].result_ref===designResultRef(row.official_request_id,plan.tasks[0].input))
+      result.push({official_request_id:row.official_request_id,publication:{family:designType,officialRequestId:row.official_request_id,resultRef:rows[0].result_ref}});
+     continue;
+    }
     if(row.request_type===namedPortraitType){
      const plan=restoreStoredPlan(row);
      if(!plan)continue;
@@ -1048,7 +1062,7 @@ export class PlannerStore{
     return receipt?.status==='published'&&receipt.path===publication.resultRef;}
    catch{return false;}
   }
-  if(publication.family===redrawType||publication.family===spriteType||publication.family===spriteUpscaleType||publication.family===npcI2vType||mapTypes.includes(publication.family)||assemblyTypes.includes(publication.family)||publication.family===fileUpdateType||publication.family===titleType||actorTypes.includes(publication.family)||storyTypes.includes(publication.family)){
+  if(publication.family===designType||publication.family===redrawType||publication.family===spriteType||publication.family===spriteUpscaleType||publication.family===npcI2vType||mapTypes.includes(publication.family)||assemblyTypes.includes(publication.family)||publication.family===fileUpdateType||publication.family===titleType||actorTypes.includes(publication.family)||storyTypes.includes(publication.family)){
    if(typeof this.#readCinematicPublication!=='function')return false;
    try{const r=await this.#readCinematicPublication(publication);return exact(r,['ok','resultRef'])&&r.ok===true&&r.resultRef===publication.resultRef;}catch{return false;}
   }

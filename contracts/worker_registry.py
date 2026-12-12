@@ -222,10 +222,10 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        action.get('requestRequirements',{}).get('schemaVersion')!={'type':'string','const':'ngs.file-update.v1'} or
        policy.get('kind')!='single-result' or policy.get('count')!=1 or policy.get('selection')!='none' or policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_NPC_SPRITESHEET_EDIT_ADAPTER_CONTRACT')
-  elif action['id']=='cinematic.source.generate':
+  elif action['id'] in ('cinematic.source.generate','npc.design.generate'):
    if (worker!='image' or action.get('modelCalls')!=1 or action['dependsOn']!=[] or
        registry['requestTypes'].get(action['id'],{}).get('stageIds')!=[action['id']] or
-       action.get('requestRequirements',{}).get('schemaVersion',{}).get('const')!='ngs.cinematic-source-generate.v1' or
+       action.get('requestRequirements',{}).get('schemaVersion',{}).get('const')!=('ngs.npc-design-generate' if action['id']=='npc.design.generate' else 'ngs.cinematic-source-generate.v1') or
        policy.get('kind')!='single-result' or policy.get('count')!=1 or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_CINEMATIC_SOURCE_ADAPTER_CONTRACT')

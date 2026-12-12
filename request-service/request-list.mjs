@@ -1,3 +1,4 @@
+import {designType} from './npc-design-contract.mjs';
 import {requestType as adaptiveLayerType} from '../workflow-planner/adaptive-background-plan.mjs';
 import {layerTypes,layerCreateType,layerUpdateType,layerImageType} from './background-layer-envelope.mjs';
 import {spriteType,spriteUpscaleType} from './npc-spritesheet-contract.mjs';
@@ -61,6 +62,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${npcPlanningUpdateType}' THEN json_extract(payload_json,'$.npcId')
    WHEN 'npc.portrait.regenerate-direction' THEN json_extract(payload_json,'$.npcId')
    WHEN '${eightType}' THEN json_extract(payload_json,'$.npcId')
+   WHEN '${designType}' THEN coalesce(json_extract(payload_json,'$.npcId'), 'npc.design-'||substr(official_request_id,-64))
    WHEN '${namedPortraitType}' THEN json_extract(payload_json,'$.npcId')
    WHEN '${npcPlanningAddType}' THEN json_extract(payload_json,'$.npcId')
    WHEN '${audioRequestType}' THEN json_extract(payload_json,'$.conceptId')
@@ -124,6 +126,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    WHEN '${npcPlanningUpdateType}' THEN json_extract(payload_json,'$.role')
    WHEN 'npc.portrait.regenerate-direction' THEN '포트레이트 방향 재생성'
    WHEN '${eightType}' THEN '8방향 원본 포트레이트'
+   WHEN '${designType}' THEN substr(json_extract(payload_json,'$.intent'),1,100)
    WHEN '${namedPortraitType}' THEN json_extract(payload_json,'$.name')
    WHEN '${npcPlanningAddType}' THEN json_extract(payload_json,'$.title')
    WHEN '${ttsVoiceType}' THEN json_extract(payload_json,'$.label')

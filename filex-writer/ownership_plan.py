@@ -36,6 +36,10 @@ def plan(character_id,documents):
   path='assets/'+key+'.'+aid.rsplit('.',1)[1]
   if path in slots and slots[path]['assetId']!=aid:raise ValueError('slot collision')
   slots[path]={'assetId':aid,'sha256':aid.split('.')[0]}
+ if 'design/metadata.json' in documents:
+  from npc_design_manifest import design_manifest,slot
+  for item in design_manifest(character_id,documents['design/metadata.json']):
+   slots[slot(item['id'])]={'assetId':item['sha256']+'.png','sha256':item['sha256']}
  meta=documents['metadata.json']
  for pose,pair in meta.get('portraitSets',{}).items():
   for key,kind in [('portraitAssetId','portrait'),('pixelAssetId','pixel')]:add('portraits/'+pose+'/'+kind,pair.get(key))

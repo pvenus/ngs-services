@@ -34,6 +34,7 @@ class NPCStore(NPCAssets, Store):
         if relative!='metadata.json' and not (
             re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}/' + PIXEL_DIRECTION_PATH.pattern, relative)
             or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}/' + NAMED_ANIMATION_PATH.pattern, relative)
+            or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}/design/metadata[.]json',relative)
             or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}/(?:metadata\.json|planning/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json|animation-experiments/eight-up-run-4x2(?:-matched-reference)?\.json|pose-views/(?:representative|combat|idle)/(?:pixel|portrait)/(?:n|ne|e|se|s|sw|w|nw)\.json|animation-frames/(?:representative|combat|idle)/[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?:/half)?\.json|animation-processed/(?:representative|combat|idle)/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json|animation-alpha/(?:representative|combat|idle)/[A-Za-z0-9][A-Za-z0-9._-]{0,127}/(?:n|ne|e|se|s|sw|w|nw)\.json|animation-sequences/(?:representative|combat|idle)/[A-Za-z0-9][A-Za-z0-9._-]{0,127}/(?:n|ne|e|se|s|sw|w|nw)\.json|animations/(?:representative|combat|idle)/[A-Za-z0-9][A-Za-z0-9._-]{0,127}/(?:n|ne|e|se|s|sw|w|nw)\.json)',relative)):
             raise ValueError('path')
         path=self.root

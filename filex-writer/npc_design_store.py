@@ -1,0 +1,242 @@
+"""Atomic original/create, image variation and direct center-portrait publication."""
+from base64 import b64decode,b64encode
+from datetime import datetime,timezone
+from hashlib import sha256
+import json
+import secrets
+import struct
+import zlib
+from npc_design_manifest import OFFICIAL,NPC,SHA,LIMIT,check,design_manifest,exact,match,name,pin,slot
+from npc_store import encoded,digest
+from npc_document import decode
+from ownership_plan import plan
+from media_validation import _png,png
+from server import Conflict
+
+BASE='/v1/workflow/npc-design'
+ROUTES=(BASE+'/read',BASE+'/publish',BASE+'/reconcile',BASE+'/result',BASE+'/import-legacy')
+MAX=8*1024*1024
+MAX_BODY=2*4*((MAX+2)//3)+128*1024
+
+
+def slug(oid):return oid.rsplit('.',1)[1]
+def owner_for(oid):return 'npc.design-'+slug(oid)
+def portrait_key(oid):return 'design-'+slug(oid)[:40]
+def result_ref(b):
+    return 'binari/npcs/'+b['npcId']+('/assets/portraits/'+portrait_key(b['officialRequestId'])+'/image.png'
+                                     if b['kind']=='portrait' else '/design/metadata.json')
+
+def validate(b):
+    check(exact(b,('officialRequestId','taskId','kind','npcId','source','name')) and match(b['officialRequestId'],OFFICIAL) and
+          match(b['taskId'],r'workflow\.task\.[a-f0-9]{64}') and b['taskId']=='workflow.task.'+digest([b['officialRequestId'],'npc_design_generate']) and
+          match(b['npcId'],NPC) and name(b['name']) and (b['kind']=='original' and b['npcId']==owner_for(b['officialRequestId']) and b['source'] is None
+              or b['kind'] in ('variant','portrait') and pin(b['source'])))
+
+def pixels(a,cutout=False):
+    check(exact(a,('sha256','base64')) and match(a['sha256'],SHA) and
+          type(a['base64'])is str and 0<len(a['base64'])<=4*((MAX+2)//3))
+    raw=b64decode(a['base64'],validate=True)
+    check(0<len(raw)<=MAX and sha256(raw).hexdigest()==a['sha256'])
+    try:
+        if not cutout:
+            png(raw);return raw
+        w,h,depth,color,_,scan=_png(raw,with_scanlines=True)
+        check(depth==8 and color==6)
+        opaque=transparent=False;prev=bytearray(w);stride=4*w+1
+        for y in range(h):
+            offset=y*stride;f=scan[offset];row=bytearray(w)
+            for x in range(w):
+                left=row[x-1] if x else 0;up=prev[x];diag=prev[x-1] if x else 0
+                v=scan[offset+4+4*x]
+                if f==1:v+=left
+                elif f==2:v+=up
+                elif f==3:v+=(left+up)//2
+                elif f==4:
+                    p=left+up-diag;dl,du,dd=abs(p-left),abs(p-up),abs(p-diag)
+                    v+=left if dl<=du and dl<=dd else up if du<=dd else diag
+                row[x]=v&255
+                opaque|=row[x]>0;transparent|=row[x]==0
+                if opaque and transparent:return raw
+            prev=row
+    except (ArithmeticError,IndexError,struct.error,zlib.error,UnboundLocalError) as exc:
+        raise ValueError('NPC_DESIGN_PNG') from exc
+    raise ValueError('NPC_DESIGN_CUTOUT_ALPHA')
+
+def legacy_design(store,npc,meta):
+    row=meta.get('portraitSets',{}).get('representative',{})
+    aid=row.get('portraitAssetId');rid=row.get('requestId')
+    if not (match(aid,r'[a-f0-9]{64}[.]png') and isinstance(rid,str) and 1<=len(rid)<=150 and
+            any(p.get('assetId')==aid for p in meta.get('portraits',[]))):
+        raise FileNotFoundError('NPC_DESIGN_SOURCE_UNAVAILABLE')
+    path=store.safe(npc+'/assets/portraits/representative/portrait.png')
+    check(0<path.stat().st_size<=MAX)
+    raw=path.read_bytes();h=aid[:-4]
+    if sha256(raw).hexdigest()!=h:raise Conflict('NPC_DESIGN_LEGACY_SOURCE_CHANGED')
+    pixels({'sha256':h,'base64':b64encode(raw).decode('ascii')},True)
+    item='cutout-'+digest(['legacy-representative-cutout',npc,h])
+    original={'id':'original','sha256':h,'name':'기존 대표 포트레이트 원본'}
+    cutout={'id':item,'sha256':h,'name':'기존 대표 포트레이트 · 누끼','source':{'id':'original','sha256':h},'locked':True}
+    manifest={'npcId':npc,'original':original,'variants':[cutout],
+              'legacy':{'representativeRequestId':rid,'assetId':aid,'sha256':h}}
+    return manifest,{npc+'/'+slot('original'):raw,npc+'/'+slot(item):raw}
+
+
+def read_source(store,b,docs,state):
+    npc=b['npcId']; prefix=npc+'/'
+    store.require_no_cleanup(state)
+    if state['state']!='active' or state['npcId']!=npc or prefix+'metadata.json' not in docs:
+        raise Conflict('NPC_DESIGN_OWNER_UNAVAILABLE')
+    manifest=docs.get(prefix+'design/metadata.json');virtual={}
+    if manifest is None:manifest,virtual=legacy_design(store,npc,docs[prefix+'metadata.json'])
+    source=b['source']
+    rows=design_manifest(npc,manifest)
+    if not any(r['id']==source['id'] and r['sha256']==source['sha256'] for r in rows):
+        raise Conflict('NPC_DESIGN_SOURCE_CHANGED')
+    relative=prefix+slot(source['id'])
+    if relative in virtual:raw=virtual[relative]
+    else:
+        path=store.safe(relative)
+        check(0<path.stat().st_size<=MAX)
+        raw=path.read_bytes()
+    if sha256(raw).hexdigest()!=source['sha256']:raise Conflict('NPC_DESIGN_SOURCE_CHANGED')
+    return raw,manifest,virtual
+
+def call(store,op,p):
+    pub=op=='publish';fence=op=='reconcile'
+    check(op in ('publish','read','result','reconcile') and exact(p,{'binding'}|({'artifact','claimStamp'} if pub else {'claimStamp'} if fence else set())|({'profile'} if pub and p.get('binding',{}).get('kind')=='original' else set())))
+    b=p['binding'];validate(b)
+    npc=b['npcId'];prefix=npc+'/';order_key='metadata.json';meta_key=prefix+'metadata.json'
+    marker=prefix+'design/metadata.json'
+    oid=b['officialRequestId'];claim=p.get('claimStamp')
+    rid=b['taskId'];fence_path='.npc-design-fences/'+slug(oid)+'.json'
+    result={'ok':True,'resultRef':result_ref(b)}
+    if pub or fence:check(type(claim)is int and 0<claim<2**53)
+    if pub:
+        a=p['artifact'];check(exact(a,('image','cutout') if b['kind']=='original' else ('image',)))
+        raw=pixels(a['image'],b['kind']!='original');cutout=pixels(a['cutout'],True) if 'cutout' in a else None
+        hashes={k:v['sha256'] for k,v in a.items()}
+    with store.lock():
+        store.require_no_migration()
+        docs=store.documents_unlocked(npc)
+        root=docs[order_key]
+        try:state=store.state(npc)
+        except FileNotFoundError:state=None
+        try:prior=store.receipt(rid)
+        except FileNotFoundError:prior=None
+        if prior is not None:
+            if prior.get('npcDesignBinding')!=b or not state or state['state']!='active' or state['generationId']!=prior.get('generationId'):
+                raise Conflict('NPC_DESIGN_REPLAY_CHANGED')
+            check(prior.get('status')=='committed' and prior.get('resultRef')==result['resultRef'])
+            if pub and hashes!=prior.get('hashes'):raise Conflict('NPC_DESIGN_ALREADY_PUBLISHED')
+            for rel,h in prior['paths'].items():
+                path=store.safe(rel)
+                check(0<path.stat().st_size<=MAX and sha256(path.read_bytes()).hexdigest()==h)
+            if b['kind']=='portrait':
+                row=docs.get(meta_key,{}).get('namedPortraits',{}).get(portrait_key(oid),{})
+                check(row.get('assetId')==prior['hashes']['image']+'.png' and row.get('officialRequestId')==oid)
+            else:
+                rows=design_manifest(npc,docs[marker])
+                check(all(any(prefix+slot(row['id'])==key and row['sha256']==h for row in rows) for key,h in prior['paths'].items()))
+            if fence:return {'state':'published','resultRef':result['resultRef']}
+            if op=='read':raise Conflict('NPC_DESIGN_ALREADY_PUBLISHED')
+            return result
+        if op=='result':raise FileNotFoundError('NPC_DESIGN_RECEIPT_UNAVAILABLE')
+        fp=store.safe(fence_path)
+        rejected=json.loads(fp.read_bytes())['claimStamp'] if fp.is_file() else 0
+        if fence:
+            if claim>rejected:store.write(fp,encoded({'claimStamp':claim}))
+            return {'state':'absent_fenced'}
+        if pub and claim<=rejected:raise Conflict('NPC_DESIGN_CLAIM_FENCED')
+        if b['kind']=='original':
+            if state is not None or npc in root['characterOrder'] or store.safe(npc).exists():
+                raise Conflict('NPC_DESIGN_OWNER_EXISTS')
+            source=None
+        else:
+            if state is None:raise FileNotFoundError('NPC_DESIGN_OWNER_UNAVAILABLE')
+            source,package,virtual=read_source(store,b,docs,state)
+        if op=='read':
+            return {'source':None if source is None else {**b['source'],'base64':b64encode(source).decode('ascii')}}
+        writes={};meta=docs.get(meta_key);row={'id':'original','name':b['name'],'sha256':hashes['image']}
+        if b['kind']=='original':
+            profile=p['profile']
+            check(type(profile)is dict and profile.get('id')==npc and profile.get('name')==b['name'] and
+                  profile.get('portraits')==[] and profile.get('activePortraitId') is None and profile.get('status')=='proposal')
+            meta=profile
+            state={'npcId':npc,'generationId':secrets.token_hex(24),'state':'active','leases':{},'finished':{},
+                   'retiredRequestIds':[],'previousGenerationId':None}
+            writes[store.state_path(npc)]=encoded(state)
+            root={**root,'characterOrder':[*root['characterOrder'],npc],'generationEpoch':rid}
+            locked={'id':'cutout-'+slug(oid),'sha256':hashes['cutout'],'name':'배경 제거','locked':True,
+                    'source':{'id':'original','sha256':hashes['image']}}
+            package={'npcId':npc,'original':row,'variants':[locked]}
+            media={prefix+slot('original'):raw,prefix+slot(locked['id']):cutout}
+        else:
+            if b['kind']=='variant':
+                row={**row,'id':'variant-'+slug(oid),'source':b['source']}
+                package={**package,'variants':[*package['variants'],row]}
+                media={prefix+slot(row['id']):raw}
+            else:
+                key=portrait_key(oid);rows=meta.get('namedPortraits',{})
+                check(key not in rows)
+                meta={**meta,'namedPortraits':{**rows,key:{'name':b['name'],'assetId':hashes['image']+'.png','officialRequestId':oid}}}
+                media={prefix+'assets/portraits/'+key+'/image.png':raw}
+        if b['kind']!='original':media={**virtual,**media}
+        if any(store.safe(k).exists() for k in media):raise Conflict('NPC_DESIGN_SLOT_EXISTS')
+        before={k.removeprefix(prefix):v for k,v in docs.items() if k.startswith(prefix)}
+        if b['kind']!='original' and store.manifests().get(npc)!=plan(npc,before):
+            raise Conflict('NPC_DESIGN_OWNER_CHANGED')
+        docs.update({meta_key:meta,marker:package})
+        design_manifest(npc,package)
+        check(len(encoded(package))<=LIMIT)
+        manifest=plan(npc,{k.removeprefix(prefix):v for k,v in docs.items() if k.startswith(prefix)})
+        if b['kind'] in ('original','portrait'):
+            all_docs=store.documents_unlocked()
+            document=decode({**all_docs,**docs,order_key:root});document.pop('_pdsCurrent',None)
+            root={**root,'_pdsCurrent':{'revision':root.get('_pdsCurrent',{}).get('revision',0)+1,
+                  'savedAt':datetime.now(timezone.utc).isoformat(),'note':'NPC design image publish',
+                  'operationHash':digest([b,hashes]),'documentHash':digest(document)}}
+            writes.update({meta_key:encoded(meta),order_key:encoded(root)})
+        writes.update(media)
+        writes.update({marker:encoded(package),prefix+'.owned-assets.json':encoded(manifest)})
+        receipt={**result,'requestId':rid,'status':'committed','npcDesignBinding':b,'hashes':hashes,
+                 'generationId':state['generationId'],'paths':{k:sha256(v).hexdigest() for k,v in media.items()}}
+        store.commit_owned(rid,receipt,writes)
+        return result
+
+
+def migrate_legacy(store,p):
+    """Scoped operator import. Pinned bytes may only come from this owner's existing representative."""
+    check(exact(p,('entries','apply')) and type(p['apply'])is bool and type(p['entries'])is list and 1<=len(p['entries'])<=128)
+    entries=p['entries']
+    check(all(exact(item,('npcId','representativeRequestId','sha256')) and match(item['npcId'],NPC) and
+              type(item['representativeRequestId'])is str and 1<=len(item['representativeRequestId'])<=150 and
+              match(item['sha256'],SHA) for item in entries))
+    check(len({item['npcId'] for item in entries})==len(entries))
+    with store.lock():
+        store.require_no_migration()
+        result=[];ready=[]
+        for item in entries:
+            owner=item['npcId'];prefix=owner+'/';marker=prefix+'design/metadata.json'
+            state=store.state(owner);store.require_no_cleanup(state)
+            if state['state']!='active' or state['npcId']!=owner:raise Conflict('NPC_DESIGN_OWNER_UNAVAILABLE')
+            docs=store.documents_unlocked(owner);meta=docs[prefix+'metadata.json']
+            old=meta.get('portraitSets',{}).get('representative',{})
+            if old.get('requestId')!=item['representativeRequestId'] or old.get('portraitAssetId')!=item['sha256']+'.png':
+                raise Conflict('NPC_DESIGN_LEGACY_SOURCE_CHANGED')
+            if marker in docs:
+                design_manifest(owner,docs[marker])
+                result.append({'npcId':owner,'status':'preserved'})
+                continue
+            package,media=legacy_design(store,owner,meta)
+            before={k.removeprefix(prefix):v for k,v in docs.items() if k.startswith(prefix)}
+            if store.manifests().get(owner)!=plan(owner,before) or any(store.safe(k).exists() for k in media):
+                raise Conflict('NPC_DESIGN_OWNER_CHANGED')
+            expected=plan(owner,{**before,'design/metadata.json':package})
+            ready.append((owner,package,media,expected))
+            result.append({'npcId':owner,'status':'migrated' if p['apply'] else 'ready'})
+        if p['apply']:
+            for owner,package,media,expected in ready:
+                prefix=owner+'/'
+                store.commit_owned(None,None,{**media,prefix+'design/metadata.json':encoded(package),
+                                             prefix+'.owned-assets.json':encoded(expected)})
+        return {'ok':True,'applied':p['apply'],'entries':result}

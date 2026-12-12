@@ -24,6 +24,7 @@ def workflows():
     from .workflow_assembly import ROUTES as assembly_routes,serve as assembly_workflow
     from .workflow_cinematic_playback import ROUTES as playback_routes,serve as cinematic_playback
     from .workflow_cinematic_project import ROUTES as cinematic_project_routes,serve as cinematic_project
+    from .workflow_npc_design import WORKFLOW_ROUTES as NPC_DESIGN_ROUTES
     from .workflow_named_portrait import ROUTES as named_portrait_routes,serve as named_portrait,EIGHT_ROUTES,serve_eight,PROD_ROUTES,serve_production
     from .workflow_ui_asset import ROUTES as ui_routes,serve as workflow_ui
     from .workflow_prop_animation_remove import ROUTES as animation_remove_routes,serve as prop_animation_remove
@@ -95,4 +96,4 @@ def workflows():
         ('direction','direction'),('combat','combat-reference'),('combat_direction','combat-direction')):
         path='/v1/npcs/ownership/workflow-portrait-'+suffix
         legacy.append(((path,path+'/read'),partial(workflow_portrait,mode=mode)))
-    return Registry((*WORKFLOW_ROUTES,*ADAPTIVE_ROUTES,*MOTION_FBX_ROUTES),legacy,legacy_allowed=LEGACY_WORKFLOW_PATHS)
+    return Registry((*WORKFLOW_ROUTES,*ADAPTIVE_ROUTES,*MOTION_FBX_ROUTES,*NPC_DESIGN_ROUTES),legacy,legacy_allowed=LEGACY_WORKFLOW_PATHS)

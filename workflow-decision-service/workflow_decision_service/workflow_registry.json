@@ -4220,6 +4220,49 @@
     }
 ,
   {
+    "id": "npc.design.generate",
+    "workerId": "image",
+    "candidateCount": 1,
+    "modelCalls": 1,
+    "dependsOn": [],
+    "description": "Produce one NPC design original plus its locked alpha cutout, one variation, or one center portrait. Variations and portraits use the exact selected image pin from this NPC. Do not create a separate planning category.",
+    "inputs": [
+      "kind",
+      "intent",
+      "NPC ID and exact original/variant PNG pin for downstream creation"
+    ],
+    "outputs": [
+      "one canonical image result (and mandatory alpha cutout for original)"
+    ],
+    "requires": [],
+    "provides": [
+      "npc.design.image"
+    ],
+    "generationKind": "generative",
+    "variations": [],
+    "requiredUserFields": [
+      "kind",
+      "intent"
+    ],
+    "requestRequirements": {
+      "schemaVersion": {
+        "type": "string",
+        "const": "ngs.npc-design-generate"
+      },
+      "projectId": {
+        "type": "string",
+        "const": "binari"
+      }
+    },
+    "outputPolicy": {
+      "kind": "single-result",
+      "count": 1,
+      "selection": "none",
+      "apply": "authorized-mutation",
+      "authorization": "same-authorized-actor-target-and-action-or-fail"
+    }
+  },
+  {
     "id": "cinematic.source.generate",
     "workerId": "image",
     "candidateCount": 1,
@@ -5332,7 +5375,8 @@
     "motion-preset.generate":{"stageIds":["motion-preset.generate"],"eligibleStageIds":["motion-preset.generate"]},
     "file.update":{"stageIds":["file.update"],"eligibleStageIds":["file.update","npc.animation.spritesheet.edit"],"spriteSheetAction":"npc.animation.spritesheet.edit","spriteSheetBatchStages":["npc.animation.spritesheet.frames.position", "npc.animation.spritesheet.frames.reorder", "npc.animation.spritesheet.frames.delete-renumber"]},
     "map.update":{"stageIds":["map.update"],"eligibleStageIds":["map.update"]},
-  "cinematic.source.generate": {"stageIds":["cinematic.source.generate"],"eligibleStageIds":["cinematic.source.generate"]},
+  "npc.design.generate": {"stageIds":["npc.design.generate"],"eligibleStageIds":["npc.design.generate"]},
+    "cinematic.source.generate": {"stageIds":["cinematic.source.generate"],"eligibleStageIds":["cinematic.source.generate"]},
   "cinematic.source.crop": {"stageIds":["cinematic.source.crop"],"eligibleStageIds":["cinematic.source.crop"]},
   "cinematic.sequence.generate": {"stageIds":["cinematic.sequence.generate"],"eligibleStageIds":["cinematic.sequence.generate"]},
   "background.animation.upscale": {"stageIds":["background.animation.upscale"],"eligibleStageIds":["background.animation.upscale"]},

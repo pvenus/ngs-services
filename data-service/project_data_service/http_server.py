@@ -804,6 +804,9 @@ def serve(storage_root: Path, host: str, port: int):
         server.workflow_named_portrait=WorkflowNamedPortrait(planner,app.domains.npcs)
         server.workflow_portrait_eight_way=WorkflowPortraitEightWay(planner,app.domains.npcs)
         server.workflow_portrait_production=WorkflowPortraitProduction(planner,app.domains.npcs)
+    if hasattr(server,'workflow_delete') and getattr(getattr(app.domains,'npcs',None),'store',None) is not None:
+        from .workflow_npc_design import WorkflowNPCDesign
+        server.workflow_npc_design=WorkflowNPCDesign(planner,app.domains.npcs)
     for mode,suffix in (('idle','IDLE_REFERENCE'),('direction','DIRECTION')):
         enabled=os.environ.get('PDS_WORKFLOW_PORTRAIT_'+suffix,'0')
         if enabled not in ('0','1'):raise ValueError('WORKFLOW_PORTRAIT_OPT_IN')

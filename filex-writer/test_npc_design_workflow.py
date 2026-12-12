@@ -1,0 +1,93 @@
+import base64
+import json
+import struct
+import unittest
+import zlib
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from fenced_store import ScopedNPCStore
+from npc_design_store import call, migrate_legacy, portrait_key
+from npc_store import digest,encoded
+from ownership_plan import plan
+from project_data_service.workflow_npc_design import binding,profile
+
+
+def image(color,alpha=True):
+    def chunk(t,b):return struct.pack('>I',len(b))+t+b+struct.pack('>I',zlib.crc32(t+b))
+    w=h=12;rgba=bytes((color,2,3,255));pixel=bytes((color,2,3,0)) if alpha else rgba
+    body=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',w,h,8,6,0,0,0))+chunk(
+        b'IDAT',zlib.compress((b'\0'+pixel+rgba*(w-1))*h))+chunk(b'IEND',b'')
+    from hashlib import sha256
+    return {'sha256':sha256(body).hexdigest(),'base64':base64.b64encode(body).decode()}
+
+def bind(seed,inp):
+    oid='request.official.'+seed*64
+    return binding(oid,'workflow.task.'+digest([oid,'npc_design_generate']),inp)
+
+class DesignTest(unittest.TestCase):
+    def setUp(self):
+        t=TemporaryDirectory();self.addCleanup(t.cleanup)
+        self.store=ScopedNPCStore(Path(t.name).resolve())
+        self.store.write(self.store.safe('metadata.json'),encoded({'characterOrder':[],'schemaVersion':1,
+                         'projectId':'ProjectBS','actId':'act01','masterRevision':1,'storyRevision':1,
+                         '_pdsCurrent':{'revision':1}}))
+        self.art={'image':image(100,False),'cutout':image(100)}
+        self.first=bind('a',{'kind':'original','intent':'이름: 명선\n전신 디자인'})
+        self.npc=self.first['npcId']
+
+    def write(self,b,artifact,stamp=1):
+        p={'binding':b,'artifact':artifact,'claimStamp':stamp}
+        if b['kind']=='original':p['profile']=profile(b)
+        return call(self.store,'publish',p)
+
+    def test_original_variant_portrait_replay_and_readback(self):
+        self.assertEqual(call(self.store,'read',{'binding':self.first}),{'source':None})
+        base=self.write(self.first,self.art)
+        self.assertEqual(self.write(self.first,self.art),base)
+        self.assertTrue(base['resultRef'].endswith('/design/metadata.json'))
+        body=self.store.documents_unlocked()[self.npc+'/design/metadata.json']
+        self.assertEqual(body['original']['name'],'명선')
+        self.assertTrue(body['variants'][0]['locked'])
+        source={'id':body['variants'][0]['id'],'sha256':self.art['cutout']['sha256']}
+        variant=bind('b',{'kind':'variant','intent':'이름: 겨울옷','npcId':self.npc,'source':source})
+        p=call(self.store,'read',{'binding':variant})['source']
+        self.assertEqual(p,{**source,'base64':self.art['cutout']['base64']})
+        v=self.write(variant,{'image':image(108)})
+        self.assertEqual(call(self.store,'result',{'binding':variant}),v)
+        with self.assertRaises(ValueError):self.write(variant,{'image':image(108,False)})
+        updated=self.store.documents_unlocked()[self.npc+'/design/metadata.json']
+        source={k:updated['variants'][1][k] for k in ('id','sha256')}
+        portrait=bind('c',{'kind':'portrait','intent':'이름: 등 뒤의 바람','npcId':self.npc,'source':source})
+        q=self.write(portrait,{'image':image(191)})
+        m=self.store.documents_unlocked()[self.npc+'/metadata.json']
+        self.assertEqual(m['namedPortraits'][portrait_key(portrait['officialRequestId'])]['name'],'등 뒤의 바람')
+        self.assertEqual(call(self.store,'reconcile',{'binding':portrait,'claimStamp':3}),{'state':'published','resultRef':q['resultRef']})
+        self.assertEqual(self.store.documents_unlocked()[self.npc+'/design/metadata.json'],updated)
+        self.store.verify_owner_closure(self.npc,self.store.owner_files(self.npc))
+
+    def test_import_legacy_preserves_every_old_asset_and_protects_authored_images(self):
+        path=self.store.safe('metadata.json');root=json.loads(path.read_bytes())
+        legacy='npc.legacy';rid='workflow.task.'+'f'*64;art=image(25)
+        aid=art['sha256']+'.png'
+        new=profile({**self.first,'npcId':legacy,'name':'기존 인물'})
+        new.update(portraitSets={'representative':{'portraitAssetId':aid,'requestId':rid}},
+                   portraits=[{'assetId':aid,'label':'원본','sourceRef':rid}],activePortraitId=aid)
+        self.store.write(path,encoded({**root,'characterOrder':[legacy]}))
+        prefix=legacy+'/'
+        entry=prefix+'metadata.json';original=prefix+'assets/portraits/representative/portrait.png'
+        self.store.write(self.store.safe(entry),encoded(new))
+        self.store.write(self.store.safe(original),base64.b64decode(art['base64']))
+        self.store.write(self.store.safe(prefix+'.owned-assets.json'),encoded(plan(legacy,{'metadata.json':new})))
+        self.store.write(self.store.safe(self.store.state_path(legacy)),encoded({'state':'active','npcId':legacy,'generationId':'0'*48,'leases':{}}))
+        request={'entries':[{'npcId':legacy,'sha256':art['sha256'],'representativeRequestId':rid}],'apply':False}
+        pin=bind('d',{'kind':'portrait','intent':'이름: 그대로','npcId':legacy,'source':{'id':'original','sha256':art['sha256']}})
+        self.assertEqual(call(self.store,'read',{'binding':pin})['source']['base64'],art['base64'])
+        self.assertEqual(migrate_legacy(self.store,request)['entries'][0]['status'],'ready')
+        self.assertFalse(self.store.safe(prefix+'design/metadata.json').exists())
+        applied={**request,'apply':True}
+        self.assertEqual(migrate_legacy(self.store,applied)['entries'][0]['status'],'migrated')
+        self.assertEqual(migrate_legacy(self.store,applied)['entries'][0]['status'],'preserved')
+        self.assertEqual(self.store.safe(entry).read_bytes(),encoded(new))
+        self.assertEqual(self.store.safe(original).read_bytes(),base64.b64decode(art['base64']))
+        self.store.verify_owner_closure(legacy,self.store.owner_files(legacy))

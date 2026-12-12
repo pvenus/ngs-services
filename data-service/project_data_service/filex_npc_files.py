@@ -138,6 +138,10 @@ def decode(files):
     return root
 
 
+DETACHED_DESIGN_PATH=re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}/design/metadata[.]json')
+def detached_current_file(path):
+    return DETACHED_ANIMATION_PATH.fullmatch(path) or DETACHED_DESIGN_PATH.fullmatch(path)
+
 def changed_files(before, after, expected_hashes):
     """Produce complete-file CAS writes; never interpret omissions as deletion.
 
@@ -147,13 +151,13 @@ def changed_files(before, after, expected_hashes):
     """
     require(isinstance(expected_hashes, dict), 'NPC_READ_SET_REQUIRED')
     for path in set(before) | set(after) | set(expected_hashes):
-        require(isinstance(path, str) and (path == 'metadata.json' or DETACHED_ANIMATION_PATH.fullmatch(path) or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}/(?:metadata\.json|planning/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json|animation-experiments/eight-up-run-4x2(?:-matched-reference)?\.json|pose-views/(?:representative|combat|idle)/(?:pixel|portrait)/(?:n|ne|e|se|s|sw|w|nw)\.json|animation-frames/(?:representative|combat|idle)/[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?:/half)?\.json|animations/(?:representative|combat|idle)/[A-Za-z0-9][A-Za-z0-9._-]{0,127}/(?:n|ne|e|se|s|sw|w|nw)\.json)', path)), 'NPC_FILE_PATH_INVALID')
+        require(isinstance(path, str) and (path == 'metadata.json' or detached_current_file(path) or re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}/(?:metadata\.json|planning/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.json|animation-experiments/eight-up-run-4x2(?:-matched-reference)?\.json|pose-views/(?:representative|combat|idle)/(?:pixel|portrait)/(?:n|ne|e|se|s|sw|w|nw)\.json|animation-frames/(?:representative|combat|idle)/[A-Za-z0-9][A-Za-z0-9._-]{0,127}(?:/half)?\.json|animations/(?:representative|combat|idle)/[A-Za-z0-9][A-Za-z0-9._-]{0,127}/(?:n|ne|e|se|s|sw|w|nw)\.json)', path)), 'NPC_FILE_PATH_INVALID')
     for path, expected in expected_hashes.items():
         actual = digest(before[path]) if path in before else None
         require(actual == expected, 'NPC_SOURCE_CHANGED')
-    detached = {path: body for path, body in before.items() if DETACHED_ANIMATION_PATH.fullmatch(path)}
+    detached = {path: body for path, body in before.items() if detached_current_file(path)}
     for path, body in after.items():
-        if DETACHED_ANIMATION_PATH.fullmatch(path):
+        if detached_current_file(path):
             require(path in detached and digest(detached[path]) == digest(body), 'NPC_DETACHED_ANIMATION_OWNER_WRITE_REQUIRED')
     # An aggregate encode/decode does not carry detached documents. Preserve
     # them verbatim while retaining the original snapshot hashes in the read set.
