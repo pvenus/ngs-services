@@ -581,7 +581,29 @@ function hasExhaustedPortraitGraph(run,readTasks){
   return row.status==='completed';
  });
 }
+// Finalize only an exact persisted graph with no live work left. An
+// exhausted stage blocks pending descendants, but independent branches must
+// finish and publication evidence must not be contradicted.
+function hasExhaustedNpcWorkflow(run,readTasks){
+ const single=restoreStoredPlan(run);
+ if(!single)return false;
+ const rows=readTasks.all(run.official_request_id,single.tasks.length+1);
+ if(rows.length!==single.tasks.length||!rows.some(exhausted))return false;
+ const hasAdditional=rows.some(row=>ADDITIONAL_DEPENDENCY_COLUMNS.some(key=>row[key]!=null));
+ const plan=hasAdditional?restoreStoredPlan(run,{multiDependencies:true}):single;
+ if(!plan)return false;
+ const byId=new Map(rows.map(row=>[row.task_id,row])),blocked=new Set();
+ return plan.tasks.every(task=>{
+  const row=byId.get(task.id);
+  if(!exactStoredTask(row,task)||row.save_started_at!=null)return false;
+  const parentBlocked=[task.dependsOn,...(task.additionalDependencies??[])].some(id=>blocked.has(id));
+  if(row.status==='completed')return !parentBlocked;
+  if(row.result_ref!==null||!(exhausted(row)||row.status==='pending'&&parentBlocked))return false;
+  blocked.add(task.id);return true;
+ });
+}
 const failurePolicies=new Map([
+ ['npc.workflow',hasExhaustedNpcWorkflow],
  [layerImageType,hasExhaustedSingleTask],
  [adaptiveLayerType,hasExhaustedPortraitGraph],
  ...layerPublicTypes.map(type=>[type,hasExhaustedPortraitGraph]),

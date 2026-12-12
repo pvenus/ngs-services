@@ -5,6 +5,7 @@ export const spatialPuzzleTarget=mapId=>officialId(mapId)?'spatial-puzzles.'+map
 export const isSpatialPuzzleTarget=id=>typeof id==='string'&&/^spatial-puzzles[.][a-f0-9]{64}$/.test(id);
 export const spatialPuzzleRef=id=>'binari/cinematics/map-start/'+id+'.json';
 export const spatialStep=.5;
+export const validSpatialImageScale=n=>Number.isInteger(n)&&(n===5||n>=10&&n<=100&&n%10===0);
 const bid=v=>typeof v==='string'&&/^background[.]layers[.][a-f0-9]{64}$/.test(v);
 const id=v=>typeof v==='string'&&/^[a-z0-9-]{1,64}$/.test(v);
 const prop=v=>mapFields(v,['propId','revision','sha256'])&&id(v.propId)&&Number.isSafeInteger(v.revision)&&v.revision>0&&
@@ -23,7 +24,10 @@ export function validSpatialPuzzles(value,target){
     (target!==undefined&&spatialPuzzleTarget(value.mapId)!==target)||!Array.isArray(value.pieces))return false;
  const seen=new Set();
  return Array.from(value.pieces).every(row=>{
-  if(!mapFields(row,['id','bundleId','position','recipeId','design','resources'])||!id(row.id)||seen.has(row.id)||!bid(row.bundleId)||
+  if(!mapFields(row,['id','bundleId','position','recipeId','design','resources',
+   ...['imageScalePercent','inspectPortrait'].filter(key=>row&&Object.hasOwn(row,key))])||
+   (Object.hasOwn(row,'imageScalePercent')&&!validSpatialImageScale(row.imageScalePercent))||
+   (Object.hasOwn(row,'inspectPortrait')&&(row.inspectPortrait!==true||!validSpatialImageScale(row.imageScalePercent)))||!id(row.id)||seen.has(row.id)||!bid(row.bundleId)||
     !validSpatialPosition(row.position)||!id(row.recipeId)||!mapFields(row.design,['id','revision'])||!recipeDesign(row)?.role||
     !mapFields(row.resources,['on','off'])||!prop(row.resources.on)||row.resources.off!==null&&!prop(row.resources.off))return false;
   seen.add(row.id);return true;

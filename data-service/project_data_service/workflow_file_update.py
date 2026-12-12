@@ -653,6 +653,9 @@ def valid_map_presentation(value):
 
 SPATIAL_PUZZLE_SCHEMA='ngs.map-spatial-puzzles'
 
+def _spatial_image_scale(n):
+    return type(n)is int and (n==5 or 10<=n<=100 and n%10==0)
+
 def spatial_puzzle_target(path):
     return type(path) is str and re.fullmatch(r'spatial-puzzles[.][a-f0-9]{64}',path) is not None
 
@@ -664,7 +667,10 @@ def valid_spatial_puzzles(v,path):
         return False
     seen=set()
     for row in v['pieces']:
-        if not (_puzzle_exact(row,('id','bundleId','position','recipeId','design','resources')) and
+        if not (_puzzle_exact(row,('id','bundleId','position','recipeId','design','resources',
+                 *(k for k in ('imageScalePercent','inspectPortrait') if type(row)is dict and k in row))) and
+                ('imageScalePercent' not in row or _spatial_image_scale(row['imageScalePercent'])) and
+                ('inspectPortrait' not in row or row['inspectPortrait'] is True and _spatial_image_scale(row.get('imageScalePercent'))) and
                 _puzzle_id_valid(row['id']) and row['id'] not in seen and _puzzle_id_valid(row['recipeId']) and
                 type(row['bundleId']) is str and re.fullmatch(r'background[.]layers[.][a-f0-9]{64}',row['bundleId']) and
                 _puzzle_exact(row['position'],('x','y','z')) and all(coord(n) for n in row['position'].values()) and
@@ -711,11 +717,15 @@ class MapStartMetadata:
             return provider.storage(route,{'revision':rev,**({'target':path} if path!='placement' else {})})
     def write(self,provider,oid,p):
         if spatial_puzzle_target(p['target']['path']):
-            pins={(a['propId'],a['revision'],a['sha256']):a for row in p['content']['pieces']
+            pins={(a['propId'],a['revision'],a['sha256']):{'prop':a} for row in p['content']['pieces']
                   for a in row['resources'].values() if a is not None}
+            for row in p['content']['pieces']:
+                if 'imageScalePercent' not in row:continue
+                a=row['resources']['on'];n=row['imageScalePercent']
+                pins[(a['propId'],a['revision'],a['sha256'],n)]={'prop':a,'imageScalePercent':n}
             unique=list(pins.values())
             for i in range(0,len(unique),128):
-                provider.verify_prop_pins(unique[i:i+128],unavailable='SPATIAL_PUZZLE_RESOURCE_UNAVAILABLE')
+                provider.verify_prop_pins(unique[i:i+128],unavailable='SPATIAL_PUZZLE_RESOURCE_UNAVAILABLE',art=True)
         if p['target']['path']==RECIPE_TARGET:
             pins={}
             for recipe in p['content']['recipes']:
@@ -726,7 +736,7 @@ class MapStartMetadata:
                             pins[(art['propId'],art['revision'],art['sha256'])]=art
             unique=list(pins.values())
             for i in range(0,len(unique),128):
-                provider.verify_prop_pins(unique[i:i+128],unavailable='PUZZLE_RECIPE_GRAPHIC_UNAVAILABLE')
+                provider.verify_prop_pins([{'prop':a} for a in unique[i:i+128]],unavailable='PUZZLE_RECIPE_GRAPHIC_UNAVAILABLE',art=True)
         if p['target']['path']==RITUAL_TARGET:
             pins={}
             for puzzle in p['content']['puzzles']:
@@ -800,10 +810,10 @@ class WorkflowFileUpdate(WorkflowCinematic):
         self.prop_factory=prop_factory or (lambda:connect('props'))
         self.title_factory=title_factory or (lambda:connect('ui'))
         self.npc_factory=npc_factory or (lambda:connect('npc'))
-    def verify_prop_pins(self,pins,*,unavailable='FILE_UPDATE_ASSEMBLY_PROP_UNAVAILABLE',decorations=False):
+    def verify_prop_pins(self,pins,*,unavailable='FILE_UPDATE_ASSEMBLY_PROP_UNAVAILABLE',decorations=False,art=False):
         if not pins:return
         with self.prop_factory() as tx:
-            out=tx.call('POST','/v1/workflow/props/assembly-bindings',{'decorationPins' if decorations else 'pins':pins},missing=True)
+            out=tx.call('POST','/v1/workflow/props/assembly-bindings',{'decorationPins' if decorations else 'artPins' if art else 'pins':pins},missing=True)
         if out is None:raise CinematicConflict(unavailable)
         need(out=={'ok':True})
     def storage(self,path,data,*,missing=False):

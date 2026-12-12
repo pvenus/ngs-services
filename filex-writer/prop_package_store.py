@@ -344,7 +344,13 @@ class PropPackageStore(Store):
                 type(row)is dict and set(row) in ({'prop','visibility'},{'prop','visibility','imageScalePercent'}) and
                 assembly_pin(row['prop']) and ('imageScalePercent' not in row or image_scale(row['imageScalePercent'])) and
                 row['visibility'] in ('both','pixel','cinematic') for row in rows))
-        need(generate or decorate or keys(query,('pins',)) and type(query['pins']) is list and len(query['pins'])<=128 and
+        art=keys(query,('artPins',))
+        if art:
+            rows=query['artPins']
+            need(type(rows)is list and len(rows)<=128 and all(type(row)is dict and
+                set(row) in ({'prop'},{'prop','imageScalePercent'}) and assembly_pin(row['prop']) and
+                ('imageScalePercent' not in row or image_scale(row['imageScalePercent'])) for row in rows))
+        need(generate or decorate or art or keys(query,('pins',)) and type(query['pins']) is list and len(query['pins'])<=128 and
              all(binding_pin(q) for q in query['pins']))
         with self._legacy_gate() as modern:
             self.check_root()
@@ -364,6 +370,16 @@ class PropPackageStore(Store):
                     if lane not in media:raise FileNotFoundError('bound prop lane missing')
                     self.asset_locked(q['propId'],m,media[lane]['assetId'])
                 return q
+            if art:
+                for row in query['artPins']:
+                    q=row['prop']
+                    with item(q['propId']):
+                        if not self.verify_managed(self.beneath(q['propId'])):raise FileNotFoundError('bound prop missing')
+                        head=self.head_locked(q['propId'])
+                        verified(q,head,('detail',))
+                        if 'imageScalePercent' in row:
+                            verified(q,head,('spirit',),row['imageScalePercent'])
+                return {'ok':True}
             if not generate:
                 rows=query['decorationPins'] if decorate else [
                     {'prop':{k:q[k] for k in PIN_KEYS},'visibility':'both','imageScalePercent':q['imageScalePercent']}

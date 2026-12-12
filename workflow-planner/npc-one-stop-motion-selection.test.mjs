@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {buildPlan,PlannerStore,directions} from './planner.mjs';
+import {buildPlan,PlannerStore,directions,pollOnce} from './planner.mjs';
 import {canonical,sha,motionSelectionSlot,isReplaceSchema} from './envelope.mjs';
 
 const {cases}=JSON.parse(readFileSync(new URL('../contracts/npc-one-stop-motion-selection.v1.fixture.json',import.meta.url),'utf8'));
@@ -148,4 +148,60 @@ test('representative-only basic v2 plans exactly the five core stages and forbid
  const old=buildPlan(hashRow({...row,schemaVersion:oldSchema},{...payload,schemaVersion:oldSchema,includeCombat:true}));
  assert(old.tasks.some(x=>x.key==='portrait_idle_reference'));
  assert(old.tasks.some(x=>x.key==='portrait_combat_reference'));
+});
+
+test('NPC request becomes officially failed only after exact retry exhaustion and status ACK',async t=>{
+ const schemaVersion='ngs.npc-one-stop.basic.v2';
+ const {row:{payload:prior,...base}}=cases[0];
+ const {motionSelection,...common}=prior;
+ const row=hashRow({...base,schemaVersion},{...common,schemaVersion,character:{...common.character,actId:'act01',chapterId:'chapter01'}});
+ const store=new PlannerStore(':memory:');t.after(()=>store.close());
+ store.stage(row);store.acknowledge(row.officialRequestId);
+ const db=store.db,id=row.officialRequestId;
+ const portrait=(status,retries,ref=null)=>db.prepare(`UPDATE workflow_tasks SET status=?,retry_count=?,result_ref=?
+   WHERE official_request_id=? AND task_key='portrait_representative'`).run(status,retries,ref,id);
+ db.prepare(`UPDATE workflow_tasks SET status='completed',result_ref='fixture.retained'
+   WHERE official_request_id=? AND task_key<>'portrait_representative'`).run(id);
+ portrait('failed',29);assert.deepEqual(store.terminalFailures(),[]);
+ portrait('running',30);assert.deepEqual(store.terminalFailures(),[]);
+ portrait('failed',30,'fixture.unresolved-publication');assert.deepEqual(store.terminalFailures(),[]);
+ portrait('running',30);
+ db.prepare("UPDATE workflow_tasks SET save_started_at=updated_at WHERE official_request_id=? AND task_key='portrait_representative'").run(id);
+ assert.deepEqual(store.terminalFailures(),[],'an open save reservation blocks terminal status');
+ db.prepare("UPDATE workflow_tasks SET save_started_at=NULL WHERE official_request_id=? AND task_key='portrait_representative'").run(id);
+ portrait('failed',30);
+ assert.deepEqual(store.terminalFailures(),[{official_request_id:id,request_type:'npc.workflow'}]);
+ const rows=()=>db.prepare('SELECT * FROM workflow_tasks WHERE official_request_id=? ORDER BY task_key').all(id);
+ const snapshot=rows();
+ const run=()=>db.prepare('SELECT state,reason FROM workflow_runs WHERE official_request_id=?').get(id);
+ let sent=0;
+ const rs={async call(tool,args){
+  if(tool==='request_workflow_list')return {requests:[],nextCursor:null};
+  assert.equal(tool,'request_update_status');
+  assert.deepEqual(args,{officialRequestId:id,status:'failed'});
+  if(++sent===1)throw Error('lost response');
+  return args;
+ }};
+ assert.equal((await pollOnce(store,rs)).failed,0);
+ assert.equal(run().state,'planned');
+ assert.equal((await pollOnce(store,rs)).failed,1);
+ assert.equal(run().state,'failed');
+ assert.equal(run().reason,'WORKFLOW_TASK_RETRIES_EXHAUSTED');
+ assert.deepEqual(rows(),snapshot);
+ assert.equal((await pollOnce(store,rs)).failed,0);
+ assert.equal(sent,2);
+});
+
+test('NPC exhausted stage blocks exact downstream work, not independent branches or malformed graphs',t=>{
+ const {row}=cases[0],store=new PlannerStore(':memory:',{multiDependencies:true});t.after(()=>store.close());
+ const db=store.db,id=row.officialRequestId;store.stage(row);store.acknowledge(id);
+ const update=(key,status,retries=0)=>db.prepare('UPDATE workflow_tasks SET status=?,retry_count=? WHERE official_request_id=? AND task_key=?').run(status,retries,id,key);
+ for(const key of ['preset','planning_overview','planning_portrait_art','planning_representative'])update(key,'completed');
+ update('portrait_representative','failed',30);
+ assert.deepEqual(store.terminalFailures(),[],'independent pose planning is still runnable');
+ for(const x of buildPlan(row,{multiDependencies:true}).tasks)if(x.key.startsWith('planning_'))update(x.key,'completed');
+ assert.deepEqual(store.terminalFailures(),[{official_request_id:id,request_type:'npc.workflow'}]);
+ const match=buildPlan(row,{multiDependencies:true}).tasks.find(x=>x.key==='portrait_idle_reference');
+ db.prepare('UPDATE workflow_tasks SET task_input=? WHERE task_id=?').run('{}',match.id);
+ assert.deepEqual(store.terminalFailures(),[],'mismatched persisted task inputs are never finalized');
 });

@@ -1649,6 +1649,9 @@ def map_presentation_call(store,op,packet):
 
 SPATIAL_PUZZLE_SCHEMA='ngs.map-spatial-puzzles'
 
+def _spatial_image_scale(n):
+    return type(n)is int and (n==5 or 10<=n<=100 and n%10==0)
+
 def spatial_puzzle_target(path):
     return type(path) is str and re.fullmatch(r'spatial-puzzles[.][a-f0-9]{64}',path) is not None
 
@@ -1660,7 +1663,10 @@ def valid_spatial_puzzles(v,path):
         return False
     seen=set()
     for row in v['pieces']:
-        if not (_puzzle_exact(row,('id','bundleId','position','recipeId','design','resources')) and
+        if not (_puzzle_exact(row,('id','bundleId','position','recipeId','design','resources',
+                 *(k for k in ('imageScalePercent','inspectPortrait') if type(row)is dict and k in row))) and
+                ('imageScalePercent' not in row or _spatial_image_scale(row['imageScalePercent'])) and
+                ('inspectPortrait' not in row or row['inspectPortrait'] is True and _spatial_image_scale(row.get('imageScalePercent'))) and
                 _puzzle_id_valid(row['id']) and row['id'] not in seen and _puzzle_id_valid(row['recipeId']) and
                 type(row['bundleId']) is str and re.fullmatch(r'background[.]layers[.][a-f0-9]{64}',row['bundleId']) and
                 _puzzle_exact(row['position'],('x','y','z')) and all(coord(n) for n in row['position'].values()) and
