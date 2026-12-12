@@ -128,6 +128,7 @@ def single_graph(db,request_id,*,include_atlas_render=False):
     desired=[{'id':'original','role':'original','direction':parent['scene']},*parent['layers']]
     group=parent.get('depthGroup')
     replacement=replacement_indices(parent)
+    variation=group=='regenerate-three' and not any(r['task_key']==TASK+'_0' for r in rows)
     independent=group=='detail-middle-three' and len(rows)==len(desired)+1
     if independent:
         child=next((r for r in rows if r['task_key']==TASK+'_6'),None)
@@ -142,11 +143,11 @@ def single_graph(db,request_id,*,include_atlas_render=False):
     atlas=[r for r in rows if r['task_type']==ATLAS_TASK]
     has_atlas=bool(atlas)
     if has_atlas:need(len(atlas)==1 and group=='detail-prop-sheet' and replacement!=(1,2))
-    need(len(rows)==(len(replacement) if replacement else len(jobs) if jobs else len(desired))+int(has_atlas))
+    need(len(rows)==(len(replacement) if replacement else len(jobs) if jobs else len(desired)-int(variation))+int(has_atlas))
     by_id={r['task_id']:r for r in rows}
     graph=[]
     for i,layer in enumerate(desired):
-        if replacement and i not in replacement:continue
+        if replacement and i not in replacement or variation and i==0:continue
         job=next(j for j,(_,_,last) in enumerate(jobs) if i<=last) if jobs else i
         if jobs:
             depth,role,_=jobs[job]
@@ -157,7 +158,7 @@ def single_graph(db,request_id,*,include_atlas_render=False):
         else:
             tid='workflow.task.'+digest([request_id,'background.layer.render-image',i,layer['id']])
             input_={'index':i,'id':layer['id'],'role':layer['role'],**({'direction':layer['direction']} if independent and i==6 else {})}
-            predecessor=graph[0 if independent or group=='detail-prop-sheet' or is_ground_prop(parent) else -1][0]['task_id'] if i and not replacement else None
+            predecessor=graph[0 if independent or group=='detail-prop-sheet' or is_ground_prop(parent) else -1][0]['task_id'] if i and not replacement and not variation else None
         t=by_id.get(tid)
         need(t is not None and t['task_key']==TASK+'_'+str(job) and t['task_type']==IMAGE and t['worker_type']=='image' and
              t['task_input']==wire(input_).decode() and
@@ -246,8 +247,19 @@ class WorkflowBackgroundLayers:
         with self.planner.snapshot() as db:
             _,graph=single_graph(db,request_id)
             _,parent=planned(db,request_id,(CREATE,UPDATE))
-        subset=self.split_source_proofs(parent) if parent.get('depthGroup') in SPLIT_GROUPS else None
+        direct_variation=parent.get('depthGroup')=='regenerate-three' and all(x['index'] for _,x in graph)
+        subset=self.split_source_proofs(parent) if parent.get('depthGroup') in SPLIT_GROUPS and not (direct_variation and index==0) else None
         master=self.pin(request_id)['sha256']
+        if direct_variation:
+            if index==0:
+                # A sealed variation still exposes an exact immutable baseline.
+                # This is synthesized by Filex during set publication, not a task.
+                return {'id':'original','role':'original','index':0,'parentId':request_id,
+                        'bundleId':bundle_id(request_id),'masterSha256':master,'originalSha256':None,'previousSha256':None}
+            slot=next((x for _,x in graph if x['index']==index),None)
+            need(slot is not None)
+            pinned=subset[index][1]['sha256']
+            return {**slot,'masterSha256':master,'originalSha256':pinned,'previousSha256':pinned}
         if parent.get('depthGroup') in ('detail-prop-sheet','detail-three','detail-middle-three'):
             slot=next((x for _,x in graph if x['index']==index),None)
             need(slot is not None)
@@ -343,13 +355,18 @@ class WorkflowBackgroundLayers:
         with self.planner.snapshot() as db:
             single=db.execute('SELECT 1 FROM workflow_tasks WHERE official_request_id=?',(parent_id,)).fetchone()
             if single:
-                _,graph=single_graph(db,parent_id)
+                owner,graph=single_graph(db,parent_id)
+                if index==0 and all(x['index'] for _,x in graph) and strict_json(owner['payload'].encode()).get('depthGroup')=='regenerate-three':
+                    need(owner['reason']=='RS_COMPLETED')
+                    original_at_publish=True
+                else:original_at_publish=False
                 match_slot=next(((t,x) for t,x in graph if x['index']==index),None)
-                need(match_slot is not None)
-                task,_=match_slot
+                need(match_slot is not None or original_at_publish)
+                if match_slot is not None:task,_=match_slot
             else:
                 _,task,inp=checked_image(db,child_id(parent_id,index))
         if single:inp=self.single_inputs(parent_id,index)
+        if single and original_at_publish:return inp,self.image_proof(inp)
         terminal=inp
         if single and strict_json(task['task_input'].encode()).get('batch') is True:
             terminal=next(x for t,x in reversed(graph) if t['task_id']==task['task_id'])
@@ -417,7 +434,10 @@ class WorkflowBackgroundLayers:
                      actual.get('original')==original and all(r['status']=='published' and
                      actual.get(x['id'])==r['sha256'] for (_,x),r in zip(graph,receipts)))
                 return {'ok':True,'bundleId':bundle,'revision':prior+1,'originalSha256':original,'count':count}
+            variant_without_original=parent.get('depthGroup')=='regenerate-three' and all(x['index'] for _,x in graph)
+            first_sha=parent['reference']['sha256'] if variant_without_original else receipts[0]['sha256']
             expected_hashes=[r['sha256'] for r in receipts if r['status']!='skipped']
+            if variant_without_original:expected_hashes.insert(0,first_sha)
             expected_skips={x['id']:r['reason'] for (_,x),r in zip(graph,receipts) if r['status']=='skipped'}
             need(proof.get('skippedLayers',{})==expected_skips)
             if is_fresh(parent):
@@ -428,7 +448,7 @@ class WorkflowBackgroundLayers:
             need(proof['id']==bundle and proof['officialRequestId']==request_id and proof['revision']==prior+1 and
                  ([proof['assets'][0]['sha256'],*[a['sha256'] for a in proof.get('previewAssets',[])],*[a['sha256'] for a in proof['assets'][1:]]]
                   ==expected_hashes))
-            return {'ok':True,'bundleId':bundle,'revision':prior+1,'originalSha256':receipts[0]['sha256'],'count':count}
+            return {'ok':True,'bundleId':bundle,'revision':prior+1,'originalSha256':first_sha,'count':count}
         if op=='recover':
             need(exact(p,('claim',)))
             with self.bound_claim(p) as (claim,binding):

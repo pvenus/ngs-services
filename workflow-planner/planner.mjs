@@ -143,16 +143,16 @@ const retiredLayerRow=row=>row?.requestType===layerCreateType&&isRetiredLayerCre
 const retiredNamedSchema=schema=>[namedPortraitSchema,productionSchema,'ngs.npc-portrait-add.v3','ngs.npc-portrait-add.v4'].includes(schema);
 const retiredNamedReason='WORKFLOW_NAMED_PORTRAIT_SCHEMA_RETIRED';
 
-export function buildPlan(row,{pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true,legacyBackgroundBatch=false,historicalV2vGraph=false,historicalPropAtlas=false,historical=false}={}){
+export function buildPlan(row,{pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true,legacyBackgroundBatch=false,historicalV2vGraph=false,historicalPropAtlas=false,historicalRegenerationOriginal=false,historical=false}={}){
  if(!historical&&row.requestType===namedPortraitType&&retiredNamedSchema(row.schemaVersion))throw Error(retiredNamedReason);
- return materializePlan(row,checkRow(row,{historical}),pixelPortraits,multiDependencies,splitPropScales,replacePropScales,trimEffect,legacyBackgroundBatch,historicalV2vGraph,historicalPropAtlas);
+ return materializePlan(row,checkRow(row,{historical}),pixelPortraits,multiDependencies,splitPropScales,replacePropScales,trimEffect,legacyBackgroundBatch,historicalV2vGraph,historicalPropAtlas,historicalRegenerationOriginal);
 }
 
-function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true,legacyBackgroundBatch=false,historicalV2vGraph=false,historicalPropAtlas=false){
+function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true,legacyBackgroundBatch=false,historicalV2vGraph=false,historicalPropAtlas=false,historicalRegenerationOriginal=false){
  if(row.requestType===adaptiveLayerType)return {payload,tasks:buildAdaptivePlan(JSON.parse(payload),row.officialRequestId).tasks};
  if(layerPublicTypes.includes(row.requestType)){
   const p=JSON.parse(payload),images=buildSingleLayerWorkflow(p,row.officialRequestId,'0'.repeat(64),{nearThree:!legacyBackgroundBatch}).tasks;
-  const base=backgroundDetailJobs(p,row.officialRequestId,images,{legacyBatch:legacyBackgroundBatch});
+  const base=backgroundDetailJobs(p,row.officialRequestId,images,{legacyBatch:legacyBackgroundBatch,historicalRegenerationOriginal});
   const jobs=historicalPropAtlas?base:withPropAtlasUpscale(p,row.officialRequestId,base);
   return {payload,tasks:jobs?jobs.map(({resultPath,...task})=>({...task,type:task.type??layerImageType})):images.map(
     ({id,workerType,dependsOn,image:{index,id:asset,role}})=>({id,key:'background_layer_render_'+index,type:layerImageType,workerType,dependsOn,input:{index,id:asset,role}}))};
@@ -473,11 +473,11 @@ export function migrateNpcPortraitReadOwner(db){
 // A legal worker transition cannot make this exact graph runnable again. In
 // particular, a running claim is never inferred to have failed, and a failed
 // task below the cap is still live even while its retry cooldown is in effect.
-function restoreStoredPlan(run,{multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true,legacyBackgroundBatch=false,historicalV2vGraph=false,historicalPropAtlas=false}={}){
+function restoreStoredPlan(run,{multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true,legacyBackgroundBatch=false,historicalV2vGraph=false,historicalPropAtlas=false,historicalRegenerationOriginal=false}={}){
  try{
   const plan=buildPlan({officialRequestId:run.official_request_id,projectId:run.project_id,
    requestType:run.request_type,schemaVersion:run.schema_version,payload:JSON.parse(run.payload),
-   payloadSha256:run.payload_sha256,status:'registered',registeredAt:run.registered_at},{multiDependencies,splitPropScales,replacePropScales,trimEffect,legacyBackgroundBatch,historicalV2vGraph,historicalPropAtlas,historical:true});
+   payloadSha256:run.payload_sha256,status:'registered',registeredAt:run.registered_at},{multiDependencies,splitPropScales,replacePropScales,trimEffect,legacyBackgroundBatch,historicalV2vGraph,historicalPropAtlas,historicalRegenerationOriginal,historical:true});
   return plan.payload===run.payload?plan:null;
  }catch{return null;}
 }
@@ -766,14 +766,15 @@ export class PlannerStore{
      const legacyBackgroundBatch=payload.depthGroup==='detail-middle-three'&&rows.length===5;
      const images=buildSingleLayerWorkflow(payload,row.official_request_id,'0'.repeat(64),{nearThree:!legacyBackgroundBatch}).tasks;
      const historicalPropAtlas=!rows.some(t=>t.task_type===propAtlasUpscale);
-     const plan=restoreStoredPlan(row,{legacyBackgroundBatch,historicalPropAtlas});
+     const historicalRegenerationOriginal=payload.depthGroup==='regenerate-three'&&rows.some(t=>t.task_key==='background_layer_render_0');
+     const plan=restoreStoredPlan(row,{legacyBackgroundBatch,historicalPropAtlas,historicalRegenerationOriginal});
      if(!plan||rows.length!==plan.tasks.length)continue;
-     const base=backgroundDetailJobs(payload,row.official_request_id,images,{legacyBatch:legacyBackgroundBatch});
+     const base=backgroundDetailJobs(payload,row.official_request_id,images,{legacyBatch:legacyBackgroundBatch,historicalRegenerationOriginal});
      const jobs=historicalPropAtlas?base:withPropAtlasUpscale(payload,row.official_request_id,base);
      if(!plan.tasks.every(t=>exactStoredTask(byId.get(t.id),t))||
        !(jobs?jobs.every(t=>byId.get(t.id)?.result_ref===t.resultPath):images.every(t=>byId.get(t.id)?.result_ref===t.image.outputPath)))continue;
      result.push({official_request_id:row.official_request_id,
-      publication:{family:'background-layer-set',officialRequestId:row.official_request_id,bundleId:images[0].image.bundleId,count:payload.replaceSection?base.length:images.length,revision:(payload.expectedRevision??0)+1}});
+      publication:{family:'background-layer-set',officialRequestId:row.official_request_id,bundleId:images[0].image.bundleId,count:payload.replaceSection||payload.depthGroup==='regenerate-three'&&!historicalRegenerationOriginal?base.length:images.length,revision:(payload.expectedRevision??0)+1}});
      continue;
     }
     if(row.request_type===layerImageType){

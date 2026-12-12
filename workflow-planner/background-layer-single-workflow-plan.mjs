@@ -41,7 +41,14 @@ export function bindLayerTaskClaim(workflow,taskId,receiptByTask){
   originalSha256,previousSha256,referenceSha256:originalSha256});
 }
 
-export function backgroundDetailJobs(payload,requestId,images,{legacyBatch=false}={}){
+export function backgroundDetailJobs(payload,requestId,images,{legacyBatch=false,historicalRegenerationOriginal=false}={}){
+ // The three exact reference plates can render independently. The
+ // baseline original is preserved by the writer when the set is sealed.
+ if(payload.depthGroup==='regenerate-three'&&!historicalRegenerationOriginal)
+  return images.filter(({image})=>image.index>0).map(({id,image,workerType})=>({
+   id,key:'background_layer_render_'+image.index,workerType,dependsOn:null,
+   input:{index:image.index,id:image.id,role:image.role},resultPath:image.outputPath,
+  }));
  const replacement=replacementIndices(payload.replaceSection);
  if(replacement)return images.filter(({image})=>replacement.includes(image.index)).map(({id,image,workerType})=>({
   id,key:'background_layer_render_'+image.index,workerType,dependsOn:null,

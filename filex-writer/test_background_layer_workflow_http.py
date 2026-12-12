@@ -86,7 +86,9 @@ const continuation=process.argv[7]==='scene-continuation'||twoPlate;
 const staged=['staged-depth','depth-tabs','depth-mid-three','depth-skip-test'].includes(process.argv[7]);
 const depthTabs=process.argv[7]==='depth-tabs'||stagedMiddleThree;
 async function drive(requestType,payload) {
- const variant=payload.depthGroup==='regenerate-three'&&payload.layers[1]?.id==='whole-ground';
+ const directVariant=payload.depthGroup==='regenerate-three';
+ const firstIndex=directVariant?1:0;
+ const variant=directVariant&&payload.layers[1]?.id==='whole-ground';
  const whole=!variant&&payload.layers[1]?.id==='whole-ground';
  const sheet=payload.depthGroup==='detail-prop-sheet';
  const stagedParent=staged&&!payload.reference&&!whole;
@@ -96,15 +98,21 @@ async function drive(requestType,payload) {
  assert.equal(accepted.pollError,false);
  const roles=['original',...payload.layers.map(l=>l.role)];
  const tasks=store.db.prepare('SELECT task_id,task_key,depends_on_task_id FROM workflow_tasks WHERE official_request_id=? AND worker_type=? ORDER BY length(task_key),task_key').all(parent.officialRequestId,'image');
- assert.equal(tasks.length,roles.length);
- assert.deepEqual(tasks.map(t=>t.depends_on_task_id),[null,...tasks.slice(0,-1).map(t=>(whole||sheet)?tasks[0].task_id:t.task_id)]);
+ assert.equal(tasks.length,roles.length-firstIndex);
+ assert.deepEqual(tasks.map(t=>t.depends_on_task_id),directVariant?Array(3).fill(null):
+  [null,...tasks.slice(0,-1).map(t=>(whole||sheet)?tasks[0].task_id:t.task_id)]);
+ if(directVariant)assert.deepEqual(tasks.map(t=>t.task_key),
+  ['background_layer_render_1','background_layer_render_2','background_layer_render_3']);
  let original=payload.reference?.sha256,renderCalls=0;
- for(let index=0;index<roles.length;index++){
+ for(let position=0;position<tasks.length;position++){
   const next=nextBackgroundLayerImage(dbPath);
   assert.equal(next.officialRequestId,parent.officialRequestId);
-  assert.equal(next.taskId,tasks[index].task_id);
+  const selected=tasks.findIndex(t=>t.task_id===next.taskId);
+  if(!directVariant)assert.equal(selected,position);
+  assert.ok(selected>=0);
+  const index=selected+firstIndex;
   assert.equal(inbox.workflowList({limit:8}).requests.length,0);
-  if(index<roles.length-1&&((!whole&&!sheet)||index===0)){
+  if(!directVariant&&index<roles.length-1&&((!whole&&!sheet)||index===0)){
    const early=await runBackgroundLayerImage({dbPath,officialRequestId:parent.officialRequestId,
     taskId:tasks[index+1].task_id,pds,renderBackgroundLayer:async()=>assert.fail('early dispatch')});
    assert.equal(early.state,'not_claimable');
@@ -212,11 +220,12 @@ async function drive(requestType,payload) {
   }
   const checked=await pollOnce(store,rs);
   assert.equal(checked.pollError,false);
-  assert.equal(inbox.list({status:'completed'}).requests.some(x=>x.officialRequestId===parent.officialRequestId),index===roles.length-1);
+  assert.equal(inbox.list({status:'completed'}).requests.some(x=>x.officialRequestId===parent.officialRequestId),position===tasks.length-1);
  }
  count++;
  const out=await ports.publishSet({officialRequestId:parent.officialRequestId});
  assert.equal(renderCalls,payload.reference?roles.length-1:roles.length);
+ if(directVariant)assert.equal(out.count,3);
  return {...out,officialRequestId:parent.officialRequestId};
 }
 
@@ -600,7 +609,7 @@ class BackgroundLayerFixture(UnifiedFixture):
             self.assertEqual(json.loads(result.stdout),{'retired':True})
             self.assertEqual(live_writer_checks,[])
             return
-        self.assertEqual(len(live_writer_checks),(21 if replace_sheet else 17 if prop_sheet else 8 if continuation or two_plate else (17 if detail_mid else 15) if depth_tabs else (20 if vision else 12 if seven else 11) if split_only else 15)-(4 if legacy_seed else 0))
+        self.assertEqual(len(live_writer_checks),(20 if replace_sheet else 16 if prop_sheet else 8 if continuation or two_plate else (16 if detail_mid else 14) if depth_tabs else (20 if vision else 12 if seven else 11) if split_only else 15)-(4 if legacy_seed else 0))
         continuation=continuation or two_plate
         summary=json.loads(result.stdout)
         target=summary['target'];root=self.data/'cinematics'/'background-layer-sets'

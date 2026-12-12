@@ -325,14 +325,14 @@ def publish_image(store, packet):
                 raise Conflict('BACKGROUND_LAYER_PUBLICATION_IN_FLIGHT')
             pins=split_source_digests(store,slot['splitReference'],slot['bundleId'],group,slot=slot)
             need(slot['originalSha256']==pins[split_source_index(group,slot['index'])])
-        else:
+        elif group!='regenerate-three':
             parent, _ = read_image(store, {'bundleId':slot['bundleId'],'parentId':slot['parentId'],'id':'original','index':0})
         if replacement:
             pass
         elif split:
             need(group in SPLIT_SLOTS and pin['categoryId']==(VISION_MASTER if group in VISION_GROUPS else MASTER) and ratio is None and 1<=slot['index']<=len(SPLIT_SLOTS[group]) and (group=='regenerate-three' or (slot['id'],slot['role'])==SPLIT_SLOTS[group][slot['index']-1]))
             pins=split_source_digests(store,slot['splitReference'],slot['bundleId'],group,slot=slot)
-            need(parent['receipt']['sha256']==pins[0] and slot['originalSha256']==pins[split_source_index(group,slot['index'])])
+            need((group=='regenerate-three' or parent['receipt']['sha256']==pins[0]) and slot['originalSha256']==pins[split_source_index(group,slot['index'])])
         elif source_slot is not None:
             i=slot['index']
             need(not split and ratio is None and 4<=i<=11 and type(source_slot)is int and source_slot==fresh_input(slot['id']) and
@@ -422,9 +422,20 @@ def publish_set(store,packet):
     names=[v['id'] for v in layers]
     indices=[ROLES.index(v['role']) for v in layers]
     need(len(set(names))==len(names) and (fresh or staged or indices==sorted(indices)))
+    baseline=None
     for index,layer in enumerate([{'id':'original','role':'original'},*layers]):
         slot={**{k:packet[k] for k in ('parentId','bundleId')},'index':index,'id':layer['id']}
-        saved, raw = read_image(store,slot);receipt=saved['receipt']
+        try:
+            saved, raw = read_image(store,slot);receipt=saved['receipt']
+        except FileNotFoundError:
+            if index!=0 or not grouped or group!='regenerate-three':raise
+            raw=read_asset(store,reference['bundleId'],split_pins[0])
+            info=inspect_background_layer_png(raw)
+            pin=load(store,f'{BASE}/.pins/{packet["parentId"]}.json')
+            need(valid_pin(pin) and pin['categoryId']==MASTER and info['alpha']=='opaque')
+            baseline={**slot,'role':'original','originalSha256':None,'masterSha256':pin['sha256']}
+            receipt=receipt_for(baseline,raw,info)
+            saved={'receipt':receipt,'role':'original','bytes':len(raw)}
         want=assets[fresh_input(layer['id'])]['sha256'] if fresh and index else split_pins[split_source_index(group,index)] if split_pins and index else original
         need(saved['role']==layer['role'] and receipt['originalSha256']==want and saved.get('aspectRatio')==(ratio if index else None) and
              (index==0 or receipt['masterSha256']==master))
@@ -502,6 +513,12 @@ def publish_set(store,packet):
     catalog={**cat,'itemIds':[*cat['itemIds'],bid] if prior is None else cat['itemIds'],
          'entries':{**cat['entries'],bid:entry}}
     need(len(catalog['itemIds'])<=512 and len(wire(catalog))<=1024*1024)
+    if baseline is not None:
+        # Preserve the byte-identical original with the published set. The
+        # archival receipt is not a workflow task and is never a render input.
+        raw=read_asset(store,reference['bundleId'],baseline_digest:=split_pins[0])
+        need(sha(raw)==baseline_digest)
+        publish_image(store,{'slot':baseline,'base64':base64.b64encode(raw).decode('ascii')})
     version=f'{BASE}/{bid}/versions/{row["officialRequestId"]}/source.json'
     save_immutable(store,version,row)
     # If interrupted before the final index update, exact retry adopts the same

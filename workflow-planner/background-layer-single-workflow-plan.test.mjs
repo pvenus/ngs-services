@@ -71,3 +71,14 @@ test('detail replacements only plan and claim their semantic slots',async()=>{
   assert.throws(()=>validateLayer(layerUpdateType,payload),/BACKGROUND_LAYER_REQUEST_INVALID/);
  assert.throws(()=>validateLayer(layerCreateType,{...base,replaceSection:'far'}),/BACKGROUND_LAYER_REQUEST_INVALID/);
 });
+
+test('variation requires only three independent render task IDs; a persisted historical graph can still finish',async()=>{
+ const {backgroundDetailJobs}=await import('./background-layer-single-workflow-plan.mjs');
+ const payload={...template.payload,depthGroup:'regenerate-three',
+  reference:{bundleId:'background.layers.'+'c'.repeat(64),officialRequestId:'request.official.'+'b'.repeat(64),sha256:'d'.repeat(64)}};
+ const workflow=buildSingleLayerWorkflow(payload,official,'b'.repeat(64));
+ const jobs=backgroundDetailJobs(payload,official,workflow.tasks);
+ assert.deepEqual(jobs.map(j=>j.input.index),[1,2,3]);
+ assert.deepEqual(jobs.map(j=>j.dependsOn),[null,null,null]);
+ assert.equal(backgroundDetailJobs(payload,official,workflow.tasks,{historicalRegenerationOriginal:true}),null);
+});
