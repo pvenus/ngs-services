@@ -1,3 +1,4 @@
+import {verifyExtraCinematicReadback} from './cinematic-readback.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {buildPlan,PlannerStore,pollOnce} from './planner.mjs';
@@ -290,4 +291,16 @@ test('vision and nonvision v4 loop requests have separate no-pixel task chains',
  for(const references of [{normal,spiritual},{pixel:normal},{cinematic:normal},{}]){
   assert.throws(()=>graph(backgroundAnimationType,{...request,references}));
  }
+});
+
+test('Story direction readback requires its independent result path and provenance',()=>{
+ const id='request.official.'+'e'.repeat(64),parent='request.official.'+'f'.repeat(64),chapter='request.official.'+'d'.repeat(64);
+ const resultRef=`binari/stories/directions/${id}/metadata.json`;
+ const candidate={family:'cinematic.source.generate',officialRequestId:id,title:'연출',resultRef};
+ const manifest={schemaVersion:'ngs.cinematic-source-result.v1',projectId:'binari',officialRequestId:id,title:'연출',
+  sha256:'a'.repeat(64),bytes:57,width:16,height:16,storyOwnerId:parent,storyDirection:{storyId:chapter,revision:1,beatIds:['open']}};
+ assert.equal(verifyExtraCinematicReadback(candidate,{ok:true,resultRef,manifest}),true);
+ assert.equal(verifyExtraCinematicReadback(candidate,{ok:true,resultRef,manifest:{...manifest,storyOwnerId:chapter}}),false);
+ const old='binari/cinematics/sources/'+manifest.sha256+'.json';
+ assert.equal(verifyExtraCinematicReadback({...candidate,resultRef:old},{ok:true,resultRef:old,manifest}),false);
 });

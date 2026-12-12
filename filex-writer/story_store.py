@@ -25,6 +25,8 @@ def require_no_story_dependents(store,sid):
     for child in stories.iterdir():
         if child.name==sid or not match(child.name,OFFICIAL):continue
         record=read(store,story_path(store,child.name,'metadata.json'),child.name)
+        # Dialogue's source pins are generation-time provenance, not live dependencies.
+        if record and record.get('design',{}).get('kind')=='dialogue':continue
         if record and (any(ref['id']==sid for ref in record.get('references',[])) or any((ref or {}).get('id')==sid for key,ref in record.get('design',{}).items() if key in ('story','chapter'))):
             raise PinnedDeleteRejected('story has a published chapter or dialogue')
 

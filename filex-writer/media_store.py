@@ -815,7 +815,9 @@ def source_entry(m,background=False):
  if not background and type(m)is dict and 'storyDirection' in m:
   from story_contract import SLUG,revision as story_revision
   pin=m['storyDirection']
-  fields.add('storyDirection')
+  fields.update(('storyDirection','storyOwnerId'))
+  require(cinematic_match(m.get('storyOwnerId'),CINEMATIC_ID) and m['storyOwnerId']!=pin.get('storyId') if type(pin)is dict else False,
+          'story direction owner id')
   require(type(pin)is dict and set(pin)=={'storyId','revision','beatIds'} and cinematic_match(pin['storyId'],CINEMATIC_ID) and
       story_revision(pin['revision']) and type(pin['beatIds'])is list and len(pin['beatIds'])==1 and cinematic_match(pin['beatIds'][0],SLUG),
       'story direction source binding')
@@ -1228,16 +1230,27 @@ class CinematicProjectStore(CinematicPlaybackStore):
   require(cinematic_match(oid,CINEMATIC_ID) and folder in ('.source-receipts','.source-abandoned','.archive-receipts','.background-receipts','.background-abandoned'),'cinematic receipt')
   directory=self.root/folder;require(not directory.is_symlink(),'cinematic receipt folder')
   return directory/(oid+'.json')
+ def _direction_path(self,m,leaf):
+  from story_store import story_path
+  return story_path(self,'directions',m['officialRequestId'],leaf)
+ def _source_receipt(self,oid,background=False,*,direction=False):
+  old=self._private_result('.background-receipts' if background else '.source-receipts',oid)
+  if background:return old
+  from story_store import story_path
+  new=story_path(self,'.direction-receipts',oid+'.json')
+  if old.exists() and (new.exists() or direction):raise Conflict('source request already published outside Story')
+  return new if direction or new.exists() else old
  def _result_source(self,oid,background=False):
-  receipt=self._private_result('.background-receipts' if background else '.source-receipts',oid)
+  receipt=self._source_receipt(oid,background)
   raw=self._read(receipt,8192);m=source_entry(json.loads(raw),background)
   require(wire(m)==raw and m['officialRequestId']==oid,'source receipt integrity')
-  p=self._path('backgrounds',m['sha256']+'.png') if background else self._source_path(m['sha256'],'png')
+  direction='storyDirection' in m
+  p=self._direction_path(m,'source.png') if direction else self._path('backgrounds',m['sha256']+'.png') if background else self._source_path(m['sha256'],'png')
   source_image(self._read(p,BACKGROUND_MAX if background else CINEMATIC_MAX),m)
-  public=self._read(self._path('backgrounds',m['sha256']+'.json') if background else self._source_path(m['sha256'],'json'),8192)
+  public=self._read(self._direction_path(m,'metadata.json') if direction else self._path('backgrounds',m['sha256']+'.json') if background else self._source_path(m['sha256'],'json'),8192)
   alias=source_entry(json.loads(public),background)
   require(wire(alias)==public and all(alias[k]==m[k] for k in ('sha256','bytes','width','height')) and
-          (alias==m or BACKGROUND_VARIANT_SCHEMA not in (alias['schemaVersion'],m['schemaVersion'])),'source alias integrity')
+          (alias==m or not direction and BACKGROUND_VARIANT_SCHEMA not in (alias['schemaVersion'],m['schemaVersion'])),'source alias integrity')
   return m
  def _source_fence(self,oid,background=False):
   path=self._private_result('.background-abandoned' if background else '.source-abandoned',oid)
@@ -1255,7 +1268,7 @@ class CinematicProjectStore(CinematicPlaybackStore):
           self._source_stamp(p['claimStamp']),'source reconcile packet')
   oid=p['officialRequestId'];stamp=p['claimStamp']
   with self.lock():
-   receipt=self._private_result('.background-receipts' if background else '.source-receipts',oid)
+   receipt=self._source_receipt(oid,background)
    # Receipt is written before media. A partial publish is not an absent publish.
    try:self._read(receipt,8192)
    except FileNotFoundError:pass
@@ -1277,21 +1290,25 @@ class CinematicProjectStore(CinematicPlaybackStore):
     try:self._read(self._background_delete_marker(s),8192)
     except FileNotFoundError:pass
     else:raise Conflict('background source retired')
-   else:self._ensure_unretired_source(s)
-   if 'storyDirection' in m:
+   direction='storyDirection' in m
+   if not background and not direction:self._ensure_unretired_source(s)
+   if direction:
     from story_store import read as read_story, story_path
     pin=m['storyDirection']
     chapter=read_story(self,story_path(self,pin['storyId'],'metadata.json'),pin['storyId'])
     require(chapter is not None and chapter['revision']==pin['revision'] and chapter.get('design',{}).get('kind')=='chapter' and
+            chapter['design']['story']['id']==m['storyOwnerId'] and
             pin['beatIds'][0] in {b['id'] for b in chapter['script']['beats']},'story direction chapter changed')
+    owner=read_story(self,story_path(self,m['storyOwnerId'],'metadata.json'),m['storyOwnerId'])
+    require(owner is not None and 'design' not in owner,'story direction owner missing')
    _,fence=self._source_fence(oid,background)
    if p['claimStamp']<=fence:raise Conflict('source claim fenced')
-   receipt=self._private_result('.background-receipts' if background else '.source-receipts',oid)
+   receipt=self._source_receipt(oid,background,direction=direction)
    if receipt.exists() or receipt.is_symlink():
     if self._read(receipt,8192)!=frozen:raise Conflict('source image request reused')
-   image=self._path('backgrounds',s+'.png') if background else self._source_path(s,'png',write=True)
-   meta=self._path('backgrounds',s+'.json') if background else self._source_path(s,'json',write=True)
-   if 'storyDirection' in m and meta.exists():
+   image=self._direction_path(m,'source.png') if direction else self._path('backgrounds',s+'.png') if background else self._source_path(s,'png',write=True)
+   meta=self._direction_path(m,'metadata.json') if direction else self._path('backgrounds',s+'.json') if background else self._source_path(s,'json',write=True)
+   if direction and meta.exists():
     require(source_entry(json.loads(self._read(meta,8192)))==m,'story direction image already assigned')
    if background and meta.exists():
     alias=source_entry(json.loads(self._read(meta,8192)),True)

@@ -18,6 +18,13 @@ def prepare(store, *, apply=False):
     with store.lock_at(store.root/'.writer.lock'):
         legacy = store.layout_path('stories')
         need(not _entries(store.layout_path('.story-pending')))
+        # Do not suppress or change any historical direction artifacts during
+        # a Story head cutover. If they exist, stage their own verified import first.
+        for source in _entries(store.layout_path('.source-receipts')):
+            if source.suffix!='.json' or not match(source.stem,OFFICIAL):continue
+            record=canonical_read(store,store.layout_path(f'.source-receipts/{source.name}'),8192)
+            if record and 'storyDirection' in record:
+                raise ValueError('STORY_DIRECTION_LEGACY_IMPORT_REQUIRED')
         files, heads = {}, {}
         retired = {p.stem for p in _entries(store.layout_path('.story-deleted')) if p.suffix=='.json' and match(p.stem,OFFICIAL)}
         for item in _entries(legacy):

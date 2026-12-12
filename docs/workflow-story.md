@@ -28,7 +28,7 @@ read grant. `actorScopes: true` still negotiates the older Actor catalog only.
 Before coordinated deployment, quiesce Story publication and deletion, then
 run `python3 filex-writer/story_root_migration.py <project>/cinematics` for
 preflight. Run with `--apply` to stage verified heads and receipts in `stories/`
-with no overwrite or removal. OPS must mount the new Story folder. Verify heads,
+with no overwrite or removal. The new Story directory must exist before the OPS Filex candidate is prepared so the exact dedicated bind mount can be validated. Verify heads,
 references, and all deployed replicas before retiring legacy files. Keep old
 quarantine history and immutable task receipts; new outputs never use the old root.
 
@@ -42,9 +42,9 @@ quarantine history and immutable task receipts; new outputs never use the old ro
 ## Story design workspace
 
 - Main story generation emits one Markdown outline with role definitions. Its ordered Markdown sections live in the existing typed direction blocks; regeneration changes the same head.
-- `story.derive` uses one document task and the same PDS reservation. A chapter gets a separate immutable result, pinned to the main story. A dialogue variant is pinned to both the main story and the exact selected chapter. Role IDs flow through both; selected NPC profile and overview are read through PDS for the assigned roles only.
+- `story.derive` uses one document task and the same PDS reservation. A chapter gets a separate immutable result, pinned to the main story. A dialogue variant validates the main story and chapter when generating. It is then independently published at `stories/<dialogue-id>/metadata.json`; source IDs and revisions are provenance and do not prevent source removal. Role IDs flow through both; selected NPC profile and overview are read through PDS for the assigned roles only.
 - Ordered continuity references are independently selected from published story, chapter or dialogue records (id, producing request, revision and kind). Order is retained from intake to the worker prompt and the published record. A changed source is not silently replaced with another version.
-- The direction tab submits the existing cinematic still-image workflow with a single chapter beat and no background or portrait attachments. The image worker applies the published cinematic Master Concept’s uncast section; Filex stores the originating chapter revision and beat alongside the source PNG.
+- The direction tab submits the existing cinematic still-image workflow with a single chapter beat and no background or portrait attachments. The image worker applies the published cinematic Master Concept’s uncast section; Filex validates the originating story, exact chapter revision and beat during publication. It then independently stores the PNG and immutable metadata in `stories/directions/<direction-request-id>/`. Titles and image hashes are not folder identities. Later source edits or removal do not hide or remove the output.
 - Story files use the recoverable common file delete workflow with the exact revision. A published assembly or another story variant/reference prevents removal. Explicit assembly detach drops its storyboard-driven triggers, trail and outro links without deleting their underlying resources.
 
 ## Character Design documents
