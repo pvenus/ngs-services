@@ -14,6 +14,7 @@ SLUG=r'[a-z][a-z0-9_-]{0,63}'
 HASH=r'[a-f0-9]{64}'
 SAFE_INT=2**53-1
 LIMIT=64*1024
+MARKDOWN_LIMIT=40*1024
 TRIM='\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff'
 
 def exact(v,fields):
@@ -100,8 +101,10 @@ def request(v,kind):
             v['source'] is None if v['action']=='generate' else design_pin(v['source']) if v['action']=='regenerate' else v['action']=='plan' and design_pin(v['source']) and v['sourceNpcId'] is None)
     if type(v)is dict and 'characterReferences' in v:
         refs=v['characterReferences']
-        return kind=='story.update' and type(refs)is list and (not refs or references(refs) and all(
-            r['id']!=v.get('storyId') and r['kind'].startswith('character-') for r in refs)) and len(wire(v))<=44*1024 and request({k:x for k,x in v.items() if k!='characterReferences'},kind)
+        return (kind=='story.update' and exact(v,('schemaVersion','projectId','storyId','expectedRevision','expectedOfficialRequestId','characterReferences')) and
+                v['schemaVersion']==MAP[kind] and v['projectId']=='binari' and match(v['storyId'],OFFICIAL) and
+                revision(v['expectedRevision'],SAFE_INT-1) and match(v['expectedOfficialRequestId'],OFFICIAL) and
+                type(refs)is list and (not refs or references(refs) and all(r['id']!=v['storyId'] and r['kind'].startswith('character-') for r in refs)))
     if type(v)is dict and 'references' in v:
         refs=v['references']
         return kind!='story.update' and references(refs) and all(r['id']!=v.get('storyId') for r in refs) and len(wire(v))<=44*1024 and request({k:x for k,x in v.items() if k!='references'},kind)
@@ -120,7 +123,28 @@ def request(v,kind):
         ok=ok and (script(v['script']) and bindings(v['bindings'],v['script']) if kind==REQUEST[1] else text(v['instructions'],4000) and cast(v['cast']))
     return ok and len(wire(v))<=44*1024
 
+def markdown(v):
+    return type(v)is str and bool(v.strip()) and not re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]',v) and len(v.encode('utf-8'))<=MARKDOWN_LIMIT
+
+def markdown_state(v,*,stored=False):
+    field='markdownSha256' if stored else 'markdown'
+    keys=('schemaVersion','projectId','storyId','officialRequestId','revision','title','intent',field)
+    return (exact(v,keys+(('references',) if type(v)is dict and 'references' in v else ())) and
+            v['schemaVersion']==STATE and v['projectId']=='binari' and match(v['storyId'],OFFICIAL) and
+            match(v['officialRequestId'],OFFICIAL) and revision(v['revision']) and
+            (v['revision']!=1 or v['storyId']==v['officialRequestId']) and text(v['title'],100) and text(v['intent'],4000) and
+            ('references' not in v or references(v['references']) and all(r['id']!=v['storyId'] for r in v['references'])) and
+            (match(v[field],HASH) if stored else markdown(v[field])) and len(wire(v))<LIMIT-1)
+
+def legacy_main_markdown(v):
+    lines=['# '+v['title']]
+    if v['script']['roles']:
+        lines.append('## 등장인물\n'+'\n'.join('- '+r['label']+': '+re.sub(r'\n+',' ',r['description']) for r in v['script']['roles']))
+    lines.extend(b['direction'] for b in v['script']['beats'] if b['kind']!='dialogue')
+    return '\n\n'.join(lines)
+
 def state(v):
+    if type(v)is dict and 'markdown' in v:return markdown_state(v)
     return (exact(v,('schemaVersion','projectId','storyId','officialRequestId','revision','title','intent','script','bindings')+(('cast',) if type(v)is dict and 'cast' in v else ())+(('design',) if type(v)is dict and 'design' in v else ())+(('references',) if type(v)is dict and 'references' in v else ())+(('character',) if type(v)is dict and 'character' in v else ())) and
          v['schemaVersion']==STATE and v['projectId']=='binari' and match(v['storyId'],OFFICIAL) and match(v['officialRequestId'],OFFICIAL) and
          revision(v['revision']) and (v['revision']!=1 or v['storyId']==v['officialRequestId'] and v['bindings']==empty_bindings()) and

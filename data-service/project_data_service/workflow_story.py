@@ -1,6 +1,6 @@
 """PDS-owned Story publication, tied to the exact planned document claim."""
 import hashlib
-from .story_contract import PATH,CAP,WRITER,TASK,REQUEST,MAP,STATE,OFFICIAL,LIMIT,NPC,exact,match,request,state,script,empty_bindings,result_ref,request_identity
+from .story_contract import PATH,CAP,WRITER,TASK,REQUEST,MAP,STATE,OFFICIAL,LIMIT,NPC,exact,match,request,state,script,markdown,legacy_main_markdown,empty_bindings,result_ref,request_identity
 from .filex_read import FilexRead, STORY_GUIDE_BODY, STORY_GUIDE_ID, TTS_GUIDE_INDEX, STORY_NPC_ROOT, STORY_NPC_INDEX, digest
 from .filex_writer_binding import writer as connect
 from .workflow_cinematic import WorkflowCinematic,CinematicConflict,need,serve as serve_workflow
@@ -99,7 +99,7 @@ class WorkflowStory(WorkflowCinematic):
             v=self.read_design_pin(pin,pin['kind'].startswith('character-'))
             found='character-'+v['character']['kind'] if v.get('character') else v.get('design',{}).get('kind','story')
             need(pin['kind']==found)
-            result.append({'kind':pin['kind'],'title':v['title'],'script':v['script']})
+            result.append({'kind':pin['kind'],'title':v['title'],**({'markdown':v['markdown'] if 'markdown' in v else legacy_main_markdown(v)} if found=='story' else {'script':v['script']})})
         return result
 
     def design_sources(self,design):
@@ -108,14 +108,14 @@ class WorkflowStory(WorkflowCinematic):
         chapter=self.read_design_pin(design['chapter']) if design['chapter'] else None
         if chapter:
             need(chapter.get('design',{}).get('kind')=='chapter' and chapter['design']['story']['id']==parent['storyId'])
-        project=lambda x:{'title':x['title'],'script':x['script']}
-        return {'mainStory':project(parent),'chapter':project(chapter) if chapter else None}
+        return {'mainStory':{'title':parent['title'],'markdown':parent['markdown'] if 'markdown' in parent else legacy_main_markdown(parent)},
+                'chapter':{'title':chapter['title'],'script':chapter['script']} if chapter else None}
 
     def derived_context(self,p):
         context=self.design_sources(p['design'])
-        base=context['chapter'] or context['mainStory']
-        roles={r['id']:r for r in base['script']['roles']}
-        need(all(r['id'] in roles or r['npcId'] is not None for r in p['cast']))
+        if context['chapter']:
+            roles={r['id']:r for r in context['chapter']['script']['roles']}
+            need(all(r['id'] in roles or r['npcId'] is not None for r in p['cast']))
         return {**context,'npcs':self.npc_context(p['cast'])}
 
     def character_context(self,p):
@@ -189,7 +189,8 @@ class WorkflowStory(WorkflowCinematic):
                 context={'npcs':self.npc_context(p.get('cast',[])),**refs}
                 if revise:
                     _,prior=self.current_base(p)
-                    context['priorScript']=prior['script']
+                    need('design' not in prior and 'character' not in prior)
+                    context['priorMarkdown']=prior['markdown'] if 'markdown' in prior else legacy_main_markdown(prior)
                     context['title']=prior['title']
                     context['intent']=prior['intent']
                 return context
@@ -212,11 +213,21 @@ class WorkflowStory(WorkflowCinematic):
                      published['revision']==revision+1 and match(published['sha256'],r'[a-f0-9]{64}'))
             else:self.verify(p,oid,published)
         else:
-            need(op=='publish' and exact(packet,('claim','content')) and exact(packet['content'],('script',)) and script(packet['content']['script']))
+            need(op=='publish' and exact(packet,('claim','content')) and type(packet['content'])is dict)
             with exact_claim(self.planner,packet['claim'],planned) as (oid,p), save_handoff(self.planner,packet['claim'],require_reservation=True) as reserved:
                 is_character,sid,revision=request_identity(p,oid)
                 expect=None;intent=p.get('intent');title=p.get('title');bindings=empty_bindings()
-                authored=packet['content']['script'];cast=p.get('cast')
+                md=None;authored=None;cast=None
+                main=p['schemaVersion'] in (MAP['story.generate'],MAP['story.revise'])
+                reference_edit='characterReferences' in p
+                content=packet['content']
+                if main:
+                    need(exact(content,('markdown',)) and markdown(content['markdown']))
+                    md=content['markdown']
+                elif reference_edit:need(exact(content,()))
+                else:
+                    need(exact(content,('script',)) and script(content['script']))
+                    authored=content['script'];cast=p.get('cast')
                 if is_character:
                     _,base=self.character_context(p)
                     if p['action']=='regenerate':
@@ -228,23 +239,28 @@ class WorkflowStory(WorkflowCinematic):
                 if 'storyId' in p:
                     expect,prior=self.current_base(p)
                     intent=prior['intent'];title=prior['title']
-                    if p['schemaVersion']==MAP['story.update']:
-                        need(authored==p['script'])
+                    if reference_edit:
+                        need('design' not in prior and 'character' not in prior)
+                        if 'markdown' in prior:md=prior['markdown']
+                        else:authored=prior['script'];bindings=prior['bindings'];cast=prior.get('cast')
+                    elif main:
+                        need('design' not in prior and 'character' not in prior and prior.get('bindings',empty_bindings())==empty_bindings()
+                             and not any(b['kind']=='dialogue' for b in prior.get('script',{}).get('beats',[])))
+                    else:
+                        need(authored==p['script'] and 'script' in prior)
                         bindings=p['bindings']
                         if 'cast' in prior:
                             roles={r['id'] for r in authored['roles']}
                             cast=[line for line in prior['cast'] if line['id'] in roles]
-                    else:
-                        bindings=self.revised_bindings(prior,authored)
                 proposed={'schemaVersion':STATE,'projectId':'binari','storyId':sid,'officialRequestId':oid,
-                          'revision':revision+1,'title':title,'intent':intent,'script':authored,'bindings':bindings}
+                          'revision':revision+1,'title':title,'intent':intent,
+                          **({'markdown':md} if md is not None else {'script':authored,'bindings':bindings})}
                 if is_character:
                     proposed['character']={'kind':'plan' if p['action']=='plan' else 'overview','category':None,
                                            'base':p['source'] if p['action']=='plan' else None,
                                            'sourceNpcId':p['sourceNpcId'] or (base['character']['sourceNpcId'] if base else None)}
                 if cast is not None:proposed['cast']=cast
                 if 'characterReferences' in p:
-                    need(authored==prior['script'] and bindings==prior['bindings'] and 'design' not in prior)
                     old=prior.get('references',[])
                     selected=p['characterReferences']
                     merged=[r for r in old if not r['kind'].startswith('character-')]+selected
@@ -253,7 +269,7 @@ class WorkflowStory(WorkflowCinematic):
                 elif p.get('references'):
                     self.ordered_references(p['references'])
                     proposed['references']=p['references']
-                elif 'storyId' in p and p['schemaVersion']==MAP['story.update'] and 'references' in prior:
+                elif 'storyId' in p and p['schemaVersion'] in (MAP['story.update'],MAP['story.revise']) and 'references' in prior:
                     proposed['references']=prior['references']
                 if p['schemaVersion']==MAP['story.derive']:
                     self.derived_context(p)
@@ -266,7 +282,7 @@ class WorkflowStory(WorkflowCinematic):
                              any(b['kind']=='dialogue' for b in authored['beats']) and
                              all(b['kind']!='cinematic' for b in authored['beats']))
                 need(state(proposed))
-                self.verify_dialogues(proposed)
+                if 'script' in proposed:self.verify_dialogues(proposed)
                 published=self.storage('',{'expected':expect,'state':proposed})
                 self.verify(p,oid,published)
                 need(published['title']==title and published['intent']==intent)
@@ -286,9 +302,9 @@ class WorkflowStory(WorkflowCinematic):
         need(state(v) and v['storyId']==sid and v['officialRequestId']==oid and
              v['revision']==revision+1 and
              ('characterReferences' not in p or [r for r in v.get('references',[]) if r['kind'].startswith('character-')]==p['characterReferences']) and
-             ('cast' not in p or v.get('cast')==p['cast']) and v.get('design')==p.get('design') and ('references' not in p or v.get('references')==p['references']) and
-             (v['script']==p['script'] and v['bindings']==p['bindings'] if p['schemaVersion']==MAP['story.update'] else
-              'storyId' in p or v['title']==p['title'] and v['intent']==p['intent'] and v['bindings']==empty_bindings()))
+             ('markdown' in v or 'cast' not in p or v.get('cast')==p['cast']) and v.get('design')==p.get('design') and ('references' not in p or v.get('references')==p['references']) and
+             (v.get('script')==p['script'] and v.get('bindings')==p['bindings'] if p['schemaVersion']==MAP['story.update'] and 'characterReferences' not in p else
+              'storyId' in p or v['title']==p['title'] and v['intent']==p['intent'] and v.get('bindings',empty_bindings())==empty_bindings()))
 
 def serve(handler):
     return serve_workflow(handler,attribute='workflow_story',path=PATH,capability=CAP,body_limits={PATH:LIMIT})

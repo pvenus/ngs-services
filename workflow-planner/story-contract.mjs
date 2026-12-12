@@ -59,11 +59,14 @@ export function validateStory(v,type){
   return canonical(v);
  }
  if(v&&Object.hasOwn(v,'characterReferences')){
-  const {characterReferences,...rest}=v;
-  if(type!==storyTypes[1]||!Array.isArray(characterReferences)||characterReferences.length&&
-    (!validStoryReferences(characterReferences)||characterReferences.some(r=>r.id===rest.storyId||!r.kind.startsWith('character-')))||
-    size(canonical(v))>44*1024)throw Error('NGS_STORY_PAYLOAD_INVALID');
-  validateStory(rest,type);return canonical(v);
+  const {characterReferences}=v;
+  if(type!==storyTypes[1]||!exact(v,['schemaVersion','projectId','storyId','expectedRevision','expectedOfficialRequestId','characterReferences'])||
+    v.schemaVersion!==storySchemas[1]||v.projectId!=='binari'||!ident(v.storyId,official)||!ident(v.expectedOfficialRequestId,official)||
+    !Number.isSafeInteger(v.expectedRevision)||v.expectedRevision<1||v.expectedRevision>=Number.MAX_SAFE_INTEGER||
+    !Array.isArray(characterReferences)||characterReferences.length&&
+    (!validStoryReferences(characterReferences)||characterReferences.some(r=>r.id===v.storyId||!r.kind.startsWith('character-'))))
+   throw Error('NGS_STORY_PAYLOAD_INVALID');
+  return canonical(v);
  }
  if(v&&Object.hasOwn(v,'references')){
   const {references,...rest}=v;
@@ -130,8 +133,12 @@ export const validStoryReferences=refs=>Array.isArray(refs)&&refs.length>=1&&ref
 const referencesSchema=array(obj({...designPinSchema.properties,kind:{enum:['story','chapter','dialogue','character-overview','character-plan']}}),1,16);
 const withReferences=v=>v.oneOf?{oneOf:v.oneOf.map(withReferences)}:{...v,properties:{...v.properties,references:referencesSchema}};
 export const storyPayloadSchemas=[
- ...baseStoryPayloadSchemas.map((v,i)=>i===1?{...v,properties:{...v.properties,
-  characterReferences:array(obj({...designPinSchema.properties,kind:{enum:['character-overview','character-plan']}}),0,16)}}:withReferences(v)),
+ ...baseStoryPayloadSchemas.map((v,i)=>{
+  if(i!==1)return withReferences(v);
+  const {script,bindings,...base}=v.properties;
+  return {oneOf:[v,obj({...base,characterReferences:array(obj({...designPinSchema.properties,
+   kind:{enum:['character-overview','character-plan']}}),0,16)})]};
+ }),
  envelope(4,{...primary,action:{enum:['generate','regenerate','plan']},
   source:{oneOf:[designPinSchema,{type:'null'}]},sourceNpcId:{oneOf:[match('^[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}$'),{type:'null'}]}}),
 ];

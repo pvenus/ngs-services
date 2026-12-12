@@ -5229,11 +5229,11 @@
   {
     "candidateCount": 1,
     "dependsOn": [],
-    "description": "사건 상황과 등장 역할, 선택된 NPC의 승인된 인물 기획을 참고해 Codex CLI가 말투와 관계를 반영한 대사·지문을 작성한다. 리소스 연결은 생성하지 않는다.",
+    "description": "제목·요청 메시지·선택된 참조를 바탕으로 메인 스토리 원문을 Markdown 한 문서로 작성한다. 역할 목록이나 조립 데이터를 생성하지 않는다.",
     "generationKind": "structure",
     "id": "story.generate",
     "inputs": [
-      "exact user Story title, incident and optional cast NPC planning"
+      "exact story title, authoring request and optional pinned references"
     ],
     "modelCalls": 1,
     "outputPolicy": {
@@ -5244,7 +5244,7 @@
       "authorization": "same-authorized-actor-target-and-action-or-fail"
     },
     "outputs": [
-      "published Story metadata"
+      "one published story.md and revision/request metadata"
     ],
     "provides": [
       "story.metadata"
@@ -5270,11 +5270,11 @@
   {
     "candidateCount": 1,
     "dependsOn": [],
-    "description": "사용자가 확정한 대본과 역할·영상·TTS 연결, 또는 전역 등장인물 문서 참조를 잠근 스토리 리비전에 저장한다. 참조만 바꿀 때는 원문과 바인딩을 유지한다. Codex 및 미디어 생성을 실행하지 않는다.",
+    "description": "스토리 메타의 캐릭터 참조만 수정하거나 기존 조립용 대본의 연결을 수정한다. 참조 수정은 원문을 바꾸지 않으며 생성 모델을 실행하지 않는다.",
     "generationKind": "structure",
     "id": "story.update",
     "inputs": [
-      "exact Story revision, script and binding pins, optional characterReferences"
+      "exact Story revision and characterReferences, or a legacy playable script and bindings"
     ],
     "modelCalls": 0,
     "outputPolicy": {
@@ -5285,7 +5285,7 @@
       "authorization": "same-authorized-actor-target-and-action-or-fail"
     },
     "outputs": [
-      "published Story metadata"
+      "updated story metadata without rewriting unchanged Markdown"
     ],
     "provides": [
       "story.metadata"
@@ -5310,11 +5310,11 @@
   {
     "candidateCount": 1,
     "dependsOn": [],
-    "description": "수정 지시와 현재 원본, 등장 역할 및 NPC 기획을 바탕으로 Codex CLI가 같은 스토리의 대본을 수정한다.",
+    "description": "현재 Markdown 원문과 수정 지시를 바탕으로 같은 메인 스토리 원문 한 개를 갱신한다.",
     "generationKind": "structure",
     "id": "story.revise",
     "inputs": [
-      "exact current Story revision, explicit revision instructions and optional NPC assignments"
+      "exact current story.md, revision, and requested edits"
     ],
     "modelCalls": 1,
     "outputPolicy": {
@@ -5325,7 +5325,7 @@
       "authorization": "same-authorized-actor-target-and-action-or-fail"
     },
     "outputs": [
-      "published Story metadata"
+      "updated story.md and revision/request metadata"
     ],
     "provides": [
       "story.metadata"

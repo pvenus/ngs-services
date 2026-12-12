@@ -2,7 +2,7 @@
 import hashlib
 import json
 import os
-from story_contract import LIMIT,OFFICIAL,exact,match,revision,state,wire
+from story_contract import LIMIT,MARKDOWN_LIMIT,OFFICIAL,exact,match,revision,state,markdown_state,wire
 from server import Conflict
 from types import SimpleNamespace
 from single_target_delete import PinnedDeleteRejected,SingleTargetDelete,validate_target
@@ -71,6 +71,11 @@ def canonical_read(store,path,maximum):
 
 def read(store,path,aid,is_character=False):
     record=canonical_read(store,path,LIMIT)
+    if type(record)is dict and 'markdownSha256' in record:
+        need(not is_character and markdown_state(record,stored=True))
+        content=store._read(story_path(store,aid,'story.md'),MARKDOWN_LIMIT)
+        need(hashlib.sha256(content).hexdigest()==record['markdownSha256'])
+        record={k:v for k,v in record.items() if k!='markdownSha256'}|{'markdown':content.decode('utf-8')}
     need(record is None or state(record) and record['storyId']==aid and ('character' in record)==is_character)
     return record
 
@@ -136,10 +141,23 @@ def finish_pending(store,path,pending,packet,aid,is_character=False):
     """Recover only a previously authorized, durable write; never accept stale CAS."""
     v=packet['state']
     need(packet_ok(packet) and v['storyId']==aid)
-    current=read_character(store,aid) if is_character else read(store,path,aid)
-    if current!=v:
-        require_base(current,v,packet['expected'])
-        store.write(path,wire(v)+b'\n')
+    if 'markdown' in v:
+        raw=v['markdown'].encode('utf-8')
+        metadata={k:x for k,x in v.items() if k!='markdown'}|{'markdownSha256':hashlib.sha256(raw).hexdigest()}
+        # Compare the commit marker, even when the sidecar was already written by an interrupted attempt.
+        current=canonical_read(store,path,LIMIT)
+        if current!=metadata:
+            require_base(current,v,packet['expected'])
+            source_path=story_path(store,aid,'story.md')
+            try:previous=store._read(source_path,MARKDOWN_LIMIT)
+            except FileNotFoundError:previous=None
+            if previous!=raw:store.write(source_path,raw)
+            store.write(path,wire(metadata)+b'\n')
+    else:
+        current=read_character(store,aid) if is_character else read(store,path,aid)
+        if current!=v:
+            require_base(current,v,packet['expected'])
+            store.write(path,wire(v)+b'\n')
     need(read(store,path,aid,is_character)==v)
     stored_path,stored=receipt(store,aid,v['officialRequestId'],v['revision'],is_character)
     proof=publication_proof(v)
@@ -223,7 +241,7 @@ def call(store,operation,packet):
             # request can use their read-only proof, but cannot republish.
             if current is None or current['revision']!=n or publication_proof(current)!=saved:
                 raise Conflict('story revision changed')
-            same=all(current.get(k)==v[k] for k in v if k!='script' or n!=1)
+            same=all(current.get(k)==v[k] for k in v if k not in ('script','markdown') or n!=1)
             if set(current)!=set(v) or not same:raise Conflict('story retry changed input')
             return current
         require_base(current,v,expect)
@@ -241,9 +259,11 @@ def call(store,operation,packet):
                 prior=canonical_read(store,alias,4096)
                 need(prior is None or prior=={'parentId':parent})
                 if prior is None:store.write(alias,wire({'parentId':parent})+b'\n')
-        require_cinematic_bindings(store,v['bindings'])
-        from workflow_audio_store import require_published_tts
-        for pin in v['bindings']['tts']:
-            require_published_tts(store.root.parent/'tts',pin['voiceId'],pin['sha256'])
+        if 'bindings' in v:
+            need(current is None or 'markdown' not in current)
+            require_cinematic_bindings(store,v['bindings'])
+            from workflow_audio_store import require_published_tts
+            for pin in v['bindings']['tts']:
+                require_published_tts(store.root.parent/'tts',pin['voiceId'],pin['sha256'])
         store.write(pending,wire(packet)+b'\n')
         return finish_pending(store,path,pending,packet,aid,is_character)
