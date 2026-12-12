@@ -127,3 +127,23 @@ actor/story publication, the current Story, or a published derived dialogue
 still references the result. Active Planner tasks are also checked before
 dispatch. Unused packages are recoverably archived; Filex atomically removes
 their index entry and does not resurface retired packages on a replay.
+
+### Character design plans
+
+The common request family stays `file.delete`; its deterministic plan has one
+`file_delete` task and uses the File worker, with no model calls or new
+per-category delete workflow. The target must be exactly one directory
+`<character-id>/plans/<plan-id>` relative to
+`canonical-files/binari/character-plans`. The expected pin is the plan's
+current `revision` and `officialRequestId`. The character overview and the
+whole plans collection are not valid deletion targets. A multiselection issues
+one independent, idempotent common request per selected plan.
+
+PDS refuses active requests pinned to the plan. Filex validates the exact
+owner, Markdown, revision and published receipt under the writer lock, refuses
+published and pending Story references, quarantines the selected plan, and
+verifies the recovery copy before acknowledging success. Published refs,
+unselected plans, overview bytes and previous request evidence are untouched.
+Retries of the same deletion may prove the exact saved recovery, not move
+another live item. Until the official publication and replica sync finish,
+the list can still show the selected record.

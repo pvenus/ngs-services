@@ -1464,3 +1464,23 @@ test('Character Design accepts duplicate display names as distinct backend IDs a
  const legacy=await post('legacy-shape',{...payload,category:null});
  assert.equal(legacy.result.isError,true);
 });
+
+test('character plan deletion advertises an exact nested single target, never the overview',async t=>{
+ const {directory,path}=folder(t),root='canonical-files/binari/character-plans';
+ const service=createRequestService({directory,fileDeleteReadiness:async value=>value===root});
+ await new Promise(resolve=>service.listen(0,host,resolve));
+ t.after(()=>new Promise(resolve=>service.close(resolve)));
+ const rpc=async(method,params={})=>await (await fetch('http://'+host+':'+service.address().port+'/mcp',{
+  method:'POST',headers:{Accept:'application/json, text/event-stream','Content-Type':'application/json'},
+  body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})})).json();
+ const owner='request.official.'+'a'.repeat(64),plan='request.official.'+'b'.repeat(64);
+ const target={root,path:owner+'/plans/'+plan,kind:'directory'};
+ const payload={schemaVersion:'ngs.file-delete.v1',projectId:'binari',target,expected:{revision:2,officialRequestId:'request.official.'+'c'.repeat(64)}};
+ const submit=(payload,idempotencyKey)=>rpc('tools/call',{name:'request_submit',arguments:{sourceId:'local',requestType:'file.delete',idempotencyKey,payload}});
+ const tools=(await rpc('tools/list')).result.tools;
+ assert.match(JSON.stringify(tools.find(t=>t.name==='request_submit').inputSchema),/canonical-files\/binari\/character-plans/);
+ for(const [i,bad] of [owner,owner+'/overview',owner+'/plans',owner+'/plans/'+owner,owner+'/plans/'+plan+'/plan.md'].entries())
+  assert.equal((await submit({...payload,target:{...target,path:bad}},'invalid-plan-delete-'+i)).result.structuredContent.error,'NGS_FILE_DELETE_PAYLOAD_INVALID');
+ assert.equal((await submit(payload,'valid-plan-delete')).result.structuredContent.status,'registered');
+ assert.equal(read(path).length,1);
+});

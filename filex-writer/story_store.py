@@ -154,6 +154,71 @@ def read_character(store,aid):
         return current
     return read(store,store.layout_path(f'character-designs/{aid}/metadata.json'),aid,True)
 
+CHARACTER_PLAN_DELETE_ROOT='canonical-files/binari/character-plans'
+
+def _published_character_plan_reference(store,pid):
+    # A plan is live-linked only by an explicit typed reference, not by
+    # prose, historical receipts, or a previously completed request.
+    def refers(record):
+        return any(ref.get('kind')=='character-plan' and ref.get('id')==pid
+                   for ref in record.get('references',[]))
+    projects=story_path(store)
+    if not projects.is_dir():return False
+    for folder in projects.iterdir():
+        if not match(folder.name,OFFICIAL):continue
+        paths=[story_path(store,folder.name,'metadata.json'),story_path(store,folder.name,'overview','metadata.json')]
+        for child_type in ('chapters','dialogues'):
+            bucket=story_path(store,folder.name,child_type)
+            if bucket.is_dir():
+                paths.extend(story_path(store,folder.name,child_type,child.name,'metadata.json')
+                             for child in bucket.iterdir() if match(child.name,OFFICIAL))
+        for path in paths:
+            row=canonical_read(store,path,LIMIT)
+            if row and refers(row):return True
+    pending=story_path(store,'.pending')
+    if pending.is_dir():
+        for entry in pending.iterdir():
+            if not entry.name.endswith('.json') or not match(entry.stem,OFFICIAL):continue
+            packet=canonical_read(store,story_path(store,'.pending',entry.name),LIMIT+1024)
+            if packet and refers(packet['state']):return True
+    return False
+
+def remove_character_plan_folder(store,command):
+    try:
+        need(exact(command,('operationId','target','expected')))
+        target=validate_target(command['target']);expected=command['expected']
+        owner,group,pid=target['path'].split('/')
+        need(target['root']==CHARACTER_PLAN_DELETE_ROOT and target['kind']=='directory' and group=='plans'
+             and owner!=pid and match(owner,OFFICIAL) and match(pid,OFFICIAL)
+             and match(command['operationId'],r'workflow\.task\.[a-f0-9]{64}') and expected_pin(expected))
+    except (KeyError,ValueError,TypeError) as e:
+        raise PinnedDeleteRejected('character plan delete binding') from e
+    operation={'operationId':command['operationId'],'target':target}
+    with store.lock():
+        try:
+            root=character_path(store)
+            head=character_path(store,owner,'plans',pid,'metadata.json')
+            need(character_head_path(store,pid)==head)
+            need(not character_path(store,'.pending',pid+'.json').exists())
+            deleter=SingleTargetDelete(SimpleNamespace(root=root),CHARACTER_PLAN_DELETE_ROOT)
+            recovery=hashlib.sha256(json.dumps([CHARACTER_PLAN_DELETE_ROOT,operation['operationId']],separators=(',',':')).encode()).hexdigest()
+            backup=character_path(store,'.storage-quarantine',recovery,'target','metadata.json')
+            source=head if head.parent.exists() else backup
+            row=read(store,source,pid,True)
+            need(row is not None and row['character']['kind']=='plan' and row['character']['base']['id']==owner and 'markdown' in row)
+            need(all(row[k]==v for k,v in expected.items()))
+            _,saved=receipt(store,pid,row['officialRequestId'],row['revision'],True)
+            need(saved==publication_proof(row))
+            need({child.name for child in source.parent.iterdir()}=={'metadata.json','plan.md'})
+            if source==head and _published_character_plan_reference(store,pid):
+                raise PinnedDeleteRejected('published story refers to character plan')
+        except (FileNotFoundError,NotADirectoryError,KeyError,AttributeError,ValueError,TypeError) as e:
+            raise PinnedDeleteRejected('character plan revision or scope changed') from e
+        result=deleter.remove_locked(operation)
+        need(deleter.verify_recovery_locked(operation,result['recoveryId']))
+        need(read(store,backup,pid,True)==row)
+        return result
+
 def publication_proof(value):
     return {'storyId':value['storyId'],'officialRequestId':value['officialRequestId'],
             'revision':value['revision'],'sha256':hashlib.sha256(wire(value)+b'\n').hexdigest()}
