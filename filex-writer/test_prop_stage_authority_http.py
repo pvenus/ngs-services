@@ -259,16 +259,25 @@ console.log(JSON.stringify(JSON.parse(arg).map(([requestType,payload])=>buildPla
             self.register_generate(self.db,profile='original',prop=prop,marker=marker,reference=ref)
             graph=build_graph(self.oid,'prop.generate',self.payload)
             self.assertEqual(list(graph),['prop_base','prop_detail','prop_pack_publish'])
+            raw_original=None
             for i,key in enumerate(('prop_base','prop_detail'),3):
                 claim=self.mark(key,i)
-                media,raw=artifact_store(32,32,i+(100 if ref else 0))
+                media,raw=artifact_store(1536 if key=='prop_base' else 1024,1024,i+(100 if ref else 0))
                 if key=='prop_base':
                     packet=self.stage(STAGE,'/read',{'claim':claim})
                     self.assertEqual(packet['intent'],self.payload['intent'])
                     self.assertEqual(packet['context']['contextSha256'],DESIGN_HASH)
                     self.assertNotIn('design',packet)
                     if ref:self.assertEqual(packet['reference']['sha256'],parent['media']['detail']['sha256'])
-                if key=='prop_base':media={k:media[k] for k in ('sha256','bytes','width','height','mediaType')}
+                if key=='prop_base':
+                    raw_original=raw
+                    small,bad=artifact_store(1023,1024,1)
+                    small={k:small[k] for k in ('sha256','bytes','width','height','mediaType')}
+                    self.stage(STAGE,'',{'claim':claim,'artifact':{'media':small,'base64':base64.b64encode(bad).decode()}},403)
+                    media={k:media[k] for k in ('sha256','bytes','width','height','mediaType')}
+                else:
+                    packet=self.stage(STAGE,'/read',{'claim':claim})
+                    self.assertEqual(packet['canvas'],{'width':1024,'height':1024})
                 r=self.stage(STAGE,'',{'claim':claim,'artifact':{'media':media,'base64':base64.b64encode(raw).decode()}})
                 self.mark(key,i,r['resultRef'])
             final=self.mark('prop_pack_publish',5)
@@ -276,9 +285,14 @@ console.log(JSON.stringify(JSON.parse(arg).map(([requestType,payload])=>buildPla
             self.assertEqual(set(m['media']),{'detail'})
             self.assertEqual(m.get('sourceProp'),ref)
             self.assertNotIn('scaleVariants',m)
+            self.assertEqual(m['renderOriginal']['sha256'],sha(raw_original))
+            self.assertEqual((m['renderOriginal']['width'],m['renderOriginal']['height']),(1536,1024))
+            self.assertEqual((m['media']['detail']['width'],m['media']['detail']['height']),(1024,1024))
             published=self.api('',{'claim':final,'manifest':m})
             self.mark('prop_pack_publish',5,published['resultRef'])
             self.assertEqual(self.api('/read',self.pin(m))['manifest'],m)
+            served=self.api('/asset',{'pin':self.pin(m),'assetId':m['renderOriginal']['assetId']})
+            self.assertEqual(base64.b64decode(served['base64']),raw_original)
             return m
         parent=produce(PROP,'c')
         child=produce('broken-test-prop','d',self.pin(parent))
@@ -301,6 +315,7 @@ s.acknowledge(id);s.close();
         final=self.mark('prop_pack_publish',8)
         scaled=self.api('/prepare',{'claim':final})['manifest']
         self.assertEqual(scaled['media'],child['media'])
+        self.assertEqual(scaled['renderOriginal'],child['renderOriginal'])
         self.assertEqual(scaled['sourceProp'],self.pin(parent))
         self.assertEqual(set(scaled['media']),{'detail'})
         self.assertEqual(scaled['scaleVariants'][0]['pixel'],scaled['scaleVariants'][0]['spirit'])

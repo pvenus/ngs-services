@@ -294,3 +294,14 @@ drawn detail. Historical combined and fan-out add-only workflows retain
 their exact persisted graph and receipts. The request and package schemas
 are unchanged. Deploy the compatible Filex/PDS and postprocess worker
 before the Planner starts scheduling the replacement publisher.
+
+### Direct original prop portrait
+
+The existing image base stage requests one 1:1 1024 × 1024 PNG with genuine transparency.
+Neither axis may be smaller than 1024; only non-upscaling normalization is permitted.
+The detail stage emits a 1024 × 1024 transparent PNG, preserving aspect ratio and adding
+transparent padding as needed. For direct originals, publication binds `renderOriginal`
+to the exact base receipt and `media.detail` to the exact normalized receipt.
+The browser shows the former on the original tab and the latter as a protected row in
+the variant list. No automatic scale request, document worker or separate prop is created.
+Historical published manifests without the raw field remain readable.

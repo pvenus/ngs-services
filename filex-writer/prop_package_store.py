@@ -45,7 +45,7 @@ def refs(m,scope,members):
         check('prop_animation_pixel','animation-pixel-rgba',clip['media']['pixel'])
         check('prop_motion','i2v-rgb')
     if 'prop_design' in members:check('prop_design','design-spec')
-    if 'prop_base' in members:check('prop_base','base-png')
+    if 'prop_base' in members:check('prop_base','base-png',m.get('renderOriginal'))
     if scope.get('presentationProfile')=='spirit-v2':
         check('prop_pixel_source','pixel-source-png');check('prop_pixel_detail','pixel-detail-rgba')
 
@@ -60,6 +60,7 @@ def validate_candidate(c,m):
     source_prop=original and 'sourceProp' in scope
     direct='directOriginal' in scope
     if direct:need(original and scope['directOriginal'] is True and m['interaction']['detailTrigger'] is None)
+    if op is None and 'renderOriginal' in m:need(direct)
     if op is None:need(original==('pixel' not in m['media']) and scope.get('sourceProp')==m.get('sourceProp'))
     scales='scalePercents' in scope if type(scope)is dict else False
     need(scales==(op in ('append-scales','replace-scales') or op is None and 'scaleVariants' in m) and (op is not None or scales or 'scaleSourcePixel' not in m))
@@ -133,9 +134,9 @@ def successor(a,b,scope):
         n=len(a['animations']);need(b['animations'][:n]==a['animations'] and len(b['animations'])==n+1 and
              all(a[k]==b[k] for k in ('media','title','interaction','designContextSha256')))
     if scope['operation'] in ('append-animation','remove-animation'):
-        need(all(a.get(k)==b.get(k) for k in ('scaleVariants','scaleSourcePixel')))
+        need(all(a.get(k)==b.get(k) for k in ('scaleVariants','scaleSourcePixel','renderOriginal')))
     if scope['operation'] in ('append-scales','replace-scales'):
-        need(all(a.get(k)==b.get(k) for k in ('media','title','interaction','designContextSha256','animations','scaleSourcePixel','sourceProp')))
+        need(all(a.get(k)==b.get(k) for k in ('media','title','interaction','designContextSha256','animations','scaleSourcePixel','sourceProp','renderOriginal')))
         old={r['scalePercent']:r for r in a.get('scaleVariants',[])}
         new={r['scalePercent']:r for r in b['scaleVariants']}
         selected=set(scope['scalePercents'])
@@ -467,7 +468,7 @@ class PropPackageStore(Store):
         decoded={}
         for key,text in body.items():
             member=all_next.get(key);need(member is not None and type(text) is str and len(text)==4*((member['bytes']+2)//3))
-            raw=base64.b64decode(text,validate=True);verify_media(raw,member,variant=key in scale_assets);decoded[key]=raw
+            raw=base64.b64decode(text,validate=True);verify_media(raw,member,variant=key in scale_assets,render_original=key==m.get('renderOriginal',{}).get('assetId'));decoded[key]=raw
         receipt={'schemaVersion':RECEIPT_SCHEMA,'authority':'filex','status':'committed',**c}
         with self._item_lock(prop) as modern:
             self.check_root()

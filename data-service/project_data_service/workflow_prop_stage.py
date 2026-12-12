@@ -49,6 +49,8 @@ def expected_interaction(design,media):
     return {'pixelOpen':rect(design['interaction']['pixelOpen'],media['pixel'],'open') if 'pixel' in media else None,
             'detailTrigger':rect(design['interaction']['detailTrigger'],media['detail'],'activate')}
 
+def raw_descriptor(m):return {**m,'assetId':m['sha256']+'.png','frameDurationsMs':[]}
+
 def canvas_of(m):return {k:m[k] for k in ('width','height')}
 def half_canvas(m):
     # Same integer half-size policy as the staged postprocess port (max 512).
@@ -173,7 +175,11 @@ class RealPropAuthority:
                     mode=p.get('motion','still')
                     scope.update(designContextSha256=p['designContextSha256'],motion=mode)
                     design=self.publication_design(run,p,rows)
-                    if DESIGN not in rows:scope['directOriginal']=True
+                    if DESIGN not in rows:
+                        scope['directOriginal']=True
+                        original=raw_descriptor(records[BASE]['artifact'])
+                        if not replayed or 'renderOriginal' in m:need(m.get('renderOriginal')==original)
+                    else:need('renderOriginal' not in m)
                     need(m['title']==design['title'] and m['interaction']==expected_interaction(design,m['media']))
                     if 'presentationProfile' in p:scope['presentationProfile']=p['presentationProfile']
                     ref=p.get('reference',{})
@@ -225,6 +231,10 @@ class RealPropAuthority:
                 'interaction':expected_interaction(design,media)}
             ref=p.get('reference',{})
             source_prop=ref.get('prop',ref if 'propId' in ref else None) if p.get('presentationProfile')=='original' else None
+            if DESIGN not in rows:
+                out['renderOriginal']=raw_descriptor(self.stored(run,rows,BASE)['artifact'])
+                need(media['detail']['width']==media['detail']['height']==1024 and
+                     min(out['renderOriginal']['width'],out['renderOriginal']['height'])>=1024)
             if source_prop:out['sourceProp']=source_prop
             if 'scalePercents' in p:
                 variants,_,basis=self.derive_scales(run,rows,p,read_bytes=False)
@@ -309,6 +319,12 @@ class RealPropAuthority:
                         need(all(a==v['artifact'] for a in same));continue
                 data=self.staging.bytes(oid,r['taskId'],k,r['ref'])
                 media[v['artifact']['assetId']]=base64.b64encode(data).decode()
+        if op is None and 'renderOriginal' in m:
+            r=members[BASE];a=m['renderOriginal']
+            v=self.staging.get(oid,r['taskId'],BASE,r['ref'])
+            need(raw_descriptor(v['artifact'])==a)
+            raw=self.staging.bytes(oid,r['taskId'],BASE,r['ref'])
+            media[a['assetId']]=base64.b64encode(raw).decode()
         if 'scalePercents' in c['scope']:
             with self.planner.selected(claim,(PUBLISH,)) as (run,p,rows,key):
                 pass
@@ -396,6 +412,7 @@ class RealPropAuthority:
             src=get(dep);media=src['artifact']
             geo=get(DETAIL)['artifact'] if v2_pixel else media
             canvas=canvas_of(media) if key in (DETAIL,PIXEL_DETAIL) else fifth_canvas(geo) if 'presentationProfile' in p else half_canvas(geo)
+            if key==DETAIL and kind==GENERATE and DESIGN not in rows:canvas={'width':1024,'height':1024}
             return {'source':_source(src),'canvas':canvas,'media':media}
         src=get(MOTION if key==MOTION_DETAIL else MOTION_DETAIL)
         lane='detail' if key==MOTION_DETAIL else 'pixel'
@@ -479,7 +496,13 @@ class RealPropAuthority:
             else:
                 line=self.details(run,p,rows,key)
                 lineage={k:line[k] for k in ('source','geometry','package') if k in line}
-                if key==BASE:lineage={'design':_source(line['design'])} if 'design' in line else None
+                if key==BASE:
+                    lineage={'design':_source(line['design'])} if 'design' in line else None
+                    if DESIGN not in rows:
+                        a=raw_descriptor(artifact['media'])
+                        from .prop_package_contract import verify_media
+                        need(min(a['width'],a['height'])>=1024)
+                        verify_media(base64.b64decode(artifact['base64'],validate=True),a,render_original=True)
                 if key==PIXEL_SOURCE:
                     lineage={'design':_source(line['design']),'source':line['source']}
                     need(type(artifact)is dict and type(artifact.get('media'))is dict and

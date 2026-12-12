@@ -69,7 +69,7 @@ function checkClip(clip,base,members){
 }
 function checkGeneralManifest(m){
  need(exactProp(m,['schemaVersion','officialRequestId','projectId','propId','requestSha256','designContextSha256',
-  'revision','title','media','interaction','parentSha256','animations',...(Object.hasOwn(m??{},'sourceProp')?['sourceProp']:[]),...(Object.hasOwn(m??{},'scaleVariants')?['scaleVariants']:[]),...(Object.hasOwn(m??{},'scaleSourcePixel')?['scaleSourcePixel']:[])])&&m.schemaVersion==='ngs.prop-package.v1'&&
+  'revision','title','media','interaction','parentSha256','animations',...(Object.hasOwn(m??{},'sourceProp')?['sourceProp']:[]),...(Object.hasOwn(m??{},'scaleVariants')?['scaleVariants']:[]),...(Object.hasOwn(m??{},'scaleSourcePixel')?['scaleSourcePixel']:[]),...(Object.hasOwn(m??{},'renderOriginal')?['renderOriginal']:[])])&&m.schemaVersion==='ngs.prop-package.v1'&&
   m.projectId==='binari'&&clipId(m.propId)&&validId(m.officialRequestId)&&propHash(m.requestSha256)&&propHash(m.designContextSha256)&&
   positive(m.revision,Number.MAX_SAFE_INTEGER-1)&&(m.revision===1?m.parentSha256===null:propHash(m.parentSha256))&&cleanTitle(m.title)&&
   exactProp(m.interaction,['pixelOpen','detailTrigger'])&&Array.isArray(m.animations)&&m.animations.length<=1024);
@@ -77,6 +77,11 @@ function checkGeneralManifest(m){
   checkMedia(m.media.detail,'still','detail');
   need(m.interaction.pixelOpen===null&&!m.animations.length&&!m.scaleSourcePixel);
  }else{need(!Object.hasOwn(m,'sourceProp'));checkPair(m.media,'still');}
+ if(m.renderOriginal){
+  checkMedia(m.renderOriginal,'still','detail');
+  need(exactProp(m.media,['detail'])&&Math.min(m.renderOriginal.width,m.renderOriginal.height)>=1024&&
+   m.media.detail.width===1024&&m.media.detail.height===1024);
+ }
  if(Object.hasOwn(m,'sourceProp')){
   const pin=m.sourceProp;
   need(exactProp(pin,['propId','revision','sha256'])&&clipId(pin.propId)&&pin.propId!==m.propId&&
@@ -113,8 +118,9 @@ function checkManifest(m,scope,members,prior){
   if(scope.presentationProfile==='original'){
    need(members.some(x=>x.key===propKeys.detail&&x.ref===propRef(propKeys.detail,m.media.detail.sha256)));
    if(scope.directOriginal)need(m.interaction.detailTrigger===null);
+   if(m.renderOriginal)need(scope.directOriginal&&members.some(x=>x.key===propKeys.base&&x.ref===propRef(propKeys.base,m.renderOriginal.sha256)));
   }
-  else checkPair(m.media,'still',members,propKeys.detail,propKeys.pixel);
+  else {need(!m.renderOriginal);checkPair(m.media,'still',members,propKeys.detail,propKeys.pixel);}
   need(matches(m.scaleVariants?.map(x=>x.scalePercent)??[],[...(scope.scalePercents??[])].sort((a,b)=>a-b)));
   if(scope.scalePercents)need(m.scaleSourcePixel);
   if(m.scaleSourcePixel)need(scope.presentationProfile===pixelSourcePresentationProfile&&scope.scalePercents&&
@@ -139,7 +145,7 @@ function checkManifest(m,scope,members,prior){
     checkClip(clip,m.media,members);
    }
   }else if(['append-scales','replace-scales'].includes(scope.operation)){
-   for(const field of ['media','designContextSha256','title','interaction','animations','scaleSourcePixel','sourceProp'])need(matches(m[field],prior[field]));
+   for(const field of ['media','designContextSha256','title','interaction','animations','scaleSourcePixel','sourceProp','renderOriginal'])need(matches(m[field],prior[field]));
    const old=new Map((prior.scaleVariants??[]).map(x=>[x.scalePercent,x]));
    const next=new Map((m.scaleVariants??[]).map(x=>[x.scalePercent,x]));
    const selected=new Set(scope.scalePercents);
@@ -148,7 +154,7 @@ function checkManifest(m,scope,members,prior){
     [...old].every(([n,v])=>next.has(n)&&(selected.has(n)||matches(v,next.get(n)))));
    if(scope.operation==='replace-scales')need(members.filter(r=>r.key.startsWith('prop_scale_')).length===selected.size);
   }else{
-   need(matches(m.scaleVariants,prior.scaleVariants)&&matches(m.scaleSourcePixel,prior.scaleSourcePixel));
+   need(matches(m.scaleVariants,prior.scaleVariants)&&matches(m.scaleSourcePixel,prior.scaleSourcePixel)&&matches(m.renderOriginal,prior.renderOriginal));
    need(scope.operation==='append-animation' &&m.designContextSha256===prior.designContextSha256&&m.title===prior.title&&
     matches(m.media,prior.media)&&matches(m.interaction,prior.interaction)&&m.animations.length===prior.animations.length+1&&
     matches(m.animations.slice(0,-1),prior.animations));

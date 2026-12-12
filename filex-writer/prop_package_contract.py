@@ -44,7 +44,7 @@ def pair(v,animated,small=False):
 def manifest(v):
     need(type(v)is dict)
     original=keys(v.get('media'),('detail',))
-    need(keys(v,KEYS|({'sourceProp'} if 'sourceProp' in v else set())|({'scaleVariants'} if 'scaleVariants' in v else set())|({'scaleSourcePixel'} if 'scaleSourcePixel' in v else set())) and v['schemaVersion']=='ngs.prop-package.v1' and v['projectId']=='binari' and
+    need(keys(v,KEYS|({'sourceProp'} if 'sourceProp' in v else set())|({'scaleVariants'} if 'scaleVariants' in v else set())|({'scaleSourcePixel'} if 'scaleSourcePixel' in v else set())|({'renderOriginal'} if 'renderOriginal' in v else set())) and v['schemaVersion']=='ngs.prop-package.v1' and v['projectId']=='binari' and
          prop_id(v['propId']) and number(v['revision'],1,MAX_REVISION) and official(v['officialRequestId']) and
          hex64(v['requestSha256']) and hex64(v['designContextSha256']) and title(v['title']) and
          (v['parentSha256'] is None if v['revision']==1 else hex64(v['parentSha256'])) and
@@ -60,6 +60,12 @@ def manifest(v):
             number(a['width'],12,2048) and number(a['height'],12,2048) and a['mediaType']=='image/png' and a['frameDurationsMs']==[] and
             not v['animations'] and v['interaction']['pixelOpen'] is None and 'scaleSourcePixel' not in v)
     else:pair(media,False)
+    if 'renderOriginal' in v:
+        a=v['renderOriginal']
+        need(original and media['detail']['width']==media['detail']['height']==1024 and
+             keys(a,('assetId','sha256','bytes','width','height','mediaType','frameDurationsMs')) and
+             hex64(a['sha256']) and a['assetId']==a['sha256']+'.png' and number(a['bytes'],57,MAX_MEDIA) and
+             number(a['width'],1024,2048) and number(a['height'],1024,2048) and a['mediaType']=='image/png' and a['frameDurationsMs']==[])
     if 'scaleSourcePixel' in v:
         a=v['scaleSourcePixel']
         need(keys(a,('assetId','sha256','bytes','width','height','mediaType','frameDurationsMs')) and
@@ -99,9 +105,10 @@ def all_media(m):
     for group in (m['media'],*(clip['media'] for clip in m['animations']),*({k:v for k,v in r.items() if k!='scalePercent'} for r in m.get('scaleVariants',[]))):
         for v in group.values():
             key=v['assetId'];need(key not in out or out[key]==v);out[key]=v
-    a=m.get('scaleSourcePixel')
-    if a:
-        key=a['assetId'];need(key not in out or out[key]==a);out[key]=a
+    for role in ('scaleSourcePixel','renderOriginal'):
+        a=m.get(role)
+        if a:
+            key=a['assetId'];need(key not in out or out[key]==a);out[key]=a
     return out
 
 def _rgba(parts,w,h,variant=False):
@@ -123,7 +130,7 @@ def _rgba(parts,w,h,variant=False):
         prior=cur
     need(visible and (variant or zero))
 
-def verify_media(raw,m,*,variant=False):
+def verify_media(raw,m,*,variant=False,render_original=False):
     need(type(raw) is bytes and len(raw)==m['bytes'] and sha(raw)==m['sha256'] and raw[:8]==b'\x89PNG\r\n\x1a\n')
     times=m['frameDurationsMs'];w,h=m['width'],m['height']
     at=8;seen_data=False;end=False;apng=False;frames=[];seq=0
@@ -147,7 +154,9 @@ def verify_media(raw,m,*,variant=False):
             seq+=1;frames[-1].append(p[4:])
         elif kind==b'IEND':
             need(not n and finish==len(raw) and seen_data and len(frames)==(len(times) or 1) and all(frames));end=True
-        else:need(not seen_data and kind in (b'sRGB',b'gAMA',b'cHRM',b'pHYs'))
+        else:
+            need((render_original and not times and kind in (b'sRGB',b'gAMA',b'cHRM',b'pHYs',b'iCCP',b'sBIT',b'bKGD',b'eXIf',b'tEXt',b'zTXt',b'iTXt',b'tIME')) or
+                 (not seen_data and kind in (b'sRGB',b'gAMA',b'cHRM',b'pHYs')))
         at=finish
     need(end)
     for chunks in frames:_rgba(chunks,w,h,variant)
