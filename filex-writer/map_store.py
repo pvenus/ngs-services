@@ -152,8 +152,9 @@ def validate_decorations(graph):
     found=set()
     fields={'id','regionId','prop','anchor','scale','visibility'}
     for row in d:
-        need(type(row)is dict and fields<=set(row)<=fields|{'rotation','flipX','flipY','zOrder','imageScalePercent'} and
+        need(type(row)is dict and fields<=set(row)<=fields|{'rotation','flipX','flipY','zOrder','imageScalePercent','inspectPortrait'} and
              ('rotation' not in row or type(row['rotation'])is int and 0<=row['rotation']<360) and
+             ('inspectPortrait' not in row or row['inspectPortrait'] is True) and
              ('imageScalePercent' not in row or image_scale(row['imageScalePercent'])) and
              ('zOrder' not in row or type(row['zOrder'])is int and -1000<=row['zOrder']<=1000) and
              all(k not in row or type(row[k])is bool for k in ('flipX','flipY')) and

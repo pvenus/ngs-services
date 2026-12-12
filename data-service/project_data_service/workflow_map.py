@@ -50,8 +50,9 @@ def validate_decorations(v,regions):
     found=set()
     fields={'id','regionId','prop','anchor','scale','visibility'}
     for d in v:
-        need(type(d)is dict and fields<=set(d)<=fields|{'rotation','flipX','flipY','zOrder','imageScalePercent'} and
+        need(type(d)is dict and fields<=set(d)<=fields|{'rotation','flipX','flipY','zOrder','imageScalePercent','inspectPortrait'} and
              ('rotation' not in d or type(d['rotation'])is int and 0<=d['rotation']<360) and
+             ('inspectPortrait' not in d or d['inspectPortrait'] is True) and
              ('imageScalePercent' not in d or image_scale(d['imageScalePercent'])) and
              ('zOrder' not in d or type(d['zOrder'])is int and -1000<=d['zOrder']<=1000) and
              all(k not in d or type(d[k])is bool for k in ('flipX','flipY')) and

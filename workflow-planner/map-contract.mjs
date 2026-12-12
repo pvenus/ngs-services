@@ -35,8 +35,9 @@ export const propImageScales=Object.freeze([5,10,20,30,40,50,60,70,80,90,100]);
 export const validPropImageScale=v=>propImageScales.includes(v);
 export const mapDecorationRotation=row=>row.rotation??0;
 export const validDecorations=(v,ids)=>Array.isArray(v)&&v.length<=48&&new Set(v.map(x=>x?.id)).size===v.length&&v.every(r=>
- mapFields(r,[...decorationFields,...['rotation','flipX','flipY','zOrder','imageScalePercent'].filter(k=>r&&Object.hasOwn(r,k))])&&
+ mapFields(r,[...decorationFields,...['rotation','flipX','flipY','zOrder','imageScalePercent','inspectPortrait'].filter(k=>r&&Object.hasOwn(r,k))])&&
  (!Object.hasOwn(r,'rotation')||(Number.isInteger(r.rotation)&&r.rotation>=0&&r.rotation<360))&&
+ (!Object.hasOwn(r,'inspectPortrait')||r.inspectPortrait===true)&&
  (!Object.hasOwn(r,'imageScalePercent')||validPropImageScale(r.imageScalePercent))&&
  (!Object.hasOwn(r,'zOrder')||validPropZOrder(r.zOrder))&&['flipX','flipY'].every(k=>!Object.hasOwn(r,k)||typeof r[k]==='boolean')&&regionId(r.id)&&ids.has(r.regionId)&&mapPropPin(r.prop)&&
  mapPoint(r.anchor)&&Number.isInteger(r.scale)&&10<=r.scale&&r.scale<=300&&visibility(r.visibility));
