@@ -5,7 +5,7 @@ import {spriteType,spriteUpscaleType} from './npc-spritesheet-contract.mjs';
 import {npcI2vType} from './npc-i2v-contract.mjs';
 import {ttsVoiceType,ttsDialogueType} from './audio-tts-envelope.mjs';
 import {npcScaleTypes} from './npc-animation-scale-envelope.mjs';
-import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight} from './portrait-eight-contract.mjs';
+import {eightType,eightSchema,sixRawSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight} from './portrait-eight-contract.mjs';
 import {namedPortraitType} from './named-portrait-contract.mjs';
 import {storyTypes} from './story-contract.mjs';
 import {actorTypes} from './actor-contract.mjs';
@@ -125,7 +125,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
   ELSE CASE request_type WHEN '${conceptCategoryRequestType}' THEN json_extract(payload_json,'$.title')
    WHEN '${npcPlanningUpdateType}' THEN json_extract(payload_json,'$.role')
    WHEN 'npc.portrait.regenerate-direction' THEN '포트레이트 방향 재생성'
-   WHEN '${eightType}' THEN '8방향 원본 포트레이트'
+   WHEN '${eightType}' THEN CASE WHEN schema_version='${sixRawSchema}' THEN '6방향 원본 포트레이트' ELSE '8방향 원본 포트레이트' END
    WHEN '${designType}' THEN substr(json_extract(payload_json,'$.intent'),1,100)
    WHEN '${namedPortraitType}' THEN json_extract(payload_json,'$.name')
    WHEN '${npcPlanningAddType}' THEN json_extract(payload_json,'$.title')
