@@ -129,20 +129,17 @@ test('8-way v2 accepts exact terminal proof and fails a chain with multiple bloc
  assert.deepEqual(store.terminalFailures().map(x=>x.official_request_id),[failed.r.officialRequestId]);
 });
 
-test('direct named portrait stages one image, and restarting does not add the retired planning step',t=>{
+test('unpinned named portrait is retired in both intakes while its old saved graph is readable',t=>{
  const payload={projectId:'binari',schemaVersion:'ngs.npc-portrait-add',npcId:'npc.fixture',name:'차분',requirements:'기준 이미지에서 시선과 어깨만 조정합니다.'};
  const requestType='npc.portrait.add',row={officialRequestId:'request.official.'+'f'.repeat(64),projectId:'binari',
   schemaVersion:payload.schemaVersion,payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:10,requestType};
- assert.equal(validateOfficialSubmit({sourceId:'local',requestType,idempotencyKey:'direct-fixture',payload}).payload,canonical(payload));
- const {tasks:[t0,...extra]}=buildPlan(row);
+ const command={sourceId:'local',requestType,idempotencyKey:'direct-fixture',payload};
+ assert.throws(()=>validateOfficialSubmit(command),/NPC_DESIGN_REFERENCE_REQUIRED/);
+ assert.throws(()=>validateVerifiedSpaceSubmit({...command,sourceId:'space'}),/NPC_DESIGN_REFERENCE_REQUIRED/);
+ assert.throws(()=>buildPlan(row),/SCHEMA_RETIRED/);
+ const {tasks:[t0,...extra]}=buildPlan(row,{historical:true});
  assert.equal(extra.length,0);assert.equal(t0.workerType,'image');assert.equal(t0.dependsOn,null);
  assert.equal(t0.input.requirements,payload.requirements);
- const folder=mkdtempSync(join(tmpdir(),'named-direct-restart-')),path=join(folder,'plan.db');
- t.after(()=>rmSync(folder,{recursive:true,force:true}));
- let s=new PlannerStore(path);
- s.stage(row);s.acknowledge(row.officialRequestId);s.db.close();
- s=new PlannerStore(path);t.after(()=>s.db.close());
- assert.deepEqual(s.db.prepare('SELECT task_key,depends_on_task_id FROM workflow_tasks').all().map(x=>[x.task_key,x.depends_on_task_id]),[['npc_portrait_add',null]]);
 });
 
 test('one direction repair rejects new intake on all surfaces but preserves the historical proof graph',async()=>{
@@ -191,12 +188,12 @@ test('new six-way official intake plans only six exact original image tasks; old
  assert.deepEqual(store.terminalReady().map(x=>x.official_request_id),[officialRequestId]);
 });
 
-test('keyless named portrait uses the same official contract and a distinct claimed result for each request',async t=>{
+test('legacy named portrait readback keeps a distinct exact result for each historical request',async t=>{
  const {namedPortraitWorkerKey}=await import('./named-portrait-contract.mjs');
  const payload={projectId:'binari',schemaVersion:'ngs.npc-portrait-add',npcId:'npc.fixture',name:'같은 이름',requirements:'시선만 옆으로'};
  const requestType='npc.portrait.add',command={sourceId:'local',requestType,idempotencyKey:'same-label',payload};
- assert.equal(validateOfficialSubmit(command).payload,canonical(payload));
- assert.equal(validateVerifiedSpaceSubmit({...command,sourceId:'space'}).payload,canonical(payload));
+ assert.throws(()=>validateOfficialSubmit(command),/NPC_DESIGN_REFERENCE_REQUIRED/);
+ assert.throws(()=>validateVerifiedSpaceSubmit({...command,sourceId:'space'}),/NPC_DESIGN_REFERENCE_REQUIRED/);
  assert.throws(()=>validateOfficialSubmit({...command,payload:{...payload,key:'user-supplied'}}));
  const folder=mkdtempSync(join(tmpdir(),'named-keyless-'));
  const store=new PlannerStore(join(folder,'plan.db'));t.after(()=>{store.db.close();rmSync(folder,{recursive:true,force:true});});
@@ -204,10 +201,12 @@ test('keyless named portrait uses the same official contract and a distinct clai
  for (const char of ['a','b']){
   const row={officialRequestId:'request.official.'+char.repeat(64),projectId:'binari',
    schemaVersion:payload.schemaVersion,payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:10,requestType};
-  const {tasks:[task,...rest]}=buildPlan(row);assert.deepEqual(rest,[]);
+  const {tasks:[task,...rest]}=buildPlan(row,{historical:true});assert.deepEqual(rest,[]);
   assert.deepEqual(task.input,{npcId:payload.npcId,name:payload.name,requirements:payload.requirements});
   assert.equal(task.dependsOn,null);
-  store.stage(row);store.acknowledge(row.officialRequestId);
+  store.db.prepare("INSERT INTO workflow_runs VALUES(?,?,?,?,?,?,?,?,?,NULL)").run(row.officialRequestId,row.projectId,row.requestType,row.schemaVersion,canonical(payload),row.payloadSha256,10,'planned',10);
+  store.db.prepare("INSERT INTO workflow_tasks(task_id,official_request_id,task_key,task_type,worker_type,task_input,depends_on_task_id,updated_at,status) VALUES(?,?,?,?,?,?,?,?,?)")
+   .run(task.id,row.officialRequestId,task.key,task.type,task.workerType,canonical(task.input),task.dependsOn,10,'pending');
   const key=namedPortraitWorkerKey(task.id),ref=namedPortraitRef({...task.input,key});
   assert.match(key,/^np-[a-f0-9]{40}$/);
   store.db.prepare("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE task_id=?").run(char==='a'?ref:'invalid',task.id);

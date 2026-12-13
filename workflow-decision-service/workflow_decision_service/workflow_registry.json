@@ -893,49 +893,6 @@
       }
     },
     {
-      "id": "npc.portrait.direct-center",
-      "workerId": "image",
-      "description": "Generate one new center portrait from the exact request text with no intermediate pose-planning document.",
-      "generationKind": "candidate",
-      "inputs": [
-        "user request text",
-        "pinned representative image",
-        "shared portrait art direction"
-      ],
-      "outputs": [
-        "one published center original PNG"
-      ],
-      "preconditions": [
-        "canonical representative image remains current"
-      ],
-      "provides": [
-        "npc.portrait.direct-center.published"
-      ],
-      "requires": [],
-      "dependsOn": [],
-      "variations": [],
-      "candidateCount": 1,
-      "modelCalls": 1,
-      "outputPolicy": {
-        "apply": "authorized-mutation",
-        "authorization": "same-authorized-actor-target-and-action-or-fail",
-        "count": 1,
-        "kind": "single-result",
-        "selection": "none"
-      },
-      "requiredUserFields": [
-        "npcId",
-        "name",
-        "requirements"
-      ],
-      "requestRequirements": {
-        "schemaVersion": {
-          "type": "string",
-          "const": "ngs.npc-portrait-add"
-        }
-      }
-    },
-    {
       "id": "npc.animation.expansion-render",
       "workerId": "animation",
       "description": "Render eight directions per selected motion preset from the operator-confirmed published pixel portraits.",
@@ -4487,7 +4444,6 @@
     "npc.animation.generate-named": {"stageIds": ["npc.animation.named-original"], "eligibleStageIds": ["npc.animation.named-original"], "stageSchemas": {"ngs.npc-animation.generate.v1": ["npc.animation.named-original"], "ngs.npc-animation.generate.v2": ["npc.animation.named-dual-original"], "ngs.npc-animation.generate.v3": ["npc.animation.named-diagonal-original"], "ngs.npc-animation.generate.v4": ["npc.animation.named-final"]}},
     "npc.animation.regenerate": {"stageIds": ["npc.animation.expansion-render", "npc.animation.expansion-postprocess"]},
     "npc.portrait.eight-way": {"requestContract": {"kind":"eight-way-portrait"}, "eligibleStageIds": ["npc.portrait.six-way"], "stageIds": ["npc.portrait.six-way"], "stageSchemas": {"ngs.npc-portrait-six-way": ["npc.portrait.six-way"]}, "plannerStages": {"ngs.npc-portrait-six-way": ["npc.portrait.six-way"]}},
-    "npc.portrait.add": {"eligibleStageIds": ["npc.portrait.direct-center"], "stageIds": ["npc.portrait.direct-center"], "stageSchemas": {"ngs.npc-portrait-add": ["npc.portrait.direct-center"]}},
     "audio.tts.voice.generate":{"stageIds":["audio.tts.voice.generate"],"eligibleStageIds":["audio.tts.voice.generate"]},
     "audio.tts.dialogue.generate":{"stageIds":["audio.tts.dialogue.generate"],"eligibleStageIds":["audio.tts.dialogue.generate"]},
     "audio.effect.generate":{"stageIds":["audio.effect.generate","audio.effect.trim"],"eligibleStageIds":["audio.effect.generate","audio.effect.trim"]},

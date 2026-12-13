@@ -10,7 +10,6 @@ import {ttsTypes,ttsSchema,validateTts} from './audio-tts-envelope.mjs';
 import {npcScaleTypes,npcScaleSchema,canonicalNpcScale} from './npc-animation-scale-envelope.mjs';
 import {productionSchema,productionType,productionGraph,productionRef} from './portrait-production-contract.mjs';
 import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,eightExpansionSchema,sixExpansionSchema,sixRawSchema,directionRepairType,directionRepairSchema,validateDirectionRepair} from './portrait-eight-contract.mjs';
-import {namedPortraitType,namedPortraitAddSchema,namedPortraitAddFields,validateNamedPortrait,namedPortraitNpcPattern} from './named-portrait-contract.mjs';
 import {titleType,titleGenerateSchema,validateTitleGenerate} from './title-contract.mjs';
 import {fileUpdateType,fileUpdateSchema,validateFileUpdate} from './file-update-envelope.mjs';
 import {assemblyTypes,assemblySchemas,validateAssembly} from './assembly-contract.mjs';
@@ -54,7 +53,6 @@ const workflowFamilies=new Map([
  [directionRepairType,{schemas:[directionRepairSchema],validate:validateDirectionRepair}],
  [eightType,{schemas:[eightSchema,eightExpansionSchema,sixExpansionSchema,sixRawSchema],validate:validateEight}],
  [designType,{schemas:[designSchema],validate:validateNPCDesign}],
- [namedPortraitType,{schemas:[namedPortraitAddSchema],validate:validateNamedPortrait}],
  [titleType,{schemas:[titleGenerateSchema],validate:validateTitleGenerate}],
  ...assemblyTypes.map((type,i)=>[type,{schemas:i===0?[assemblySchemas[0],...assemblySchemas.slice(2)]:[assemblySchemas[1]],validate:v=>validateAssembly(v,type)}]),
  [fileUpdateType,{schemas:[fileUpdateSchema],validate:validateFileUpdate}],
@@ -116,6 +114,7 @@ function validateSubmit(value,sourceId,allowedType){
 }
 
 export const validateOfficialSubmit=value=>{
+ if(value?.requestType==='npc.portrait.add')throw Error('NPC_DESIGN_REFERENCE_REQUIRED');
  if(retiredNpcPlanningTypes.includes(value?.requestType))throw Error(retiredNpcPlanningReason);
  if(value?.requestType==='motion-preset.convert-2d')throw Error('NGS_MOTION_PRESET_CONVERT_2D_RETIRED');
  if(value?.requestType===directionRepairType)throw Error('NGS_NPC_PORTRAIT_DIRECTION_REPAIR_RETIRED');
@@ -126,6 +125,7 @@ export const validateOfficialSubmit=value=>{
 export const validatePlannerLayerSubmit=value=>validateSubmit(value,'local',type=>type===layerImageType);
 // This entry point receives only snapshots re-fetched by the configured Site reader.
 export const validateVerifiedSpaceSubmit=value=>{
+ if(value?.requestType==='npc.portrait.add')throw Error('NPC_DESIGN_REFERENCE_REQUIRED');
  if(retiredNpcPlanningTypes.includes(value?.requestType))throw Error(retiredNpcPlanningReason);
  if(value?.requestType==='motion-preset.convert-2d')throw Error('NGS_MOTION_PRESET_CONVERT_2D_RETIRED');
  const p=value?.payload,type=value?.requestType;

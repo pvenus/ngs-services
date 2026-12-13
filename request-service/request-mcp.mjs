@@ -12,7 +12,6 @@ import {ttsVoiceType,ttsDialogueType,ttsPayload} from './audio-tts-envelope.mjs'
 import {npcScaleTypes} from './npc-animation-scale-envelope.mjs';
 import {productionSchema,productionType,productionGraph,productionRef} from './portrait-production-contract.mjs';
 import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,sixRawSchema} from './portrait-eight-contract.mjs';
-import {namedPortraitType,namedPortraitAddSchema,namedPortraitAddFields,validateNamedPortrait,namedPortraitNpcPattern} from './named-portrait-contract.mjs';
 import {storyTypes,storyPayloadSchemas} from './story-contract.mjs';
 import {actorTypes,actorPayloadSchemas} from './actor-contract.mjs';
 import {titleType,titleUpdateRoot,titleMetaPayloadSchema,titleGeneratePayloadSchema} from './title-contract.mjs';
@@ -243,7 +242,7 @@ const placementContent={...exactObject({
 const tool={
  name:submitTool,description:'Register an exact typed NPC, NPC document add/update, concept category, BGM generation, sound-effect generation, BGM removal, BGM separation, 2D motion-preset conversion, selected NPC animation, or local map/assembly/Actor/Story workflow without executing it.',
  inputSchema:{type:'object',properties:{
-  sourceId:{const:'local'},requestType:{enum:[conceptCategoryRequestType,namedPortraitType,designType,eightType,audioRequestType,audioEffectType,audioDeleteType,audioSeparateType,motionFbxType,npcAnimationRegenerateType,npcAnimationGenerateType,...mapTypes,...assemblyTypes,fileUpdateType,titleType,...actorTypes,...storyTypes]},
+  sourceId:{const:'local'},requestType:{enum:[conceptCategoryRequestType,designType,eightType,audioRequestType,audioEffectType,audioDeleteType,audioSeparateType,motionFbxType,npcAnimationRegenerateType,npcAnimationGenerateType,...mapTypes,...assemblyTypes,fileUpdateType,titleType,...actorTypes,...storyTypes]},
   idempotencyKey:{type:'string',minLength:1,maxLength:200},payload:{type:'object'},
  },required:['sourceId','requestType','idempotencyKey','payload'],additionalProperties:false,
  oneOf:[
@@ -253,9 +252,6 @@ const tool={
       npcId:{type:'string',pattern:eightNpcPattern},portraits:{type:'array',minItems:1,maxItems:32,items:{type:'object',additionalProperties:false,
        required:['id','sha256'],properties:{id:{type:'string',pattern:eightIdPattern},sha256:{type:'string',pattern:'^[a-f0-9]{64}$'}}}}}}}},
   {properties:{requestType:{const:designType},payload:designPayloadSchema}},
-  {properties:{requestType:{const:namedPortraitType},payload:{type:'object',additionalProperties:false,
-    required:['schemaVersion','projectId',...namedPortraitAddFields],properties:{schemaVersion:{const:namedPortraitAddSchema},projectId:{const:'binari'},
-      npcId:{type:'string',pattern:namedPortraitNpcPattern},name:{type:'string',minLength:1,maxLength:100},requirements:{type:'string',minLength:1,maxLength:3500}}}}},
   {properties:{requestType:{const:audioRequestType},payload:audioPayload}},
   {properties:{requestType:{const:audioEffectType},payload:audioEffectPayload}},
   {properties:{requestType:{const:audioDeleteType},payload:audioDeletePayload}},
