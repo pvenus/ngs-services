@@ -86,7 +86,7 @@ test('8-way v2 builds all 35 pinned staged outputs per center with exact parents
  const payload={schemaVersion:eightExpansionSchema,projectId:'binari',npcId:'npc.fixture',portraits:[
   {id:'standard-representative',sha256:'a'.repeat(64)},{id:'named-happy',sha256:'b'.repeat(64)}]};
  const officialRequestId='request.official.'+'c'.repeat(64),payloadSha256=sha(canonical(payload));
- assert.equal(validateOfficialSubmit({sourceId:'local',requestType:eightType,idempotencyKey:'test',payload}).payload,canonical(payload));
+ assert.throws(()=>validateOfficialSubmit({sourceId:'local',requestType:eightType,idempotencyKey:'test',payload}),/SIX_WAY_REQUIRED/);
  const {tasks}=buildPlan({officialRequestId,projectId:'binari',requestType:eightType,schemaVersion:eightExpansionSchema,payload,payloadSha256,status:'registered',registeredAt:1});
  assert.equal(tasks.length,70);
  assert.equal(new Set(tasks.map(t=>t.id)).size,70);
@@ -167,26 +167,28 @@ test('one direction repair is demand driven, rejects retired directions from Spa
  assert.ok(plan.tasks.every(t=>t.input.repair.targetSha256===payload.target.sha256&&t.input.repair.portraitRequestId===payload.portrait.officialRequestId));
 });
 
-test('six-way expansion never schedules east or west at any stage',async()=>{
- const {eightType,sixExpansionSchema}=await import('./portrait-eight-contract.mjs');
- const payload={schemaVersion:sixExpansionSchema,projectId:'binari',npcId:'npc.fixture',
+test('new six-way official intake plans only six exact original image tasks; old paths remain historical',async t=>{
+ const {eightType,sixRawSchema,sixExpansionSchema}=await import('./portrait-eight-contract.mjs');
+ const {productionRef}=await import('./portrait-production-contract.mjs');
+ const payload={schemaVersion:sixRawSchema,projectId:'binari',npcId:'npc.fixture',
   portraits:[{id:'standard-idle',sha256:'a'.repeat(64)}]};
- const sourceKey='ngs.space.12345678-1234-4234-8234-123456789abc';
- const sourceId='space';
+ const sourceKey='ngs.space.12345678-1234-4234-8234-123456789abc',sourceId='space';
  assert.equal(validateVerifiedSpaceSubmit({sourceId,requestType:eightType,idempotencyKey:sourceKey,payload}).payload,canonical(payload));
- const {tasks}=buildPlan({officialRequestId:'request.official.'+sha(canonical(['request.official.v1',sourceId,'binari',sourceKey])),sourceId,sourceKey,projectId:'binari',requestType:eightType,
-  schemaVersion:sixExpansionSchema,payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:1});
- assert.equal(tasks.length,39);
- for(const stage of ['quarter','pixel-source','pixel'])
-  assert.deepEqual(tasks.filter(t=>t.input.stage===stage).map(t=>t.input.direction),['center','n','ne','se','s','sw','nw']);
- assert.deepEqual(tasks.filter(t=>t.input.stage==='original').map(t=>t.input.direction),['n','ne','se','s','sw','nw']);
- assert.equal(tasks.filter(t=>t.workerType==='image').length,13);
- const originals=new Map(tasks.filter(t=>t.input.stage==='original').map(t=>[t.input.direction,t.id]));
- for(const stage of ['sprite-quarter','sprite-pixel']){
-  const siblings=tasks.filter(t=>t.input.stage===stage);
-  assert.deepEqual(siblings.map(t=>t.input.direction),['n','ne','se','s','sw','nw']);
-  assert.ok(siblings.every(t=>t.workerType==='postprocess'&&t.dependsOn===originals.get(t.input.direction)));
- }
+ assert.equal(validateOfficialSubmit({sourceId:'local',requestType:eightType,idempotencyKey:'test',payload}).payload,canonical(payload));
+ assert.throws(()=>validateOfficialSubmit({sourceId:'local',requestType:eightType,idempotencyKey:'test',
+  payload:{...payload,schemaVersion:sixExpansionSchema}}),/SIX_WAY_REQUIRED/);
+ const officialRequestId='request.official.'+sha(canonical(['request.official.v1',sourceId,'binari',sourceKey]));
+ const plan={officialRequestId,sourceId,sourceKey,projectId:'binari',requestType:eightType,
+  schemaVersion:sixRawSchema,payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:1};
+ const {tasks}=buildPlan(plan);
+ assert.deepEqual(tasks.map(t=>t.input.direction),['n','ne','se','s','sw','nw']);
+ assert.ok(tasks.every(t=>t.dependsOn===null&&t.input.stage==='original'&&t.input.raw===true&&t.workerType==='image'));
+ const folder=mkdtempSync(join(tmpdir(),'portrait-raw-terminal-')),db=join(folder,'plan.db');
+ const store=new PlannerStore(db);t.after(()=>{store.db.close();rmSync(folder,{recursive:true,force:true});});
+ store.stage(plan);store.acknowledge(officialRequestId);
+ for(const task of tasks)
+   store.db.prepare("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE task_id=?").run(productionRef(task.input,officialRequestId),task.id);
+ assert.deepEqual(store.terminalReady().map(x=>x.official_request_id),[officialRequestId]);
 });
 
 test('keyless named portrait uses the same official contract and a distinct claimed result for each request',async t=>{

@@ -9,7 +9,7 @@ import {npcI2vType,npcI2vSchema,validateNpcI2v} from './npc-i2v-contract.mjs';
 import {ttsTypes,ttsSchema,validateTts} from './audio-tts-envelope.mjs';
 import {npcScaleTypes,npcScaleSchema,canonicalNpcScale} from './npc-animation-scale-envelope.mjs';
 import {productionSchema,productionType,productionGraph,productionRef} from './portrait-production-contract.mjs';
-import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,eightExpansionSchema,sixExpansionSchema,directionRepairType,directionRepairSchema,validateDirectionRepair} from './portrait-eight-contract.mjs';
+import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,eightExpansionSchema,sixExpansionSchema,sixRawSchema,directionRepairType,directionRepairSchema,validateDirectionRepair} from './portrait-eight-contract.mjs';
 import {namedPortraitType,namedPortraitAddSchema,namedPortraitAddFields,validateNamedPortrait,namedPortraitNpcPattern} from './named-portrait-contract.mjs';
 import {titleType,titleGenerateSchema,validateTitleGenerate} from './title-contract.mjs';
 import {fileUpdateType,fileUpdateSchema,validateFileUpdate} from './file-update-envelope.mjs';
@@ -50,7 +50,7 @@ const workflowFamilies=new Map([
   ...ttsTypes.map(type=>[type,{schemas:[ttsSchema[type]],validate:(p,project)=>validateTts(p,project,type)}]),
  ...npcScaleTypes.map(type=>[type,{schemas:[npcScaleSchema],validate:(body,project)=>canonicalNpcScale(body,project,type)}]),
  [directionRepairType,{schemas:[directionRepairSchema],validate:validateDirectionRepair}],
- [eightType,{schemas:[eightSchema,eightExpansionSchema,sixExpansionSchema],validate:validateEight}],
+ [eightType,{schemas:[eightSchema,eightExpansionSchema,sixExpansionSchema,sixRawSchema],validate:validateEight}],
  [designType,{schemas:[designSchema],validate:validateNPCDesign}],
  [namedPortraitType,{schemas:[namedPortraitAddSchema],validate:validateNamedPortrait}],
  [titleType,{schemas:[titleGenerateSchema],validate:validateTitleGenerate}],
@@ -117,6 +117,7 @@ function validateSubmit(value,sourceId,allowedType){
 
 export const validateOfficialSubmit=value=>{
  if(value?.requestType==='motion-preset.convert-2d')throw Error('NGS_MOTION_PRESET_CONVERT_2D_RETIRED');
+ if(value?.requestType===eightType&&value.payload?.schemaVersion!==sixRawSchema)throw Error('NGS_NPC_PORTRAIT_SIX_WAY_REQUIRED');
  if(npcScaleTypes.includes(value?.requestType))throw Error('NGS_NPC_ANIMATION_SCALE_RETIRED');
  return validateSubmit(value,'local',type=>type!==layerImageType);
 };
@@ -125,7 +126,7 @@ export const validatePlannerLayerSubmit=value=>validateSubmit(value,'local',type
 export const validateVerifiedSpaceSubmit=value=>{
  if(value?.requestType==='motion-preset.convert-2d')throw Error('NGS_MOTION_PRESET_CONVERT_2D_RETIRED');
  const p=value?.payload,type=value?.requestType;
- if(type===eightType&&p?.schemaVersion!==sixExpansionSchema||
+ if(type===eightType&&p?.schemaVersion!==sixRawSchema||
     type===directionRepairType&&['e','w'].includes(p?.target?.direction))
    throw Error('NGS_NPC_PORTRAIT_SIX_WAY_REQUIRED');
  return validateSubmit(value,'space',type=>type!==adaptiveLayerType&&type!==layerImageType&&!npcScaleTypes.includes(type));

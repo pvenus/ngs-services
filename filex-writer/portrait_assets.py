@@ -257,7 +257,7 @@ def _production_basis(store, docs, b):
     if expanding:
         center,aid,*_=eight_basis(store,docs,b)
         entry={'assetId':aid}
-        group=meta.get('portraitExpansions',{}).get(key,{})
+        group={} if b.get('raw') is True else meta.get('portraitExpansions',{}).get(key,{})
         if group and (group['registeredAt'],group['officialRequestId'])>(b['registeredAt'],oid):
             raise Conflict('NPC_EXPANSION_SUPERSEDED')
         if group.get('officialRequestId')==oid and group.get('sourceSha256')!=b['sourceSha256']:
@@ -304,6 +304,7 @@ def _production_basis(store, docs, b):
                      chapterId=str((meta.get('chapters') or ['unspecified'])[0]))
     identity=[state['generationId'],oid,stage,d,entry['assetId'],aid,list(canvas),character]
     if expanding:identity.extend((b['sourceId'],b['registeredAt']))
+    if b.get('raw') is True:identity.append('raw-six-way')
     return source_raw,aid,character,canvas,digest(identity)
 
 def _repair_address(b):
@@ -453,10 +454,13 @@ def portrait_production(store,b,a=None):
     expanding=type(b)is dict and 'sourceId' in b
     binding={'npcId','direction','stage','officialRequestId'}|({'sourceId','sourceSha256','registeredAt'} if expanding else {'key'})
     if expanding and 'repair' in b:binding.add('repair')
+    if expanding and 'raw' in b:binding.add('raw')
     if not(type(b)is dict and set(b)==binding and matches(b['npcId'],NPC) and
            (matches(b['sourceId'],EIGHT) and matches(b['sourceSha256'],HASH) and type(b['registeredAt']) is int and
             0<=b['registeredAt']<2**53 if expanding else matches(b['key'],KEY) and not matches(b['key'],DEVICE)) and
            ('repair' not in b or expanding and _repair_address(b)) and
+           ('raw' not in b or expanding and b['raw'] is True and 'repair' not in b and
+            b['stage']=='original' and b['direction'] in ('n','ne','se','s','sw','nw')) and
            b['direction'] in PROD_DIRECTIONS and b['stage'] in PROD_STAGES+SPRITE_STAGES and
            (b['stage'] not in SPRITE_STAGES or (expanding and b['direction']!='center')) and
            (b['stage'],b['direction'])!=('original','center') and matches(b['officialRequestId'],OID)):
@@ -464,7 +468,9 @@ def portrait_production(store,b,a=None):
     if 'repair' in b:return _portrait_direction_repair(store,b,a)
     owner=b['npcId'];prefix=owner+'/';key=b.get('sourceId',b.get('key'));d=b['direction'];stage=b['stage']
     target='assets/portraits/'+('expansions/' if expanding else 'production/')+key
-    slot=target+'/'+d+'/'+stage+'.png'
+    raw_only=b.get('raw') is True
+    if raw_only:target='assets/portraits/raw-expansions/'+b['officialRequestId']+'/'+key
+    slot=target+'/'+d+('.png' if raw_only else '/'+stage+'.png')
     if a is None:
         with store.lock():
             store.require_no_migration()
@@ -482,7 +488,36 @@ def portrait_production(store,b,a=None):
         store.require_no_migration()
         docs=store.documents_unlocked();root=docs['metadata.json'];meta=docs[prefix+'metadata.json']
         _,source_aid,_,canvas,basis=_production_basis(store,docs,b)
-        if basis!=a['basis'] or not _portrait_stage_geometry(stage,(w,h),canvas):raise Conflict('NPC_PRODUCTION_WRONG_BASIS_OR_GEOMETRY')
+        if basis!=a['basis'] or not _portrait_stage_geometry('pixel-source' if raw_only else stage,(w,h),canvas):
+            raise Conflict('NPC_PRODUCTION_WRONG_BASIS_OR_GEOMETRY')
+        if raw_only:
+            from ownership_plan import plan
+            from npc_document import decode
+            from owned_store import OwnedNPCStore
+            oid=b['officialRequestId'];groups=meta.get('portraitRawExpansions',{})
+            sources=groups.get(oid,{})
+            center_sha=b['sourceSha256'];prior=sources.get(key,{'sourceSha256':center_sha,'directions':{}})
+            if prior['sourceSha256']!=center_sha:raise Conflict('NPC_RAW_EXPANSION_SOURCE_CHANGED')
+            directions=prior['directions']
+            entry={'assetId':aid,'width':w,'height':h}
+            result={'ok':True,'resultRef':'binari/npcs/'+prefix+slot}
+            if d in directions:
+                if directions[d]==entry and hashlib.sha256(store.safe(prefix+slot).read_bytes()).hexdigest()==a['sha256']:return result
+                raise Conflict('NPC_RAW_EXPANSION_ALREADY_COMMITTED')
+            owner_docs={p.removeprefix(prefix):v for p,v in docs.items() if p.startswith(prefix)}
+            if store.manifests().get(owner)!=plan(owner,owner_docs):raise Conflict('NPC_PRODUCTION_OWNER_CHANGED')
+            updated={**meta,'portraitRawExpansions':{**groups,oid:{**sources,key:
+                     {**prior,'directions':{**directions,d:entry}}}}}
+            all_docs={**docs,prefix+'metadata.json':updated}
+            doc=decode(all_docs);doc.pop('_pdsCurrent',None)
+            next_root={**root,'_pdsCurrent':{'revision':root['_pdsCurrent']['revision']+1,
+                'savedAt':datetime.now(timezone.utc).isoformat(),'note':'Six-way portrait original',
+                'operationHash':digest([b,a['basis'],a['sha256']]),'documentHash':digest(doc)}}
+            store.check_document_hash({**all_docs,'metadata.json':next_root})
+            OwnedNPCStore.commit_owned(store,None,None,{prefix+slot:raw,
+                prefix+'.owned-assets.json':encoded(plan(owner,{**owner_docs,'metadata.json':updated})),
+                prefix+'metadata.json':encoded(updated),'metadata.json':encoded(next_root)})
+            return result
         field='portraitExpansions' if expanding else 'portraitProduction'
         groups=meta.get(field,{});prior=groups.get(key,{})
         if expanding:

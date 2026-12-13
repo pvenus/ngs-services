@@ -88,27 +88,14 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        action.get('selectable') is not False or policy.get('kind')!='single-result' or policy.get('count')!=1 or
        policy.get('selection')!='none' or policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_AUDIO_EFFECT_TRIM_ADAPTER_CONTRACT')
-  elif action['id'] in ('npc.portrait.six-way','npc.portrait.six-way.quarter','npc.portrait.six-way.pixel-source','npc.portrait.six-way.pixel','npc.portrait.six-way.sprite-quarter','npc.portrait.six-way.sprite-pixel'):
-   root='npc.portrait.six-way';stages=[root,root+'.quarter',root+'.pixel-source',root+'.pixel',root+'.sprite-quarter',root+'.sprite-pixel']
-   schema='ngs.npc-portrait-six-way.v1';i=stages.index(action['id'])
-   if (worker!=('image' if i in (0,2) else 'postprocess') or action.get('modelCalls')!=[6,0,7,0,0,0][i] or
-       action['dependsOn']!=(stages[max(0,i-1):i] if i<4 else [root]) or
-       registry['requestTypes'].get('npc.portrait.eight-way',{}).get('plannerStages',{}).get(schema)!=stages or
+  elif action['id']=='npc.portrait.six-way':
+   root=action['id'];schema='ngs.npc-portrait-six-way'
+   if (worker!='image' or action.get('modelCalls')!=6 or action['dependsOn']!=[] or
+       registry['requestTypes'].get('npc.portrait.eight-way',{}).get('plannerStages',{}).get(schema)!=[root] or
        action.get('requestRequirements',{}).get('schemaVersion',{}).get('const')!=schema or
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_SIX_WAY_STAGE_ADAPTER_CONTRACT')
-  elif action['id'].startswith('npc.portrait.eight-way.'):
-   root='npc.portrait.eight-way';v2='ngs.npc-portrait-eight-way.v2'
-   stages=[root,root+'.quarter',root+'.pixel-source',root+'.pixel']
-   if action['id'] not in stages[1:]:raise ValueError('LAYA_EIGHT_WAY_STAGE_UNREGISTERED')
-   i=stages.index(action['id']);lane,count=[('postprocess',0),('image',9),('postprocess',0)][i-1]
-   if (worker!=lane or action.get('modelCalls')!=count or action['dependsOn']!=[stages[i-1]] or
-       registry['requestTypes'].get(root,{}).get('plannerStages',{}).get(v2)!=stages or
-       action.get('requestRequirements',{}).get('schemaVersion',{}).get('const')!=v2 or
-       policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
-       policy.get('apply')!='authorized-mutation'):
-    raise ValueError('LAYA_EIGHT_WAY_STAGE_ADAPTER_CONTRACT')
   elif action['id'].startswith('npc.portrait.regenerate-direction.'):
    root='npc.portrait.regenerate-direction';schema='ngs.npc-portrait-regenerate-direction'
    stages=[root+'.'+x for x in ('original','quarter','pixel-source','pixel','sprite-quarter','sprite-pixel')]
@@ -119,14 +106,6 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        action.get('requestRequirements',{}).get('schemaVersion',{}).get('const')!=schema or
        policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_PORTRAIT_DIRECTION_ADAPTER_CONTRACT')
-  elif action['id']=='npc.portrait.eight-way':
-   mode=action['id']
-   if (worker!='image' or action.get('modelCalls')!=8 or action['dependsOn']!=[] or
-       registry['requestTypes'].get(mode,{}).get('stageIds')!=[mode] or
-       action.get('requestRequirements',{}).get('schemaVersion',{}).get('enum')!=['ngs.npc-portrait-eight-way.v1','ngs.npc-portrait-eight-way.v2'] or
-       policy.get('count')!=1 or policy.get('kind')!='single-result' or policy.get('selection')!='none' or
-       policy.get('apply')!='authorized-mutation'):
-    raise ValueError('LAYA_EIGHT_WAY_PORTRAIT_ADAPTER_CONTRACT')
   elif action['id'] in ('npc.animation.expansion-render','npc.animation.expansion-postprocess'):
    stages=['npc.animation.expansion-render','npc.animation.expansion-postprocess'];first=action['id']==stages[0]
    if (worker!=('animation' if first else 'postprocess') or action.get('modelCalls')!=(8 if first else 0) or

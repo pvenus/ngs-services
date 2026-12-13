@@ -1,6 +1,7 @@
 export const eightType='npc.portrait.eight-way';
 export const eightExpansionSchema='ngs.npc-portrait-eight-way.v2';
 export const sixExpansionSchema='ngs.npc-portrait-six-way.v1';
+export const sixRawSchema='ngs.npc-portrait-six-way';
 export const eightSchema='ngs.npc-portrait-eight-way.v1';
 export const eightDirections=Object.freeze(['n','ne','e','se','s','sw','w','nw']);
 export const eightNpcPattern='^(?:npc|character)\\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}$';
@@ -11,7 +12,7 @@ export const eightSource=v=>owned(v,['id','sha256'])&&typeof v.id==='string'&&ne
 export const eightInput=v=>owned(v,['npcId','source','direction'])&&typeof v.npcId==='string'&&new RegExp(eightNpcPattern).test(v.npcId)&&eightSource(v.source)&&eightDirections.includes(v.direction);
 export const eightCanonical=v=>v===null||typeof v!=='object'?JSON.stringify(v):Array.isArray(v)?'['+v.map(eightCanonical).join(',')+']':'{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+eightCanonical(v[k])).join(',')+'}';
 export function validateEight(v,project='binari'){
- if(!owned(v,['schemaVersion','projectId','npcId','portraits'])||![eightSchema,eightExpansionSchema,sixExpansionSchema].includes(v.schemaVersion)||project!=='binari'||v.projectId!==project||
+ if(!owned(v,['schemaVersion','projectId','npcId','portraits'])||![eightSchema,eightExpansionSchema,sixExpansionSchema,sixRawSchema].includes(v.schemaVersion)||project!=='binari'||v.projectId!==project||
    typeof v.npcId!=='string'||!new RegExp(eightNpcPattern).test(v.npcId)||
    !Array.isArray(v.portraits)||v.portraits.length<1||v.portraits.length>32||!v.portraits.every(eightSource)||
    new Set(v.portraits.map(x=>x.id)).size!==v.portraits.length)throw Error('NGS_NPC_EIGHT_WAY_INVALID');
@@ -25,7 +26,11 @@ const productionStages=["original","quarter","pixel-source","pixel"];
 const spriteStages=["sprite-quarter","sprite-pixel"];
 const productionKey=(s,d)=>"portrait_prod_"+s.replace("-","_")+"_"+d;
 export function expansionGraph(payload){
- if(![eightExpansionSchema,sixExpansionSchema].includes(payload.schemaVersion)||!Array.isArray(payload.portraits))return [];
+ if(payload.schemaVersion===sixRawSchema)return Array.isArray(payload.portraits)?payload.portraits.flatMap((source,i)=>
+  ['n','ne','se','s','sw','nw'].map(direction=>({key:'portrait8raw_'+i+'_'+direction,
+   input:{npcId:payload.npcId,sourceId:source.id,sourceSha256:source.sha256,stage:'original',direction,raw:true},
+   depends:null,workerType:'image'}))):[];
+ if(![eightExpansionSchema,sixExpansionSchema,sixRawSchema].includes(payload.schemaVersion)||!Array.isArray(payload.portraits))return [];
  return payload.portraits.flatMap((source,i)=>productionDirections.filter(d=>payload.schemaVersion!==sixExpansionSchema||!['e','w'].includes(d)).flatMap(direction=>[...productionStages,...(payload.schemaVersion===sixExpansionSchema&&direction!=="center"?spriteStages:[])].flatMap((stage,j)=>{
   if(j===0&&direction==='center')return [];
   const k=stage=>'portrait8p_'+i+'_'+productionKey(stage,direction).slice(14);

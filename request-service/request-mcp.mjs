@@ -10,7 +10,7 @@ import {npcI2vType,npcI2vPayloadSchema} from './npc-i2v-contract.mjs';
 import {ttsVoiceType,ttsDialogueType,ttsPayload} from './audio-tts-envelope.mjs';
 import {npcScaleTypes} from './npc-animation-scale-envelope.mjs';
 import {productionSchema,productionType,productionGraph,productionRef} from './portrait-production-contract.mjs';
-import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,sixExpansionSchema,directionRepairType,directionRepairSchema,eightDirections} from './portrait-eight-contract.mjs';
+import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,sixRawSchema,directionRepairType,directionRepairSchema,eightDirections} from './portrait-eight-contract.mjs';
 import {namedPortraitType,namedPortraitAddSchema,namedPortraitAddFields,validateNamedPortrait,namedPortraitNpcPattern} from './named-portrait-contract.mjs';
 import {storyTypes,storyPayloadSchemas} from './story-contract.mjs';
 import {actorTypes,actorPayloadSchemas} from './actor-contract.mjs';
@@ -267,7 +267,7 @@ const tool={
        properties:{sourceId:{type:'string',pattern:eightIdPattern},sourceSha256:{type:'string',pattern:'^[a-f0-9]{64}$'},officialRequestId:{type:'string',pattern:'^request\\.official\\.[a-f0-9]{64}$'}}},
       target:{type:'object',additionalProperties:false,required:['direction','sha256'],properties:{direction:{enum:eightDirections.filter(d=>d!=='e'&&d!=='w')},sha256:{type:'string',pattern:'^[a-f0-9]{64}$'}}}}}}},
   {properties:{requestType:{const:eightType},payload:{type:'object',additionalProperties:false,
-    required:['schemaVersion','projectId','npcId','portraits'],properties:{schemaVersion:{const:sixExpansionSchema},projectId:{const:'binari'},
+    required:['schemaVersion','projectId','npcId','portraits'],properties:{schemaVersion:{const:sixRawSchema},projectId:{const:'binari'},
       npcId:{type:'string',pattern:eightNpcPattern},portraits:{type:'array',minItems:1,maxItems:32,items:{type:'object',additionalProperties:false,
        required:['id','sha256'],properties:{id:{type:'string',pattern:eightIdPattern},sha256:{type:'string',pattern:'^[a-f0-9]{64}$'}}}}}}}},
   {properties:{requestType:{const:designType},payload:designPayloadSchema}},
@@ -532,7 +532,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
   if((site||params.name===submitTool)&&(args?.requestType===ttsVoiceType&&!await voiceReady()||args?.requestType===ttsDialogueType&&!await dialogueReady()))throw Error('NGS_AUDIO_TTS_UNAVAILABLE');
   if((site||params.name===submitTool)&&args?.requestType===propRegenerateType)throw Error(propRegenerateRetired);
   if(npcScaleTypes.includes(args?.requestType))throw Error('NGS_NPC_ANIMATION_SCALE_RETIRED');
-  if(!site&&params.name===submitTool&&args?.requestType===eightType&&args.payload?.schemaVersion!==sixExpansionSchema)
+  if(!site&&params.name===submitTool&&args?.requestType===eightType&&args.payload?.schemaVersion!==sixRawSchema)
    throw Error('NGS_NPC_PORTRAIT_SIX_WAY_REQUIRED');
   if(!site&&params.name===submitTool&&args?.requestType===directionRepairType&&
      ['e','w'].includes(args.payload?.target?.direction))

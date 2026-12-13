@@ -10,7 +10,7 @@ from test_prop_package_http import png
 from ownership_plan import plan
 from fenced_store import ScopedNPCStore
 from npc_store import digest,encoded
-from project_data_service.workflow_named_portrait import WorkflowPortraitProduction,EXPANSION_SCHEMA,SIX_EXPANSION_SCHEMA,PROD_TYPE
+from project_data_service.workflow_named_portrait import WorkflowPortraitProduction,EXPANSION_SCHEMA,SIX_EXPANSION_SCHEMA,SIX_RAW_SCHEMA,PROD_TYPE
 from project_data_service.workflow_delete_claim import PrivatePlannerClaim,ClaimDenied
 from project_data_service.filex_cas_transport import FilexCASTransport
 
@@ -44,12 +44,13 @@ class Expansion(UnifiedFixture):
         def task(ch,n,stage,d,dep=None,*,schema=EXPANSION_SCHEMA):
             body=dict(req_body,schemaVersion=schema)
             oid='request.official.'+ch*64
-            key='portrait8p_0_'+stage.replace('-','_')+'_'+d
+            key='portrait8raw_0_'+d if schema==SIX_RAW_SCHEMA else 'portrait8p_0_'+stage.replace('-','_')+'_'+d
             tid='workflow.task.'+digest([oid,key]);stamp=max(2,n)
             db.execute('INSERT INTO workflow_runs SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS(SELECT 1 FROM workflow_runs WHERE official_request_id=?)',
                 (oid,'binari','npc.portrait.eight-way',schema,'planned',None,encoded(body).decode(),digest(body),n,oid))
             lane='postprocess' if stage in ('quarter','pixel','sprite-quarter','sprite-pixel') else 'image'
             inp={'npcId':owner,'sourceId':source,'sourceSha256':pin,'stage':stage,'direction':d}
+            if schema==SIX_RAW_SCHEMA:inp['raw']=True
             db.execute('INSERT INTO workflow_tasks VALUES(?,?,?,?,?,?,?,?,?,?,0,3,NULL,NULL,NULL,NULL,NULL)',(oid,tid,key,PROD_TYPE,lane,dep,encoded(inp).decode(),'running',None,stamp));db.commit()
             return {'officialRequestId':oid,'taskId':tid,'projectId':'binari','payloadSha256':digest(body),'claimStamp':stamp}
         def build(c,color,raw_draft=False):
@@ -73,6 +74,21 @@ class Expansion(UnifiedFixture):
         self.assertEqual(sum(map(len,group()['directions'].values())),35)
         self.assertEqual(db.execute("SELECT count(*) FROM workflow_tasks WHERE status='completed'").fetchone()[0],35)
         self.assertEqual(s.safe(folder+'assets/portraits/idle/portrait.png').read_bytes(),center)
+        prior_group=group()
+        for d in ('n','ne','se','s','sw','nw'):
+            c=task('0',2,'original',d,schema=SIX_RAW_SCHEMA)
+            b=svc.operate('read',{'claim':c})
+            self.assertTrue(b['raw'])
+            self.assertEqual(b['reference']['sha256'],pin)
+            # Provider bytes and dimensions are not rewritten, even if their canvas differs from the source.
+            raw=png(14,9,65)
+            a={'basis':b['basis'],'base64':b64encode(raw).decode(),'sha256':sha256(raw).hexdigest()}
+            slot=f"assets/portraits/raw-expansions/{c['officialRequestId']}/{source}/{d}.png"
+            self.assertEqual(publish(c,a)['resultRef'],f'binari/npcs/{owner}/{slot}')
+            self.assertEqual(s.safe(folder+slot).read_bytes(),raw)
+        self.assertEqual(group(),prior_group)
+        self.assertEqual(s.safe(folder+'assets/portraits/expansions/'+source+'/ne/pixel.png').read_bytes(),
+                         completed[('ne','pixel')])
         from workflow_native_media import source_binding
         pin_done={'sourceId':source,'sourceSha256':pin,'officialRequestId':'request.official.'+'a'*64}
         anim_oid='request.official.'+'e'*64
@@ -144,7 +160,7 @@ class Expansion(UnifiedFixture):
                 if stage=='original':original_task=last;original_sha=upstream
         group=lambda:json.loads(s.safe(folder+'metadata.json').read_bytes())['portraitExpansions'][source]
         self.assertEqual(sum(map(len,group()['directions'].values())),39)
-        self.assertEqual(db.execute("SELECT count(*) FROM workflow_tasks WHERE status='completed'").fetchone()[0],76)
+        self.assertEqual(db.execute("SELECT count(*) FROM workflow_tasks WHERE status='completed'").fetchone()[0],82)
         self.assertEqual(s.safe(folder+'assets/portraits/idle/portrait.png').read_bytes(),center)
         pin_done={**pin_done,'officialRequestId':'request.official.'+'7'*64}
         # Named V2V must read the 1/4 and pixel assets even when sprite-only

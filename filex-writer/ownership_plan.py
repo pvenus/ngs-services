@@ -95,6 +95,21 @@ def plan(character_id,documents):
     add('portraits/expansions/'+source+'/'+d+'/'+stage,row['assetId']);expected=row['assetId'][:-4]
    for stage in set(stages)&set(SPRITE_STAGES):
     add('portraits/expansions/'+source+'/'+d+'/'+stage,sprite_row(stages,stage,group['officialRequestId']))
+ raw_expansions=meta.get('portraitRawExpansions',{})
+ if type(raw_expansions) is not dict:raise ValueError('raw six-way portraits')
+ for oid,sources in raw_expansions.items():
+  if not re.fullmatch(r'request\.official\.[0-9a-f]{64}',oid) or type(sources)is not dict:raise ValueError('raw six-way request')
+  for source,group in sources.items():
+   if (not re.fullmatch(r'(?:standard-(?:representative|idle|combat)|named-[a-z0-9][a-z0-9_-]{0,47})',source) or
+       type(group)is not dict or set(group)!={'sourceSha256','directions'} or
+       not re.fullmatch(r'[0-9a-f]{64}',group['sourceSha256']) or type(group['directions'])is not dict):
+    raise ValueError('raw six-way source')
+   for d,row in group['directions'].items():
+    if (d not in ('n','ne','se','s','sw','nw') or type(row)is not dict or set(row)!={'assetId','width','height'} or
+        not re.fullmatch(r'[0-9a-f]{64}\.png',row['assetId']) or
+        not all(type(row[k])is int and 0<row[k]<=4096 for k in ('width','height')) or row['width']*row['height']>8388608):
+     raise ValueError('raw six-way direction')
+    add('portraits/raw-expansions/'+oid+'/'+source+'/'+d,row['assetId'])
  slots.update(owned_slots(character_id,meta,documents))
  for path,obj in documents.items():
   if path.startswith(ITEM_ROOT):continue
