@@ -6,16 +6,16 @@ import hashlib, json, os, re, secrets, shutil, threading
 from contextlib import contextmanager, nullcontext
 from owned_store import OwnedNPCStore
 from npc_store import NPC_PREFIX, encoded, digest
-from server import Conflict,PresetPrewriteConflict
+from server import Conflict
 
 from migration_store import MigrationMixin
 from frame_maintenance import FrameMaintenanceMixin
 
 from portrait_assets import PortraitAssets
 from workflow_native_media import WorkflowNativeMedia
-from npc_planning_markdown import NPCPlanningMarkdown,planning_projection,markdown_path,planning_write_bytes
+from npc_planning_markdown import planning_projection
 
-class FencedOwnedNPCStore(NPCPlanningMarkdown,WorkflowNativeMedia,PortraitAssets,FrameMaintenanceMixin,MigrationMixin,OwnedNPCStore):
+class FencedOwnedNPCStore(WorkflowNativeMedia,PortraitAssets,FrameMaintenanceMixin,MigrationMixin,OwnedNPCStore):
     def __init__(self, root):
         super().__init__(root); self._local=threading.local()
     @contextmanager
@@ -485,150 +485,6 @@ class FencedOwnedNPCStore(NPCPlanningMarkdown,WorkflowNativeMedia,PortraitAssets
         super().commit_owned(None,None,writes)
         return {'ok':True}
 
-    def workflow_plan_representative(self,binding,content,metadata_after):
-        expected={'officialRequestId','taskId','projectId','npcId','payloadSha256','artifactSha256',
-                  'sourceVersion','revision','generationId','categoryId'}
-        if (type(binding) is not dict or set(binding)!=expected or binding['projectId']!='binari'
-            or type(binding['revision']) is not int or binding['revision']<0
-            or any(type(binding[k]) is not str or not re.fullmatch(r'[a-f0-9]{64}',binding[k])
-                   for k in ('artifactSha256','payloadSha256','sourceVersion'))
-            or type(content) is not str or not content.strip() or not 0<len(content)<=16000
-            or len(content.encode())>64000):
-            raise ValueError('workflow representative binding')
-        b=binding;owner=b['npcId'];task=b['taskId'];g=b['generationId'];cid=b['categoryId'];oid=b['officialRequestId']
-        if (type(oid) is not str or not re.fullmatch(r'request\.official\.[a-f0-9]{64}',oid)
-            or task!='workflow.task.'+digest([oid,'planning_representative'])
-            or type(g) is not str or not re.fullmatch(r'[a-f0-9]{48}',g)):
-            raise ValueError('workflow representative identity')
-        preset='workflow.task.'+digest([oid,'preset'])
-        if cid!='category.preset.'+digest(['npc.standard','3',preset,'portrait.representative'])[:32]:
-            raise ValueError('workflow representative category')
-        self.state_path(owner)
-        artifact={'schemaVersion':'workflow.npc-representative-plan-artifact.v1','taskId':task,
-                  'projectId':'binari','npcId':owner,'categoryId':cid,'content':content}
-        if digest(artifact)!=b['artifactSha256']:raise Conflict('workflow representative artifact changed')
-        with self.lock():
-            self.require_no_migration()
-            before=self.state(owner);self.require_no_cleanup(before)
-            if before['state']!='active' or before['generationId']!=g:
-                raise Conflict('workflow representative generation changed')
-            binding_hash=digest(b)
-            snap=self.snapshot_unlocked();docs=snap['documents'];root=docs['metadata.json']
-            if (snap['sourceVersion']!=b['sourceVersion'] or root.get('_pdsCurrent',{}).get('revision')!=b['revision']
-                or owner not in root['characterOrder'] or type(metadata_after) is not dict):
-                raise Conflict('workflow representative source changed')
-            cat=owner+'/planning/'+cid+'.json'
-            old=docs.get(cat);meta=docs.get(owner+'/metadata.json',{})
-            group=meta.get('planningCategoryOrder',[])
-            roles=[i for i in group if docs.get(owner+'/planning/'+i+'.json',{}).get('planningRole')=='portrait.representative']
-            if (roles!=[cid] or type(old) is not dict or old.get('id')!=cid or type(old.get('content')) is not str
-                or meta.get('creationBasis',{}).get('requestId')!=preset):
-                raise Conflict('workflow representative category changed')
-            marker=metadata_after.get('_pdsCurrent',{})
-            if ({k:v for k,v in metadata_after.items() if k!='_pdsCurrent'}!={k:v for k,v in root.items() if k!='_pdsCurrent'}
-                or marker.get('revision')!=b['revision']+1 or marker.get('operationHash')!=binding_hash
-                or not re.fullmatch(r'[a-f0-9]{64}',str(marker.get('documentHash')))):
-                raise Conflict('workflow representative metadata changed')
-            updated={**old,'content':content};after={**docs,cat:updated,'metadata.json':metadata_after}
-            category_writes=(planning_write_bytes(cat,updated) if self.safe(markdown_path(cat)).exists() else {cat:encoded(updated)})
-            self.check_document_hash(after)
-            from ownership_plan import plan
-            prefix=owner+'/'
-            prev_plan=self.manifests().get(owner)
-            derived_old=plan(owner,{k.removeprefix(prefix):v for k,v in docs.items() if k.startswith(prefix)})
-            new_plan=plan(owner,{k.removeprefix(prefix):v for k,v in after.items() if k.startswith(prefix)})
-            if (prev_plan!=derived_old or new_plan['slots']!=prev_plan['slots']
-                or new_plan['nonSlotReferences']!=prev_plan['nonSlotReferences']):
-                raise Conflict('workflow representative asset changes prohibited')
-            # Keep only the recoverable byte transaction, not an operation receipt.
-            super().commit_owned(None,None,{**category_writes,'metadata.json':encoded(metadata_after),
-                                            owner+'/.owned-assets.json':encoded(new_plan)})
-            return {'ok':True}
-
-    def workflow_plan_idle(self,b,content):
-        return self.workflow_plan_current('idle',b,content,shared=False)
-
-    def workflow_plan_current(self,stage,b,content,*,shared=True,markdown=False):
-        # Authenticated PDS-only RPC: current official target, not a model-start
-        # version, digest, generation snapshot or caller-supplied metadata.
-        keys={'officialRequestId','taskId','projectId','npcId','payloadSha256','categoryId'}
-        if (type(b) is not dict or set(b)!=keys or b['projectId']!='binari'
-            or type(b['officialRequestId']) is not str or not re.fullmatch(r'request\.official\.[a-f0-9]{64}',b['officialRequestId'])
-            or type(b['payloadSha256']) is not str or not re.fullmatch(r'[a-f0-9]{64}',b['payloadSha256'])
-            or type(b['npcId']) is not str or not re.fullmatch(r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}',b['npcId'])
-            or type(content) is not str or not 0<len(content)<=16000 or not content.strip()
-            or len(content.encode())>64000):
-            raise ValueError('workflow idle planning binding')
-        targets={'overview':('planning_overview','overview','overview',()),
-                 'portrait-art':('planning_portrait_art','portrait-art','portrait.art',(('overview','overview'),)),
-                 'representative':('planning_representative','portrait.representative','portrait.representative',
-                                   (('portrait-art','portrait.art'),)),
-                 'idle':('planning_idle','portrait.idle','portrait.idle',
-                         (('portrait.representative','portrait.representative'),('portrait-art','portrait.art'))),
-                 'combat':('planning_combat','portrait.combat','portrait.combat',
-                           (('portrait.representative','portrait.representative'),('portrait-art','portrait.art')))}
-        if stage not in targets or (not shared and (stage!='idle' or markdown)):raise ValueError('workflow plan stage')
-        task_key,key,role,requirements=targets[stage]
-        owner=b['npcId'];oid=b['officialRequestId'];cid=b['categoryId']
-        preset='workflow.task.'+digest([oid,'preset'])
-        def category(key):
-            return 'category.preset.'+digest(['npc.standard','3',preset,key])[:32]
-        if b['taskId']!='workflow.task.'+digest([oid,task_key]) or cid!=category(key):
-            raise ValueError('workflow planning target')
-        from datetime import datetime,timezone
-        from npc_document import decode
-        from ownership_plan import plan
-        prefix=owner+'/';cat=prefix+'planning/'+cid+'.json'
-        raw=content.encode()
-        with self.stage_owner_payload(owner,{hashlib.sha256(raw).hexdigest()+'.md':raw}),self.lock():
-            self.require_no_migration()
-            state=self.state(owner);self.require_no_cleanup(state)
-            if state['state']!='active':
-                raise Conflict('workflow idle planning owner inactive')
-            docs=self.documents_unlocked();root=docs['metadata.json']
-            marker=root.get('_pdsCurrent',{});rev=marker.get('revision')
-            meta=docs.get(prefix+'metadata.json',{})
-            group=meta.get('planningCategoryOrder',[])
-            rows={i:docs[prefix+'planning/'+i+'.json'] for i in group}
-            row=rows.get(cid,{})
-            if (owner not in root['characterOrder'] or meta.get('id')!=owner
-                or meta.get('creationBasis',{}).get('requestId')!=preset or group.count(cid)!=1
-                or row.get('id')!=cid or type(row.get('content')) is not str or type(rev) is not int or rev<0
-                or not (row.get('planningRole')==role or
-                        (stage in ('overview','portrait-art') and 'planningRole' not in row))
-                or any(i!=cid for i,val in rows.items() if val.get('planningRole')==role)):
-                raise Conflict('workflow planning current target required')
-            if shared:
-                for dep_key,dep_role in requirements:
-                    dep_id=category(dep_key);dep=rows.get(dep_id,{})
-                    if (dep.get('id')!=dep_id or group.count(dep_id)!=1 or dep.get('planningRole')!=dep_role
-                        or type(dep.get('content')) is not str or not dep['content'].strip()
-                        or any(i!=dep_id for i,val in rows.items() if val.get('planningRole')==dep_role)):
-                        raise Conflict('workflow planning current prerequisite required')
-            # Preserve a pre-existing Markdown storage representation even
-            # for callers using the historical JSON-shaped document route.
-            # Existing content does not decide whether the workflow may write.
-            stored_markdown=self.safe(markdown_path(cat)).exists()
-            if stored_markdown and row.get('planningRole')==role and row.get('content')==content:
-                return {'ok':True}
-            updated={**row,'content':content,'planningRole':role}
-            category_writes=planning_write_bytes(cat,updated,raw=raw) if markdown or stored_markdown else {cat:encoded(updated)}
-            after={**docs,cat:updated}
-            prev_plan=self.manifests().get(owner)
-            if prev_plan!=plan(owner,{k.removeprefix(prefix):v for k,v in docs.items() if k.startswith(prefix)}):
-                raise Conflict('workflow idle planning owner manifest changed')
-            new_plan=plan(owner,{k.removeprefix(prefix):v for k,v in after.items() if k.startswith(prefix)})
-            if (new_plan['slots']!=prev_plan['slots'] or
-                new_plan['nonSlotReferences']!=prev_plan['nonSlotReferences']):
-                raise Conflict('workflow idle planning asset changes prohibited')
-            document=decode(after);document.pop('_pdsCurrent',None)
-            after_root={**root,'_pdsCurrent':{'revision':rev+1,'savedAt':datetime.now(timezone.utc).isoformat(),
-                'note':'Workflow '+stage+' planning','operationHash':digest([b,content]),'documentHash':digest(document)}}
-            self.check_document_hash({**after,'metadata.json':after_root})
-            super().commit_owned(None,None,{**category_writes,'metadata.json':encoded(after_root),
-                                            prefix+'.owned-assets.json':encoded(new_plan)})
-            return {'ok':True}
-
     def workflow_portrait_representative(self,b,raw,*,mode='representative'):
         # PDS-only authenticated RPC. Derive the exact write set locally.
         keys={'officialRequestId','taskId','projectId','npcId','payloadSha256',
@@ -771,95 +627,6 @@ class FencedOwnedNPCStore(NPCPlanningMarkdown,WorkflowNativeMedia,PortraitAssets
                 'metadata.json':encoded(after_root),prefix+'.owned-assets.json':encoded(new_plan),
                 **{path:encoded(value) for path,value in extra.items()}})
             return {'ok':True}
-
-    def workflow_preset(self,binding,files):
-        # Authenticated PDS-only. No creating reservation and no worker lease.
-        keys={'officialRequestId','taskId','projectId','npcId','payloadSha256','artifactSha256',
-              'expectedRevision','expectedSourceVersion','predecessorReceiptRef'}
-        if (type(binding) is not dict or set(binding)!=keys or binding['projectId']!='binari'
-            or type(binding['expectedRevision']) is not int or binding['expectedRevision']<0
-            or any(type(binding[k]) is not str or not re.fullmatch(r'[A-Za-z0-9._:-]{1,200}',binding[k])
-                   for k in ('officialRequestId','taskId'))
-            or any(type(binding[k]) is not str or not re.fullmatch(r'[a-f0-9]{64}',binding[k])
-                   for k in ('payloadSha256','artifactSha256','expectedSourceVersion'))):
-            raise ValueError('workflow preset binding')
-        owner=binding['npcId'];rid=binding['taskId'];before_id=binding['predecessorReceiptRef']
-        if type(owner) is not str or not re.fullmatch(r'(?:character|npc|entity|enemy)\.[a-z0-9._-]{2,80}',owner):
-            raise ValueError('workflow preset owner')
-        if before_id is not None and (type(before_id) is not str or not re.fullmatch(r'[A-Za-z0-9._:-]{1,200}',before_id) or before_id==rid):
-            raise ValueError('workflow preset predecessor')
-        owner_lock=getattr(self,'owner_lock',None)
-        with (owner_lock(owner) if owner_lock else nullcontext()),self.lock():
-            self.require_no_migration()
-            gp=self.safe(self.state_path(owner))
-            old=json.loads(gp.read_bytes()) if gp.exists() else None
-            rp=self.receipt_path(rid);bh=digest(binding)
-            if rp.exists():
-                prior=json.loads(rp.read_bytes())
-                if (prior.get('workflowPresetBindingHash')!=bh or prior.get('workflowPresetBinding')!=binding
-                    or prior.get('status')!='committed' or not old or old.get('state')!='active'
-                    or old.get('generationId')!=prior.get('generationId')):
-                    raise Conflict('workflow preset replay binding')
-                return prior
-            snap=self.documents_snapshot_unlocked();root=snap['documents']['metadata.json'];rev=binding['expectedRevision']
-            if snap['sourceVersion']!=binding['expectedSourceVersion'] or root.get('_pdsCurrent',{}).get('revision')!=rev:
-                raise PresetPrewriteConflict('workflow preset stale snapshot')
-            if owner in root['characterOrder'] or self.safe(owner).exists() or self.owner_files(owner):
-                raise Conflict('workflow preset target exists')
-            if old:
-                if old.get('state')!='deleted':raise Conflict('workflow preset previous generation not retired')
-                self.require_no_cleanup(old)
-            # Optional receipt is a Filex incarnation binding only. Dependency
-            # readiness belongs to the workflow claim, never to this writer.
-            if before_id is not None:
-                if not old:raise Conflict('workflow preset predecessor state')
-                delete=self.receipt_path(before_id)
-                if not delete.is_file():raise Conflict('workflow preset predecessor missing')
-                prior=json.loads(delete.read_bytes()); b=prior.get('workflowDeleteBinding',{})
-                if (prior.get('requestId')!=before_id or prior.get('status')!='committed'
-                    or prior.get('backupVerified') is not True or prior.get('deletedCharacter')!=owner
-                    or prior.get('generationId')!=old['generationId'] or digest(b)!=prior.get('workflowDeleteBindingHash')
-                    or b.get('taskId')!=before_id or b.get('generationId')!=old['generationId']
-                    or b.get('officialRequestId')!=binding['officialRequestId'] or b.get('npcId')!=owner
-                    or b.get('projectId')!=binding['projectId'] or b.get('payloadSha256')!=binding['payloadSha256']):
-                    raise Conflict('workflow preset predecessor binding')
-                if prior.get('storageRecoveryId') is not None:self.verify_workflow_folder_recovery(prior,owner)
-            metadata=owner+'/metadata.json'
-            if (type(files) is not dict or not {'metadata.json',metadata}<=files.keys()
-                or any(type(body) is not dict or key not in {'metadata.json',metadata} and not
-                       re.fullmatch(re.escape(owner)+r'/planning/category\.preset\.[a-f0-9]{32}\.json',key)
-                       for key,body in files.items())):
-                raise ValueError('workflow preset file scope')
-            doc=files[metadata]; newroot=files['metadata.json']; marker=newroot.get('_pdsCurrent',{})
-            if (doc.get('id')!=owner or doc.get('portraits')!=[] or doc.get('activePortraitId') is not None
-                or any(doc.get(k) for k in ('poseViewKeys','portraitSets','animationSlotKeys','animationExperiments',
-                                           'animationExperimentKeys','animationFrameSetKeys'))):
-                raise ValueError('workflow preset assets prohibited')
-            if ({k:v for k,v in newroot.items() if k!='_pdsCurrent'}!={**{k:v for k,v in root.items() if k!='_pdsCurrent'},
-                'characterOrder':[*root['characterOrder'],owner],'generationEpoch':rid}
-                or marker.get('revision')!=rev+1 or marker.get('operationHash')!=bh
-                or not re.fullmatch(r'[a-f0-9]{64}',str(marker.get('documentHash')))):
-                raise Conflict('workflow preset metadata binding')
-            self.check_document_hash({**snap['documents'],**files})
-            from ownership_plan import plan
-            owner_plan=plan(owner,{k.removeprefix(owner+'/'):v for k,v in files.items() if k.startswith(owner+'/')})
-            if owner_plan['slots'] or owner_plan['nonSlotReferences']:raise ValueError('workflow preset assets prohibited')
-            retired=set(old.get('retiredRequestIds',[])) if old else set()
-            if old:
-                retired.update(old.get('finished',{}))
-                retired.update(x['requestId'] for x in (old.get('lifecycle'),old.get('delete')) if x)
-            if rid in retired:raise Conflict('workflow preset retired request')
-            generation=secrets.token_hex(24)
-            state={'npcId':owner,'generationId':generation,'state':'active','leases':{},'finished':{},
-                   'retiredRequestIds':sorted(retired),'previousGenerationId':old['generationId'] if old else None}
-            for k in ('replacementRetirements','workflowDeleteRetirements','abandonedCreations'):
-                if old and old.get(k):state[k]=old[k]
-            writes={k:encoded(v) for k,v in files.items()}
-            writes[owner+'/.owned-assets.json']=encoded(owner_plan)
-            writes[self.state_path(owner)]=encoded(state)
-            receipt={'requestId':rid,'inputHash':bh,'workflowPresetBindingHash':bh,'workflowPresetBinding':binding,
-                     'generationId':generation,'status':'committed','resultMetadata':marker}
-            return self.commit_owned(rid,receipt,writes)
 
     def create_character(self,request_id,input_hash,files,read_set,expected_source,guard=None):
         with self.lock():

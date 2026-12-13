@@ -19,7 +19,6 @@ OWNERSHIP_WAIT_SECONDS = 2.0
 OWNERSHIP_POLL_SECONDS = 0.025
 
 class Conflict(Exception): pass
-class PresetPrewriteConflict(Conflict): pass
 class OwnershipBusy(Exception): pass
 
 
