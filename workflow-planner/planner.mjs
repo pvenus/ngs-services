@@ -149,9 +149,9 @@ export function checkRow(row,{historical=false}={}){
 const retiredLayerRow=row=>row?.requestType===layerCreateType&&isRetiredLayerCreation(row.payload);
 const retiredNamedReason='WORKFLOW_NAMED_PORTRAIT_SCHEMA_RETIRED';
 const retiredSixReason='WORKFLOW_NPC_PORTRAIT_POSTPROCESS_RETIRED';
-const retiredSix=(type,schema)=>type===directionRepairType||type===eightType&&schema===sixExpansionSchema;
-const retiredSixSql=(type,schema)=>`(${type}=? OR (${type}=? AND ${schema}=?))`;
-const retiredSixParams=[directionRepairType,eightType,sixExpansionSchema];
+const retiredSix=(type,schema)=>type===directionRepairType||type===eightType&&schema!==sixRawSchema;
+const retiredSixSql=(type,schema)=>`(${type}=? OR (${type}=? AND ${schema}<>?))`;
+const retiredSixParams=[directionRepairType,eightType,sixRawSchema];
 
 export function buildPlan(row,{pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true,legacyBackgroundBatch=false,historicalV2vGraph=false,historicalPropAtlas=false,historicalRegenerationOriginal=false,historical=false}={}){
  if(!historical&&retiredSix(row.requestType,row.schemaVersion))throw Error(retiredSixReason);

@@ -51,7 +51,8 @@ test('8-way intake plans only raw image operations for each distinct checked, ha
   {id:'standard-idle',sha256:'a'.repeat(64)},{id:'named-combat',sha256:'b'.repeat(64)}]};
  const meta={officialRequestId:'request.official.'+'d'.repeat(64),registeredAt:1,requestType:eightType,schemaVersion:eightSchema,
   payload,projectId:'binari',status:'registered',payloadSha256:sha(validateEight(payload))};
- const {tasks}=buildPlan(meta);
+ assert.throws(()=>buildPlan(meta),/POSTPROCESS_RETIRED/);
+ const {tasks}=buildPlan(meta,{historical:true});
  assert.equal(tasks.length,16);assert.equal(new Set(tasks.map(t=>t.id)).size,16);
  assert.ok(tasks.every(t=>t.workerType==='image'&&t.dependsOn===null));
  for(const source of payload.portraits){
@@ -87,7 +88,7 @@ test('8-way v2 builds all 35 pinned staged outputs per center with exact parents
   {id:'standard-representative',sha256:'a'.repeat(64)},{id:'named-happy',sha256:'b'.repeat(64)}]};
  const officialRequestId='request.official.'+'c'.repeat(64),payloadSha256=sha(canonical(payload));
  assert.throws(()=>validateOfficialSubmit({sourceId:'local',requestType:eightType,idempotencyKey:'test',payload}),/SIX_WAY_REQUIRED/);
- const {tasks}=buildPlan({officialRequestId,projectId:'binari',requestType:eightType,schemaVersion:eightExpansionSchema,payload,payloadSha256,status:'registered',registeredAt:1});
+ const {tasks}=buildPlan({officialRequestId,projectId:'binari',requestType:eightType,schemaVersion:eightExpansionSchema,payload,payloadSha256,status:'registered',registeredAt:1},{historical:true});
  assert.equal(tasks.length,70);
  assert.equal(new Set(tasks.map(t=>t.id)).size,70);
  for(const [i,pin] of payload.portraits.entries()){
@@ -113,8 +114,10 @@ test('8-way v2 accepts exact terminal proof and fails a chain with multiple bloc
  const row=(ch)=>({officialRequestId:'request.official.'+ch.repeat(64),projectId:'binari',requestType:eightType,schemaVersion:eightExpansionSchema,payload,
   payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:1});
  const setup=(ch,block)=>{
-  const r=row(ch),{tasks}=buildPlan(r);
-  store.stage(r);store.acknowledge(r.officialRequestId);
+  const r=row(ch),{tasks,payload}=buildPlan(r,{historical:true});
+  store.db.prepare("INSERT INTO workflow_runs VALUES(?,?,?,?,?,?,?,?,?,NULL)").run(r.officialRequestId,r.projectId,r.requestType,r.schemaVersion,payload,r.payloadSha256,1,'planned',1);
+  for(const task of tasks)store.db.prepare("INSERT INTO workflow_tasks(task_id,official_request_id,task_key,task_type,worker_type,task_input,depends_on_task_id,updated_at,status) VALUES(?,?,?,?,?,?,?,?,?)")
+   .run(task.id,r.officialRequestId,task.key,task.type,task.workerType,canonical(task.input),task.dependsOn,1,'pending');
   for(const task of tasks){
    if(block&&task.input.direction==='e'){
     if(task.input.stage==='original')store.db.prepare("UPDATE workflow_tasks SET status='failed',retry_count=retry_limit WHERE task_id=?").run(task.id);
