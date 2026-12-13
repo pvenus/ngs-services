@@ -113,3 +113,39 @@ class StoryDirectionImages(TestCase):
                 out=self.obj.operate('publish',{'claim':{'claimStamp':42},'artifact':artifact})
                 self.assertEqual(out,{'ok':True,'resultRef':f'binari/stories/{PARENT}/directions/{REQUEST}/metadata.json'})
                 self.assertEqual(filex.call_args.args[1]['manifest']['storyDirection'],self.refs['story'])
+
+class ExistingDirectionReference(TestCase):
+    def test_binds_one_png_to_published_owner_chapter_and_exact_bytes(self):
+        original=png('S')
+        pin={'storyId':CHAPTER,'revision':1,'beatIds':['open']}
+        basis={'kind':'story-direction','officialRequestId':REQUEST,'storyOwnerId':PARENT,'sha256':hs(original)}
+        refs={'backgroundSha256':None,'characters':[],'story':pin,'images':[basis]}
+        paths={
+            f'canonical-files/binari/stories/{PARENT}/directions/{REQUEST}/metadata.json':json.dumps({
+                'schemaVersion':'ngs.cinematic-source-result.v1','projectId':'binari','officialRequestId':REQUEST,
+                'title':'선대의 손','sha256':hs(original),'bytes':len(original),'width':1536,'height':768,
+                'storyOwnerId':PARENT,'storyDirection':pin}).encode(),
+            f'canonical-files/binari/stories/{PARENT}/directions/{REQUEST}/source.png':original,
+        }
+        @contextmanager
+        def reader():
+            class Scoped:
+                def get(self,key,limit=None):
+                    if key not in paths:raise FileNotFoundError(key)
+                    assert len(paths[key])<=limit
+                    return paths[key]
+            yield Scoped()
+        svc=WorkflowCinematicProject(None,SOURCE,source_reader=reader)
+        body={'title':'선대의 손 변형','prompt':'항아리 크기만 줄여 주세요.','references':refs}
+        self.assertEqual(validate_input(SOURCE,body),body)
+        result=svc.source_reference_context(refs)
+        self.assertEqual(result['story']['parentStoryId'],PARENT)
+        self.assertEqual(result['images'],[{'kind':'story-direction','sha256':hs(original),'base64':b64(original),'label':'선대의 손'}])
+        with self.assertRaises(Denied):validate_input(SOURCE,{**body,'references':{**refs,'images':[basis,{**basis,'sha256':'e'*64}]}})
+        with self.assertRaises(CinematicConflict):
+            svc.source_reference_context({**refs,'images':[{**basis,'storyOwnerId':oid('5')}]})
+        leaf=f'canonical-files/binari/stories/{PARENT}/directions/{REQUEST}/source.png'
+        paths[leaf]=png('X')
+        with self.assertRaises(CinematicConflict):svc.source_reference_context(refs)
+        del paths[leaf]
+        with self.assertRaises(CinematicConflict):svc.source_reference_context(refs)

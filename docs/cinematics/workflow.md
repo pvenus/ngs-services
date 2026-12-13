@@ -180,3 +180,22 @@ the original PNG sequence, keyed by the unchanged playback manifest SHA-256. Raw
 playback pins, title exports, legacy clients and older unseeded requests remain
 compatible. Upscale does not regenerate; its detail can read the original settings
 through the recorded source sequence ID.
+
+### Recompose an existing Story direction image
+
+Choose **변형 재생성** in the same creation dialog and supply one existing
+direction plus the changes. The browser derives the title and copies the source
+chapter/beat attachment. The original release is identified by
+`references.images = [{kind:"story-direction", storyOwnerId, officialRequestId,
+sha256}]`. This one typed pin cannot be mixed with other image pins. The existing
+`cinematic.source.generate` decision-service stage still executes one image
+task and generates one image, using the source PNG as the image-edit base
+(rather than using scene elements as separate visual examples).
+
+PDS checks the published manifest, owner, chapter pin and exact PNG bytes. Filex
+rechecks that publication under its lock at save before storing an independent
+new request's result. A revised chapter does not change the source shot's pinned
+chapter; the already published source establishes the old shot's continuity.
+The reference is required only while the result is outstanding. After that,
+either image can be deleted through the independent direction delete operation
+without affecting the other's bytes, readback or request history.

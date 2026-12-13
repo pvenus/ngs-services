@@ -144,6 +144,7 @@ const imageFields={
  'background-composite':{bundleId:{type:'string',pattern:referenceBundle.source},revision:imageRevision,officialRequestId:{type:'string',pattern:sequenceId.source},sha256:hashSchema},
  prop:{propId:slugSchema,revision:imageRevision,sha256:hashSchema,assetSha256:hashSchema},
  portrait:{npcId:{type:'string',pattern:referenceNpc.source},posePreset:{type:'string',pattern:referencePose.source},sha256:hashSchema},
+ 'story-direction':{storyOwnerId:{type:'string',pattern:sequenceId.source},officialRequestId:{type:'string',pattern:sequenceId.source},sha256:hashSchema},
 };
 const imageSchema={type:'array',minItems:1,maxItems:12,uniqueItems:true,items:{oneOf:Object.entries(imageFields).map(([kind,fields])=>strictObject({kind:{const:kind},...fields}))}};
 const referenceFields={
@@ -157,6 +158,7 @@ function validImagePin(p){
  if(!p||!Object.hasOwn(imageFields,p.kind)||!exact(p,['kind',...Object.keys(imageFields[p.kind])])||!validHash(p.sha256))return false;
  const re=(s,r)=>typeof s==='string'&&r.test(s)&&s.trim()===s;
  if(p.kind==='portrait')return re(p.npcId,referenceNpc)&&re(p.posePreset,referencePose);
+ if(p.kind==='story-direction')return re(p.storyOwnerId,sequenceId)&&re(p.officialRequestId,sequenceId)&&p.storyOwnerId!==p.officialRequestId;
  if(!integer(p.revision,1,Number.MAX_SAFE_INTEGER))return false;
  return p.kind==='prop'?validSlug(p.propId)&&validHash(p.assetSha256):
   re(p.bundleId,referenceBundle)&&re(p.officialRequestId,sequenceId);
@@ -170,6 +172,7 @@ export function validCinematicReferences(v){
  const t=v.story;
  if(typed&&!(v.backgroundSha256===null&&v.characters.length===0&&Array.isArray(t?.beatIds)&&t.beatIds.length===1&&
   Array.isArray(v.images)&&v.images.length>0&&v.images.length<=12&&v.images.every(validImagePin)&&
+  (!v.images.some(p=>p.kind==='story-direction')||v.images.length===1&&v.images[0].storyOwnerId!==t.storyId)&&
   new Set(v.images.map(p=>p.kind==='prop'?p.assetSha256:p.sha256)).size===v.images.length))return false;
  return (v.backgroundSha256!==null||v.characters.length>0||t!==null)&&
   (t===null||exact(t,['storyId','revision','beatIds'])&&typeof t.storyId==='string'&&sequenceId.test(t.storyId)&&

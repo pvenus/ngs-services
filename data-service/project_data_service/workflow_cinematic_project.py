@@ -78,6 +78,7 @@ REFERENCE_FIELDS={
     'background-composite':('bundleId','revision','officialRequestId','sha256'),
     'prop':('propId','revision','sha256','assetSha256'),
     'portrait':('npcId','posePreset','sha256'),
+    'story-direction':('storyOwnerId','officialRequestId','sha256'),
 }
 
 def valid_image_pin(pin):
@@ -86,6 +87,7 @@ def valid_image_pin(pin):
     if kind not in REFERENCE_FIELDS or not keys(pin,('kind',*REFERENCE_FIELDS[kind])) or not match(pin['sha256'],HASH):
         return False
     if kind=='portrait':return match(pin['npcId'],NPC) and match(pin['posePreset'],REFERENCE_POSE)
+    if kind=='story-direction':return match(pin['storyOwnerId'],OFFICIAL) and match(pin['officialRequestId'],OFFICIAL) and pin['storyOwnerId']!=pin['officialRequestId']
     if not revision(pin['revision']):return False
     if kind=='prop':return prop_id(pin['propId']) and match(pin['assetSha256'],HASH)
     return match(pin['bundleId'],r'background[.]layers[.][a-f0-9]{64}') and match(pin['officialRequestId'],OFFICIAL)
@@ -106,6 +108,7 @@ def valid_references(v):
         images=v['images']
         if not (bg is None and not chars and story is not None and len(story['beatIds'])==1 and
                 type(images)is list and 1<=len(images)<=12 and all(valid_image_pin(p) for p in images) and
+                (not any(p['kind']=='story-direction' for p in images) or len(images)==1 and images[0]['storyOwnerId']!=story['storyId']) and
                 len({p.get('assetSha256',p['sha256']) for p in images})==len(images)):
             return False
     return bg is not None or bool(chars) or story is not None
@@ -302,12 +305,27 @@ class WorkflowCinematicProject(WorkflowCinematic):
             code={'background-composite':'BACKGROUND_LAYER','prop':'PROP','portrait':'NPC_PORTRAIT'}[kind]
             raise CinematicConflict(f'CINEMATIC_{code}_REFERENCE_UNAVAILABLE') from exc
 
+    def published_direction(self,pin,story_pin,owner):
+        oid=pin['officialRequestId']
+        prefix=f'canonical-files/binari/stories/{owner}/directions/{oid}/'
+        try:
+            need(pin['storyOwnerId']==owner)
+            with self.source_reader() as fs:
+                meta=strict_json(fs.get(prefix+'metadata.json',8192))
+                source_result(meta,oid,meta['title'])
+                need(meta.get('storyDirection')==story_pin and meta.get('storyOwnerId')==owner and meta['sha256']==pin['sha256'])
+                raw=fs.get(prefix+'source.png',8*1024*1024)
+                need(len(raw)==meta['bytes'])
+            return 'story-direction',pin['sha256'],raw,meta['title']
+        except (OSError,KeyError,TypeError,ValueError,AttributeError) as exc:
+            raise CinematicConflict('CINEMATIC_DIRECTION_SOURCE_UNAVAILABLE_OR_CHANGED') from exc
+
     def source_reference_context(self,references):
         """Resolve only published scoped assets; keep storage authority inside PDS."""
         images=[];characters=[];story=None;size=0
         def add(kind,pin,raw,label,source=None):
             nonlocal size
-            if not (33<=len(raw)<=REFERENCE_IMAGE_MAX and raw[:8]==b'\x89PNG\r\n\x1a\n' and
+            if not (33<=len(raw)<=(8*1024*1024 if kind=='story-direction' else REFERENCE_IMAGE_MAX) and raw[:8]==b'\x89PNG\r\n\x1a\n' and
                     sha256(raw).hexdigest()==pin and size+len(raw)<=REFERENCE_TOTAL_MAX and
                     all(image['sha256']!=pin for image in images)):
                 raise CinematicConflict('CINEMATIC_REFERENCE_IMAGE_MISMATCH_OR_TOO_LARGE')
@@ -341,6 +359,14 @@ class WorkflowCinematicProject(WorkflowCinematic):
                     planning=json.dumps({'profile':context['profile'],'overview':context.get('overview','')},ensure_ascii=False,separators=(',',':'))
                     characters.append({'npcId':npc,'name':name,'planning':planning.encode()[:16384].decode('utf-8','ignore')})
         pin=references['story']
+        basis=next((ref for ref in references.get('images',()) if ref['kind']=='story-direction'),None)
+        if basis:
+            # Whole-frame editing derives continuity from the immutable publication,
+            # not from a chapter that might have been revised after this still.
+            add(*self.published_direction(basis,pin,basis['storyOwnerId']))
+            return {'images':images,'characters':[],'story':{'title':images[0]['label'],
+                'parentStoryId':basis['storyOwnerId'],'casting':'referenced','beats':[
+                    {'id':pin['beatIds'][0],'kind':'direction','roleId':None,'text':'','direction':'Edit only the selected published frame.'}]}}
         if pin is not None:
             try:
                 with self.source_reader() as fs:
@@ -454,8 +480,12 @@ class WorkflowCinematicProject(WorkflowCinematic):
                    'projectId':'binari','officialRequestId':save_id,'title':title}
                 if v2:m={**m,'schemaVersion':'ngs.background-source-result.v2','variant':V2_VARIANT[self.mode],
                          'parentRequestId':oid,'sourceSha256':source}
+                basis=None
                 if self.mode==SOURCE and inp.get('references',{}).get('story'):
+                    basis=next((ref for ref in inp['references'].get('images',()) if ref['kind']=='story-direction'),None)
                     context=self.source_reference_context(inp['references'])
+                    edit=next((ref for ref in context['images'] if ref['kind']=='story-direction'),None)
+                    if edit is not None:need(m['sha256']!=edit['sha256'])
                     if context['story'].get('casting') in ('uncast','referenced'):
                         m['storyDirection']=inp['references']['story']
                         m['storyOwnerId']=context['story']['parentStoryId']
@@ -463,7 +493,8 @@ class WorkflowCinematicProject(WorkflowCinematic):
                 if self.mode==CROP:need(m['sha256']!=inp['sourceSha256'] and
                     (m['width'],m['height'])==(inp['right']-inp['left'],inp['bottom']-inp['top']))
                 ref=source_result(m,save_id,title,self.mode,parent=oid if v2 else None,source=source)
-                need(self.provider('',{'manifest':m,'base64':a['base64'],'claimStamp':p['claim']['claimStamp']})==m)
+                need(self.provider('',{'manifest':m,'base64':a['base64'],'claimStamp':p['claim']['claimStamp'],
+                     **({'directionBasis':basis} if basis else {})})==m)
                 if self.mode==CROP:reservation.complete(ref)
             else:
                 with self.planner.snapshot() as db:

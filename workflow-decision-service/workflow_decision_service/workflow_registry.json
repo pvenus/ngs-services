@@ -3396,11 +3396,12 @@
     "candidateCount": 1,
     "modelCalls": 1,
     "dependsOn": [],
-    "description": "Generate one cinematic still from a scene brief. Story direction pins one published chapter and an optional ordered set of composited background sets, prop originals or variations, and NPC center original portrait PNGs. Each published background set resolves its pinned planes into one back-to-front alpha composite before rendering. The scene brief may refer to their one-based image numbers. Generic cinematic input remains supported. No automatic sequence request or image alteration.",
+    "description": "Generate one cinematic still from a scene brief. Story direction pins one published chapter and an optional ordered set of composited background sets, prop originals or variations, and NPC center original portrait PNGs. Each published background set resolves its pinned planes into one back-to-front alpha composite before rendering. The scene brief may refer to their one-based image numbers. Variation mode instead requires exactly one published Story direction PNG bound to the same owner and chapter, and user-entered changes; retain camera/composition and edit only requested regions. Publish each choice as an independent new still. Generic cinematic input remains supported. No automatic sequence request or source replacement.",
     "inputs": [
       "title",
       "prompt",
-      "optional exact Story chapter pin and ordered background-composite set, prop, or original portrait pins"
+      "optional exact Story chapter pin and ordered background-composite set, prop, or original portrait pins",
+      "variation: one exact published story direction PNG instead of other image roles"
     ],
     "outputs": [
       "one original cinematic PNG and publication metadata"

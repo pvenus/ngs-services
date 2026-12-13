@@ -212,9 +212,14 @@ def authorize_for(planner,root):
               WHERE r.project_id='binari' AND r.state IN ('awaiting_rs','planned') AND r.reason IS NULL
               AND ((r.official_request_id=? AND r.request_type='cinematic.source.generate') OR
                    (r.request_type IN ('cinematic.generate','cinematic.sequence.generate','cinematic.source.crop')
-                    AND json_extract(r.payload,'$.sourceSha256')=?))
+                    AND json_extract(r.payload,'$.sourceSha256')=?) OR
+                   (r.request_type='cinematic.source.generate' AND EXISTS(
+                     SELECT 1 FROM json_each(r.payload,'$.references.images') AS image
+                     WHERE json_extract(image.value,'$.kind')='story-direction'
+                       AND json_extract(image.value,'$.officialRequestId')=?
+                       AND json_extract(image.value,'$.storyOwnerId')=?)))
               AND (t.status IN ('pending','running','saving') OR t.status='failed' AND t.retry_count<t.retry_limit)
-              LIMIT 1""",(direction,expected['sha256'])).fetchone()
+              LIMIT 1""",(direction,expected['sha256'],direction,owner)).fetchone()
             if active is not None:raise PinnedDeleteRejected('story direction in active use')
         elif root in (MAP_ROOT,ASSEMBLY_ROOT,ACTOR_ROOT,STORY_ROOT,PROP_DOCUMENT_ROOT,LAYER_ROOT,PROP_ASSEMBLY_ROOT):
             need(target['kind']=='directory' and re.fullmatch({LAYER_ROOT:LAYER_ID,PROP_ASSEMBLY_ROOT:PROP_ASSEMBLY_ID}.get(root,MAP_ID),target['path']) and

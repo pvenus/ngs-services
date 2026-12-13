@@ -1279,10 +1279,18 @@ class CinematicProjectStore(CinematicPlaybackStore):
    if stamp>fence:self.write(path,wire({'claimStamp':stamp}))
    return {'state':'absent_fenced'}
  def cinematic_source_generate(self,p,*,background=False):
-  require(type(p)is dict and set(p)=={'manifest','base64','claimStamp'} and self._source_stamp(p['claimStamp']) and type(p['base64'])is str and
+  edit=type(p)is dict and 'directionBasis' in p
+  require(type(p)is dict and set(p)==({'manifest','base64','claimStamp','directionBasis'} if edit else {'manifest','base64','claimStamp'}) and
+   (not edit or not background) and self._source_stamp(p['claimStamp']) and type(p['base64'])is str and
    len(p['base64'])<=4*(((BACKGROUND_MAX if background else CINEMATIC_MAX)+2)//3),'source generation packet')
   m=source_entry(p['manifest'],background); raw=base64.b64decode(p['base64'],validate=True);source_image(raw,m)
   oid=m['officialRequestId'];s=m['sha256'];frozen=wire(m)
+  if edit:
+   basis=p['directionBasis']
+   require('storyDirection' in m and type(basis)is dict and set(basis)=={'kind','storyOwnerId','officialRequestId','sha256'} and
+           basis['kind']=='story-direction' and basis['storyOwnerId']==m['storyOwnerId'] and
+           cinematic_match(basis['officialRequestId'],CINEMATIC_ID) and basis['officialRequestId']!=oid and
+           cinematic_match(basis['sha256'],r'[a-f0-9]{64}') and basis['sha256']!=s,'story direction edit binding')
   if background and self.background_catalog() is not None:
    return self._publish_background_item(m,raw,p['claimStamp'])
   with self.lock():
@@ -1297,10 +1305,17 @@ class CinematicProjectStore(CinematicPlaybackStore):
     from story_store import read_story,direction_retirement
     if direction_retirement(self,oid).exists():raise Conflict('story direction retired')
     pin=m['storyDirection']
-    chapter=read_story(self,pin['storyId'])
-    require(chapter is not None and chapter['revision']==pin['revision'] and chapter.get('design',{}).get('kind')=='chapter' and
-            chapter['design']['story']['id']==m['storyOwnerId'] and
-            pin['beatIds'][0] in ({'chapter-source'} if 'markdown' in chapter else {b['id'] for b in chapter['script']['beats']}),'story direction chapter changed')
+    if edit:
+     source_id=basis['officialRequestId']
+     if direction_retirement(self,source_id).exists():raise Conflict('story direction edit source retired')
+     source=self._result_source(source_id)
+     require(source.get('storyDirection')==pin and source.get('storyOwnerId')==m['storyOwnerId'] and
+             source['sha256']==basis['sha256'],'story direction edit source changed')
+    else:
+     chapter=read_story(self,pin['storyId'])
+     require(chapter is not None and chapter['revision']==pin['revision'] and chapter.get('design',{}).get('kind')=='chapter' and
+             chapter['design']['story']['id']==m['storyOwnerId'] and
+             pin['beatIds'][0] in ({'chapter-source'} if 'markdown' in chapter else {b['id'] for b in chapter['script']['beats']}),'story direction chapter changed')
     owner=read_story(self,m['storyOwnerId'])
     require(owner is not None and 'design' not in owner,'story direction owner missing')
    _,fence=self._source_fence(oid,background)
