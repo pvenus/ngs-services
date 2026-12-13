@@ -3,19 +3,21 @@ import assert from 'node:assert/strict';
 import {validateOfficialSubmit,validateVerifiedSpaceSubmit} from '../request-service/request-envelope.mjs';
 import {buildPlan} from './planner.mjs';
 import {canonical,sha} from './envelope.mjs';
-import {designType,designSchema,designTask,designResultRef} from './npc-design-contract.mjs';
+import {designType,designSchema,designTask,designAlphaType,designAlphaTask,designResultRef} from './npc-design-contract.mjs';
 const base={schemaVersion:designSchema,projectId:'binari',kind:'original',intent:'이름: 명선'};
 const oid='request.official.'+'a'.repeat(64);
 function request(p){return {officialRequestId:oid,requestType:designType,projectId:'binari',schemaVersion:designSchema,
  registeredAt:1,status:'registered',payload:p,payloadSha256:sha(canonical(p))};}
-test('official Local and verified Space use one direct image task for each kind',()=>{
+test('official Local and verified Space use raw render then alpha postprocess for each kind',()=>{
  for(const payload of [base,...['variant','portrait'].map(kind=>({...base,kind,npcId:'npc.seojin',source:{id:'cutout-'+'f'.repeat(64),sha256:'d'.repeat(64)}}))]){
   assert.doesNotThrow(()=>validateOfficialSubmit({sourceId:'local',requestType:designType,idempotencyKey:'design-'+payload.kind,payload}));
   assert.doesNotThrow(()=>validateVerifiedSpaceSubmit({sourceId:'space',requestType:designType,idempotencyKey:'design-'+payload.kind,payload}));
   const {schemaVersion,projectId,...input}=payload;
   const plan=buildPlan(request(payload));
-  assert.equal(plan.tasks.length,1);
+  assert.equal(plan.tasks.length,2);
   assert.deepEqual(plan.tasks[0],{id:'workflow.task.'+sha(canonical([oid,designTask])),key:designTask,type:designType,workerType:'image',dependsOn:null,input});
+  assert.deepEqual(plan.tasks[1],{id:'workflow.task.'+sha(canonical([oid,designAlphaTask])),key:designAlphaTask,
+   type:designAlphaType,workerType:'postprocess',dependsOn:plan.tasks[0].id,input});
   assert.match(designResultRef(oid,input),new RegExp(payload.kind==='portrait'?'/assets/portraits/design-a+/image[.]png$':'/design/metadata[.]json$'));
  }
  for(const payload of [{...base,npcId:'npc.other'},{...base,kind:'variant',npcId:'npc.other',source:{id:'../../orig',sha256:'a'.repeat(64)}},{...base,kind:'portrait'},{...base,kind:'portrait',npcId:'npc.other',source:{id:'original',sha256:'a'.repeat(64)}}]){

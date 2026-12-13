@@ -248,7 +248,7 @@ LEGACY_FILEX_WORKFLOW_POSTS = frozenset((
     '/v1/workflow/npc-planning-add/read',
     '/v1/workflow/npc-planning-update',
     '/v1/workflow/npc-planning-update/read',
-    *('/v1/workflow/npc-design/'+op for op in ('read','result','reconcile')),
+    *('/v1/workflow/npc-design/'+op for op in ('read','result','raw/result','raw/reconcile','alpha/read','alpha/reconcile')),
     '/v1/workflow/npc-portrait-add',
     '/v1/workflow/npc-portrait-add/read',
     '/v1/workflow/npc-portrait-eight-way',

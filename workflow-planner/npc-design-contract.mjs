@@ -1,6 +1,9 @@
 export const designType='npc.design.generate';
 export const designSchema='ngs.npc-design-generate';
 export const designTask='npc_design_generate';
+export const designAlphaType='npc.design.remove-background';
+export const designAlphaTask='npc_design_remove_background';
+export const designRawRef=oid=>'ngs-private:npc-design/'+oid+'/raw';
 const kind=['original','variant','portrait'];
 const npc='^(?:npc|character)\\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}$';
 const variantId='(?:cutout|variant)-[a-f0-9]{64}';

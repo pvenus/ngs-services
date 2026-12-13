@@ -1,4 +1,4 @@
-"""Single image-generation task for NPC original, variation and portrait creation."""
+"""Durable image rendering and independent alpha postprocess for NPC original, variation and portrait creation."""
 import re
 from contextlib import contextmanager
 from hashlib import sha256
@@ -13,12 +13,14 @@ from .domain_contracts.legacy_http import NPC_TEXT_FIELDS
 TYPE='npc.design.generate'
 SCHEMA='ngs.npc-design-generate'
 TASK='npc_design_generate'
+ALPHA_TASK='npc_design_remove_background'
+ALPHA_TYPE='npc.design.remove-background'
+ALPHA_CAP='workflow.npc-design-remove-background'
 BASE='/v1/npcs/ownership/workflow-design'
-ROUTES=(BASE,BASE+'/read',BASE+'/reconcile',BASE+'/result')
 RPC='/v1/workflow/npc-design'
 CAP='workflow.npc-design-write'
 MAX=8*1024*1024
-BODY=2*4*((MAX+2)//3)+128*1024
+BODY=4*((MAX+2)//3)+128*1024
 OWNER=r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}'
 IMAGE=r'(?:cutout|variant)-[a-f0-9]{64}'
 PORTRAIT=r'named-portrait/[a-z0-9][a-z0-9_-]{0,47}|portrait/(?:representative|idle|combat)/portrait'
@@ -60,81 +62,109 @@ class WorkflowNPCDesign(WorkflowCinematic):
 
     def ready(self):
         with self.planner.snapshot():pass
-        with self.writer_factory() as tx:return tx.capabilities().get('workflowNPCDesign') is True
+        with self.writer_factory() as tx:return tx.capabilities().get('workflowNPCDesignStaged') is True
 
-    def graph(self,db,oid):
+
+    def graph(self,db,oid,stage='raw'):
         r=db.execute('SELECT * FROM workflow_runs WHERE official_request_id=?',(oid,)).fetchone()
         need(r is not None and r['request_type']==TYPE and r['schema_version']==SCHEMA and r['project_id']=='binari'
              and r['state']=='planned' and r['reason'] in (None,'RS_COMPLETED'))
         raw=r['payload'].encode();p=strict_json(raw);inp=design_input(p)
         need(canonical(p)==raw and sha256(raw).hexdigest()==r['payload_sha256'])
-        tasks=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 2',(oid,)).fetchall()
-        need(len(tasks)==1);t=tasks[0]
-        need(t['task_key']==TASK and t['task_type']==TYPE and t['worker_type']=='image' and
-             t['task_id']=='workflow.task.'+digest([oid,TASK]) and t['depends_on_task_id'] is None and
-             strict_json(t['task_input'].encode())==inp)
-        return r,t,inp
+        tasks=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 3',(oid,)).fetchall()
+        by={t['task_key']:t for t in tasks}
+        historical=stage=='result' and set(by)=={TASK}
+        need((len(tasks)==2 and set(by)=={TASK,ALPHA_TASK}) or historical)
+        img=by[TASK];alpha=by.get(ALPHA_TASK)
+        need(img['task_type']==TYPE and img['worker_type']=='image' and img['task_id']==task_id(oid,TASK) and
+             img['depends_on_task_id'] is None and strict_json(img['task_input'].encode())==inp)
+        if not historical:
+            need(alpha['task_type']==ALPHA_TYPE and alpha['worker_type']=='postprocess' and alpha['task_id']==task_id(oid,ALPHA_TASK)
+                 and alpha['depends_on_task_id']==img['task_id'] and strict_json(alpha['task_input'].encode())==inp)
+            if stage!='raw':
+                need(img['status']=='completed' and img['result_ref']==raw_ref(oid))
+        return r,img if stage=='raw' or historical else alpha,inp
+
+    @contextmanager
+    def scoped(self,claim,stage):
+        with exact_claim(self.planner,claim,lambda db,oid:self.graph(db,oid,stage)) as (oid,inp):
+            # Durable raw and final storage use the original deterministic
+            # render identity. Only Planner claims are specific to each stage.
+            yield binding(oid,task_id(oid,TASK),inp),inp
 
     def operate(self,op,p):
         if op=='result':
             need(keys(p,('officialRequestId',)) and match(p['officialRequestId'],OFFICIAL))
             oid=p['officialRequestId']
             with self.planner.snapshot() as db:
-                _,t,inp=self.graph(db,oid)
+                _,t,inp=self.graph(db,oid,'result')
                 need(t['status']=='completed')
-            b=binding(oid,t['task_id'],inp);expected={'ok':True,'resultRef':result_ref(b)}
+            b=binding(oid,task_id(oid,TASK),inp);expected={'ok':True,'resultRef':result_ref(b)}
             with self.writer_factory() as tx:out=tx.call('POST',RPC+'/result',{'binding':b},missing=True)
             if out is None:raise FileNotFoundError('NPC_DESIGN_RESULT_MISSING')
             need(out==expected and t['result_ref']==expected['resultRef'])
             return expected
-        need(op in ('read','reconcile') and keys(p,('claim',)))
-        claim=p['claim']
-        with exact_claim(self.planner,claim,self.graph) as (oid,inp):
-            b=binding(oid,claim['taskId'],inp)
+        need(keys(p,('claim',)))
+        claim=p['claim'];stage='alpha' if op.startswith('alpha/') else 'raw'
+        with self.scoped(claim,stage) as (b,inp):
+            packet={'binding':b}
             if op=='read':
-                with self.writer_factory() as tx:out=tx.call('POST',RPC+'/read',{'binding':b},missing=True)
+                with self.writer_factory() as tx:out=tx.call('POST',RPC+'/read',packet,missing=True)
                 if out is None:raise FileNotFoundError('NPC_DESIGN_REFERENCE_MISSING')
                 need(keys(out,('source',)) and (out['source'] is None if b['source'] is None else
                     keys(out['source'],('id','sha256','base64')) and all(out['source'][k]==b['source'][k] for k in ('id','sha256'))))
                 return {'kind':b['kind'],'intent':inp['intent'],'npcId':b['npcId'],**out}
-            expect=result_ref(b)
-            packet={'binding':b,'claimStamp':claim['claimStamp']}
-            # Recovery and live publishing share the reservation lock. Do
-            # not acquire a new save marker when merely checking a receipt.
+            expect=raw_ref(b['officialRequestId']) if stage=='raw' else result_ref(b)
+            if op.endswith('/reconcile'):packet['claimStamp']=claim['claimStamp']
             with inspect_save(claim['taskId']):
-                with self.writer_factory() as tx:out=tx.call('POST',RPC+'/reconcile',packet)
-            if out=={'state':'absent_fenced'}:return out
-            need(out=={'state':'published','resultRef':expect})
+                with self.writer_factory() as tx:out=tx.call('POST',RPC+'/'+op,packet,missing=True)
+            if out is None:raise FileNotFoundError('NPC_DESIGN_STAGE_MISSING')
+            if op=='alpha/read':
+                need(keys(out,('sha256','base64')) and match(out['sha256'],HASH) and
+                     type(out['base64'])is str and 0<len(out['base64'])<=4*((MAX+2)//3))
+            else:
+                absence='absent' if op=='raw/result' else 'absent_fenced'
+                need(out=={'state':absence} or out=={'state':'published','resultRef':expect})
             return out
 
     @contextmanager
-    def publish_claim(self,p):
+    def publish_claim(self,p,stage):
         need(keys(p,('claim','artifact')))
-        claim=p['claim']
-        with exact_claim(self.planner,claim,self.graph) as (oid,inp):
-            yield claim,binding(oid,claim['taskId'],inp)
+        with self.scoped(p['claim'],stage) as (b,_):
+            yield p['claim'],b
 
-    def prepare_publish(self,p,b):
-        need(keys(p['artifact'],('image','cutout') if b['kind']=='original' else ('image',)))
+    def prepare_publish(self,p,b,stage):
+        need(keys(p['artifact'],('image',)))
         packet={'binding':b,'claimStamp':p['claim']['claimStamp'],'artifact':p['artifact']}
-        if b['kind']=='original':packet['profile']=profile(b)
+        if stage=='alpha' and b['kind']=='original':packet['profile']=profile(b)
         return packet
 
-    def persist_publish(self,p):
-        with self.writer_factory() as tx:return tx.call('POST',RPC+'/publish',p)
+    def persist_publish(self,p,stage):
+        with self.writer_factory() as tx:return tx.call('POST',RPC+'/'+stage+'/publish',p)
 
-    def verify_publish(self,p,out):
-        expect={'ok':True,'resultRef':result_ref(p['binding'])}
+    def verify_publish(self,p,out,stage):
+        b=p['binding']
+        expect={'ok':True,'resultRef':raw_ref(b['officialRequestId']) if stage=='raw' else result_ref(b)}
         need(out==expect)
         return expect
 
+def task_id(oid,key):return 'workflow.task.'+digest([oid,key])
+def raw_ref(oid):return 'ngs-private:npc-design/'+oid+'/raw'
+
 _SERVICE='workflow_npc_design'
 _ERRORS='NPC_DESIGN'
+def publish_route(stage):
+    return Route(_SERVICE,'POST',_ERRORS,limit=BODY,artifact=Artifact(
+        RPC+'/'+stage+'/publish',
+        lambda obj,p:obj.publish_claim(p,stage),
+        lambda obj,p,b:obj.prepare_publish(p,b,stage),
+        lambda obj,p:obj.persist_publish(p,stage),
+        lambda obj,p,out:obj.verify_publish(p,out,stage)))
+
 WORKFLOW_ROUTES=(
     ((BASE+'/readiness',),Route(_SERVICE,'GET',_ERRORS,ready_response=lambda ready:{'enabled':bool(ready),'schemaVersion':CAP})),
-    ((BASE,),Route(_SERVICE,'POST',_ERRORS,limit=BODY,artifact=Artifact(
-        RPC+'/publish',WorkflowNPCDesign.publish_claim,WorkflowNPCDesign.prepare_publish,
-        WorkflowNPCDesign.persist_publish,WorkflowNPCDesign.verify_publish))),
+    ((BASE+'/alpha/readiness',),Route(_SERVICE,'GET',_ERRORS,ready_response=lambda ready:{'enabled':bool(ready),'schemaVersion':ALPHA_CAP})),
+    *(((BASE+'/'+stage,),publish_route(stage)) for stage in ('raw','alpha')),
     *(((BASE+'/'+op,),Route(_SERVICE,'POST',_ERRORS,limit=4096,action=lambda obj,p,mode=op:obj.operate(mode,p)))
-      for op in ('read','result','reconcile')),
+      for op in ('read','result','raw/result','raw/reconcile','alpha/read','alpha/reconcile')),
 )

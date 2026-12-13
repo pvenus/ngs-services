@@ -1,4 +1,4 @@
-import {designType,designTask,validateNPCDesign,designResultRef} from './npc-design-contract.mjs';
+import {designType,designTask,designAlphaType,designAlphaTask,designRawRef,validateNPCDesign,designResultRef} from './npc-design-contract.mjs';
 import {requestType as adaptiveLayerType, schemaVersion as adaptiveLayerSchema,validateAdaptiveRequest,buildAdaptivePlan} from './adaptive-background-plan.mjs';
 import {layerCreateType,isRetiredLayerCreation,retiredLayerCreateReason,layerTypes,layerSchemas,layerImageType,layerPublicTypes,layerImageKey,layerUnavailable,layerInvalid,validateLayer,layerManifest,layerHash} from './background-layer-envelope.mjs';
 import {buildSingleLayerWorkflow,backgroundDetailJobs,withPropAtlasUpscale,propAtlasUpscale} from './background-layer-single-workflow-plan.mjs';
@@ -222,7 +222,11 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
  }))};
  if(row.requestType===designType){
   const {schemaVersion,projectId,...input}=row.payload;
-  return {payload,tasks:[{id:'workflow.task.'+sha(canonical([row.officialRequestId,designTask])),key:designTask,type:designType,workerType:'image',dependsOn:null,input}]};
+  const id=k=>'workflow.task.'+sha(canonical([row.officialRequestId,k]));
+  return {payload,tasks:[
+   {id:id(designTask),key:designTask,type:designType,workerType:'image',dependsOn:null,input},
+   {id:id(designAlphaTask),key:designAlphaTask,type:designAlphaType,workerType:'postprocess',dependsOn:id(designTask),input},
+  ]};
  }
  if(row.requestType===namedPortraitType){
   const official=row.officialRequestId,id=key=>'workflow.task.'+sha(canonical([official,key]));
@@ -631,7 +635,7 @@ const failurePolicies=new Map([
  [eightType,hasExhaustedPortraitGraph],
  [directionRepairType,hasExhaustedPortraitGraph],
  [namedPortraitType,hasExhaustedPortraitGraph],
- [designType,hasExhaustedSingleTask],
+ [designType,hasExhaustedPortraitGraph],
  [npcAnimationRegenerateType,hasExhaustedRegenerationGraph],
  [npcAnimationGenerateType,hasExhaustedRegenerationGraph],
  ...npcScaleTypes.map(type=>[type,hasExhaustedRegenerationGraph]),
@@ -879,10 +883,16 @@ export class PlannerStore{
      continue;
     }
     if(row.request_type===designType){
-     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,2);
-     if(plan&&rows.length===1&&exactStoredTask(rows[0],plan.tasks[0])&&
-        rows[0].result_ref===designResultRef(row.official_request_id,plan.tasks[0].input))
-      result.push({official_request_id:row.official_request_id,publication:{family:designType,officialRequestId:row.official_request_id,resultRef:rows[0].result_ref}});
+     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,3);
+     if(!plan)continue;
+     const raw=rows.find(t=>t.task_key===designTask),alpha=rows.find(t=>t.task_key===designAlphaTask);
+     const ref=designResultRef(row.official_request_id,plan.tasks[0].input);
+     // Retain readback for jobs whose single-stage publication completed before the split.
+     const old=rows.length===1&&exactStoredTask(raw,plan.tasks[0])&&raw.result_ref===ref;
+     const staged=rows.length===2&&exactStoredTask(raw,plan.tasks[0])&&raw.result_ref===designRawRef(row.official_request_id)&&
+        exactStoredTask(alpha,plan.tasks[1])&&alpha.result_ref===ref;
+     if(old||staged)
+      result.push({official_request_id:row.official_request_id,publication:{family:designType,officialRequestId:row.official_request_id,resultRef:ref}});
      continue;
     }
     if(row.request_type===namedPortraitType){

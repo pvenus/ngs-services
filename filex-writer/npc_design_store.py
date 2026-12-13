@@ -14,9 +14,8 @@ from media_validation import _png,png
 from server import Conflict
 
 BASE='/v1/workflow/npc-design'
-ROUTES=(BASE+'/read',BASE+'/publish',BASE+'/reconcile',BASE+'/result',BASE+'/import-legacy')
 MAX=8*1024*1024
-MAX_BODY=2*4*((MAX+2)//3)+128*1024
+MAX_BODY=4*((MAX+2)//3)+128*1024
 
 
 def slug(oid):return oid.rsplit('.',1)[1]
@@ -387,3 +386,79 @@ def remove_design_variant(store,command):
                  'npcDesignVariantArchiveSha256':wanted,'result':result}
         store.commit_owned(task,receipt,{marker:encoded(updated),prefix+'.owned-assets.json':encoded(next_plan)},move=move)
         return result
+
+
+STAGE_OPS=('raw/publish','raw/result','raw/reconcile','alpha/read','alpha/publish','alpha/reconcile')
+ROUTES=(BASE+'/read',BASE+'/result',BASE+'/import-legacy',*(BASE+'/'+op for op in STAGE_OPS))
+
+def raw_ref(b):return 'ngs-private:npc-design/'+b['officialRequestId']+'/raw'
+
+def raw_paths(b):
+    path='.npc-design-raw/'+slug(b['officialRequestId'])
+    return path+'/receipt.json',path+'/raw.png',path+'/fence.json'
+
+def raw_record(store,b):
+    metadata,path,_=raw_paths(b);rp=store.safe(metadata);fp=store.safe(path)
+    if not rp.exists():
+        if fp.exists():raise Conflict('NPC_DESIGN_RAW_UNBOUND')
+        return None
+    receipt=json.loads(rp.read_bytes())
+    check(exact(receipt,('binding','sha256','bytes','width','height','generationId')) and receipt['binding']==b and
+          match(receipt['sha256'],SHA) and type(receipt['bytes'])is int and 0<receipt['bytes']<=MAX and
+          fp.stat().st_size==receipt['bytes'])
+    raw=fp.read_bytes()
+    check(sha256(raw).hexdigest()==receipt['sha256'] and struct.unpack_from('>II',raw,16)==(receipt['width'],receipt['height']))
+    return receipt,raw
+
+def staged(store,op,p):
+    publishing=op.endswith('/publish');fencing=op.endswith('/reconcile')
+    check(op in STAGE_OPS and type(p)is dict and type(p.get('binding'))is dict)
+    b=p['binding'];validate(b)
+    keys={'binding'}|({'claimStamp'} if publishing or fencing else set())|({'artifact'} if publishing else set())
+    if op=='alpha/publish' and b['kind']=='original':keys.add('profile')
+    check(exact(p,keys))
+    claim=p.get('claimStamp')
+    if publishing or fencing:check(type(claim)is int and 0<claim<2**53)
+    if publishing:check(exact(p['artifact'],('image',)))
+    with store.lock():
+        store.require_no_migration()
+        record=raw_record(store,b)
+        if op.startswith('raw/'):
+            if op=='raw/result':return {'state':'published','resultRef':raw_ref(b)} if record else {'state':'absent'}
+            metadata,path,fence=raw_paths(b);fp=store.safe(fence)
+            if op=='raw/reconcile':
+                if record:return {'state':'published','resultRef':raw_ref(b)}
+                previous=json.loads(fp.read_bytes())['claimStamp'] if fp.exists() else 0
+                if claim>previous:store.write(fp,encoded({'claimStamp':claim}))
+                return {'state':'absent_fenced'}
+            image=p['artifact']['image'];raw=pixels(image)
+            if record:
+                if image['sha256']!=record[0]['sha256']:raise Conflict('NPC_DESIGN_RAW_ALREADY_PUBLISHED')
+            else:
+                if fp.exists() and json.loads(fp.read_bytes())['claimStamp']>=claim:raise Conflict('NPC_DESIGN_RAW_FENCED')
+                owner=b['npcId'];generation=None
+                if b['kind']!='original':
+                    docs=store.documents_unlocked(owner);state=store.state(owner)
+                    read_source(store,b,docs,state)
+                    generation=state['generationId']
+                else:
+                    if store.safe(owner).exists() or store.safe(store.state_path(owner)).exists():
+                        raise Conflict('NPC_DESIGN_OWNER_EXISTS')
+                width,height=struct.unpack_from('>II',raw,16)
+                receipt={'binding':b,'sha256':image['sha256'],'bytes':len(raw),'width':width,'height':height,'generationId':generation}
+                store.commit_owned(None,None,{metadata:encoded(receipt),path:raw})
+            return {'ok':True,'resultRef':raw_ref(b)}
+        if not record:raise FileNotFoundError('NPC_DESIGN_RAW_MISSING')
+        receipt,raw=record
+        if b['kind']!='original':
+            state=store.state(b['npcId'])
+            if state['state']!='active' or state['generationId']!=receipt['generationId']:
+                raise Conflict('NPC_DESIGN_RAW_OWNER_CHANGED')
+        if op=='alpha/read':return {'sha256':receipt['sha256'],'base64':b64encode(raw).decode('ascii')}
+        if op=='alpha/reconcile':return call(store,'reconcile',p)
+        image=p['artifact']['image']
+        cutout=pixels(image,True)
+        check(struct.unpack_from('>II',cutout,16)==(receipt['width'],receipt['height']))
+        artifacts={'image':image}
+        if b['kind']=='original':artifacts={'image':{'sha256':receipt['sha256'],'base64':b64encode(raw).decode('ascii')},'cutout':image}
+        return call(store,'publish',{**p,'artifact':artifacts})

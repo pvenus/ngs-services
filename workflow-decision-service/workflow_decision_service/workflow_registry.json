@@ -3308,16 +3308,61 @@
     "candidateCount": 1,
     "modelCalls": 1,
     "dependsOn": [],
-    "description": "Produce one NPC design original plus its locked alpha cutout, one variation, or one center portrait. Variants use a pinned existing design variant. Center portraits use a pinned design variant or published center portrait from the same NPC. Both require an explicit user request. Do not create a separate planning category.",
+    "description": "Render the original model PNG and persist immutable request-scoped bytes for alpha postprocess.",
     "inputs": [
       "kind",
       "intent",
       "NPC ID and exact variant or published center portrait PNG pin for the applicable downstream creation"
     ],
     "outputs": [
-      "one canonical image result (and mandatory alpha cutout for original)"
+      "one private, immutable raw PNG checkpoint"
     ],
     "requires": [],
+    "provides": [
+      "npc.design.raw"
+    ],
+    "generationKind": "generative",
+    "variations": [],
+    "requiredUserFields": [
+      "kind",
+      "intent"
+    ],
+    "requestRequirements": {
+      "schemaVersion": {
+        "type": "string",
+        "const": "ngs.npc-design-generate"
+      },
+      "projectId": {
+        "type": "string",
+        "const": "binari"
+      }
+    },
+    "outputPolicy": {
+      "kind": "single-result",
+      "count": 1,
+      "selection": "none",
+      "apply": "authorized-mutation",
+      "authorization": "same-authorized-actor-target-and-action-or-fail"
+    }
+  },
+  {
+    "id": "npc.design.remove-background",
+    "workerId": "postprocess",
+    "candidateCount": 1,
+    "modelCalls": 0,
+    "dependsOn": [
+      "npc.design.generate"
+    ],
+    "description": "Remove the background from the exact retained NPC raw PNG and publish canonical NPC design or portrait assets atomically.",
+    "inputs": [
+      "exact predecessor raw PNG"
+    ],
+    "outputs": [
+      "one canonical image result (raw original plus locked cutout for original)"
+    ],
+    "requires": [
+      "npc.design.raw"
+    ],
     "provides": [
       "npc.design.image"
     ],
@@ -4455,7 +4500,7 @@
     "motion-preset.generate":{"stageIds":["motion-preset.generate"],"eligibleStageIds":["motion-preset.generate"]},
     "file.update":{"stageIds":["file.update"],"eligibleStageIds":["file.update","npc.animation.spritesheet.edit"],"spriteSheetAction":"npc.animation.spritesheet.edit","spriteSheetBatchStages":["npc.animation.spritesheet.frames.position", "npc.animation.spritesheet.frames.reorder", "npc.animation.spritesheet.frames.delete-renumber"]},
     "map.update":{"stageIds":["map.update"],"eligibleStageIds":["map.update"]},
-  "npc.design.generate": {"stageIds":["npc.design.generate"],"eligibleStageIds":["npc.design.generate"]},
+  "npc.design.generate": {"stageIds":["npc.design.generate","npc.design.remove-background"],"eligibleStageIds":["npc.design.generate","npc.design.remove-background"]},
     "cinematic.source.generate": {"stageIds":["cinematic.source.generate"],"eligibleStageIds":["cinematic.source.generate"]},
   "cinematic.source.crop": {"stageIds":["cinematic.source.crop"],"eligibleStageIds":["cinematic.source.crop"]},
   "cinematic.sequence.generate": {"stageIds":["cinematic.sequence.generate"],"eligibleStageIds":["cinematic.sequence.generate"]},

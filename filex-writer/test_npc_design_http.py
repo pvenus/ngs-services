@@ -7,6 +7,7 @@ import subprocess
 from threading import Thread
 from types import SimpleNamespace
 from unittest import TestCase
+from urllib.error import HTTPError
 from urllib.request import Request,urlopen
 
 import test_scope_registry
@@ -16,7 +17,7 @@ from npc_store import encoded
 from project_data_service.filex_cas_transport import FilexCASTransport
 from project_data_service.http_server import Handler
 from project_data_service.workflow_delete_claim import PrivatePlannerClaim
-from project_data_service.workflow_npc_design import BASE,CAP,WorkflowNPCDesign
+from project_data_service.workflow_npc_design import BASE,CAP,ALPHA_CAP,WorkflowNPCDesign
 
 
 class NPCDesignHTTP(TestCase):
@@ -36,8 +37,8 @@ const rs=openOfficialInbox(inbox,{}),store=new PlannerStore(file);
 const registered=rs.register({sourceId:'local',requestType:'npc.design.generate',idempotencyKey:'npc-design-test',payload:p});
 const row=rs.workflowList({limit:4}).requests[0];
 store.stage(row);store.acknowledge(row.officialRequestId);
-store.db.prepare("UPDATE workflow_tasks SET status='running',updated_at=?").run(row.registeredAt+1);
-const taskId=store.db.prepare('SELECT task_id FROM workflow_tasks').get().task_id;
+store.db.prepare("UPDATE workflow_tasks SET status='running',updated_at=? WHERE task_key='npc_design_generate'").run(row.registeredAt+1);
+const taskId=store.db.prepare("SELECT task_id FROM workflow_tasks WHERE task_key='npc_design_generate'").get().task_id;
 const {officialRequestId,projectId,payloadSha256}=row;
 console.log(JSON.stringify({officialRequestId,projectId,payloadSha256,taskId,claimStamp:row.registeredAt+1}));
 store.close();"""
@@ -60,12 +61,43 @@ store.close();"""
         self.assertEqual(pds('/readiness'),{'enabled':True,'schemaVersion':CAP})
         value=pds('/read',{'claim':claim})
         self.assertEqual(value,{'kind':'original','intent':'이름: 명선\n전신','npcId':npc,'source':None})
-        result=pds(body={'claim':claim,'artifact':{'image':image(75,False),'cutout':image(75)}})
-        self.assertEqual(pds('/reconcile',{'claim':claim}),{'state':'published','resultRef':result['resultRef']})
-        # Workers atomically transition the claimed task once the Filex receipt matches.
+        self.assertEqual(pds('/alpha/readiness'),{'enabled':True,'schemaVersion':ALPHA_CAP})
+        self.assertEqual(pds('/raw/result',{'claim':claim}),{'state':'absent'})
+        source=image(75,False);cutout=image(75)
+        private='ngs-private:npc-design/'+claim['officialRequestId']+'/raw'
+        raw_result=pds('/raw',{'claim':claim,'artifact':{'image':source}})
+        self.assertEqual(raw_result,{'ok':True,'resultRef':private})
+        self.assertEqual(pds('/raw/reconcile',{'claim':claim}),{'state':'published','resultRef':private})
+        retried_raw={**claim,'claimStamp':claim['claimStamp']+1}
         with sqlite3.connect(db) as sql:
-            row=sql.execute('select status,save_started_at from workflow_tasks').fetchone()
+            sql.execute("UPDATE workflow_tasks SET updated_at=?,save_started_at=NULL WHERE task_id=?",
+                        (retried_raw['claimStamp'],claim['taskId']))
+        self.assertEqual(pds('/raw/result',{'claim':retried_raw}),{'state':'published','resultRef':private})
+        with sqlite3.connect(db) as sql:
+            post=sql.execute("select task_id from workflow_tasks where worker_type='postprocess'").fetchone()[0]
+            alpha_claim={**claim,'taskId':post,'claimStamp':claim['claimStamp']+1}
+            sql.execute("UPDATE workflow_tasks SET status='running',updated_at=? WHERE task_id=?",(alpha_claim['claimStamp'],post))
+        with self.assertRaises(HTTPError) as error:pds('/alpha/read',{'claim':alpha_claim})
+        self.assertEqual(error.exception.code,503)
+        with sqlite3.connect(db) as sql:
+            sql.execute("UPDATE workflow_tasks SET status='completed',result_ref=?,save_started_at=NULL WHERE task_id=?",
+                        (private,claim['taskId']))
+        self.assertFalse(store.safe(npc+'/design/metadata.json').exists())
+        self.assertEqual(pds('/alpha/read',{'claim':alpha_claim}),source)
+        # Fail an alpha attempt (opaque image), then reclaim only the second
+        # stage. Neither its retry nor its successful publish rewrites raw bytes.
+        with self.assertRaises(HTTPError):pds('/alpha',{'claim':alpha_claim,'artifact':{'image':source}})
+        alpha_claim['claimStamp']+=1000000
+        with sqlite3.connect(db) as sql:
+            sql.execute("UPDATE workflow_tasks SET status='running',updated_at=? WHERE task_id=?",(alpha_claim['claimStamp'],post))
+        self.assertEqual(pds('/alpha/read',{'claim':alpha_claim}),source)
+        result=pds('/alpha',{'claim':alpha_claim,'artifact':{'image':cutout}})
+        self.assertEqual(pds('/alpha/reconcile',{'claim':alpha_claim}),{'state':'published','resultRef':result['resultRef']})
+        with sqlite3.connect(db) as sql:
+            row=sql.execute('select status,save_started_at from workflow_tasks where task_id=?',(post,)).fetchone()
             self.assertEqual(row[0],'running');self.assertTrue(row[1])
-            sql.execute("UPDATE workflow_tasks SET status='completed',result_ref=?,save_started_at=NULL", (result['resultRef'],))
+            sql.execute("UPDATE workflow_tasks SET status='completed',result_ref=?,save_started_at=NULL WHERE task_id=?",(result['resultRef'],post))
         self.assertEqual(pds('/result',{'officialRequestId':claim['officialRequestId']}),result)
-        self.assertTrue(store.safe(npc+'/design/metadata.json').is_file())
+        self.assertEqual(store.safe(npc+'/design/original/image.png').read_bytes(),__import__('base64').b64decode(source['base64']))
+        self.assertEqual(store.safe('.npc-design-raw/'+claim['officialRequestId'].split('.')[-1]+'/raw.png').read_bytes(),
+                         __import__('base64').b64decode(source['base64']))
