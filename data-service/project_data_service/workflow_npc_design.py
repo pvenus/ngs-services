@@ -9,7 +9,6 @@ from .workflow_save_reservation import inspect_save
 from .workflow_framework import Route,Artifact
 from .workflow_named_portrait import valid_text
 from .domain_contracts.legacy_http import NPC_TEXT_FIELDS
-from .domain_contracts.profile_model import TRAIT_GROUPS,blank_profile
 
 TYPE='npc.design.generate'
 SCHEMA='ngs.npc-design-generate'
@@ -53,7 +52,6 @@ def profile(b):
     row=dict.fromkeys(NPC_TEXT_FIELDS,'')
     return {**row,'id':b['npcId'],'slug':b['npcId'].split('.',1)[1],'name':b['name'],'kind':'npc','status':'proposal',
             'chapters':[],'sourceRefs':[],'portraits':[],'activePortraitId':None,'planningCategoryOrder':[],
-            'traits':{k:dict.fromkeys(fields) for k,fields in TRAIT_GROUPS.items()},'numericProfile':blank_profile(),
             'creationBasis':{'requestId':b['taskId'],'profileState':'uninitialized'}}
 
 class WorkflowNPCDesign(WorkflowCinematic):

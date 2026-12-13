@@ -7,8 +7,6 @@ from .workflow_legacy_paths import LEGACY_WORKFLOW_PATHS
 @lru_cache(maxsize=1)
 def workflows():
     from .workflow_native_media import PREFIX as native_media_prefix, SCHEMAS as native_media_kinds, serve as native_media
-    from .workflow_npc_planning_update import PATH as npc_planning_update_path,serve as npc_planning_update
-    from .workflow_npc_planning_add import PATH as npc_planning_add_path,serve as npc_planning_add
     from .single_target_delete import PATH as single_delete_path,NPC_STANDALONE_CAPABILITY,NPC_ANIMATION_ITEM_CAPABILITY,NPC_PORTRAIT_GROUP_CAPABILITY,NPC_DESIGN_VARIANT_CAPABILITY,BACKGROUND_CAPABILITY,LAYER_CAPABILITY,PROP_ASSEMBLY_CAPABILITY,MAP_CAPABILITY,ASSEMBLY_CAPABILITY,ACTOR_CAPABILITY,STORY_CAPABILITY,CHARACTER_PLAN_CAPABILITY,MOTION_CAPABILITY,EFFECT_CAPABILITY,TTS_CAPABILITY,UI_CAPABILITY,TITLE_CAPABILITY,CINEMATIC_CAPABILITY,CINEMATIC_INVENTORY,serve as single_delete
     from .workflow_motion_fbx import WORKFLOW_ROUTES as MOTION_FBX_ROUTES
     from .workflow_npc_spritesheet_redraw import ROUTES as npc_sprite_redraw_routes,serve as npc_sprite_redraw
@@ -41,14 +39,9 @@ def workflows():
     from .workflow_npc_animation_scale import ROUTES as scale_routes,serve as npc_scale
     from .workflow_background_layers import WORKFLOW_ROUTES
     from .workflow_adaptive_background_stage import WORKFLOW_ROUTES as ADAPTIVE_ROUTES
-    from .workflow_plan_idle import serve as workflow_plan_idle
     from .workflow_portrait_representative import serve as workflow_portrait
-    from .workflow_plan_representative import serve as workflow_plan_representative
-    from .workflow_preset import serve as workflow_preset
     from .workflow_delete import serve as workflow_delete
     legacy=[
-        ((npc_planning_update_path,npc_planning_update_path+'/read'),npc_planning_update),
-        ((npc_planning_add_path,npc_planning_add_path+'/read'),npc_planning_add),
         ((single_delete_path,NPC_STANDALONE_CAPABILITY,NPC_ANIMATION_ITEM_CAPABILITY,NPC_PORTRAIT_GROUP_CAPABILITY,NPC_DESIGN_VARIANT_CAPABILITY,BACKGROUND_CAPABILITY,LAYER_CAPABILITY,PROP_ASSEMBLY_CAPABILITY,MAP_CAPABILITY,ASSEMBLY_CAPABILITY,ACTOR_CAPABILITY,STORY_CAPABILITY,CHARACTER_PLAN_CAPABILITY,MOTION_CAPABILITY,EFFECT_CAPABILITY,TTS_CAPABILITY,UI_CAPABILITY,TITLE_CAPABILITY,CINEMATIC_CAPABILITY,CINEMATIC_INVENTORY),single_delete),
         (npc_sprite_redraw_routes,npc_sprite_redraw),
         (npc_sprite_routes,npc_sprite),
@@ -79,19 +72,12 @@ def workflows():
         ((audio_workflow_path,audio_workflow_path+'/read'),audio_workflow),
         ((category_workflow_path,category_workflow_path+'/read'),category_workflow),
         (scale_routes,npc_scale),
-        (('/v1/npcs/ownership/workflow-plan-representative',
-          '/v1/npcs/ownership/workflow-plan-representative/read'),workflow_plan_representative),
-        (('/v1/npcs/ownership/workflow-preset',),workflow_preset),
         (('/v1/npcs/ownership/workflow-delete',),workflow_delete),
     ]
     for kind in native_media_kinds:
         base=native_media_prefix+kind
         paths=(base,base+'/read',base+'/asset')+((base+'/finish',) if kind=='animation' else ())
         legacy.append((paths,partial(native_media,kind=kind)))
-    for stage in ('overview','portrait-art','combat','idle'):
-        path='/v1/npcs/ownership/workflow-plan-'+stage
-        action=workflow_plan_idle if stage=='idle' else partial(workflow_plan_idle,stage=stage)
-        legacy.append(((path,path+'/read'),action))
     for mode,suffix in (('representative','representative'),('idle','idle-reference'),
         ('direction','direction'),('combat','combat-reference'),('combat_direction','combat-direction')):
         path='/v1/npcs/ownership/workflow-portrait-'+suffix

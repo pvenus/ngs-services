@@ -91,29 +91,20 @@ test('definitive regeneration failure unlocks a new explicit request only after 
  assert.equal(store.db.prepare('SELECT state FROM workflow_runs WHERE official_request_id=?').get(manual.officialRequestId).state,'planned');
 });
 
-test('invalid regeneration row does not prevent later valid intake or terminal NPC failure',async t=>{
+test('invalid regeneration row cannot keep a retired NPC registration in the queue',async t=>{
  const store=new PlannerStore(':memory:');t.after(()=>store.close());
- const payload={schemaVersion:'ngs.npc-one-stop.v1',projectId:'binari',
-  character:{npcId:'npc.fixture',name:'테스트 인물',slug:'fixture',role:'마을 주민',actId:'act1',chapterId:'ch1'},
-  intent:'테스트 동작',sourceRefs:['story.ch1.fixture'],includeCombat:false};
- const legacy={...fixture.row,officialRequestId:'request.official.'+sha('legacy'),requestType:'npc.workflow',
-  schemaVersion:payload.schemaVersion,payload,payloadSha256:sha(canonical(payload))};
- let feed=true;const statuses=[];
+ const legacy={...fixture.row,officialRequestId:'request.official.'+sha('legacy'),requestType:'npc.workflow'};
+ const bad={...fixture.row,payload:{...fixture.row.payload,motionSelection:[]}};
+ const statuses=[];
  const rs={async call(tool,args){
-  if(tool==='request_workflow_list'){
-   const rows=feed?[{...fixture.row,payload:{...fixture.row.payload,motionSelection:[]}},legacy]:[];
-   feed=false;return {requests:rows,nextCursor:null};
-  }
+  if(tool==='request_workflow_list')return {requests:[bad,legacy],nextCursor:null};
   statuses.push(args.status);return args;
  }};
- const initial=await pollOnce(store,rs);
- assert.equal(initial.invalid,1);assert.equal(initial.acknowledged,1);assert.equal(initial.pollError,false);
- store.db.exec("UPDATE workflow_tasks SET status='completed'; UPDATE workflow_tasks SET status='failed',retry_count=3 WHERE task_key='frames_walk_n'");
- assert.equal((await pollOnce(store,rs)).failed,1);
- assert.deepEqual(statuses,['planned','failed']);
- assert.equal(store.db.prepare('SELECT state FROM workflow_runs').get().state,'failed');
+ const report=await pollOnce(store,rs);
+ assert.equal(report.invalid,1);assert.equal(report.acknowledged,0);assert.equal(report.failed,1);assert.equal(report.pollError,false);
+ assert.deepEqual(statuses,['failed']);
+ assert.equal(store.db.prepare('SELECT count(*) AS n FROM workflow_runs').get().n,0);
 });
-
 test('animation-only plan supports more than eight pinned presets without bulk truncation',t=>{
  const store=new PlannerStore(':memory:');t.after(()=>store.close());
  const row=fixture.row,payload={...row.payload,motionSelection:Array.from({length:20},(_,i)=>({

@@ -17,12 +17,12 @@ import {assemblyTypes,assemblySchemas,validateAssembly} from './assembly-contrac
 import {mapTypes,mapSchemas,validMapRequest,mapCanonical} from './map-contract.mjs';
 import {fileDeleteType,fileDeleteSchema,validateFileDelete} from './file-delete-envelope.mjs';
 /** Known typed workflow families accepted by the Request Service MCP. */
-import {canonical,ident,oneStopSchemas,requestType as npcRequestType,sha,validateOneStop} from './one-stop-envelope.mjs';
+import {canonical,ident,oneStopSchemas,requestType as npcRequestType,sha} from './one-stop-envelope.mjs';
 import {conceptCategoryRequestType,conceptCategorySchema,validateConceptCategory} from './concept-category-envelope.mjs';
 
-import {npcPlanningUpdateType,npcPlanningUpdateSchema,validateNPCPlanningUpdate} from './npc-planning-update-envelope.mjs';
+import {npcPlanningUpdateType,npcPlanningUpdateSchema} from './npc-planning-update-envelope.mjs';
 
-import {npcPlanningAddType,npcPlanningAddSchema,validateNPCPlanningAdd} from './npc-planning-add-envelope.mjs';
+import {npcPlanningAddType,npcPlanningAddSchema} from './npc-planning-add-envelope.mjs';
 
 import {audioEffectType,audioEffectSchema,validateAudioEffect} from './audio-effect-envelope.mjs';
 import {audioRequestType,audioSchema,validateAudioGenerate} from './audio-generate-envelope.mjs';
@@ -38,6 +38,8 @@ import {propImageType,propImageSchema,validatePropImage} from './prop-image-enve
 import {cinematicType,cinematicSchema,validateCinematic,cinematicSequenceType,cinematicSequenceSchema,cinematicSequenceNamedSchema,cinematicSequence81Schema,cinematicSequenceSettingsSchema,validateCinematicSequence,cinematicPlaybackType,cinematicPlaybackRequestSchema,validateCinematicPlaybackUpdate,backgroundAnimationType,backgroundAnimationStageSchema,backgroundAnimationSpiritualSchema,backgroundAnimationSplitSchema,backgroundPixelType,backgroundPixelStageSchema,uiAssetImportType,extraCinematicTypes,extraCinematicRequests,validateExtraCinematic} from './cinematic-envelope.mjs';
 
 const fields=['sourceId','requestType','idempotencyKey','payload'];
+export const retiredNpcPlanningTypes=Object.freeze(['npc.workflow','npc.planning.add','npc.planning.update']);
+export const retiredNpcPlanningReason='NPC_PLANNING_WORKFLOW_RETIRED';
 const workflowFamilies=new Map([
  [adaptiveLayerType,{schemas:[adaptiveLayerSchema],validate:p=>canonical(validateAdaptiveRequest(p))}],
  ...layerTypes.map(type=>[type,{schemas:[layerSchemas[type]],validate:(p,project)=>canonical(validateLayer(type,p,project))}]),
@@ -68,12 +70,9 @@ const workflowFamilies=new Map([
  [propAnimationType,{schemas:[propAnimationSchema],validate:validatePropAnimation}],
  [propGenerateType,{schemas:[propGenerateSchema],validate:validatePropGenerate}],
  [propImageType,{schemas:[propImageSchema],validate:validatePropImage}],
- [npcRequestType,{schemas:oneStopSchemas,validate:validateOneStop}],
  [npcAnimationGenerateType,{schemas:npcAnimationGenerateSchemas,validate:validateNpcAnimationGenerate}],
  [npcAnimationRegenerateType,{schemas:npcAnimationRegenerateSchemas,validate:validateNpcAnimationRegenerate}],
  [conceptCategoryRequestType,{schemas:[conceptCategorySchema],validate:validateConceptCategory}],
- [npcPlanningUpdateType,{schemas:[npcPlanningUpdateSchema],validate:validateNPCPlanningUpdate}],
- [npcPlanningAddType,{schemas:[npcPlanningAddSchema],validate:validateNPCPlanningAdd}],
  [audioEffectType,{schemas:[audioEffectSchema],validate:validateAudioEffect}],
  [audioRequestType,{schemas:[audioSchema],validate:validateAudioGenerate}],
  [audioDeleteType,{schemas:[audioDeleteSchema],validate:validateAudioDelete}],
@@ -84,6 +83,9 @@ const workflowFamilies=new Map([
 // the caller's type, schema or target. Bind every request value separately.
 // Retain existing import rows for history and lifecycle tooling, never for new intake.
 const historiedFamilies=[...workflowFamilies,
+ [npcRequestType,{schemas:oneStopSchemas}],
+ [npcPlanningUpdateType,{schemas:[npcPlanningUpdateSchema]}],
+ [npcPlanningAddType,{schemas:[npcPlanningAddSchema]}],
  ['prop.assembly.generate',{schemas:['ngs.prop-assembly-generate.v1']}],
  ['prop.assembly.revise',{schemas:['ngs.prop-assembly-revise.v1']}],[uiAssetImportType,{schemas:['ngs.ui-asset-import.v1']}],
  ['background.source.generate',{schemas:['ngs.background-source-generate.v1']}]];
@@ -109,13 +111,12 @@ function validateSubmit(value,sourceId,allowedType){
  const payload=workflowFamilies.get(kind).validate(value.payload,projectId);
  return {sourceId:value.sourceId,projectId,requestType:kind,idempotencyKey:value.idempotencyKey,payload,
   payloadSha256:sha(payload),schemaVersion:value.payload.schemaVersion,
-  ...(kind===npcRequestType?
-   {npcId:value.payload.character.npcId,npcSlug:value.payload.character.slug}:
-   [spriteType,spriteUpscaleType,npcI2vType,npcAnimationGenerateType,npcAnimationRegenerateType,...npcScaleTypes].includes(kind)?{npcId:value.payload.npcId}:
+  ...([spriteType,spriteUpscaleType,npcI2vType,npcAnimationGenerateType,npcAnimationRegenerateType,...npcScaleTypes].includes(kind)?{npcId:value.payload.npcId}:
    kind===conceptCategoryRequestType?{categoryId:value.payload.categoryId}:{})};
 }
 
 export const validateOfficialSubmit=value=>{
+ if(retiredNpcPlanningTypes.includes(value?.requestType))throw Error(retiredNpcPlanningReason);
  if(value?.requestType==='motion-preset.convert-2d')throw Error('NGS_MOTION_PRESET_CONVERT_2D_RETIRED');
  if(value?.requestType===eightType&&value.payload?.schemaVersion!==sixRawSchema)throw Error('NGS_NPC_PORTRAIT_SIX_WAY_REQUIRED');
  if(npcScaleTypes.includes(value?.requestType))throw Error('NGS_NPC_ANIMATION_SCALE_RETIRED');
@@ -124,6 +125,7 @@ export const validateOfficialSubmit=value=>{
 export const validatePlannerLayerSubmit=value=>validateSubmit(value,'local',type=>type===layerImageType);
 // This entry point receives only snapshots re-fetched by the configured Site reader.
 export const validateVerifiedSpaceSubmit=value=>{
+ if(retiredNpcPlanningTypes.includes(value?.requestType))throw Error(retiredNpcPlanningReason);
  if(value?.requestType==='motion-preset.convert-2d')throw Error('NGS_MOTION_PRESET_CONVERT_2D_RETIRED');
  const p=value?.payload,type=value?.requestType;
  if(type===eightType&&p?.schemaVersion!==sixRawSchema||

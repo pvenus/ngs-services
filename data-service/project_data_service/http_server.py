@@ -580,12 +580,6 @@ def serve(storage_root: Path, host: str, port: int):
         server.workflow_concept_category=CategoryWorkflow(app.concept,planner)
     from .workflow_motion_fbx import configured as configure_motion_fbx
     server.workflow_motion_fbx=configure_motion_fbx(planner if hasattr(server,'workflow_delete') else None,host)
-    planning_update=os.environ.get('PDS_WORKFLOW_NPC_PLANNING_UPDATE','0')
-    if planning_update not in ('0','1'):raise ValueError('NPC_PLANNING_UPDATE_OPT_IN')
-    if planning_update=='1':
-        from .workflow_npc_planning_update import PlanningUpdate
-        if not hasattr(server,'workflow_delete'):raise ValueError('NPC_PLANNING_UPDATE_PLANNER_PIN_REQUIRED')
-        server.workflow_npc_planning_update=PlanningUpdate(app.domains.npcs,planner)
     bgm=os.environ.get('PDS_WORKFLOW_BGM','0')
     if bgm not in ('0','1'):raise ValueError('WORKFLOW_BGM_OPT_IN')
     if bgm=='1':
@@ -609,18 +603,6 @@ def serve(storage_root: Path, host: str, port: int):
             server.workflow_audio_tts_voice=AudioTtsVoice(planner,lambda:writer('audio'))
         if tts_dialogue:
             server.workflow_audio_tts_dialogue=AudioTtsDialogue(planner,lambda:writer('audio'),FilexRead)
-    planning_add=os.environ.get('PDS_WORKFLOW_NPC_PLANNING_ADD','0')
-    if planning_add not in ('0','1'):raise ValueError('NPC_PLANNING_ADD_OPT_IN')
-    if planning_add=='1':
-        from .workflow_npc_planning_add import PlanningAdd
-        if not hasattr(server,'workflow_delete'):raise ValueError('NPC_PLANNING_ADD_PLANNER_PIN_REQUIRED')
-        server.workflow_npc_planning_add=PlanningAdd(app.domains.npcs,planner)
-    preset_enabled=os.environ.get('PDS_WORKFLOW_PRESET','0')
-    if preset_enabled not in ('0','1'):raise ValueError('WORKFLOW_PRESET_OPT_IN')
-    if preset_enabled=='1':
-        from .workflow_preset import WorkflowPreset
-        if not hasattr(server,'workflow_delete'):raise ValueError('WORKFLOW_PRESET_PLANNER_PIN_REQUIRED')
-        server.workflow_preset=WorkflowPreset(app.domains.npcs,planner)
     concept_folder_delete=os.environ.get('PDS_WORKFLOW_CONCEPT_FOLDER_DELETE','0')
     if concept_folder_delete not in ('0','1'):raise ValueError('WORKFLOW_CONCEPT_FOLDER_DELETE_OPT_IN')
     audio_delete=os.environ.get('PDS_WORKFLOW_AUDIO_DELETE','0')
@@ -651,7 +633,6 @@ def serve(storage_root: Path, host: str, port: int):
         roots={}
         if npc_folder_delete=='1':
             from .workflow_delete import NPC_ROOT
-            if not hasattr(server,'workflow_preset'):raise ValueError('WORKFLOW_NPC_FOLDER_DELETE_PRESET_REQUIRED')
             roots[NPC_ROOT]=server.workflow_delete.storage_provider()
             if npc_standalone_delete=='1':
                 roots[NPC_ROOT]=server.workflow_delete.with_standalone_storage(roots[NPC_ROOT])
@@ -774,12 +755,6 @@ def serve(storage_root: Path, host: str, port: int):
             roots[NPC_DESIGN_VARIANT_ROOT]=storage_provider(planner,lambda:writer('npc'),
                 npc_design_variant_delete_ready,root=NPC_DESIGN_VARIANT_ROOT)
         server.single_target_delete=SingleTargetDelete(roots,planner=planner,dedicated=[k for k in roots if k in (BACKGROUND_ROOT,LAYER_ROOT,PROP_ASSEMBLY_ROOT,MAP_ROOT,ASSEMBLY_ROOT,ACTOR_ROOT,STORY_ROOT,CHARACTER_PLAN_ROOT,MOTION_ROOT,UI_ROOT,TITLE_ROOT,EFFECT_ROOT,TTS_ROOT,NPC_ANIMATION_ITEM_ROOT,NPC_PORTRAIT_GROUP_ROOT,NPC_DESIGN_VARIANT_ROOT,'canonical-files/binari/cinematics')])
-    representative_enabled=os.environ.get('PDS_WORKFLOW_PLAN_REPRESENTATIVE','0')
-    if representative_enabled not in ('0','1'):raise ValueError('WORKFLOW_REPRESENTATIVE_OPT_IN')
-    if representative_enabled=='1':
-        from .workflow_plan_representative import RepresentativePlan
-        if not hasattr(server,'workflow_preset'):raise ValueError('WORKFLOW_REPRESENTATIVE_PRESET_REQUIRED')
-        server.workflow_plan_representative=RepresentativePlan(app.domains.npcs,planner,app.concept)
     native_enabled=os.environ.get('PDS_WORKFLOW_NATIVE_MEDIA','0')
     if native_enabled not in ('0','1'):raise ValueError('WORKFLOW_MEDIA_OPT_IN')
     if native_enabled=='1':
@@ -788,19 +763,6 @@ def serve(storage_root: Path, host: str, port: int):
         server.workflow_native_media=NativeMedia(app.domains.npcs,planner)
         from .workflow_npc_animation_scale import NPCAnimationScale
         server.workflow_npc_animation_scale=NPCAnimationScale(planner,app.domains.npcs.store.factory)
-    idle_plan_enabled=os.environ.get('PDS_WORKFLOW_PLAN_IDLE','0')
-    if idle_plan_enabled not in ('0','1'):raise ValueError('WORKFLOW_IDLE_PLAN_OPT_IN')
-    if idle_plan_enabled=='1':
-        from .workflow_plan_idle import IdlePlan
-        if not hasattr(server,'workflow_delete'):raise ValueError('WORKFLOW_IDLE_PLAN_PLANNER_PIN_REQUIRED')
-        server.workflow_plan_idle=IdlePlan(app.domains.npcs,planner)
-    shared_plan=os.environ.get('PDS_WORKFLOW_PLAN_SHARED','0')
-    if shared_plan not in ('0','1'):raise ValueError('WORKFLOW_SHARED_PLAN_OPT_IN')
-    if shared_plan=='1':
-        from .workflow_plan_idle import IdlePlan
-        if not hasattr(server,'workflow_delete'):raise ValueError('WORKFLOW_SHARED_PLAN_PLANNER_PIN_REQUIRED')
-        for stage in ('overview','portrait-art'):
-            setattr(server,'workflow_plan_'+stage.replace('-','_'),IdlePlan(app.domains.npcs,planner,stage=stage))
     portrait_enabled=os.environ.get('PDS_WORKFLOW_PORTRAIT_REPRESENTATIVE','0')
     if portrait_enabled not in ('0','1'):raise ValueError('WORKFLOW_PORTRAIT_OPT_IN')
     if portrait_enabled=='1':
@@ -821,11 +783,9 @@ def serve(storage_root: Path, host: str, port: int):
             from .workflow_portrait_representative import RepresentativePortrait
             if not hasattr(server,'workflow_delete'):raise ValueError('WORKFLOW_PORTRAIT_PLANNER_PIN_REQUIRED')
             setattr(server,'workflow_portrait_'+mode,RepresentativePortrait(app.domains.npcs,planner,mode=mode))
-    if (shared_plan==native_enabled==portrait_enabled=='1'
+    if (native_enabled==portrait_enabled=='1'
         and hasattr(server,'workflow_portrait_idle') and hasattr(server,'workflow_portrait_direction')):
-        from .workflow_plan_idle import IdlePlan
         from .workflow_portrait_representative import RepresentativePortrait
-        server.workflow_plan_combat=IdlePlan(app.domains.npcs,planner,stage='combat')
         for mode in ('combat','combat_direction'):
             setattr(server,'workflow_portrait_'+mode,RepresentativePortrait(app.domains.npcs,planner,mode=mode))
         server.workflow_delete.pose_recipes_ready=True
@@ -842,7 +802,7 @@ def serve(storage_root: Path, host: str, port: int):
                      (('binari','props'),'.catalog-txn.json'),
                      *[(('binari',group),'.catalog-txn.json') for group in ('bgm','effect','tts')],
                      *[(('binari','ui',group),'.catalog-txn.json') for group in ('assets','titles')]]
-        if npc_folder_delete=='1' or planning_update=='1' or planning_add=='1' or shared_plan=='1':
+        if npc_folder_delete=='1':
             checkpoints.append((('binari','npcs'),'.owned-tx.json'))
         if concept_folder_delete=='1':checkpoints.append((('binari','concept'),'.concept-markdown.json'))
         if checkpoints:server.project_folders.read_checkpoints=tuple(checkpoints)

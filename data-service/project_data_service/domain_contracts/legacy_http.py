@@ -178,14 +178,20 @@ def validate_npcs(document: object, asset_reader=None) -> dict:
         refs = character.get("sourceRefs")
         if not isinstance(refs, list) or len(refs) > 20 or any(not isinstance(ref, str) or len(ref) > 300 for ref in refs):
             raise ValueError("근거 문서 목록을 확인하세요.")
-        traits = character.get("traits")
-        if not isinstance(traits, dict) or set(traits) != set(NPC_TRAIT_GROUPS):
-            raise ValueError("성향 대분류 4개가 필요합니다.")
-        for group, keys in NPC_TRAIT_GROUPS.items():
-            values = traits[group]
-            if not isinstance(values, dict) or set(values) != set(keys) or any(value is not None and (type(value) is not int or not 0 <= value <= 100) for value in values.values()):
-                raise ValueError(f"{group} 성향은 모든 축 각각 0~100 정수 또는 미설정이어야 합니다.")
-        validate_profile(character)
+        # Direct image design creates a catalog identity, not an authored
+        # gameplay profile. Retain validation for all stored legacy profiles.
+        image_only=(re.fullmatch(r'npc\.design-[a-f0-9]{64}',character['id']) is not None
+                    and character.get('creationBasis',{}).get('profileState')=='uninitialized'
+                    and 'traits' not in character and 'numericProfile' not in character)
+        if not image_only:
+            traits = character.get("traits")
+            if not isinstance(traits, dict) or set(traits) != set(NPC_TRAIT_GROUPS):
+                raise ValueError("성향 대분류 4개가 필요합니다.")
+            for group, keys in NPC_TRAIT_GROUPS.items():
+                values = traits[group]
+                if not isinstance(values, dict) or set(values) != set(keys) or any(value is not None and (type(value) is not int or not 0 <= value <= 100) for value in values.values()):
+                    raise ValueError(f"{group} 성향은 모든 축 각각 0~100 정수 또는 미설정이어야 합니다.")
+            validate_profile(character)
         portraits = character.get("portraits")
         active = character.get("activePortraitId")
         if not isinstance(portraits, list):

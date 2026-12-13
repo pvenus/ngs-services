@@ -155,7 +155,7 @@ class Store:
             return record
 
 def handler(store, token, *, workflow_delete=False, workflow_preset=False, workflow_representative=False, workflow_portrait=False, workflow_idle_plan=False, workflow_idle_portrait=False, workflow_direction_portrait=False, workflow_native_media=False, workflow_shared_plan=False,single_target_delete=None,workflow_npc_folder_delete=False,workflow_npc_planning_update=False,workflow_npc_planning_markdown=False,workflow_npc_planning_add=False,workflow_audio=None,workflow_audio_delete=False,workflow_props=None):
-    workflow_combat_pose=(workflow_shared_plan is True and workflow_native_media is True
+    workflow_combat_pose=(workflow_native_media is True
                           and workflow_portrait is True and workflow_idle_portrait is True
                           and workflow_direction_portrait is True)
     if len(token) < 32: raise ValueError('dedicated token must be at least 32 characters')
@@ -469,90 +469,6 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                     op=portrait_production if 'production' in url.path else portrait_eight_way if 'eight-way' in url.path else named_portrait
                     return self.reply(200,op(store,data['binding'],None if reading else data['artifact']))
 
-                if url.path in ('/v1/workflow/npc-planning-update','/v1/workflow/npc-planning-update/read',
-                                 '/v1/workflow/npc-planning-add','/v1/workflow/npc-planning-add/read'):
-                    is_add=url.path in ('/v1/workflow/npc-planning-add','/v1/workflow/npc-planning-add/read')
-                    opt_in=workflow_npc_planning_add if is_add else workflow_npc_planning_update
-                    method='workflow_npc_planning_add' if is_add else 'workflow_npc_planning_update'
-                    if opt_in is not True or not hasattr(store,method):
-                        return self.reply(404,{'error':'NOT_FOUND'})
-                    if (self.command!='POST' or url.query or self.headers.get('Origin') is not None or
-                        self.headers.get('Transfer-Encoding') is not None or self.headers.get('Content-Type')!='application/json'):
-                        raise ValueError('npc planning update transport')
-                    n=self.headers.get('Content-Length','')
-                    if not n.isdecimal() or not 0<int(n)<=512*1024:raise ValueError('npc planning update body size')
-                    self.connection.settimeout(10)
-                    raw=self.rfile.read(int(n))
-                    if len(raw)!=int(n):raise ValueError('npc planning update incomplete')
-                    data=json.loads(raw);reading=url.path.endswith('/read')
-                    if type(data)is not dict or set(data)!=({'binding'} if reading else {'binding','artifact'}):
-                        raise ValueError('npc planning update envelope')
-                    return self.reply(200,getattr(store,method+'_read')(data['binding']) if reading else
-                                      getattr(store,method)(data['binding'],data['artifact']))
-
-                if url.path in ('/v1/workflow/plan-representative','/v1/workflow/plan-idle','/v1/workflow/plan-current'):
-                    shared=url.path=='/v1/workflow/plan-current'
-                    is_idle=url.path=='/v1/workflow/plan-idle'
-                    plan_enabled=workflow_shared_plan if shared else workflow_idle_plan if is_idle else workflow_representative
-                    plan_write=getattr(store,'workflow_plan_current' if shared else 'workflow_plan_idle' if is_idle else 'workflow_plan_representative',None)
-                    if plan_enabled is not True or not callable(plan_write):
-                        return self.reply(404,{'error':'NOT_FOUND'})
-                    if (self.command!='POST' or url.query or self.headers.get('Origin') is not None
-                        or self.headers.get('Transfer-Encoding') is not None
-                        or self.headers.get('Content-Type')!='application/json'):
-                        raise ValueError('workflow representative transport')
-                    n=self.headers.get('Content-Length','')
-                    if not n.isdecimal() or not 0<int(n)<=131072:raise ValueError('workflow representative size')
-                    self.connection.settimeout(10)
-                    raw=self.rfile.read(int(n))
-                    if len(raw)!=int(n):raise ValueError('workflow representative incomplete')
-                    data=json.loads(raw)
-                    fields={'binding','content'} if is_idle else {'binding','content','metadataAfter'}
-                    if shared:
-                        if (type(data) is not dict or set(data)!={'binding','content','stage'}
-                            or data['stage'] not in ('overview','portrait-art','representative','idle','combat')):
-                            raise ValueError('workflow shared planning envelope')
-                        if data['stage']=='combat' and workflow_combat_pose is not True:
-                            return self.reply(404,{'error':'NOT_FOUND'})
-                        return self.reply(200,plan_write(data['stage'],data['binding'],data['content'],markdown=workflow_npc_planning_markdown))
-                    if type(data) is not dict or set(data)!=fields:
-                        raise ValueError('workflow plan envelope')
-                    return self.reply(200,plan_write(data['binding'],data['content']) if is_idle else
-                                      plan_write(data['binding'],data['content'],data['metadataAfter']))
-
-                if url.path == '/v1/workflow/preset':
-                    if workflow_preset is not True or not hasattr(store,'workflow_preset'):
-                        return self.reply(404,{'error':'NOT_FOUND'})
-                    if (self.command!='POST' or url.query or self.headers.get('Origin') is not None
-                        or self.headers.get('Transfer-Encoding') is not None
-                        or self.headers.get('Content-Type')!='application/json'):
-                        raise ValueError('workflow preset transport')
-                    n=self.headers.get('Content-Length','')
-                    if not n.isdecimal() or not 0<int(n)<=65536:raise ValueError('workflow preset size')
-                    self.connection.settimeout(10)
-                    raw=self.rfile.read(int(n))
-                    if len(raw)!=int(n):raise ValueError('workflow preset incomplete')
-                    data=json.loads(raw)
-                    if type(data) is not dict or set(data)!={'binding','files'}:
-                        raise ValueError('workflow preset envelope')
-                    try:
-                        return self.reply(200,store.workflow_preset(data['binding'],data['files']))
-                    except Conflict as error:
-                        binding = data['binding']
-                        task = binding.get('taskId') if isinstance(binding, dict) else None
-                        if not isinstance(task, str) or not re.fullmatch(r'workflow\.task\.[a-f0-9]{64}', task):
-                            task = '-'
-                        reason = {
-                            'workflow preset stale snapshot': 'PRESET_SNAPSHOT_CHANGED',
-                            'workflow preset target exists': 'PRESET_TARGET_EXISTS',
-                            'workflow preset replay binding': 'PRESET_REPLAY_CONFLICT',
-                            'workflow preset previous generation not retired': 'PRESET_GENERATION_ACTIVE',
-                        }.get(str(error), 'PRESET_CONFLICT_UNCLASSIFIED')
-                        print(f'filex_workflow_preset task={task} status=409 reason={reason}', flush=True)
-                        if isinstance(error, PresetPrewriteConflict):
-                            return self.reply(409, {'error':'WORKFLOW_PRESET_REJECTED_BEFORE_WRITE'})
-                        raise
-
                 if url.path == '/v1/workflow/delete-character':
                     if workflow_delete is not True or not hasattr(store,'workflow_delete_character'):
                         return self.reply(404,{'error':'NOT_FOUND'})
@@ -721,7 +637,7 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                         if url.query:raise ValueError('snapshot query')
                         return self.reply(200,store.snapshot())
                     if url.path.startswith('/v1/requests/'): return self.reply(200, store.receipt(unquote(url.path[len('/v1/requests/'):])))
-                    if url.path == '/v1/capabilities': return self.reply(200, {**({'workflowNpcI2vV1':True,'workflowNpcSpriteSheetV1':True,'workflowNpcSpriteSheetUpscale':True,'workflowNpcSpriteSheetFrameRedrawV1':True} if hasattr(store,'owner_lock') else {}),**({'workflowPinnedNpcPortraitGroupDeleteV1':True,'workflowPinnedNpcAnimationItemDeleteV1':hasattr(store,'state'),'workflowNamedPortraitV1':True,'workflowNPCDesign':True,'workflowPinnedNpcDesignVariantDelete':hasattr(store,'state'),'workflowPortraitEightWayV1':True,'workflowPortraitProductionV1':True} if workflow_portrait and hasattr(store,'stage_owner_payload') else {}),**({'workflowPinnedMotionPresetDeleteV1':True} if hasattr(store,'remove_motion') and store.modern() else {}),**({'workflowPropPackageV1':True} if workflow_props is not None else {}),**({'workflowAudioDeleteV1':True} if workflow_audio_delete is True and workflow_audio is not None and workflow_audio.store is store else {}),**({'workflowAudioTtsVoiceV1':True,'workflowAudioTtsDialogueV1':True,'workflowAudioTtsDialogueV2':True} if workflow_audio is not None and workflow_audio.store is store and workflow_audio.tts_ready() else {}),**({'workflowAudioEffectV1':True,'workflowAudioResultV1':True,'workflowAudioSeparateV1':True} if workflow_audio is not None and workflow_audio.store is store else {}),**({'singleTargetRecoverableDeleteV1':True} if single_target_delete is not None else {}),**({'workflowExactNpcFolderDeleteV1':True} if workflow_delete is True and workflow_npc_folder_delete is True and hasattr(store,'verify_workflow_folder_recovery') else {}),'conceptRecoverableLifecycleV1':hasattr(store,'lifecycle_commit'),'conceptCategoryMarkdownV1':hasattr(store,'markdown_commit'),'conceptCategoryOverwriteV1':hasattr(store,'markdown_current'),'conceptSingleTargetDeleteV1':hasattr(store,'scope_delete_command'),'releasedFrameCleanupLeaseV1':hasattr(store,'begin_frame_maintenance'),'npcOwnedSlots':hasattr(store,'generation'),'generationFence':hasattr(store,'generation'), **({'workflowExactNpcDeleteV1':True} if workflow_delete is True and hasattr(store,'workflow_delete_character') else {}),**({'workflowAtomicNpcPresetV1':True} if workflow_preset is True and hasattr(store,'workflow_preset') else {}),**({'workflowRepresentativePlanWriteV1':True} if workflow_representative is True and hasattr(store,'workflow_plan_representative') else {}),**({'workflowStaticPortraitPixelV1':True} if workflow_native_media is True and hasattr(store,'workflow_static_pixel_publish') else {}),**({'workflowRegenerateMotionV1':True} if workflow_native_media is True and hasattr(store,'workflow_media_asset') else {}),**({'workflowNativePNGMediaV1':True,'workflowNpcAnimationScaleV1':True,'workflowSelectedMotionV1':True} if workflow_native_media is True and hasattr(store,'workflow_media_publish') else {}),**({'workflowIdlePlanWriteV1':True} if workflow_idle_plan is True and hasattr(store,'workflow_plan_idle') else {}),**({'workflowRepresentativePortraitCurrentFilesV1':True} if workflow_portrait is True and hasattr(store,'workflow_portrait_representative') else {}),**({'workflowIdleReferencePortraitWriteV1':True} if workflow_idle_portrait is True and hasattr(store,'workflow_portrait_representative') else {}),**({'workflowCombatPortraitWriteV1':True} if workflow_combat_pose is True and hasattr(store,'workflow_portrait_representative') else {}),**({'workflowDirectionPortraitWriteV1':True} if workflow_direction_portrait is True and hasattr(store,'workflow_portrait_representative') else {}),**({'workflowNpcPlanningAddMarkdownV1':True} if workflow_npc_planning_add is True and hasattr(store,'workflow_npc_planning_add') else {}),**({'workflowNpcPlanningUpdateMarkdownV1':True} if workflow_npc_planning_update is True and hasattr(store,'workflow_npc_planning_update') else {}),**({'workflowCurrentDocumentChainV1':True} if workflow_shared_plan is True and hasattr(store,'workflow_plan_current') else {}),'atomicCAS':not hasattr(store,'batch'), 'lockedBatch':hasattr(store,'batch'), 'namespace':getattr(store,'namespace','canonical-files/binari/npcs/' if hasattr(store,'batch') else PREFIX)})
+                    if url.path == '/v1/capabilities': return self.reply(200, {**({'workflowNpcI2vV1':True,'workflowNpcSpriteSheetV1':True,'workflowNpcSpriteSheetUpscale':True,'workflowNpcSpriteSheetFrameRedrawV1':True} if hasattr(store,'owner_lock') else {}),**({'workflowPinnedNpcPortraitGroupDeleteV1':True,'workflowPinnedNpcAnimationItemDeleteV1':hasattr(store,'state'),'workflowNamedPortraitV1':True,'workflowNPCDesign':True,'workflowPinnedNpcDesignVariantDelete':hasattr(store,'state'),'workflowPortraitEightWayV1':True,'workflowPortraitProductionV1':True} if workflow_portrait and hasattr(store,'stage_owner_payload') else {}),**({'workflowPinnedMotionPresetDeleteV1':True} if hasattr(store,'remove_motion') and store.modern() else {}),**({'workflowPropPackageV1':True} if workflow_props is not None else {}),**({'workflowAudioDeleteV1':True} if workflow_audio_delete is True and workflow_audio is not None and workflow_audio.store is store else {}),**({'workflowAudioTtsVoiceV1':True,'workflowAudioTtsDialogueV1':True,'workflowAudioTtsDialogueV2':True} if workflow_audio is not None and workflow_audio.store is store and workflow_audio.tts_ready() else {}),**({'workflowAudioEffectV1':True,'workflowAudioResultV1':True,'workflowAudioSeparateV1':True} if workflow_audio is not None and workflow_audio.store is store else {}),**({'singleTargetRecoverableDeleteV1':True} if single_target_delete is not None else {}),**({'workflowExactNpcFolderDeleteV1':True} if workflow_delete is True and workflow_npc_folder_delete is True and hasattr(store,'verify_workflow_folder_recovery') else {}),'conceptRecoverableLifecycleV1':hasattr(store,'lifecycle_commit'),'conceptCategoryMarkdownV1':hasattr(store,'markdown_commit'),'conceptCategoryOverwriteV1':hasattr(store,'markdown_current'),'conceptSingleTargetDeleteV1':hasattr(store,'scope_delete_command'),'releasedFrameCleanupLeaseV1':hasattr(store,'begin_frame_maintenance'),'npcOwnedSlots':hasattr(store,'generation'),'generationFence':hasattr(store,'generation'), **({'workflowExactNpcDeleteV1':True} if workflow_delete is True and hasattr(store,'workflow_delete_character') else {}),**({'workflowStaticPortraitPixelV1':True} if workflow_native_media is True and hasattr(store,'workflow_static_pixel_publish') else {}),**({'workflowRegenerateMotionV1':True} if workflow_native_media is True and hasattr(store,'workflow_media_asset') else {}),**({'workflowNativePNGMediaV1':True,'workflowNpcAnimationScaleV1':True,'workflowSelectedMotionV1':True} if workflow_native_media is True and hasattr(store,'workflow_media_publish') else {}),**({'workflowRepresentativePortraitCurrentFilesV1':True} if workflow_portrait is True and hasattr(store,'workflow_portrait_representative') else {}),**({'workflowIdleReferencePortraitWriteV1':True} if workflow_idle_portrait is True and hasattr(store,'workflow_portrait_representative') else {}),**({'workflowCombatPortraitWriteV1':True} if workflow_combat_pose is True and hasattr(store,'workflow_portrait_representative') else {}),**({'workflowDirectionPortraitWriteV1':True} if workflow_direction_portrait is True and hasattr(store,'workflow_portrait_representative') else {}),'atomicCAS':not hasattr(store,'batch'), 'lockedBatch':hasattr(store,'batch'), 'namespace':getattr(store,'namespace','canonical-files/binari/npcs/' if hasattr(store,'batch') else PREFIX)})
                     if url.path == '/v1/object': return self.reply(200, store.get(parse_qs(url.query)['key'][0]), True)
                 elif self.command == 'POST':
                     if self.headers.get('Transfer-Encoding'): raise ValueError('content length required')

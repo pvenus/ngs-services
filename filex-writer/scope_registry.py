@@ -182,10 +182,8 @@ def bind_scopes(registry, root, credentials, *, verify_mounts=None):
     for r in registry:
         extra={};store=stores.get(r.id)
         if r.profile=='npc':
-            extra={arg:True for arg in ('workflow_delete','workflow_preset','workflow_representative',
-               'workflow_portrait','workflow_idle_plan','workflow_idle_portrait','workflow_direction_portrait',
-               'workflow_native_media','workflow_shared_plan','workflow_npc_folder_delete',
-               'workflow_npc_planning_update','workflow_npc_planning_markdown','workflow_npc_planning_add')}
+            extra={arg:True for arg in ('workflow_delete','workflow_portrait','workflow_idle_portrait',
+               'workflow_direction_portrait','workflow_native_media','workflow_npc_folder_delete')}
         elif r.profile=='audio':
             # Audio's active sound metadata must still use the exact same
             # concept writer object/lock (not a new process or shadow copy).

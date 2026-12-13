@@ -1,3 +1,4 @@
+import {retiredNpcPlanningTypes,retiredNpcPlanningReason} from './request-envelope.mjs';
 import {designType,designPayloadSchema} from './npc-design-contract.mjs';
 import {puzzleRecipeTarget} from './puzzle-production-contract.mjs';
 import {ritualAssemblyTarget,ritualAssemblyType} from './ritual-assembly-contract.mjs';
@@ -22,9 +23,6 @@ import {fileDeleteType,fileDeleteSchema,propDeleteRoot,npcDeleteRoot,npcAnimatio
 /** Same-host, stateless Streamable HTTP MCP. Register, list and track durable requests without executing them. */
 import {cancelTool,basicSchemaVersion,representativeOnlySchemaVersion,legacyOneStopSchemas,selectionSchemas,motionPresetIdPattern as selectedMotionIdPattern,motionSelectionPoses,submitTool,updateStatusTool,workflowStatuses} from './one-stop-envelope.mjs';
 import {conceptCategoryRequestType,conceptCategorySchema,conceptCategoryAddIdPattern,conceptCategoryIdPattern,conceptCategoryGroupIdPattern} from './concept-category-envelope.mjs';
-import {npcPlanningUpdateType,npcPlanningUpdateSchema,npcPlanningRoles,npcPlanningUpdateIdPattern,
- npcPlanningRequirementsLimit} from './npc-planning-update-envelope.mjs';
-import {npcPlanningAddType,npcPlanningAddSchema,npcPlanningAddIdPattern,npcPlanningAddCategoryIdPattern} from './npc-planning-add-envelope.mjs';
 import {audioEffectType,audioEffectPayload} from './audio-effect-envelope.mjs';
 import {audioRequestType,audioSchema,audioKind,audioTitleLimit,audioBriefLimit,audioVocalTextLimit,audioConceptTextLimit,audioLyricsRequestLimit,audioDirectConcept,audioConceptIdPattern,audioDuration} from './audio-generate-envelope.mjs';
 import {motionFbxType,motionFbxSchema,maxFbxBytes,motionFbxPoses} from './motion-preset-generate.mjs';
@@ -46,7 +44,7 @@ const version='2025-06-18';
 const maxBody=96*1024,maxAttachmentBody=maxFbxBytes*4/3+8192;
 const known={
  [cinematicInvalid]:400,[cinematicUnavailable]:503,[cinematicSourceMissing]:404,[cinematicLegacyRetired]:422,[cinematicPlaybackStale]:409,
- [propGenerateInvalid]:400,[propGenerateUnavailable]:503,[propGenerateMotionUnavailable]:503,[propMutationUnavailable]:503,[propRegenerateRetired]:422,
+ [retiredNpcPlanningReason]:410,[propGenerateInvalid]:400,[propGenerateUnavailable]:503,[propGenerateMotionUnavailable]:503,[propMutationUnavailable]:503,[propRegenerateRetired]:422,
  NGS_FILE_UPDATE_PAYLOAD_INVALID:400,NGS_FILE_DELETE_PAYLOAD_INVALID:400,NGS_FILE_DELETE_UNAVAILABLE:503,NGS_MAP_PAYLOAD_INVALID:400,NGS_ASSEMBLY_PAYLOAD_INVALID:400,NGS_ACTOR_PAYLOAD_INVALID:400,NGS_STORY_PAYLOAD_INVALID:400,NGS_TITLE_PAYLOAD_INVALID:400,
  [propImageInvalid]:400,[propImageUnavailable]:503,
  [layerInvalid]:400,[layerUnavailable]:503,[layerChildUnauthorized]:409,
@@ -111,16 +109,6 @@ const conceptPayload={type:'object',properties:{schemaVersion:{const:conceptCate
   {if:{properties:{operation:{const:'update'}}},then:{properties:{requirements:{minLength:1}}}},
   {if:{properties:{operation:{enum:['migrate','remove']}}},then:{properties:{requirements:{const:''}}}},
  ]};
-const npcPlanningUpdatePayload={type:'object',properties:{schemaVersion:{const:npcPlanningUpdateSchema},projectId:{const:'binari'},
- npcId:{type:'string',pattern:npcPlanningUpdateIdPattern},role:{enum:npcPlanningRoles},
- requirements:{type:'string',minLength:1,maxLength:npcPlanningRequirementsLimit},
- },required:['schemaVersion','projectId','npcId','role','requirements'],additionalProperties:false};
-const npcPlanningAddPayload={type:'object',properties:{
- schemaVersion:{const:npcPlanningAddSchema},projectId:{const:'binari'},npcId:{type:'string',pattern:npcPlanningAddIdPattern},
- categoryId:{type:'string',pattern:npcPlanningAddCategoryIdPattern},title:conceptPayload.properties.title,
- outline:{type:'string',minLength:1,maxLength:4000},requirements:conceptPayload.properties.requirements,
- requiredSections:conceptPayload.properties.requiredSections,
- },required:['schemaVersion','projectId','npcId','categoryId','title','outline','requirements','requiredSections'],additionalProperties:false};
 const audioPayload={type:'object',properties:{
  schemaVersion:{const:audioSchema},projectId:{const:'binari'},kind:{const:audioKind},
  title:{type:'string',minLength:1,maxLength:audioTitleLimit},conceptId:{type:'string',pattern:audioConceptIdPattern},
@@ -255,12 +243,11 @@ const placementContent={...exactObject({
 const tool={
  name:submitTool,description:'Register an exact typed NPC, NPC document add/update, concept category, BGM generation, sound-effect generation, BGM removal, BGM separation, 2D motion-preset conversion, selected NPC animation, or local map/assembly/Actor/Story workflow without executing it.',
  inputSchema:{type:'object',properties:{
-  sourceId:{const:'local'},requestType:{enum:['npc.workflow',conceptCategoryRequestType,npcPlanningUpdateType,npcPlanningAddType,namedPortraitType,designType,eightType,directionRepairType,audioRequestType,audioEffectType,audioDeleteType,audioSeparateType,motionFbxType,npcAnimationRegenerateType,npcAnimationGenerateType,...mapTypes,...assemblyTypes,fileUpdateType,titleType,...actorTypes,...storyTypes]},
+  sourceId:{const:'local'},requestType:{enum:[conceptCategoryRequestType,namedPortraitType,designType,eightType,directionRepairType,audioRequestType,audioEffectType,audioDeleteType,audioSeparateType,motionFbxType,npcAnimationRegenerateType,npcAnimationGenerateType,...mapTypes,...assemblyTypes,fileUpdateType,titleType,...actorTypes,...storyTypes]},
   idempotencyKey:{type:'string',minLength:1,maxLength:200},payload:{type:'object'},
  },required:['sourceId','requestType','idempotencyKey','payload'],additionalProperties:false,
- oneOf:[{properties:{requestType:{const:'npc.workflow'},payload:{oneOf:[npcLegacyPayload,npcSelectionPayload,npcBasicPayload,npcRepresentativeOnlyPayload]}}},
+ oneOf:[
   {properties:{requestType:{const:conceptCategoryRequestType},payload:conceptPayload}},
-  {properties:{requestType:{const:npcPlanningUpdateType},payload:npcPlanningUpdatePayload}},
   {properties:{requestType:{const:directionRepairType},payload:{type:'object',additionalProperties:false,
     required:['schemaVersion','projectId','npcId','portrait','target'],properties:{schemaVersion:{const:directionRepairSchema},projectId:{const:'binari'},
       npcId:{type:'string',pattern:eightNpcPattern},portrait:{type:'object',additionalProperties:false,required:['sourceId','sourceSha256','officialRequestId'],
@@ -274,7 +261,6 @@ const tool={
   {properties:{requestType:{const:namedPortraitType},payload:{type:'object',additionalProperties:false,
     required:['schemaVersion','projectId',...namedPortraitAddFields],properties:{schemaVersion:{const:namedPortraitAddSchema},projectId:{const:'binari'},
       npcId:{type:'string',pattern:namedPortraitNpcPattern},name:{type:'string',minLength:1,maxLength:100},requirements:{type:'string',minLength:1,maxLength:3500}}}}},
-  {properties:{requestType:{const:npcPlanningAddType},payload:npcPlanningAddPayload}},
   {properties:{requestType:{const:audioRequestType},payload:audioPayload}},
   {properties:{requestType:{const:audioEffectType},payload:audioEffectPayload}},
   {properties:{requestType:{const:audioDeleteType},payload:audioDeletePayload}},
@@ -530,6 +516,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
   if(args?.requestType===spriteType&&(site||params.name===submitTool)&&await npcSpriteReadiness?.()!==true)throw Error('NGS_NPC_SPRITESHEET_UNAVAILABLE');
   if((site||params.name===submitTool)&&args?.requestType===npcI2vType&&await npcI2vReadiness?.()!==true)throw Error('NGS_NPC_I2V_UNAVAILABLE');
   if((site||params.name===submitTool)&&(args?.requestType===ttsVoiceType&&!await voiceReady()||args?.requestType===ttsDialogueType&&!await dialogueReady()))throw Error('NGS_AUDIO_TTS_UNAVAILABLE');
+  if((site||params.name===submitTool)&&retiredNpcPlanningTypes.includes(args?.requestType))throw Error(retiredNpcPlanningReason);
   if((site||params.name===submitTool)&&args?.requestType===propRegenerateType)throw Error(propRegenerateRetired);
   if(npcScaleTypes.includes(args?.requestType))throw Error('NGS_NPC_ANIMATION_SCALE_RETIRED');
   if(!site&&params.name===submitTool&&args?.requestType===eightType&&args.payload?.schemaVersion!==sixRawSchema)

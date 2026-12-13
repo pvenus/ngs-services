@@ -64,7 +64,12 @@ const isRetiredTtsVoice=row=>row?.requestType===ttsVoiceType&&row.schemaVersion=
  row.payload&&(!Object.hasOwn(row.payload,'model')||!Object.hasOwn(row.payload,'referenceText')||Object.hasOwn(row.payload,'npcId'));
 const retiredTtsVoiceJson=column=>`CASE WHEN json_valid(${column}) THEN (json_type(${column},'$.model') IS NULL OR json_type(${column},'$.referenceText') IS NULL OR json_type(${column},'$.npcId') IS NOT NULL) ELSE 0 END`;
 
+const retiredNpcPlanningTypes=Object.freeze(['npc.workflow','npc.planning.add','npc.planning.update']);
+const retiredNpcPlanningReason='NPC_PLANNING_WORKFLOW_RETIRED';
+const retiredNpcPlanningSql=retiredNpcPlanningTypes.map(type=>"'"+type+"'").join(',');
+
 export function checkRow(row,{historical=false}={}){
+ if(!historical&&retiredNpcPlanningTypes.includes(row?.requestType))throw Error(retiredNpcPlanningReason);
  if(row?.requestType===motion2DRequestType&&!historical)throw Error('WORKFLOW_ROW_INVALID');
  const site=exact(row,[...rowKeys,'sourceId','sourceKey'])&&row.sourceId==='space'&&
   typeof row.sourceKey==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(row.sourceKey)&&
@@ -696,7 +701,7 @@ export class PlannerStore{
   try{migrateWorkflowRetryCount(this.db);migrateWorkflowAudioTask(this.db);migrateNpcPortraitReadOwner(this.db);migrateWorkflowRetryPolicy(this.db);migrateWorkflowDependencies(this.db);migrateWorkflowSaveStage(this.db);migrateWorkflowUpscaleLane(this.db);}catch(e){this.db.close();throw e;}
  }
  stage(row){
-  const persistedRetired=isRetiredTtsVoice(row)&&this.db.prepare('SELECT 1 FROM workflow_runs WHERE official_request_id=?').get(row.officialRequestId);
+  const persistedRetired=(isRetiredTtsVoice(row)||retiredNpcPlanningTypes.includes(row.requestType))&&this.db.prepare('SELECT 1 FROM workflow_runs WHERE official_request_id=?').get(row.officialRequestId);
   const payload=checkRow(row,{historical:Boolean(persistedRetired)});
   if(row.requestType===adaptiveLayerType&&!this.#adaptiveBackgroundResult)throw Error(layerUnavailable);
   if(layerTypes.includes(row.requestType)&&!this.#backgroundLayerPorts)throw Error(layerUnavailable);
@@ -738,7 +743,7 @@ export class PlannerStore{
    Number(this.#propMutationsEnabled)+"=1 OR "+type+"='"+propGenerateType+"') AND ("+
    motion+")))";
  }
- pending(){return this.db.prepare( `SELECT official_request_id FROM workflow_runs WHERE state='awaiting_rs' AND request_type<>'${propRegenerateType}' AND NOT (request_type='npc.portrait.add' AND schema_version<>'ngs.npc-portrait-add') AND (?=1 OR request_type<>?) AND (?=1 OR request_type NOT IN (${allCinematicTypes.map(()=>'?').join(',')})) AND
+ pending(){return this.db.prepare( `SELECT official_request_id FROM workflow_runs WHERE state='awaiting_rs' AND request_type NOT IN (${retiredNpcPlanningSql}) AND request_type<>'${propRegenerateType}' AND NOT (request_type='npc.portrait.add' AND schema_version<>'ngs.npc-portrait-add') AND (?=1 OR request_type<>?) AND (?=1 OR request_type NOT IN (${allCinematicTypes.map(()=>'?').join(',')})) AND
    ${this.#propSql('request_type','payload')} ORDER BY registered_at,official_request_id`)
   .all(Number(this.#propImageEnabled),propImageType,Number(this.#cinematicEnabled),...allCinematicTypes);}
  acknowledge(id){return this.db.prepare("UPDATE workflow_runs SET state='planned',updated_at=? WHERE official_request_id=? AND state='awaiting_rs'").run(Date.now(),id).changes;}
@@ -1123,6 +1128,11 @@ export class PlannerStore{
       AND EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=r.official_request_id AND t.status<>'completed')
       AND NOT EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=r.official_request_id AND t.status='running')
     ORDER BY r.registered_at,r.official_request_id`).all(spriteType,spriteUpscale));
+   retired.push(...this.db.prepare(`SELECT r.official_request_id,r.request_type FROM workflow_runs r
+    WHERE r.request_type IN (${retiredNpcPlanningSql}) AND r.state IN ('awaiting_rs','planned') AND r.reason IS NULL
+      AND EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=r.official_request_id AND t.status NOT IN ('completed','saving'))
+      AND NOT EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=r.official_request_id AND t.status IN ('running','saving'))
+    ORDER BY r.registered_at,r.official_request_id`).all());
    const retiredLayers=this.db.prepare(`SELECT r.official_request_id,r.request_type,r.payload FROM workflow_runs r
     WHERE r.request_type=? AND r.state IN ('awaiting_rs','planned') AND r.reason IS NULL
       AND EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=r.official_request_id AND t.status<>'completed')
@@ -1134,6 +1144,10 @@ export class PlannerStore{
   }catch(e){this.db.exec('ROLLBACK');throw e;}
  }
  terminalFailureAcknowledged(id,requestType){
+  if(retiredNpcPlanningTypes.includes(requestType))return this.db.prepare(`UPDATE workflow_runs SET state='failed',reason=?,updated_at=?
+    WHERE official_request_id=? AND request_type=? AND state IN ('awaiting_rs','planned') AND reason IS NULL
+      AND NOT EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=workflow_runs.official_request_id AND t.status IN ('running','saving'))`)
+   .run(retiredNpcPlanningReason,Date.now(),id,requestType).changes;
   if(requestType===ttsVoiceType){
    const retired=this.db.prepare(`UPDATE workflow_runs SET state='failed',reason=?,updated_at=?
     WHERE official_request_id=? AND request_type=? AND schema_version=? AND state IN ('awaiting_rs','planned')
@@ -1192,7 +1206,7 @@ export async function pollOnce(store,rs){
    for(const row of page.requests){
     try{staged+=Number(store.stage(row));}
     catch(e){
-     if([propRegenerateRetired,retiredNamedReason,retiredLayerCreateReason,retiredTtsVoiceReason].includes(e.message)){
+     if([propRegenerateRetired,retiredNamedReason,retiredLayerCreateReason,retiredTtsVoiceReason,retiredNpcPlanningReason].includes(e.message)){
       // A legacy RS registration without a persisted run is terminal; do not plan it.
       const id=row.officialRequestId,status='failed';
       try{

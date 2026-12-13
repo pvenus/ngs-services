@@ -209,9 +209,9 @@ def serve(handler):
             if not isinstance(service.verifier,PrivatePlannerClaim):
                 return handler.respond(404,{'error':'WORKFLOW_DELETE_DISABLED'})
             return handler.respond(200,service.capability())
-        handler.connection.settimeout(8)
-        payload=handler.read_json(max_body=65536)
-        return handler.respond(200,service.apply(payload))
+        # The retired create-and-replace DAG must never remove an owner.
+        # Dedicated pinned file.delete still uses the storage provider above.
+        return handler.respond(410,{'error':'NPC_PLANNING_WORKFLOW_RETIRED'})
     except (WorkflowDeleteDenied,ClaimDenied):
         return handler.respond(403,{'error':'WORKFLOW_DELETE_CLAIM_DENIED'})
     except (ValueError,KeyError,TypeError):

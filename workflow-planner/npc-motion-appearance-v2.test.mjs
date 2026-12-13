@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {buildPlan,directions,PlannerStore,pollOnce} from './planner.mjs';
+import {buildPlan as currentPlan,directions,PlannerStore,pollOnce} from './planner.mjs';
 import {canonical,sha,motionPoseRegistry,motionSelectionSlot} from './envelope.mjs';
+
+const buildPlan=(row,options)=>currentPlan(row,{historical:row.requestType==='npc.workflow',...options});
 
 const read=name=>JSON.parse(readFileSync(new URL('../contracts/'+name,import.meta.url)));
 const {cases}=read('npc-one-stop-motion-selection.v2.fixture.json');
@@ -68,32 +70,4 @@ test('animation-only v2 keeps no-portrait graph shape, and new full v2 waits for
  assert.equal(regen.plan.tasks.length,oldRegen.plan.tasks.length);
  assert(regen.plan.tasks.filter(t=>t.workerType==='animation').every(t=>t.dependsOn===null));
  assert(regen.plan.tasks.every(t=>['animation','postprocess'].includes(t.workerType)));
- const store=new PlannerStore(':memory:');t.after(()=>store.close());
- const {row}=cases[0];
- const calls=[];let feed=true;
- const rs={async call(method,args){
-  if(method==='request_workflow_list'){
-   const requests=feed?[row]:[];feed=false;return {requests,nextCursor:null};
-  }
-  assert.equal(method,'request_update_status');calls.push(args);return args;
- }};
- assert.equal((await pollOnce(store,rs)).acknowledged,1);
- const done=store.db.prepare("UPDATE workflow_tasks SET status='completed' WHERE task_key=?");
- const next=key=>store.db.prepare(`SELECT t.task_key FROM workflow_tasks t
-  JOIN workflow_tasks p ON p.task_id=t.depends_on_task_id AND p.official_request_id=t.official_request_id
-  WHERE t.task_key=? AND t.status='pending' AND p.status='completed'`).get(key)?.task_key;
- const combat=byKey(cases[0].tasks).get('portrait_pixel_combat_ne');
- for(const motion of row.payload.motionSelection){
-  const suffix=motionSelectionSlot(motion.presetId)+'_ne',key='animation_motion_'+suffix;
-  assert.equal(next(key),undefined);
-  done.run(motion.posePreset==='combat'?'portrait_combat_ne':'portrait_ne');
-  assert.equal(next(key),undefined);
-  done.run(motion.posePreset==='combat'?combat.key:'portrait_pixel_idle_ne');
-  assert.equal(next(key),key);
- }
- store.db.exec("UPDATE workflow_tasks SET status='completed' WHERE task_key<>'portrait_pixel_combat_n'");
- assert.equal((await pollOnce(store,rs)).completed,0);
- done.run('portrait_pixel_combat_n');
- assert.equal((await pollOnce(store,rs)).completed,1);
- assert.deepEqual(calls.map(x=>x.status),['planned','completed']);
 });
