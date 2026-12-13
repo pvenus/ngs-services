@@ -24,24 +24,24 @@ BODY=4*((MAX+2)//3)+128*1024
 OWNER=r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}'
 IMAGE=r'(?:cutout|variant)-[a-f0-9]{64}'
 PORTRAIT=r'named-portrait/[a-z0-9][a-z0-9_-]{0,47}|portrait/(?:representative|idle|combat)/portrait'
-NEW_TITLE={'original':'', 'variant':'변형 이미지','portrait':'포트레이트'}
+NEW_TITLE={'original':'', 'variant':'변형 이미지','portrait':'포트레이트','representative':'대표 포트레이트 지정'}
 
 def design_input(p):
     core=('kind','intent')
-    need(type(p)is dict and p.get('kind') in ('original','variant','portrait'))
+    need(type(p)is dict and p.get('kind') in ('original','variant','portrait','representative'))
     fields=core if p['kind']=='original' else (*core,'npcId','source')
     need(keys(p,('schemaVersion','projectId',*fields)) and p['schemaVersion']==SCHEMA and p['projectId']=='binari' and
          valid_text(p['intent'],2000) and len(p['intent'].encode())<=6000)
     if p['kind']!='original':
         s=p['source']
-        need(match(p['npcId'],OWNER) and keys(s,('id','sha256')) and match(s['id'],IMAGE if p['kind']=='variant' else IMAGE+'|'+PORTRAIT) and match(s['sha256'],HASH))
+        need(match(p['npcId'],OWNER) and keys(s,('id','sha256')) and match(s['id'],r'named-portrait/design-[a-f0-9]{40}' if p['kind']=='representative' else IMAGE if p['kind']=='variant' else IMAGE+'|'+PORTRAIT) and match(s['sha256'],HASH))
     return {k:p[k] for k in fields}
 
 def owner(oid):return 'npc.design-'+oid.rsplit('.',1)[1]
 def result_ref(b):
     oid=b['officialRequestId']
     return 'binari/npcs/'+b['npcId']+('/assets/portraits/design-'+oid.rsplit('.',1)[1][:40]+'/image.png'
-                                     if b['kind']=='portrait' else '/design/metadata.json')
+                                     if b['kind']=='portrait' else '/assets/portraits/representative/portrait.png' if b['kind']=='representative' else '/design/metadata.json')
 
 def binding(oid,task_id,inp):
     nid=inp.get('npcId',owner(oid));first=inp['intent'].splitlines()[0].strip()

@@ -94,12 +94,24 @@ class DesignTest(unittest.TestCase):
         m=self.store.documents_unlocked()[self.npc+'/metadata.json']
         self.assertEqual(m['namedPortraits'][portrait_key(portrait['officialRequestId'])]['name'],'등 뒤의 바람')
         representative=self.store.safe(self.npc+'/assets/portraits/representative/portrait.png')
+        self.assertFalse(representative.exists())
+        self.assertIsNone(m.get('activePortraitId'))
+        choice=bind('9',{'kind':'representative','intent':'대표 지정','npcId':self.npc,
+                     'source':{'id':'named-portrait/'+portrait_key(portrait['officialRequestId']),'sha256':image(191)['sha256']}})
+        selected=self.write(choice,{'image':image(191)})
+        self.assertEqual(self.write(choice,{'image':image(191)}),selected)
+        self.assertEqual(call(self.store,'result',{'binding':choice}),selected)
         self.assertEqual(representative.read_bytes(),base64.b64decode(image(191)['base64']))
-        self.assertEqual(m['portraitSets']['representative']['portraitAssetId'],image(191)['sha256']+'.png')
+        self.assertEqual(self.store.documents_unlocked()[self.npc+'/metadata.json']['portraitSets']['representative']['portraitAssetId'],image(191)['sha256']+'.png')
         other=bind('e',{'kind':'portrait','intent':'다른 자세','npcId':self.npc,'source':source})
         self.write(other,{'image':image(192)})
         self.assertEqual(representative.read_bytes(),base64.b64decode(image(191)['base64']))
         self.assertEqual(self.store.documents_unlocked()[self.npc+'/metadata.json']['activePortraitId'],image(191)['sha256']+'.png')
+        from server import Conflict
+        other_choice=bind('8',{'kind':'representative','intent':'대표 지정','npcId':self.npc,
+                      'source':{'id':'named-portrait/'+portrait_key(other['officialRequestId']),'sha256':image(192)['sha256']}})
+        with self.assertRaisesRegex(Conflict,'NPC_DESIGN_REPRESENTATIVE_ALREADY_SELECTED'):
+            self.write(other_choice,{'image':image(192)})
         self.assertEqual(call(self.store,'reconcile',{'binding':portrait,'claimStamp':3}),{'state':'published','resultRef':q['resultRef']})
         self.assertEqual(self.store.documents_unlocked()[self.npc+'/design/metadata.json'],updated)
         self.store.verify_owner_closure(self.npc,self.store.owner_files(self.npc))
@@ -119,6 +131,7 @@ class DesignTest(unittest.TestCase):
         next_portrait=bind('c',{'kind':'portrait','intent':'다른 표정','npcId':self.npc,'source':pinned})
         self.assertEqual(call(self.store,'read',{'binding':next_portrait})['source'],
                          {**pinned,'base64':base['base64']})
+        self.write(bind('9',{'kind':'representative','intent':'대표 지정','npcId':self.npc,'source':pinned}),{'image':base})
         standard=bind('d',{'kind':'portrait','intent':'대표를 참조','npcId':self.npc,
                            'source':{**pinned,'id':'portrait/representative/portrait'}})
         self.assertEqual(call(self.store,'read',{'binding':standard})['source']['base64'],base['base64'])

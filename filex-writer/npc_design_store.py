@@ -23,9 +23,11 @@ def owner_for(oid):return 'npc.design-'+slug(oid)
 def portrait_key(oid):return 'design-'+slug(oid)[:40]
 def result_ref(b):
     return 'binari/npcs/'+b['npcId']+('/assets/portraits/'+portrait_key(b['officialRequestId'])+'/image.png'
-                                     if b['kind']=='portrait' else '/design/metadata.json')
+                                     if b['kind']=='portrait' else '/assets/portraits/representative/portrait.png' if b['kind']=='representative' else '/design/metadata.json')
 
 def valid_source(source,kind):
+    if kind=='representative':
+        return exact(source,('id','sha256')) and match(source['id'],r'named-portrait/design-[a-f0-9]{40}') and match(source['sha256'],SHA)
     return (kind in ('variant','portrait') and pin(source) and source['id']!='original' or
             kind=='portrait' and exact(source,('id','sha256')) and match(source['sha256'],SHA) and match(source['id'],PORTRAIT))
 
@@ -151,7 +153,7 @@ def read_source(store,b,docs,state):
         raise Conflict('NPC_DESIGN_OWNER_UNAVAILABLE')
     manifest=docs.get(prefix+'design/metadata.json');virtual={}
     source=b['source'];item=source['id']
-    if b['kind']=='portrait' and match(item,PORTRAIT):
+    if b['kind'] in ('portrait','representative') and match(item,PORTRAIT):
         # Use the same canonical slots as the public center-portrait picker.
         # Do not accept a free path, a directional/postprocessed lane, or another owner's bytes.
         meta=docs[prefix+'metadata.json']
@@ -219,6 +221,10 @@ def call(store,op,p):
             if b['kind']=='portrait':
                 row=docs.get(meta_key,{}).get('namedPortraits',{}).get(portrait_key(oid),{})
                 check(row.get('assetId')==prior['hashes']['image']+'.png' and row.get('officialRequestId')==oid)
+            elif b['kind']=='representative':
+                meta=docs.get(meta_key,{})
+                check(meta.get('portraitSets',{}).get('representative',{}).get('requestId')==rid and
+                      meta.get('activePortraitId')==prior['hashes']['image']+'.png')
             else:
                 rows=design_manifest(npc,docs[marker])
                 check(all(any(prefix+slot(row['id'])==key and row['sha256']==h for row in rows) for key,h in prior['paths'].items()))
@@ -260,22 +266,21 @@ def call(store,op,p):
                 row={**row,'id':'variant-'+slug(oid),'source':b['source']}
                 package={**package,'variants':[*package['variants'],row]}
                 media={prefix+slot(row['id']):raw}
-            else:
+            elif b['kind']=='portrait':
                 key=portrait_key(oid);rows=meta.get('namedPortraits',{})
                 check(key not in rows)
                 meta={**meta,'namedPortraits':{**rows,key:{'name':b['name'],'assetId':hashes['image']+'.png','officialRequestId':oid}}}
                 media={prefix+'assets/portraits/'+key+'/image.png':raw}
-                # The first design portrait is immediately usable by the
-                # standard representative/character consumers, while all
-                # named originals keep their independent canonical path.
-                sets=meta.get('portraitSets',{});aid=hashes['image']+'.png'
-                if 'representative' not in sets and meta.get('activePortraitId') is None:
-                    alias=prefix+'assets/portraits/representative/portrait.png'
-                    if store.safe(alias).exists():raise Conflict('NPC_DESIGN_REPRESENTATIVE_SLOT_EXISTS')
-                    representative[alias]=raw
-                    inventory=[r for r in meta.get('portraits',[]) if r.get('assetId')!=aid]
-                    meta={**meta,'portraitSets':{**sets,'representative':{'portraitAssetId':aid,'requestId':rid}},
-                          'portraits':[*inventory,{'assetId':aid,'label':b['name'],'sourceRef':rid}],'activePortraitId':aid}
+            else:
+                sets=meta.get('portraitSets',{});aid=b['source']['sha256']+'.png'
+                if 'representative' in sets or meta.get('activePortraitId') is not None:
+                    raise Conflict('NPC_DESIGN_REPRESENTATIVE_ALREADY_SELECTED')
+                check(raw==source and hashes['image']==b['source']['sha256'])
+                chosen=meta['namedPortraits'][b['source']['id'].split('/')[1]]
+                inventory=[r for r in meta.get('portraits',[]) if r.get('assetId')!=aid]
+                meta={**meta,'portraitSets':{**sets,'representative':{'portraitAssetId':aid,'requestId':rid}},
+                      'portraits':[*inventory,{'assetId':aid,'label':chosen['name'],'sourceRef':rid}],'activePortraitId':aid}
+                media={prefix+'assets/portraits/representative/portrait.png':raw}
         if b['kind']!='original':media={**virtual,**media}
         if any(store.safe(k).exists() for k in media):raise Conflict('NPC_DESIGN_SLOT_EXISTS')
         before={k.removeprefix(prefix):v for k,v in docs.items() if k.startswith(prefix)}
@@ -287,7 +292,7 @@ def call(store,op,p):
             design_manifest(npc,package)
             check(len(encoded(package))<=LIMIT)
         manifest=plan(npc,{k.removeprefix(prefix):v for k,v in docs.items() if k.startswith(prefix)})
-        if b['kind'] in ('original','portrait'):
+        if b['kind'] in ('original','portrait','representative'):
             all_docs=store.documents_unlocked()
             document=decode({**all_docs,**docs,order_key:root});document.pop('_pdsCurrent',None)
             root={**root,'_pdsCurrent':{'revision':root.get('_pdsCurrent',{}).get('revision',0)+1,
@@ -498,6 +503,8 @@ def staged(store,op,p):
                 if claim>previous:store.write(fp,encoded({'claimStamp':claim}))
                 return {'state':'absent_fenced'}
             image=p['artifact']['image'];raw=pixels(image)
+            if b['kind']=='representative':
+                check(image['sha256']==b['source']['sha256'])
             if record:
                 if image['sha256']!=record[0]['sha256']:raise Conflict('NPC_DESIGN_RAW_ALREADY_PUBLISHED')
             else:

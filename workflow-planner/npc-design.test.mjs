@@ -37,3 +37,12 @@ test('formal portrait intake and planning allow existing center portrait pins, n
  }
  assert.throws(()=>buildPlan(request(check('portrait','portrait/idle/pixel'))));
 });
+
+test('representative selection binds only the named candidate and resolves to the canonical alias',async()=>{
+ const {validateNPCDesign,designResultRef}=await import('./npc-design-contract.mjs');
+ const npcId='npc.design-'+'a'.repeat(64),source={id:'named-portrait/design-'+'e'.repeat(40),sha256:'8'.repeat(64)};
+ const payload={schemaVersion:'ngs.npc-design-generate',projectId:'binari',kind:'representative',intent:'대표 지정',npcId,source};
+ assert.deepEqual(JSON.parse(validateNPCDesign(payload,'binari')),payload);
+ assert.equal(designResultRef('request.official.'+'1'.repeat(64),payload),'binari/npcs/'+npcId+'/assets/portraits/representative/portrait.png');
+ assert.throws(()=>validateNPCDesign({...payload,source:{...source,id:'portrait/representative/portrait'}},'binari'));
+});

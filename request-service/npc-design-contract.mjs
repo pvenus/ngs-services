@@ -4,11 +4,11 @@ export const designTask='npc_design_generate';
 export const designAlphaType='npc.design.remove-background';
 export const designAlphaTask='npc_design_remove_background';
 export const designRawRef=oid=>'ngs-private:npc-design/'+oid+'/raw';
-const kind=['original','variant','portrait'];
+const kind=['original','variant','portrait','representative'];
 const npc='^(?:npc|character)\\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}$';
 const variantId='(?:cutout|variant)-[a-f0-9]{64}';
 const portraitId='(?:named-portrait/[a-z0-9][a-z0-9_-]{0,47}|portrait/(?:representative|idle|combat)/portrait)';
-const sourceId=k=>'^(?:'+variantId+(k==='portrait'?'|'+portraitId:'')+')$';
+const sourceId=k=>k==='representative'?'^named-portrait/design-[a-f0-9]{40}$':'^(?:'+variantId+(k==='portrait'?'|'+portraitId:'')+')$';
 const hash='^[a-f0-9]{64}$';
 const string=(value,pattern)=>typeof value==='string'&&value.trim()===value&&new RegExp(pattern,'u').test(value);
 const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
@@ -31,4 +31,4 @@ export const designPayloadSchema={oneOf:kind.map(k=>{
 })};
 export const designOwner=(oid,input)=>input.npcId??'npc.design-'+oid.split('.').at(-1);
 export const designResultRef=(oid,p)=>'binari/npcs/'+designOwner(oid,p)+(p.kind==='portrait'?
- '/assets/portraits/design-'+oid.split('.').at(-1).slice(0,40)+'/image.png':'/design/metadata.json');
+ '/assets/portraits/design-'+oid.split('.').at(-1).slice(0,40)+'/image.png':p.kind==='representative'?'/assets/portraits/representative/portrait.png':'/design/metadata.json');
