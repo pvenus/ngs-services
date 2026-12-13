@@ -11,7 +11,7 @@ import {npcI2vType,npcI2vPayloadSchema} from './npc-i2v-contract.mjs';
 import {ttsVoiceType,ttsDialogueType,ttsPayload} from './audio-tts-envelope.mjs';
 import {npcScaleTypes} from './npc-animation-scale-envelope.mjs';
 import {productionSchema,productionType,productionGraph,productionRef} from './portrait-production-contract.mjs';
-import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,sixRawSchema,directionRepairType,directionRepairSchema,eightDirections} from './portrait-eight-contract.mjs';
+import {eightType,eightSchema,eightNpcPattern,eightIdPattern,eightInputs,eightRef,validateEight,sixRawSchema} from './portrait-eight-contract.mjs';
 import {namedPortraitType,namedPortraitAddSchema,namedPortraitAddFields,validateNamedPortrait,namedPortraitNpcPattern} from './named-portrait-contract.mjs';
 import {storyTypes,storyPayloadSchemas} from './story-contract.mjs';
 import {actorTypes,actorPayloadSchemas} from './actor-contract.mjs';
@@ -243,16 +243,11 @@ const placementContent={...exactObject({
 const tool={
  name:submitTool,description:'Register an exact typed NPC, NPC document add/update, concept category, BGM generation, sound-effect generation, BGM removal, BGM separation, 2D motion-preset conversion, selected NPC animation, or local map/assembly/Actor/Story workflow without executing it.',
  inputSchema:{type:'object',properties:{
-  sourceId:{const:'local'},requestType:{enum:[conceptCategoryRequestType,namedPortraitType,designType,eightType,directionRepairType,audioRequestType,audioEffectType,audioDeleteType,audioSeparateType,motionFbxType,npcAnimationRegenerateType,npcAnimationGenerateType,...mapTypes,...assemblyTypes,fileUpdateType,titleType,...actorTypes,...storyTypes]},
+  sourceId:{const:'local'},requestType:{enum:[conceptCategoryRequestType,namedPortraitType,designType,eightType,audioRequestType,audioEffectType,audioDeleteType,audioSeparateType,motionFbxType,npcAnimationRegenerateType,npcAnimationGenerateType,...mapTypes,...assemblyTypes,fileUpdateType,titleType,...actorTypes,...storyTypes]},
   idempotencyKey:{type:'string',minLength:1,maxLength:200},payload:{type:'object'},
  },required:['sourceId','requestType','idempotencyKey','payload'],additionalProperties:false,
  oneOf:[
   {properties:{requestType:{const:conceptCategoryRequestType},payload:conceptPayload}},
-  {properties:{requestType:{const:directionRepairType},payload:{type:'object',additionalProperties:false,
-    required:['schemaVersion','projectId','npcId','portrait','target'],properties:{schemaVersion:{const:directionRepairSchema},projectId:{const:'binari'},
-      npcId:{type:'string',pattern:eightNpcPattern},portrait:{type:'object',additionalProperties:false,required:['sourceId','sourceSha256','officialRequestId'],
-       properties:{sourceId:{type:'string',pattern:eightIdPattern},sourceSha256:{type:'string',pattern:'^[a-f0-9]{64}$'},officialRequestId:{type:'string',pattern:'^request\\.official\\.[a-f0-9]{64}$'}}},
-      target:{type:'object',additionalProperties:false,required:['direction','sha256'],properties:{direction:{enum:eightDirections.filter(d=>d!=='e'&&d!=='w')},sha256:{type:'string',pattern:'^[a-f0-9]{64}$'}}}}}}},
   {properties:{requestType:{const:eightType},payload:{type:'object',additionalProperties:false,
     required:['schemaVersion','projectId','npcId','portraits'],properties:{schemaVersion:{const:sixRawSchema},projectId:{const:'binari'},
       npcId:{type:'string',pattern:eightNpcPattern},portraits:{type:'array',minItems:1,maxItems:32,items:{type:'object',additionalProperties:false,

@@ -118,6 +118,7 @@ function validateSubmit(value,sourceId,allowedType){
 export const validateOfficialSubmit=value=>{
  if(retiredNpcPlanningTypes.includes(value?.requestType))throw Error(retiredNpcPlanningReason);
  if(value?.requestType==='motion-preset.convert-2d')throw Error('NGS_MOTION_PRESET_CONVERT_2D_RETIRED');
+ if(value?.requestType===directionRepairType)throw Error('NGS_NPC_PORTRAIT_DIRECTION_REPAIR_RETIRED');
  if(value?.requestType===eightType&&value.payload?.schemaVersion!==sixRawSchema)throw Error('NGS_NPC_PORTRAIT_SIX_WAY_REQUIRED');
  if(npcScaleTypes.includes(value?.requestType))throw Error('NGS_NPC_ANIMATION_SCALE_RETIRED');
  return validateSubmit(value,'local',type=>type!==layerImageType);
@@ -128,8 +129,8 @@ export const validateVerifiedSpaceSubmit=value=>{
  if(retiredNpcPlanningTypes.includes(value?.requestType))throw Error(retiredNpcPlanningReason);
  if(value?.requestType==='motion-preset.convert-2d')throw Error('NGS_MOTION_PRESET_CONVERT_2D_RETIRED');
  const p=value?.payload,type=value?.requestType;
- if(type===eightType&&p?.schemaVersion!==sixRawSchema||
-    type===directionRepairType&&['e','w'].includes(p?.target?.direction))
+ if(type===directionRepairType)throw Error('NGS_NPC_PORTRAIT_DIRECTION_REPAIR_RETIRED');
+ if(type===eightType&&p?.schemaVersion!==sixRawSchema)
    throw Error('NGS_NPC_PORTRAIT_SIX_WAY_REQUIRED');
  return validateSubmit(value,'space',type=>type!==adaptiveLayerType&&type!==layerImageType&&!npcScaleTypes.includes(type));
 };

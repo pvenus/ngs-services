@@ -145,20 +145,20 @@ test('direct named portrait stages one image, and restarting does not add the re
  assert.deepEqual(s.db.prepare('SELECT task_key,depends_on_task_id FROM workflow_tasks').all().map(x=>[x.task_key,x.depends_on_task_id]),[['npc_portrait_add',null]]);
 });
 
-test('one direction repair is demand driven, rejects retired directions from Space, and matches the six-way branch exactly',async()=>{
+test('one direction repair rejects new intake on all surfaces but preserves the historical proof graph',async()=>{
  const {directionRepairType:requestType,directionRepairSchema:schemaVersion,expansionGraph,sixExpansionSchema}=await import('./portrait-eight-contract.mjs');
  const payload={schemaVersion,projectId:'binari',npcId:'npc.fixture',
   portrait:{sourceId:'standard-idle',sourceSha256:'b'.repeat(64),officialRequestId:'request.official.'+'a'.repeat(64)},
   target:{direction:'e',sha256:'c'.repeat(64)}};
  const command={sourceId:'local',requestType,idempotencyKey:'fixture-repair',payload};
- assert.equal(validateOfficialSubmit(command).payload,canonical(payload));
- assert.throws(()=>validateVerifiedSpaceSubmit({...command,sourceId:'space'}),/NGS_NPC_PORTRAIT_SIX_WAY_REQUIRED/);
+ assert.throws(()=>validateOfficialSubmit(command),/DIRECTION_REPAIR_RETIRED/);
+ assert.throws(()=>validateVerifiedSpaceSubmit({...command,sourceId:'space'}),/DIRECTION_REPAIR_RETIRED/);
  const current={...payload,target:{...payload.target,direction:'ne'}};
- assert.equal(validateVerifiedSpaceSubmit({...command,sourceId:'space',payload:current}).payload,canonical(current));
+ assert.throws(()=>validateVerifiedSpaceSubmit({...command,sourceId:'space',payload:current}),/DIRECTION_REPAIR_RETIRED/);
  for(const invalid of [{requirements:'임의 수정'},{reference:payload.target},{target:{...payload.target,direction:'center'}},{preset:'ignored'}])
    assert.throws(()=>validateOfficialSubmit({...command,payload:{...payload,...invalid}}));
  const plan=buildPlan({officialRequestId:'request.official.'+'f'.repeat(64),projectId:'binari',schemaVersion,
-  payload:current,payloadSha256:sha(canonical(current)),status:'registered',registeredAt:1,requestType});
+  payload:current,payloadSha256:sha(canonical(current)),status:'registered',registeredAt:1,requestType},{historical:true});
  const branch=expansionGraph({schemaVersion:sixExpansionSchema,npcId:payload.npcId,
   portraits:[{id:payload.portrait.sourceId,sha256:payload.portrait.sourceSha256}]}).filter(t=>t.input.direction==='ne');
  assert.equal(plan.tasks.length,6);
