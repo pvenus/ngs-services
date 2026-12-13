@@ -38,7 +38,7 @@ def select_workflow(payload,snapshot):
     if 'requestType'in request and request['requestType']!=request_type:
         raise SelectionError('WORKFLOW_REQUEST_TYPE_CONFLICT')
     try:
-        if mode=='aggregate' or request_type in ('npc.portrait.add','npc.animation.generate-named','npc.animation.i2v','npc.animation.spritesheet'):a.validate_aggregate(request,request_type)
+        if mode=='aggregate' or request_type in ('npc.design.generate','npc.portrait.add','npc.animation.generate-named','npc.animation.i2v','npc.animation.spritesheet'):a.validate_aggregate(request,request_type)
         a.validate_pose_selection(request)
         registry,source=snapshot();r.validate_active_registry(registry)
         route=r.classify(request_type,registry)
@@ -48,6 +48,11 @@ def select_workflow(payload,snapshot):
         if by_schema:
             if request['schemaVersion'] not in by_schema:raise ValueError('WORKFLOW_REGISTERED_SCHEMA_UNSUPPORTED')
             ids=by_schema[request['schemaVersion']]
+        by_kind=registry['requestTypes'][request_type].get('stageIdsByKind')
+        if by_kind:
+            kind=request.get('kind')
+            if not isinstance(kind,str) or kind not in by_kind:raise ValueError('WORKFLOW_REGISTERED_KIND_UNSUPPORTED')
+            ids=by_kind[kind]
         if request_type=='npc.animation.spritesheet':
             spec=registry['requestTypes'][request_type]
             v2v=spec['v2vStages']
@@ -68,7 +73,7 @@ def select_workflow(payload,snapshot):
                 ref_stages={'cinematic':'background.animation-cinematic','spiritual':'background.animation-spiritual',
                              'pixel':'background.animation-pixel-v3' if request['schemaVersion'].endswith('.v3') else 'background.animation-pixel'}
                 ids=[i for i in ids if i in {ref_stages[k] for k in request['references']}]
-        single_schema=bool(by_schema and len(ids)==1 and request_type!='background.animation.workflow')
+        single_schema=bool((by_schema or by_kind) and len(ids)==1 and request_type!='background.animation.workflow')
         if route['mode']!=mode and not (mode=='single' and single_schema):raise ValueError('LAYA_REQUEST_MODE_MISMATCH')
         eligible=ids if single_schema else route['eligibleStageIds']
         execution_mode=mode

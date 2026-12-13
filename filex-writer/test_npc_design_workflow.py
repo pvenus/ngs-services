@@ -124,8 +124,14 @@ class DesignTest(unittest.TestCase):
         slot=json.loads(before)['variants'][0]
         portrait=bind('b',{'kind':'portrait','intent':'이름: 기준 초상','npcId':self.npc,
                             'source':{k:slot[k] for k in ('id','sha256')}})
-        base=image(118)
-        self.write(portrait,{'image':base})
+        base=image(118,False)
+        packet={'binding':portrait,'claimStamp':2,'artifact':{'image':base}}
+        self.assertEqual(staged(self.store,'raw/result',{'binding':portrait}),{'state':'absent'})
+        self.assertEqual(staged(self.store,'raw/reconcile',{'binding':portrait,'claimStamp':1}),{'state':'absent_fenced'})
+        result=staged(self.store,'raw/publish',packet)
+        self.assertEqual(staged(self.store,'raw/publish',packet),result)
+        self.assertEqual(staged(self.store,'raw/result',{'binding':portrait}),{'state':'published','resultRef':result['resultRef']})
+        self.assertFalse(self.store.safe('.npc-design-raw/'+portrait['officialRequestId'].split('.')[-1]).exists())
         key=portrait_key(portrait['officialRequestId'])
         pinned={'id':'named-portrait/'+key,'sha256':base['sha256']}
         next_portrait=bind('c',{'kind':'portrait','intent':'다른 표정','npcId':self.npc,'source':pinned})

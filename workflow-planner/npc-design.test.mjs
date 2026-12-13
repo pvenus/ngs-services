@@ -8,15 +8,15 @@ const base={schemaVersion:designSchema,projectId:'binari',kind:'original',intent
 const oid='request.official.'+'a'.repeat(64);
 function request(p){return {officialRequestId:oid,requestType:designType,projectId:'binari',schemaVersion:designSchema,
  registeredAt:1,status:'registered',payload:p,payloadSha256:sha(canonical(p))};}
-test('official Local and verified Space use raw render then alpha postprocess for each kind',()=>{
+test('official Local and verified Space use direct image publication for portraits only',()=>{
  for(const payload of [base,...['variant','portrait'].map(kind=>({...base,kind,npcId:'npc.seojin',source:{id:'cutout-'+'f'.repeat(64),sha256:'d'.repeat(64)}}))]){
   assert.doesNotThrow(()=>validateOfficialSubmit({sourceId:'local',requestType:designType,idempotencyKey:'design-'+payload.kind,payload}));
   assert.doesNotThrow(()=>validateVerifiedSpaceSubmit({sourceId:'space',requestType:designType,idempotencyKey:'design-'+payload.kind,payload}));
   const {schemaVersion,projectId,...input}=payload;
   const plan=buildPlan(request(payload));
-  assert.equal(plan.tasks.length,2);
+  assert.equal(plan.tasks.length,payload.kind==='portrait'?1:2);
   assert.deepEqual(plan.tasks[0],{id:'workflow.task.'+sha(canonical([oid,designTask])),key:designTask,type:designType,workerType:'image',dependsOn:null,input});
-  assert.deepEqual(plan.tasks[1],{id:'workflow.task.'+sha(canonical([oid,designAlphaTask])),key:designAlphaTask,
+  if(payload.kind!=='portrait')assert.deepEqual(plan.tasks[1],{id:'workflow.task.'+sha(canonical([oid,designAlphaTask])),key:designAlphaTask,
    type:designAlphaType,workerType:'postprocess',dependsOn:plan.tasks[0].id,input});
   assert.match(designResultRef(oid,input),new RegExp(payload.kind==='portrait'?'/assets/portraits/design-a+/image[.]png$':'/design/metadata[.]json$'));
  }
@@ -43,6 +43,7 @@ test('representative selection binds only the named candidate and resolves to th
  const npcId='npc.design-'+'a'.repeat(64),source={id:'named-portrait/design-'+'e'.repeat(40),sha256:'8'.repeat(64)};
  const payload={schemaVersion:'ngs.npc-design-generate',projectId:'binari',kind:'representative',intent:'대표 지정',npcId,source};
  assert.deepEqual(JSON.parse(validateNPCDesign(payload,'binari')),payload);
+ assert.deepEqual(buildPlan(request(payload)).tasks.map(t=>t.key),[designTask]);
  assert.equal(designResultRef('request.official.'+'1'.repeat(64),payload),'binari/npcs/'+npcId+'/assets/portraits/representative/portrait.png');
  assert.throws(()=>validateNPCDesign({...payload,source:{...source,id:'portrait/representative/portrait'}},'binari'));
 });

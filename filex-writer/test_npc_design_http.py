@@ -34,11 +34,11 @@ import {openOfficialInbox} from './request-service/official-inbox.mjs';
 const [file,inbox]=process.argv.slice(1);
 const p={schemaVersion:'ngs.npc-design-generate',projectId:'binari',kind:'original',intent:'이름: 명선\\n전신'};
 const rs=openOfficialInbox(inbox,{}),store=new PlannerStore(file);
-const registered=rs.register({sourceId:'local',requestType:'npc.design.generate',idempotencyKey:'npc-design-test',payload:p});
+rs.register({sourceId:'local',requestType:'npc.design.generate',idempotencyKey:'npc-design-test',payload:p});
 const row=rs.workflowList({limit:4}).requests[0];
 store.stage(row);store.acknowledge(row.officialRequestId);
-store.db.prepare("UPDATE workflow_tasks SET status='running',updated_at=? WHERE task_key='npc_design_generate'").run(row.registeredAt+1);
-const taskId=store.db.prepare("SELECT task_id FROM workflow_tasks WHERE task_key='npc_design_generate'").get().task_id;
+store.db.prepare("UPDATE workflow_tasks SET status='running',updated_at=? WHERE task_key='npc_design_generate' AND official_request_id=?").run(row.registeredAt+1,row.officialRequestId);
+const taskId=store.db.prepare("SELECT task_id FROM workflow_tasks WHERE task_key='npc_design_generate' AND official_request_id=?").get(row.officialRequestId).task_id;
 const {officialRequestId,projectId,payloadSha256}=row;
 console.log(JSON.stringify({officialRequestId,projectId,payloadSha256,taskId,claimStamp:row.registeredAt+1}));
 store.close();"""
@@ -101,3 +101,25 @@ store.close();"""
         self.assertEqual(store.safe(npc+'/design/original/image.png').read_bytes(),__import__('base64').b64decode(source['base64']))
         self.assertEqual(store.safe('.npc-design-raw/'+claim['officialRequestId'].split('.')[-1]+'/raw.png').read_bytes(),
                          __import__('base64').b64decode(source['base64']))
+
+        # New formal portrait request uses one image-stage claim end to end.
+        portrait_js=js.replace("kind:'original',intent:'이름: 명선", "kind:'portrait',npcId:process.argv[3],source:{id:process.argv[4],sha256:process.argv[5]},intent:'이름: 초상").replace("'npc-design-test'","'npc-portrait-direct'")
+        # Use a separate formal inbox for this second request, retaining the
+        # existing owner and its already-published source in Filex.
+        args=['node','--input-type=module','-e',portrait_js,str(db),str(self.root/'portrait-inbox'),npc,
+              'cutout-'+claim['officialRequestId'].split('.')[-1],cutout['sha256']]
+        portrait_claim=json.loads(subprocess.run(args,cwd=Path(__file__).resolve().parents[1],check=True,capture_output=True).stdout)
+        oid=portrait_claim['officialRequestId']
+        with sqlite3.connect(db) as sql:
+            self.assertEqual(sql.execute('SELECT task_key FROM workflow_tasks WHERE official_request_id=?',(oid,)).fetchall(),[('npc_design_generate',)])
+        self.assertEqual(pds('/read',{'claim':portrait_claim})['source']['sha256'],cutout['sha256'])
+        self.assertEqual(pds('/raw/result',{'claim':portrait_claim}),{'state':'absent'})
+        png=image(93,False)
+        saved=pds('/raw',{'claim':portrait_claim,'artifact':{'image':png}})
+        self.assertEqual(pds('/raw/reconcile',{'claim':portrait_claim}),{'state':'published','resultRef':saved['resultRef']})
+        with sqlite3.connect(db) as sql:
+            sql.execute("UPDATE workflow_tasks SET status='completed',result_ref=?,save_started_at=NULL WHERE task_id=?",
+                        (saved['resultRef'],portrait_claim['taskId']))
+        self.assertEqual(pds('/result',{'officialRequestId':oid}),saved)
+        self.assertEqual(store.safe(saved['resultRef'].removeprefix('binari/npcs/')).read_bytes(),__import__('base64').b64decode(png['base64']))
+        self.assertFalse(store.safe('.npc-design-raw/'+oid.split('.')[-1]).exists())

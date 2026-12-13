@@ -28,7 +28,7 @@ def validate_aggregate(request,request_type):
   def match(pattern,value):return type(value)is str and re.fullmatch(pattern,value) is not None
   kind=request.get('kind');intent=request.get('intent')
   core={'schemaVersion','projectId','kind','intent'}
-  if (schema!='ngs.npc-design-generate' or request.get('projectId')!='binari' or kind not in ('original','variant','portrait') or
+  if (schema!='ngs.npc-design-generate' or request.get('projectId')!='binari' or kind not in ('original','variant','portrait','representative') or
       set(request)!=(core if kind=='original' else core|{'npcId','source'}) or
       type(intent)is not str or not 1<=len(intent)<=2000 or intent.strip()!=intent or
       re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\ud800-\udfff]',intent) or len(intent.encode())>6000):
@@ -37,6 +37,7 @@ def validate_aggregate(request,request_type):
    source=request['source']
    allowed=r'(?:cutout|variant)-[a-f0-9]{64}'
    if kind=='portrait':allowed+=r'|named-portrait/[a-z0-9][a-z0-9_-]{0,47}|portrait/(?:representative|idle|combat)/portrait'
+   elif kind=='representative':allowed=r'named-portrait/design-[a-f0-9]{40}'
    if (not match(r'(?:npc|character)[.][A-Za-z0-9][A-Za-z0-9._-]{0,120}',request['npcId']) or type(source)is not dict or
        set(source)!={'id','sha256'} or not match(allowed,source['id']) or
        not match(r'[a-f0-9]{64}',source['sha256'])):

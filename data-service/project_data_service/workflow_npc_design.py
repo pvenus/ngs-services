@@ -24,6 +24,7 @@ BODY=4*((MAX+2)//3)+128*1024
 OWNER=r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}'
 IMAGE=r'(?:cutout|variant)-[a-f0-9]{64}'
 PORTRAIT=r'named-portrait/[a-z0-9][a-z0-9_-]{0,47}|portrait/(?:representative|idle|combat)/portrait'
+DIRECT_KINDS=('portrait','representative')
 NEW_TITLE={'original':'', 'variant':'변형 이미지','portrait':'포트레이트','representative':'대표 포트레이트 지정'}
 
 def design_input(p):
@@ -73,17 +74,19 @@ class WorkflowNPCDesign(WorkflowCinematic):
         need(canonical(p)==raw and sha256(raw).hexdigest()==r['payload_sha256'])
         tasks=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 3',(oid,)).fetchall()
         by={t['task_key']:t for t in tasks}
-        historical=stage=='result' and set(by)=={TASK}
-        need((len(tasks)==2 and set(by)=={TASK,ALPHA_TASK}) or historical)
+        single=len(tasks)==1 and set(by)=={TASK}
+        staged=len(tasks)==2 and set(by)=={TASK,ALPHA_TASK}
+        direct=inp['kind'] in DIRECT_KINDS
+        need((single or staged) if stage=='result' else (single and stage=='raw') if direct else staged)
         img=by[TASK];alpha=by.get(ALPHA_TASK)
         need(img['task_type']==TYPE and img['worker_type']=='image' and img['task_id']==task_id(oid,TASK) and
              img['depends_on_task_id'] is None and strict_json(img['task_input'].encode())==inp)
-        if not historical:
+        if staged:
             need(alpha['task_type']==ALPHA_TYPE and alpha['worker_type']=='postprocess' and alpha['task_id']==task_id(oid,ALPHA_TASK)
                  and alpha['depends_on_task_id']==img['task_id'] and strict_json(alpha['task_input'].encode())==inp)
             if stage!='raw':
                 need(img['status']=='completed' and img['result_ref']==raw_ref(oid))
-        return r,img if stage=='raw' or historical else alpha,inp
+        return r,img if stage=='raw' or single else alpha,inp
 
     @contextmanager
     def scoped(self,claim,stage):
@@ -114,7 +117,8 @@ class WorkflowNPCDesign(WorkflowCinematic):
                 need(keys(out,('source',)) and (out['source'] is None if b['source'] is None else
                     keys(out['source'],('id','sha256','base64')) and all(out['source'][k]==b['source'][k] for k in ('id','sha256'))))
                 return {'kind':b['kind'],'intent':inp['intent'],'npcId':b['npcId'],**out}
-            expect=raw_ref(b['officialRequestId']) if stage=='raw' else result_ref(b)
+            direct=stage=='raw' and b['kind'] in DIRECT_KINDS
+            expect=raw_ref(b['officialRequestId']) if stage=='raw' and not direct else result_ref(b)
             if op.endswith('/reconcile'):packet['claimStamp']=claim['claimStamp']
             with inspect_save(claim['taskId']):
                 with self.writer_factory() as tx:out=tx.call('POST',RPC+'/'+op,packet,missing=True)
@@ -144,7 +148,7 @@ class WorkflowNPCDesign(WorkflowCinematic):
 
     def verify_publish(self,p,out,stage):
         b=p['binding']
-        expect={'ok':True,'resultRef':raw_ref(b['officialRequestId']) if stage=='raw' else result_ref(b)}
+        expect={'ok':True,'resultRef':raw_ref(b['officialRequestId']) if stage=='raw' and b['kind'] not in DIRECT_KINDS else result_ref(b)}
         need(out==expect)
         return expect
 

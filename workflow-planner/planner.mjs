@@ -153,6 +153,9 @@ const retiredSix=(type,schema)=>type===directionRepairType||type===eightType&&sc
 const retiredSixSql=(type,schema)=>`(${type}=? OR (${type}=? AND ${schema}<>?))`;
 const retiredSixParams=[directionRepairType,eightType,sixRawSchema];
 
+const directNpcPortrait=kind=>kind==='portrait'||kind==='representative';
+const npcDesignPostprocess=(oid,raw)=>({id:'workflow.task.'+sha(canonical([oid,designAlphaTask])),
+ key:designAlphaTask,type:designAlphaType,workerType:'postprocess',dependsOn:raw.id,input:raw.input});
 export function buildPlan(row,{pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true,legacyBackgroundBatch=false,historicalV2vGraph=false,historicalPropAtlas=false,historicalRegenerationOriginal=false,historical=false}={}){
  if(!historical&&retiredSix(row.requestType,row.schemaVersion))throw Error(retiredSixReason);
  if(!historical&&row.requestType===namedPortraitType)throw Error(retiredNamedReason);
@@ -223,10 +226,8 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
  if(row.requestType===designType){
   const {schemaVersion,projectId,...input}=row.payload;
   const id=k=>'workflow.task.'+sha(canonical([row.officialRequestId,k]));
-  return {payload,tasks:[
-   {id:id(designTask),key:designTask,type:designType,workerType:'image',dependsOn:null,input},
-   {id:id(designAlphaTask),key:designAlphaTask,type:designAlphaType,workerType:'postprocess',dependsOn:id(designTask),input},
-  ]};
+  const raw={id:id(designTask),key:designTask,type:designType,workerType:'image',dependsOn:null,input};
+  return {payload,tasks:directNpcPortrait(input.kind)?[raw]:[raw,npcDesignPostprocess(row.officialRequestId,raw)]};
  }
  if(row.requestType===namedPortraitType){
   const official=row.officialRequestId,id=key=>'workflow.task.'+sha(canonical([official,key]));
@@ -890,7 +891,7 @@ export class PlannerStore{
      // Retain readback for jobs whose single-stage publication completed before the split.
      const old=rows.length===1&&exactStoredTask(raw,plan.tasks[0])&&raw.result_ref===ref;
      const staged=rows.length===2&&exactStoredTask(raw,plan.tasks[0])&&raw.result_ref===designRawRef(row.official_request_id)&&
-        exactStoredTask(alpha,plan.tasks[1])&&alpha.result_ref===ref;
+        exactStoredTask(alpha,npcDesignPostprocess(row.official_request_id,plan.tasks[0]))&&alpha.result_ref===ref;
      if(old||staged)
       result.push({official_request_id:row.official_request_id,publication:{family:designType,officialRequestId:row.official_request_id,resultRef:ref}});
      continue;

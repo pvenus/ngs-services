@@ -3308,7 +3308,7 @@
     "candidateCount": 1,
     "modelCalls": 1,
     "dependsOn": [],
-    "description": "Render the original model PNG and persist immutable request-scoped bytes for alpha postprocess.",
+    "description": "Render a model PNG. Publish native portrait bytes directly, or copy the chosen named portrait unchanged. Keep an immutable checkpoint only for original and variant design.",
     "inputs": [
       "kind",
       "intent",
@@ -3353,7 +3353,7 @@
     "dependsOn": [
       "npc.design.generate"
     ],
-    "description": "Remove the background from the exact retained NPC raw PNG and publish canonical NPC design or portrait assets atomically.",
+    "description": "Validate native alpha for original and variant design, trim only the original reference canvas, and publish atomically. Not used by portraits or representative selection.",
     "inputs": [
       "exact predecessor raw PNG"
     ],
@@ -4500,7 +4500,7 @@
     "motion-preset.generate":{"stageIds":["motion-preset.generate"],"eligibleStageIds":["motion-preset.generate"]},
     "file.update":{"stageIds":["file.update"],"eligibleStageIds":["file.update","npc.animation.spritesheet.edit"],"spriteSheetAction":"npc.animation.spritesheet.edit","spriteSheetBatchStages":["npc.animation.spritesheet.frames.position", "npc.animation.spritesheet.frames.reorder", "npc.animation.spritesheet.frames.delete-renumber"]},
     "map.update":{"stageIds":["map.update"],"eligibleStageIds":["map.update"]},
-  "npc.design.generate": {"stageIds":["npc.design.generate","npc.design.remove-background"],"eligibleStageIds":["npc.design.generate","npc.design.remove-background"]},
+  "npc.design.generate": {"stageIds":["npc.design.generate","npc.design.remove-background"],"eligibleStageIds":["npc.design.generate","npc.design.remove-background"],"stageIdsByKind":{"original":["npc.design.generate","npc.design.remove-background"],"variant":["npc.design.generate","npc.design.remove-background"],"portrait":["npc.design.generate"],"representative":["npc.design.generate"]}},
     "cinematic.source.generate": {"stageIds":["cinematic.source.generate"],"eligibleStageIds":["cinematic.source.generate"]},
   "cinematic.source.crop": {"stageIds":["cinematic.source.crop"],"eligibleStageIds":["cinematic.source.crop"]},
   "cinematic.sequence.generate": {"stageIds":["cinematic.sequence.generate"],"eligibleStageIds":["cinematic.sequence.generate"]},

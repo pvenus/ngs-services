@@ -16,6 +16,7 @@ from server import Conflict
 BASE='/v1/workflow/npc-design'
 MAX=8*1024*1024
 MAX_BODY=4*((MAX+2)//3)+128*1024
+DIRECT_KINDS=('portrait','representative')
 
 
 def slug(oid):return oid.rsplit('.',1)[1]
@@ -200,7 +201,7 @@ def call(store,op,p):
     if pub or fence:check(type(claim)is int and 0<claim<2**53)
     if pub:
         a=p['artifact'];check(exact(a,('image','cutout') if b['kind']=='original' else ('image',)))
-        raw=pixels(a['image'],b['kind']!='original');cutout=pixels(a['cutout'],True) if 'cutout' in a else None
+        raw=pixels(a['image'],b['kind']=='variant');cutout=pixels(a['cutout'],True) if 'cutout' in a else None
         hashes={k:v['sha256'] for k,v in a.items()}
     with store.lock():
         store.require_no_migration()
@@ -485,6 +486,15 @@ def staged(store,op,p):
     publishing=op.endswith('/publish');fencing=op.endswith('/reconcile')
     check(op in STAGE_OPS and type(p)is dict and type(p.get('binding'))is dict)
     b=p['binding'];validate(b)
+    if op.startswith('raw/') and b['kind'] in DIRECT_KINDS:
+        mode=op.split('/')[1]
+        if mode=='result':
+            try: out=call(store,'result',p)
+            except FileNotFoundError as err:
+                if str(err)!='NPC_DESIGN_RECEIPT_UNAVAILABLE':raise
+                return {'state':'absent'}
+            return {'state':'published','resultRef':out['resultRef']}
+        return call(store,mode,p)
     keys={'binding'}|({'claimStamp'} if publishing or fencing else set())|({'artifact'} if publishing else set())
     if op=='alpha/publish' and b['kind']=='original':keys.add('profile')
     check(exact(p,keys))

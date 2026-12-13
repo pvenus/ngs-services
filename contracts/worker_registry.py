@@ -197,6 +197,9 @@ def validate_active_registry(registry, *, require_knowledge_management=True):
        action['dependsOn']!=([] if image else ['npc.design.generate']) or
        action.get('requestRequirements',{}).get('schemaVersion',{}).get('const')!='ngs.npc-design-generate' or
        registry['requestTypes'].get('npc.design.generate',{}).get('stageIds')!=['npc.design.generate','npc.design.remove-background'] or
+       registry['requestTypes']['npc.design.generate'].get('stageIdsByKind')!={kind:['npc.design.generate']+
+          (['npc.design.remove-background'] if kind in ('original','variant') else [])
+          for kind in ('original','variant','portrait','representative')} or
        policy.get('kind')!='single-result' or policy.get('count')!=1 or policy.get('selection')!='none' or
        policy.get('apply')!='authorized-mutation'):
     raise ValueError('LAYA_NPC_DESIGN_STAGE_CONTRACT')
