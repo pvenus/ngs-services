@@ -104,7 +104,7 @@ class WorkflowDelete:
             with self.source.store.factory() as tx:
                 if not isinstance(tx,OwnedNPCTransport):return False
                 caps=tx.capabilities()
-                return caps.get('workflowExactNpcFolderDeleteV1') is True and caps.get('workflowAtomicNpcPresetV1') is True
+                return caps.get('workflowExactNpcFolderDeleteV1') is True
 
         @contextmanager
         def authorize(claim):

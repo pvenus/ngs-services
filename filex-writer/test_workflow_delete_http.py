@@ -66,64 +66,9 @@ class Tests(unittest.TestCase):
         except HTTPError as e:r=e
         with r:return r.code,json.load(r)
 
-    def test_exact_http_commit_without_checking_legacy_lease_then_replay(self):
-        fields={k:self.b[k] for k in ('officialRequestId','taskId','projectId','npcId','payloadSha256')}
-        expected={'schemaVersion':'workflow.pds-delete-receipt.v1',**fields,'operation':'npc.delete-folder',
-                  'status':'committed','verified':True,'targetAbsent':True,'receiptId':self.b['taskId']}
-        self.assertEqual(self.post(),(200,expected))
-        self.assertEqual(self.post(),(200,expected))
-        s=self.writer.state('npc.test')
-        self.assertEqual((s['state'],s['leases']),('deleted',{})); self.assertIn('old.lane',s['retiredRequestIds'])
-        self.assertNotIn(self.legacy['leaseToken'],json.dumps(s))
-        self.assertEqual(self.writer.generation('npc.other')['activeLeases'],1)
-        self.assertFalse((self.writer.root/'npc.test').exists())
-        self.assertFalse(self.writer.owner_files('npc.test')); self.assertTrue(self.writer.owner_files('npc.other'))
-        with self.assertRaises(Conflict): self.writer.put_asset('b'*64+'.png',b'x',self.legacy)
-        with self.assertRaises(Conflict): self.writer.admit('npc.test',self.g,'old.late')
-        r=self.writer.receipt(self.b['taskId']); self.assertTrue(r['backupVerified'])
-        self.assertEqual(self.writer.verified_restorable_backup(r['backupId'])[0]['characterId'],'npc.test')
-        # A later generation is not absent just because an old receipt exists.
-        self.writer.prepare_create('npc.test','future',self.writer.snapshot()['sourceVersion'])
-        self.assertEqual(self.post()[0],409)
-
-    def test_invalid_claim_scope_stale_source_or_unconfigured_never_writes(self):
-        self.running=False
-        self.assertEqual(self.post()[0],403)
-        self.running=True
-        self.assertEqual(self.post({'binding':{**self.b,'npcId':'npc.other'},'claim':self.claim})[0],403)
+    def test_retired_replacement_route_never_modifies_existing_files(self):
+        before=self.writer.owner_files('npc.test')
+        self.assertEqual(self.post(),(410,{'error':'NPC_PLANNING_WORKFLOW_RETIRED'}))
+        self.assertEqual(self.writer.owner_files('npc.test'),before)
+        self.assertEqual(self.writer.state('npc.test')['state'],'active')
         self.assertEqual(self.post(headers={'Origin':'http://127.0.0.1'})[0],403)
-        self.b['expectedSourceVersion']='c'*64
-        self.assertEqual(self.post()[0],409)
-        self.b['expectedSourceVersion']=self.writer.snapshot()['sourceVersion']
-        self.b['generationId']='d'*48
-        self.assertEqual(self.post()[0],409)
-        del self.pds.workflow_delete
-        self.assertEqual(self.post()[0],404)
-        self.assertFalse(self.writer.receipt_path(self.b['taskId']).exists())
-        self.assertEqual(self.writer.generation('npc.test')['activeLeases'],1)
-
-    def test_uncertain_backup_never_removes_source_or_fence(self):
-        from unittest.mock import patch
-        with patch.object(self.writer,'stage_owner_backup',side_effect=Conflict('fixture backup failure')):
-            self.assertEqual(self.post()[0],409)
-        self.assertTrue(self.writer.owner_files('npc.test'))
-        self.assertEqual(self.writer.generation('npc.test')['state'],'active')
-        self.assertEqual(self.writer.generation('npc.test')['activeLeases'],1)
-        self.assertFalse(self.writer.receipt_path(self.b['taskId']).exists())
-
-    def test_replay_never_unlinks_unexpected_physical_content(self):
-        self.assertEqual(self.post()[0],200)
-        p=self.writer.root/'npc.test'/'unexpected.bin'
-        p.parent.mkdir()
-        p.write_bytes(b'preserve')
-        self.assertEqual(self.post()[0],409)
-        self.assertEqual(p.read_bytes(),b'preserve')
-
-    def test_writer_auth_default_off_and_legacy_delete_unmodified(self):
-        _,off=self.start(handler(self.writer,self.original_token))
-        self.assertEqual(self.post({},path='/v1/workflow/delete-character',base=self.writer_url)[0],401)
-        self.assertEqual(self.post({},path='/v1/workflow/delete-character',base=off,
-            headers={'Authorization':'Bearer '+self.original_token})[0],404)
-        with self.assertRaises(Conflict):
-            self.writer.prepare_delete('npc.test',self.g,'generic',deletion_scope='canonical-owner-generation.v1')
-        self.assertEqual(self.writer.generation('npc.test')['activeLeases'],1)

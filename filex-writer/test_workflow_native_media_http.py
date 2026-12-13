@@ -7,16 +7,23 @@ import struct
 import subprocess
 import sys
 import unittest
+import tempfile
+import os
 import zlib
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request,urlopen
 
-import test_workflow_idle_direction_portrait_http as portrait
-import test_workflow_plan_idle_http as idle
+import project_data_service.workflow_portrait_representative as portrait
 from project_data_service.workflow_native_media import NativeMedia,PREFIX,SCHEMAS
-from test_workflow_delete_http import digest,encoded
-from test_workflow_portrait_representative_http import png
+from test_workflow_delete_http import Tests as HttpFixture, digest,encoded
+from project_data_service.filex_npc_authority import FilexCurrentNPC
+from project_data_service.filex_npc_store import FilexNPCStore
+from project_data_service.pds_owned_transport import OwnedNPCTransport
+from project_data_service.workflow_delete_claim import PrivatePlannerClaim
+from project_data_service.http_server import Handler as PDSHandler
+from fenced_store import FencedOwnedNPCStore,ScopedNPCStore
+from server import handler
 
 ANIM=PREFIX+'animation';FRAMES=PREFIX+'frames'
 
@@ -29,41 +36,67 @@ def image(w,h,value):
             +chunk(b'IDAT',zlib.compress(raw))+chunk(b'IEND',b''))
 
 
+def png(value):return image(3,2,value)
+
+
 def b64(data):return base64.b64encode(data).decode()
 
 
 class NativeFixture(unittest.TestCase):
-    start=portrait.Tests.start
-    post=portrait.Tests.post
-    plan=portrait.Tests.plan
-    approve=portrait.Tests.approve
-    preset=portrait.Tests.preset
-    publish_plan=portrait.Tests.publish_plan
-    read_plan=portrait.Tests.read_plan
-    read=portrait.Tests.read
-    publish=portrait.Tests.publish
-    artifact=portrait.Tests.artifact
-    prepare_image=portrait.Tests.prepare_image
-    claim_portrait=portrait.Tests.claim_portrait
-    upload=portrait.Tests.upload
-
-    def start_new_writer(self):
-        idle.Tests.start_idle_writer(self,workflow_idle_portrait=True,workflow_direction_portrait=True,workflow_native_media=True,
-                                    workflow_npc_folder_delete=True)
+    # Seed synthetic already-published artifacts; tests must not construct a
+    # new NPC by calling any of the retired planning/preset write routes.
+    start=HttpFixture.start
+    post=HttpFixture.post
+    scoped_seed=False
 
     def setUp(self):
-        portrait.Tests.setUp(self)
-        c,view=self.post({'claim':self.idle},path=portrait.IDLE_PATH+'/read')
-        self.assertEqual(c,200)
-        self.assertEqual(self.upload('idle',self.idle,view,png(100)),(200,{'ok':True}))
-        self.complete(self.idle)
-        self.direction_claim=self.claim_portrait('portrait_e','npc.portrait-direction',self.idle['taskId'],9,'e')
-        c,view=self.post({'claim':self.direction_claim},path=portrait.DIRECTION_PATH+'/read')
-        self.assertEqual(c,200)
-        self.portrait_bytes=png(101)
-        self.assertEqual(self.upload('direction',self.direction_claim,view,self.portrait_bytes),(200,{'ok':True}))
-        p=self.pds.workflow_portrait_representative
-        self.pds.workflow_native_media=NativeMedia(p.source,p.verifier)
+        selected=bool(getattr(self,'picks',None))
+        purpose=('selectedScoped' if selected else 'scoped') if self.scoped_seed else ('selected' if selected else 'legacy')
+        corpus=json.loads(Path(__file__).with_name('npc-legacy-media.test-fixture.json').read_bytes())
+        seed=corpus['fixtures'][purpose]
+        t=tempfile.TemporaryDirectory();self.addCleanup(t.cleanup)
+        root=Path(t.name).resolve();files=root/'files';files.mkdir(mode=0o700)
+        for rel,(sha,mode) in seed['files'].items():
+            entry=Path(rel);self.assertFalse(entry.is_absolute() or '..' in entry.parts)
+            body=base64.b64decode(corpus['objects'][sha],validate=True)
+            self.assertEqual(hashlib.sha256(body).hexdigest(),sha)
+            path=files/entry;path.parent.mkdir(parents=True,exist_ok=True)
+            path.write_bytes(body);path.chmod(mode)
+        self.writer=(ScopedNPCStore if self.scoped_seed else FencedOwnedNPCStore)(files)
+        self.db=root/'workflow.sqlite'
+        self.db.touch(mode=0o600)
+        with sqlite3.connect(self.db) as db:db.executescript(seed['ledger'])
+        info=self.db.stat();planner=PrivatePlannerClaim(str(self.db),info.st_dev,info.st_ino)
+        self.original_token='fixture-only'*4
+        token=root/'writer-token';token.write_text(self.original_token);token.chmod(0o600)
+        writer,url=self.start(handler(self.writer,self.original_token,workflow_delete=True,
+            workflow_portrait=True,workflow_idle_portrait=True,workflow_direction_portrait=True,
+            workflow_native_media=True,workflow_npc_folder_delete=True))
+        config={'schemaVersion':'pds-filex-cas.v1','projectId':'binari','scope':'npc','enabled':True,
+            'endpoint':url,'tokenFile':str(token)}
+        self.pds,self.base=self.start(PDSHandler)
+        source=FilexCurrentNPC(FilexNPCStore(lambda:OwnedNPCTransport(config)))
+        for mode in portrait.VARIANTS:
+            setattr(self.pds,'workflow_portrait_'+mode,portrait.RepresentativePortrait(source,planner,mode=mode))
+        self.pds.workflow_native_media=NativeMedia(source,planner)
+        for key in ('art','c','idle','direction_claim'):
+            setattr(self,key,seed[key])
+        self.portrait_bytes=base64.b64decode(seed['portrait_bytes'])
+
+    def claim_portrait(self,key,kind,parent,stamp,direction=None):
+        task='workflow.task.'+digest([self.c['officialRequestId'],key])
+        body={'npcId':self.c['npcId']}
+        if direction:body['direction']=direction
+        with sqlite3.connect(self.db) as db:
+            db.execute("INSERT INTO workflow_tasks VALUES(?,?,?,?, 'image',?,NULL,?,?,'running')",
+                (task,self.c['officialRequestId'],key,kind,encoded(body).decode(),stamp,parent))
+        return {**self.c,'taskId':task,'claimStamp':stamp}
+
+    def upload(self,mode,claim,view,raw):
+        path,_,schema,*_=portrait.VARIANTS[mode]
+        artifact={'schemaVersion':schema,'taskId':claim['taskId'],'projectId':'binari','npcId':claim['npcId'],
+          'sha256':hashlib.sha256(raw).hexdigest(),'base64':b64(raw)}
+        return self.post({'claim':claim,'basis':view['basis'],'artifact':artifact},path=path)
 
     def complete(self,claim):
         with sqlite3.connect(self.db) as db:
@@ -316,17 +349,6 @@ s.serve_forever()
         self.motion.register({'requestId':rid,'expectedHash':expected,'preset':preset,
                               'assets':{sha(v)+'.mp4':b64(v) for v in clips.values()}})
 
-    def plan(self,*args,**kwargs):
-        super().plan(*args,**kwargs)
-        oid=self.c['officialRequestId']
-        with sqlite3.connect(self.db) as db:
-            payload=json.loads(db.execute('SELECT payload FROM workflow_runs WHERE official_request_id=?',(oid,)).fetchone()[0])
-            payload.pop('includeCombat')
-            payload.update(schemaVersion='ngs.npc-one-stop.selection.v1',motionSelection=self.picks)
-            self.c['payloadSha256']=digest(payload)
-            db.execute('UPDATE workflow_runs SET schema_version=?,payload=?,payload_sha256=? WHERE official_request_id=?',
-                       (payload['schemaVersion'],encoded(payload).decode(),self.c['payloadSha256'],oid))
-
     def selected_media(self,kind,parent,pick,d='e'):
         oid=self.c['officialRequestId']
         key=f"{kind}_motion_{sha(pick['presetId'].encode())[:16]}_{d}"
@@ -458,7 +480,7 @@ s.serve_forever()
         before=self.writer.snapshot()
         owner=self.writer.owner_files(claim['npcId'])
         self.drift_nw(self.picks[-1])
-        self.assertEqual(self.post({'claim':claim},path=DELETE)[0],409)
+        self.assertEqual(self.post({'claim':claim},path=DELETE)[0],410)
         self.assertEqual(self.post({'claim':claim,'target':target},path=STORAGE)[0],409)
         self.assertEqual(self.writer.snapshot(),before)
         self.assertEqual(self.writer.owner_files(claim['npcId']),owner)
@@ -484,13 +506,7 @@ def sha(data):return hashlib.sha256(data).hexdigest()
 
 
 class ScopedStoreNativeTests(NativeFixture):
-    def start_new_writer(self):
-        from fenced_store import ScopedNPCStore
-        root=self.writer.root
-        (root/'meta').mkdir()
-        (root/'metadata.json').replace(root/'meta'/'content.json')
-        self.writer=ScopedNPCStore(root)
-        super().start_new_writer()
+    scoped_seed=True
 
     def test_scoped_store_publishes_through_real_http(self):
         Tests.test_actual_raw_and_corrected_33_frame_route_keeps_original_and_other_files(self)

@@ -56,26 +56,6 @@ class PinnedNpcDelete(NativeFixture):
         self.assertNotIn(owner,self.writer.snapshot()['documents']['metadata.json']['characterOrder'])
         self.assertEqual(self.post(claim,path=PATH),(200,result))
 
-        # Publish a new preset with the same requested NPC ID through the
-        # existing authenticated writer. The old queued intent must not move it.
-        preset=self.pds.workflow_preset
-        snap,marker,_=preset.source._read()
-        next_task='workflow.task.'+'c'*64
-        artifact=copy.deepcopy(self.art);artifact['taskId']=next_task
-        binding={'officialRequestId':'request.official.'+'c'*64,
-                 'taskId':next_task,'projectId':'binari','npcId':owner,'payloadSha256':'c'*64,
-                 'artifactSha256':digest(artifact),'expectedRevision':marker['revision'],
-                 'expectedSourceVersion':snap['sourceVersion'],'predecessorReceiptRef':None}
-        preset._commit(binding,artifact)
-        replacement=self.writer.owner_files(owner)
-        self.assertEqual(json.loads(replacement[owner+'/metadata.json'])['creationBasis']['requestId'],next_task)
-        stale=self.delete_claim('f',owner,creation)
-        self.assertEqual(self.post(stale,path=PATH),(409,{'error':'STORAGE_DELETE_STALE_TARGET'}))
-        self.assertEqual(self.writer.owner_files(owner),replacement)
-        self.assertIn(owner,self.writer.snapshot()['documents']['metadata.json']['characterOrder'])
-
-
-
     def test_historical_folder_move_roundtrips_without_old_roots(self):
         from server import Conflict
 
