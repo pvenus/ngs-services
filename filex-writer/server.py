@@ -337,8 +337,9 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                         try:return self.reply(200,remove_prop_document_folder(store,command))
                         except PinnedDeleteRejected:return self.reply(409,{'error':'PINNED_DELETE_REJECTED_BEFORE_MOVE'})
                     if cinematic and type(target) is dict and target.get('root')=='canonical-files/binari/stories':
-                        from story_store import remove_story_folder
-                        try:return self.reply(200,remove_story_folder(store,command))
+                        from story_store import remove_story_direction,remove_story_folder
+                        remove=remove_story_direction if isinstance(target.get('path'),str) and len(target['path'].split('/'))==3 else remove_story_folder
+                        try:return self.reply(200,remove(store,command))
                         except PinnedDeleteRejected:return self.reply(409,{'error':'PINNED_DELETE_REJECTED_BEFORE_MOVE'})
                     if cinematic and type(target) is dict and target.get('root')=='canonical-files/binari/cinematics/actors':
                         from actor_store import remove_actor_folder

@@ -190,3 +190,16 @@ quarantines the exact `npcs/<npc ID>/design/variants/<variant ID>/` directory.
 The revised design manifest and ownership record commit in the same journal.
 Previously published portraits are independent and remain intact. Replays with
 the same task verify the recovery archive without changing other owner files.
+
+### Story direction image
+
+Use the same standalone `file.delete` request and registered `file_delete` File
+worker, with no model call. Under `canonical-files/binari/stories`, the
+one-directory target is `<story official ID>/directions/<direction official ID>`.
+Pin `expected.officialRequestId` to the direction ID and `expected.sha256` to
+the published PNG digest. The exact path, public manifest, private publication
+receipt, and PNG are checked under the writer lock. Filex moves just that folder
+into the existing private recoverable story versions archive and fences
+republication of the retired direction. The generation request history, story,
+chapter, dialogue, and other directions are unchanged. A repeated execution of
+the same deletion claim returns its prior recovery proof.

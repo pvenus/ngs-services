@@ -18,7 +18,7 @@ import {titleType,titleUpdateRoot,titleMetaPayloadSchema,titleGeneratePayloadSch
 import {fileUpdateType,fileUpdateSchema,mapUpdateRoot,assemblyUpdateRoot,backgroundPlacementRoot,spriteUpdateRoot,spriteTargetPattern} from './file-update-envelope.mjs';
 import {assemblyTypes,assemblyPayloadSchemas,assemblyContentSchema} from './assembly-contract.mjs';
 import {mapTypes,mapPayloadSchemas} from './map-contract.mjs';
-import {fileDeleteType,fileDeleteSchema,propDeleteRoot,npcDeleteRoot,npcAnimationItemDeleteRoot,npcAnimationItemDeletePath,npcPortraitGroupDeleteRoot,npcPortraitGroupDeletePath,npcDesignVariantDeleteRoot,npcDesignVariantDeletePath,backgroundDeleteRoot,cinematicDeleteRoot,mapDeleteRoot,backgroundLayerDeleteRoot,assemblyPropDeleteRoot,assemblyDeleteRoot,actorDeleteRoot,propDocumentDeleteRoot,storyDeleteRoot,characterPlanDeleteRoot,motionPresetDeleteRoot,uiDeleteRoot,titleDeleteRoot,effectDeleteRoot,ttsDeleteRoot,validateFileDelete} from './file-delete-envelope.mjs';
+import {fileDeleteType,fileDeleteSchema,propDeleteRoot,npcDeleteRoot,npcAnimationItemDeleteRoot,npcAnimationItemDeletePath,npcPortraitGroupDeleteRoot,npcPortraitGroupDeletePath,npcDesignVariantDeleteRoot,npcDesignVariantDeletePath,backgroundDeleteRoot,cinematicDeleteRoot,mapDeleteRoot,backgroundLayerDeleteRoot,assemblyPropDeleteRoot,assemblyDeleteRoot,actorDeleteRoot,propDocumentDeleteRoot,storyDeleteRoot,storyDirectionDeletePath,characterPlanDeleteRoot,motionPresetDeleteRoot,uiDeleteRoot,titleDeleteRoot,effectDeleteRoot,ttsDeleteRoot,validateFileDelete} from './file-delete-envelope.mjs';
 /** Same-host, stateless Streamable HTTP MCP. Register, list and track durable requests without executing them. */
 import {cancelTool,basicSchemaVersion,representativeOnlySchemaVersion,legacyOneStopSchemas,selectionSchemas,motionPresetIdPattern as selectedMotionIdPattern,motionSelectionPoses,submitTool,updateStatusTool,workflowStatuses} from './one-stop-envelope.mjs';
 import {conceptCategoryRequestType,conceptCategorySchema,conceptCategoryAddIdPattern,conceptCategoryIdPattern,conceptCategoryGroupIdPattern} from './concept-category-envelope.mjs';
@@ -188,6 +188,12 @@ const actorFileDeletePayload={...mapFileDeletePayload,properties:{...mapFileDele
 const storyFileDeletePayload={...mapFileDeletePayload,properties:{...mapFileDeletePayload.properties,
  target:{...mapFileDeletePayload.properties.target,properties:{...mapFileDeletePayload.properties.target.properties,
  root:{const:storyDeleteRoot}}}}};
+const storyDirectionFileDeletePayload={...storyFileDeletePayload,properties:{...storyFileDeletePayload.properties,
+ target:{...storyFileDeletePayload.properties.target,properties:{root:{const:storyDeleteRoot},kind:{const:'directory'},
+  path:{type:'string',pattern:storyDirectionDeletePath.source}}},
+ expected:{type:'object',properties:{officialRequestId:storyFileDeletePayload.properties.expected.properties.officialRequestId,
+  sha256:{type:'string',pattern:'^[a-f0-9]{64}$'}},required:['officialRequestId','sha256'],additionalProperties:false},
+}};
 const propDocumentFileDeletePayload={...storyFileDeletePayload,properties:{...storyFileDeletePayload.properties,
  target:{...storyFileDeletePayload.properties.target,properties:{...storyFileDeletePayload.properties.target.properties,root:{const:propDocumentDeleteRoot}}}}};
 const characterPlanFileDeletePayload={...mapFileDeletePayload,properties:{...mapFileDeletePayload.properties,
@@ -468,7 +474,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
   if(await deleteReady(mapDeleteRoot))deleteShapes.push(mapFileDeletePayload);
   if(await deleteReady(assemblyDeleteRoot))deleteShapes.push(assemblyFileDeletePayload);
   if(await deleteReady(actorDeleteRoot))deleteShapes.push(actorFileDeletePayload);
-  if(await deleteReady(storyDeleteRoot))deleteShapes.push(storyFileDeletePayload);
+  if(await deleteReady(storyDeleteRoot))deleteShapes.push(storyFileDeletePayload,storyDirectionFileDeletePayload);
   if(await deleteReady(propDocumentDeleteRoot))deleteShapes.push(propDocumentFileDeletePayload);
   if(await deleteReady(characterPlanDeleteRoot))deleteShapes.push(characterPlanFileDeletePayload);
   if(deleteShapes.length)submit=addPropFamily(submit,fileDeleteType,deleteShapes.length===1?deleteShapes[0]:{oneOf:deleteShapes});

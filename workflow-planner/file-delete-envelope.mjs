@@ -17,6 +17,8 @@ export const ttsDeleteRoot='canonical-files/binari/tts';
 export const effectDeleteRoot='canonical-files/binari/effect';
 export const propDocumentDeleteRoot='canonical-files/binari/prop-documents';
 export const storyDeleteRoot='canonical-files/binari/stories';
+export const storyDirectionDeletePath=/^request[.]official[.][a-f0-9]{64}\/directions\/request[.]official[.][a-f0-9]{64}$/u;
+export const validStoryDirectionDeletePath=path=>typeof path==='string'&&path===path.trim()&&storyDirectionDeletePath.test(path)&&path.split('/')[0]!==path.split('/')[2];
 export const characterPlanDeleteRoot='canonical-files/binari/character-plans';
 export const characterPlanDeletePath=path=>typeof path==='string'&&/^request[.]official[.][a-f0-9]{64}\/plans\/request[.]official[.][a-f0-9]{64}$/u.test(path)&&path.split('/')[0]!==path.split('/')[2];
 export const actorDeleteRoot='canonical-files/binari/cinematics/actors';
@@ -88,6 +90,10 @@ export function validateFileDelete(value,projectId){
  if(common&&t.root===cinematicDeleteRoot&&exact(p,['sourceSha256','sequenceId'])&&typeof p.sourceSha256==='string'&&
     p.sourceSha256.length===64&&sha.test(p.sourceSha256)&&cinematicSequenceDeleteTarget(t.path,t.kind,p.sourceSha256,p.sequenceId))
   expected={sequenceId:p.sequenceId,sourceSha256:p.sourceSha256};
+ if(common&&t.root===storyDeleteRoot&&t.kind==='directory'&&validStoryDirectionDeletePath(t.path)&&
+    exact(p,['officialRequestId','sha256'])&&p.officialRequestId===t.path.split('/')[2]&&
+    typeof p.sha256==='string'&&sha.test(p.sha256)&&p.sha256.length===64)
+  expected={officialRequestId:p.officialRequestId,sha256:p.sha256};
  if(common&&t.kind==='directory'&&([mapDeleteRoot,assemblyDeleteRoot,actorDeleteRoot,propDocumentDeleteRoot,storyDeleteRoot].includes(t.root)&&source.test(t.path)||t.root===characterPlanDeleteRoot&&characterPlanDeletePath(t.path)||t.root===backgroundLayerDeleteRoot&&/^background\.layers\.[a-f0-9]{64}$/u.test(t.path)||t.root===assemblyPropDeleteRoot&&/^prop\.assembly\.[a-f0-9]{64}$/u.test(t.path))&&
     exact(p,['revision','officialRequestId'])&&Number.isSafeInteger(p.revision)&&p.revision>=1&&
     typeof p.officialRequestId==='string'&&source.test(p.officialRequestId))

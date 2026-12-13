@@ -1294,7 +1294,8 @@ class CinematicProjectStore(CinematicPlaybackStore):
    direction='storyDirection' in m
    if not background and not direction:self._ensure_unretired_source(s)
    if direction:
-    from story_store import read_story
+    from story_store import read_story,direction_retirement
+    if direction_retirement(self,oid).exists():raise Conflict('story direction retired')
     pin=m['storyDirection']
     chapter=read_story(self,pin['storyId'])
     require(chapter is not None and chapter['revision']==pin['revision'] and chapter.get('design',{}).get('kind')=='chapter' and

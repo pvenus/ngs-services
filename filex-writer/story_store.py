@@ -2,6 +2,7 @@
 import hashlib
 import json
 import os
+import re
 from datetime import datetime, timezone
 import stat
 import time
@@ -122,6 +123,55 @@ def require_no_story_dependents(store,sid):
         if record and record.get('design',{}).get('kind')=='dialogue':continue
         if record and (any(ref['id']==sid for ref in record.get('references',[])) or any((ref or {}).get('id')==sid for key,ref in record.get('design',{}).items() if key in ('story','chapter'))):
             raise PinnedDeleteRejected('story has a published chapter or dialogue')
+
+def direction_retirement(store,oid):
+    return story_path(store,'.direction-deleted',oid+'.json')
+
+def remove_story_direction(store,command):
+    """Archive one published direction without moving its story or other results."""
+    from media_store import source_entry,source_image,CINEMATIC_MAX,wire as media_wire
+    try:
+        need(exact(command,('operationId','target','expected')))
+        target=validate_target(command['target']);pin=command['expected']
+        owner,segment,oid=target['path'].split('/')
+        need(target['root']==STORY_DELETE_ROOT and target['kind']=='directory' and segment=='directions'
+             and owner!=oid and match(owner,OFFICIAL) and match(oid,OFFICIAL)
+             and match(command['operationId'],r'workflow\.task\.[a-f0-9]{64}')
+             and exact(pin,('officialRequestId','sha256')) and pin['officialRequestId']==oid
+             and type(pin['sha256']) is str and re.fullmatch('[a-f0-9]{64}',pin['sha256']))
+    except (KeyError,ValueError,TypeError) as exc:
+        raise PinnedDeleteRejected('story direction delete binding') from exc
+
+    def verify(folder):
+        raw=store._read(folder/'metadata.json',8192)
+        m=source_entry(json.loads(raw))
+        need(media_wire(m)==raw and 'storyDirection' in m and m['storyOwnerId']==owner
+             and m['officialRequestId']==oid and m['sha256']==pin['sha256']
+             and {p.name for p in folder.iterdir()}=={'metadata.json','source.png'}
+             and store._read(store._source_receipt(oid,direction=True),8192)==raw)
+        source_image(store._read(folder/'source.png',CINEMATIC_MAX),m)
+
+    with store.lock():
+        try:
+            marker=direction_retirement(store,oid)
+            frozen=canonical_read(store,marker,4096)
+            need(frozen is None or frozen==command)
+            folder=story_path(store,owner,'directions',oid)
+            exists=folder.exists()
+            if exists:verify(folder)
+            else:need(frozen==command)
+            if frozen is None:store.write(marker,wire(command)+b'\n')
+        except (FileNotFoundError,NotADirectoryError,ValueError) as exc:
+            raise PinnedDeleteRejected('story direction no longer matches') from exc
+        operation={'operationId':command['operationId'],'target':target}
+        version=document_recovery(store,STORY_DELETE_ROOT,story_path,operation,create=exists)
+        need(version is not None)
+        deleter,slot=version
+        result=deleter.remove_locked(operation)
+        need(deleter.verify_recovery_locked(operation,result['recoveryId']))
+        verify(slot/'target')
+        return result
+
 
 def remove_story_folder(store,command):
     try:

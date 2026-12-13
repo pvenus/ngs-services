@@ -1484,3 +1484,22 @@ test('character plan deletion advertises an exact nested single target, never th
  assert.equal((await submit(payload,'valid-plan-delete')).result.structuredContent.status,'registered');
  assert.equal(read(path).length,1);
 });
+
+test('story direction deletion is advertised, booked once and rejects a changed direction pin',async t=>{
+ const {directory,path}=folder(t);
+ const root='canonical-files/binari/stories';
+ const service=createRequestService({directory,fileDeleteReadiness:async r=>r===root});
+ await new Promise(resolve=>service.listen(0,host,resolve));
+ t.after(()=>new Promise(resolve=>service.close(resolve)));
+ const rpc=async(method,params={})=>(await fetch('http://'+host+':'+service.address().port+'/mcp',{
+  method:'POST',headers:{Accept:'application/json, text/event-stream','Content-Type':'application/json'},
+  body:JSON.stringify({jsonrpc:'2.0',id:1,method,params})})).json();
+ const id=n=>'request.official.'+n.repeat(64),target={root,path:id('a')+'/directions/'+id('b'),kind:'directory'};
+ const payload={schemaVersion:'ngs.file-delete.v1',projectId:'binari',target,expected:{officialRequestId:id('b'),sha256:'c'.repeat(64)}};
+ const submit=payload=>rpc('tools/call',{name:'request_submit',arguments:{sourceId:'local',requestType:'file.delete',idempotencyKey:'direction-delete',payload}});
+ assert.match(JSON.stringify(await rpc('tools/list')),/directions/);
+ assert.match(JSON.stringify(await submit({...payload,expected:{...payload.expected,officialRequestId:id('d')}})),/NGS_FILE_DELETE_PAYLOAD_INVALID/);
+ const first=(await submit(payload)).result.structuredContent.officialRequestId;
+ assert.equal((await submit(payload)).result.structuredContent.officialRequestId,first);
+ assert.equal(read(path).length,1);
+});

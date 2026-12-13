@@ -140,3 +140,14 @@ test('NPC design variant file deletion is exact, never the original or fixed cut
  assert.throws(()=>plan({...target,kind:'file'}),/NGS_FILE_DELETE_PAYLOAD_INVALID/);
  assert.throws(()=>plan(target,{sha256:'x'.repeat(64)}),/NGS_FILE_DELETE_PAYLOAD_INVALID/);
 });
+
+test('story direction pin plans exactly one file task without changing its owner',()=>{
+ const id=n=>'request.official.'+n.repeat(64),target={root:'canonical-files/binari/stories',
+  path:id('a')+'/directions/'+id('b'),kind:'directory'};
+ const expected={officialRequestId:id('b'),sha256:'c'.repeat(64)};
+ const projectId='binari',schemaVersion='ngs.file-delete.v1',payload={projectId,schemaVersion,target,expected};
+ const req={officialRequestId:id('e'),projectId,schemaVersion,requestType:'file.delete',registeredAt:1,status:'registered'};
+ assert.deepEqual(buildPlan({...req,payload,payloadSha256:sha(canonical(payload))}).tasks.map(t=>t.input),[{target,expected}]);
+ const bad={...payload,target:{...target,path:id('a')+'/chapters/'+id('b')}};
+ assert.throws(()=>buildPlan({...req,payload:bad,payloadSha256:sha(canonical(bad))}),/NGS_FILE_DELETE_PAYLOAD_INVALID/);
+});

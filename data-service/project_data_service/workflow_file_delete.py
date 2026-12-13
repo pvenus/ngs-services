@@ -203,6 +203,19 @@ def authorize_for(planner,root):
                 )
               ) LIMIT 1""",(plan,)*4).fetchone()
             if active is not None:raise PinnedDeleteRejected('character plan in active use')
+        elif root==STORY_ROOT and re.fullmatch(MAP_ID+'/directions/'+MAP_ID,target['path']):
+            owner,_,direction=target['path'].split('/')
+            need(owner!=direction and target['kind']=='directory' and keys(expected,('officialRequestId','sha256'))
+                 and expected['officialRequestId']==direction and type(expected['sha256']) is str
+                 and re.fullmatch('[a-f0-9]{64}',expected['sha256']))
+            active=db.execute("""SELECT 1 FROM workflow_runs r JOIN workflow_tasks t USING(official_request_id)
+              WHERE r.project_id='binari' AND r.state IN ('awaiting_rs','planned') AND r.reason IS NULL
+              AND ((r.official_request_id=? AND r.request_type='cinematic.source.generate') OR
+                   (r.request_type IN ('cinematic.generate','cinematic.sequence.generate','cinematic.source.crop')
+                    AND json_extract(r.payload,'$.sourceSha256')=?))
+              AND (t.status IN ('pending','running','saving') OR t.status='failed' AND t.retry_count<t.retry_limit)
+              LIMIT 1""",(direction,expected['sha256'])).fetchone()
+            if active is not None:raise PinnedDeleteRejected('story direction in active use')
         elif root in (MAP_ROOT,ASSEMBLY_ROOT,ACTOR_ROOT,STORY_ROOT,PROP_DOCUMENT_ROOT,LAYER_ROOT,PROP_ASSEMBLY_ROOT):
             need(target['kind']=='directory' and re.fullmatch({LAYER_ROOT:LAYER_ID,PROP_ASSEMBLY_ROOT:PROP_ASSEMBLY_ID}.get(root,MAP_ID),target['path']) and
                  keys(expected,('revision','officialRequestId')) and type(expected['revision']) is int and
