@@ -672,7 +672,7 @@ def serve(storage_root: Path, host: str, port: int):
             def prop_delete_ready():
                 with writer('props') as conn:return conn.capabilities().get('workflowPinnedPropFolderDeleteV1') is True
             roots[PROP_ROOT]=storage_provider(planner,lambda:writer('props'),prop_delete_ready)
-        from .workflow_file_delete import BACKGROUND_ROOT,MAP_ROOT,LAYER_ROOT,PROP_ASSEMBLY_ROOT,ASSEMBLY_ROOT,ACTOR_ROOT,STORY_ROOT,PROP_DOCUMENT_ROOT,CHARACTER_PLAN_ROOT,MOTION_ROOT,UI_ROOT,TITLE_ROOT,EFFECT_ROOT,TTS_ROOT,NPC_ANIMATION_ITEM_ROOT,NPC_PORTRAIT_GROUP_ROOT
+        from .workflow_file_delete import BACKGROUND_ROOT,MAP_ROOT,LAYER_ROOT,PROP_ASSEMBLY_ROOT,ASSEMBLY_ROOT,ACTOR_ROOT,STORY_ROOT,PROP_DOCUMENT_ROOT,CHARACTER_PLAN_ROOT,MOTION_ROOT,UI_ROOT,TITLE_ROOT,EFFECT_ROOT,TTS_ROOT,NPC_ANIMATION_ITEM_ROOT,NPC_PORTRAIT_GROUP_ROOT,NPC_DESIGN_VARIANT_ROOT
         if background_delete=='1':
             from .workflow_file_delete import storage_provider
             from .filex_writer_binding import writer
@@ -766,7 +766,14 @@ def serve(storage_root: Path, host: str, port: int):
                 npc_animation_item_delete_ready,root=NPC_ANIMATION_ITEM_ROOT)
             roots[NPC_PORTRAIT_GROUP_ROOT]=storage_provider(planner,lambda:writer('npc'),
                 npc_portrait_group_delete_ready,root=NPC_PORTRAIT_GROUP_ROOT)
-        server.single_target_delete=SingleTargetDelete(roots,planner=planner,dedicated=[k for k in roots if k in (BACKGROUND_ROOT,LAYER_ROOT,PROP_ASSEMBLY_ROOT,MAP_ROOT,ASSEMBLY_ROOT,ACTOR_ROOT,STORY_ROOT,CHARACTER_PLAN_ROOT,MOTION_ROOT,UI_ROOT,TITLE_ROOT,EFFECT_ROOT,TTS_ROOT,NPC_ANIMATION_ITEM_ROOT,NPC_PORTRAIT_GROUP_ROOT,'canonical-files/binari/cinematics')])
+        if motion_delete:
+            from .workflow_file_delete import storage_provider
+            from .filex_writer_binding import writer
+            def npc_design_variant_delete_ready():
+                with writer('npc') as conn:return conn.capabilities().get('workflowPinnedNpcDesignVariantDelete') is True
+            roots[NPC_DESIGN_VARIANT_ROOT]=storage_provider(planner,lambda:writer('npc'),
+                npc_design_variant_delete_ready,root=NPC_DESIGN_VARIANT_ROOT)
+        server.single_target_delete=SingleTargetDelete(roots,planner=planner,dedicated=[k for k in roots if k in (BACKGROUND_ROOT,LAYER_ROOT,PROP_ASSEMBLY_ROOT,MAP_ROOT,ASSEMBLY_ROOT,ACTOR_ROOT,STORY_ROOT,CHARACTER_PLAN_ROOT,MOTION_ROOT,UI_ROOT,TITLE_ROOT,EFFECT_ROOT,TTS_ROOT,NPC_ANIMATION_ITEM_ROOT,NPC_PORTRAIT_GROUP_ROOT,NPC_DESIGN_VARIANT_ROOT,'canonical-files/binari/cinematics')])
     representative_enabled=os.environ.get('PDS_WORKFLOW_PLAN_REPRESENTATIVE','0')
     if representative_enabled not in ('0','1'):raise ValueError('WORKFLOW_REPRESENTATIVE_OPT_IN')
     if representative_enabled=='1':

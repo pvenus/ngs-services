@@ -1,6 +1,6 @@
-import {propDeleteRoot,npcDeleteRoot,backgroundDeleteRoot,cinematicDeleteRoot,mapDeleteRoot,backgroundLayerDeleteRoot,assemblyPropDeleteRoot,assemblyDeleteRoot,actorDeleteRoot,propDocumentDeleteRoot,storyDeleteRoot,characterPlanDeleteRoot,motionPresetDeleteRoot,uiDeleteRoot,titleDeleteRoot,effectDeleteRoot,ttsDeleteRoot,npcAnimationItemDeleteRoot,npcPortraitGroupDeleteRoot} from './file-delete-envelope.mjs';
+import {propDeleteRoot,npcDeleteRoot,backgroundDeleteRoot,cinematicDeleteRoot,mapDeleteRoot,backgroundLayerDeleteRoot,assemblyPropDeleteRoot,assemblyDeleteRoot,actorDeleteRoot,propDocumentDeleteRoot,storyDeleteRoot,characterPlanDeleteRoot,motionPresetDeleteRoot,uiDeleteRoot,titleDeleteRoot,effectDeleteRoot,ttsDeleteRoot,npcAnimationItemDeleteRoot,npcPortraitGroupDeleteRoot,npcDesignVariantDeleteRoot} from './file-delete-envelope.mjs';
 const endpoints=new Map([
- [propDeleteRoot,''],[npcDeleteRoot,'/npc-standalone'],[npcPortraitGroupDeleteRoot,'/npc-portrait-group'],[npcAnimationItemDeleteRoot,'/npc-animation-item'],[backgroundDeleteRoot,'/background'],
+ [propDeleteRoot,''],[npcDeleteRoot,'/npc-standalone'],[npcPortraitGroupDeleteRoot,'/npc-portrait-group'],[npcDesignVariantDeleteRoot,'/npc-design-variant'],[npcAnimationItemDeleteRoot,'/npc-animation-item'],[backgroundDeleteRoot,'/background'],
  [cinematicDeleteRoot,'/cinematic'],[mapDeleteRoot,'/map'],[backgroundLayerDeleteRoot,'/background-layer'],[assemblyPropDeleteRoot,'/assembly-prop'],[assemblyDeleteRoot,'/assembly'],[actorDeleteRoot,'/actor'],[storyDeleteRoot,'/story'],[propDocumentDeleteRoot,''],[characterPlanDeleteRoot,'/character-plan'],
  [motionPresetDeleteRoot,'/motion-preset'],[uiDeleteRoot,'/ui'],[titleDeleteRoot,'/title'],[effectDeleteRoot,'/effect'],[ttsDeleteRoot,'/tts'],
 ]);

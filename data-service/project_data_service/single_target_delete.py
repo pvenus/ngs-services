@@ -13,6 +13,7 @@ PATH='/v1/storage/delete-target'
 NPC_STANDALONE_CAPABILITY=PATH+'/npc-standalone'
 NPC_ANIMATION_ITEM_CAPABILITY=PATH+'/npc-animation-item'
 NPC_PORTRAIT_GROUP_CAPABILITY=PATH+'/npc-portrait-group'
+NPC_DESIGN_VARIANT_CAPABILITY=PATH+'/npc-design-variant'
 BACKGROUND_CAPABILITY=PATH+'/background'
 MAP_CAPABILITY=PATH+'/map'
 LAYER_CAPABILITY=PATH+'/background-layer'
@@ -97,6 +98,7 @@ def serve(handler):
     if not isinstance(svc,SingleTargetDelete):return handler.respond(404,{'error':'STORAGE_DELETE_DISABLED'})
     npc_only=handler.path==NPC_STANDALONE_CAPABILITY and handler.command=='GET'
     npc_animation_item_only=handler.path==NPC_ANIMATION_ITEM_CAPABILITY and handler.command=='GET'
+    npc_design_variant_only=handler.path==NPC_DESIGN_VARIANT_CAPABILITY and handler.command=='GET'
     npc_portrait_group_only=handler.path==NPC_PORTRAIT_GROUP_CAPABILITY and handler.command=='GET'
     background_only=handler.path==BACKGROUND_CAPABILITY and handler.command=='GET'
     layer_only=handler.path==LAYER_CAPABILITY and handler.command=='GET'
@@ -113,7 +115,7 @@ def serve(handler):
     ui_only=handler.path==UI_CAPABILITY and handler.command=='GET'
     title_only=handler.path==TITLE_CAPABILITY and handler.command=='GET'
     inventory=urlsplit(handler.path).path==CINEMATIC_INVENTORY and handler.command=='GET'
-    if (not (npc_only or npc_animation_item_only or npc_portrait_group_only or background_only or layer_only or prop_assembly_only or map_only or actor_only or story_only or character_plan_only or assembly_only or cinematic_only or motion_only or effect_only or tts_only or ui_only or title_only or inventory) and (handler.path!=PATH or handler.command not in ('GET','POST')) or
+    if (not (npc_only or npc_animation_item_only or npc_portrait_group_only or npc_design_variant_only or background_only or layer_only or prop_assembly_only or map_only or actor_only or story_only or character_plan_only or assembly_only or cinematic_only or motion_only or effect_only or tts_only or ui_only or title_only or inventory) and (handler.path!=PATH or handler.command not in ('GET','POST')) or
         handler.server.server_address[0]!='127.0.0.1' or handler.client_address[0]!='127.0.0.1' or
         handler.headers.get_all('Host')!=['127.0.0.1:'+str(handler.server.server_port)] or
         handler.headers.get('Origin') is not None or handler.headers.get('Transfer-Encoding') is not None or
@@ -146,6 +148,10 @@ def serve(handler):
             from .workflow_file_delete import NPC_ANIMATION_ITEM_ROOT
             enabled=NPC_ANIMATION_ITEM_ROOT in svc.roots and svc.roots[NPC_ANIMATION_ITEM_ROOT].ready() is True
             return handler.respond(200,{'enabled':enabled,'schemaVersion':SCHEMA,'roots':[NPC_ANIMATION_ITEM_ROOT] if enabled else []})
+        if npc_design_variant_only:
+            from .workflow_file_delete import NPC_DESIGN_VARIANT_ROOT
+            enabled=NPC_DESIGN_VARIANT_ROOT in svc.roots and svc.roots[NPC_DESIGN_VARIANT_ROOT].ready() is True
+            return handler.respond(200,{'enabled':enabled,'schemaVersion':SCHEMA,'roots':[NPC_DESIGN_VARIANT_ROOT] if enabled else []})
         if npc_portrait_group_only:
             from .workflow_file_delete import NPC_PORTRAIT_GROUP_ROOT
             enabled=NPC_PORTRAIT_GROUP_ROOT in svc.roots and svc.roots[NPC_PORTRAIT_GROUP_ROOT].ready() is True

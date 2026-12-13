@@ -183,6 +183,7 @@ LEGACY_WORKFLOW_PATHS = frozenset((
     '/v1/storage/delete-target/motion-preset',
     '/v1/storage/delete-target/npc-animation-item',
     '/v1/storage/delete-target/npc-portrait-group',
+    '/v1/storage/delete-target/npc-design-variant',
     '/v1/storage/delete-target/npc-standalone',
     '/v1/storage/delete-target/title',
     '/v1/storage/delete-target/ui',

@@ -18,7 +18,7 @@ import {titleType,titleUpdateRoot,titleMetaPayloadSchema,titleGeneratePayloadSch
 import {fileUpdateType,fileUpdateSchema,mapUpdateRoot,assemblyUpdateRoot,backgroundPlacementRoot,spriteUpdateRoot,spriteTargetPattern} from './file-update-envelope.mjs';
 import {assemblyTypes,assemblyPayloadSchemas,assemblyContentSchema} from './assembly-contract.mjs';
 import {mapTypes,mapPayloadSchemas} from './map-contract.mjs';
-import {fileDeleteType,fileDeleteSchema,propDeleteRoot,npcDeleteRoot,npcAnimationItemDeleteRoot,npcAnimationItemDeletePath,npcPortraitGroupDeleteRoot,npcPortraitGroupDeletePath,backgroundDeleteRoot,cinematicDeleteRoot,mapDeleteRoot,backgroundLayerDeleteRoot,assemblyPropDeleteRoot,assemblyDeleteRoot,actorDeleteRoot,propDocumentDeleteRoot,storyDeleteRoot,characterPlanDeleteRoot,motionPresetDeleteRoot,uiDeleteRoot,titleDeleteRoot,effectDeleteRoot,ttsDeleteRoot,validateFileDelete} from './file-delete-envelope.mjs';
+import {fileDeleteType,fileDeleteSchema,propDeleteRoot,npcDeleteRoot,npcAnimationItemDeleteRoot,npcAnimationItemDeletePath,npcPortraitGroupDeleteRoot,npcPortraitGroupDeletePath,npcDesignVariantDeleteRoot,npcDesignVariantDeletePath,backgroundDeleteRoot,cinematicDeleteRoot,mapDeleteRoot,backgroundLayerDeleteRoot,assemblyPropDeleteRoot,assemblyDeleteRoot,actorDeleteRoot,propDocumentDeleteRoot,storyDeleteRoot,characterPlanDeleteRoot,motionPresetDeleteRoot,uiDeleteRoot,titleDeleteRoot,effectDeleteRoot,ttsDeleteRoot,validateFileDelete} from './file-delete-envelope.mjs';
 /** Same-host, stateless Streamable HTTP MCP. Register, list and track durable requests without executing them. */
 import {cancelTool,basicSchemaVersion,representativeOnlySchemaVersion,legacyOneStopSchemas,selectionSchemas,motionPresetIdPattern as selectedMotionIdPattern,motionSelectionPoses,submitTool,updateStatusTool,workflowStatuses} from './one-stop-envelope.mjs';
 import {conceptCategoryRequestType,conceptCategorySchema,conceptCategoryAddIdPattern,conceptCategoryIdPattern,conceptCategoryGroupIdPattern} from './concept-category-envelope.mjs';
@@ -147,6 +147,11 @@ const npcFileDeletePayload={...fileDeletePayload,properties:{...fileDeletePayloa
  expected:{type:'object',properties:{creationTaskId:{type:'string',pattern:'^workflow\\.task\\.[a-f0-9]{64}$',minLength:78,maxLength:78}},
   required:['creationTaskId'],additionalProperties:false},
 }};
+const npcDesignVariantFileDeletePayload={...fileDeletePayload,properties:{...fileDeletePayload.properties,
+ target:{...fileDeletePayload.properties.target,properties:{...fileDeletePayload.properties.target.properties,
+  root:{const:npcDesignVariantDeleteRoot},path:{type:'string',pattern:npcDesignVariantDeletePath.source}}},
+ expected:{type:'object',additionalProperties:false,required:['sha256'],
+  properties:{sha256:{type:'string',pattern:'^[a-f0-9]{64}$',minLength:64,maxLength:64}}}}};
 const npcPortraitGroupFileDeletePayload={...fileDeletePayload,properties:{...fileDeletePayload.properties,
  target:{...fileDeletePayload.properties.target,properties:{...fileDeletePayload.properties.target.properties,
   root:{const:npcPortraitGroupDeleteRoot},path:{type:'string',pattern:npcPortraitGroupDeletePath.source}}},
@@ -475,6 +480,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
   if(await deleteReady(propDeleteRoot))deleteShapes.push(fileDeletePayload);
   if(await deleteReady(npcDeleteRoot))deleteShapes.push(npcFileDeletePayload);
   if(await deleteReady(npcAnimationItemDeleteRoot))deleteShapes.push(npcAnimationItemFileDeletePayload);
+  if(await deleteReady(npcDesignVariantDeleteRoot))deleteShapes.push(npcDesignVariantFileDeletePayload);
   if(await deleteReady(npcPortraitGroupDeleteRoot))deleteShapes.push(npcPortraitGroupFileDeletePayload);
   if(await deleteReady(motionPresetDeleteRoot))deleteShapes.push(motionPresetFileDeletePayload);
   for(const root of [uiDeleteRoot,titleDeleteRoot,effectDeleteRoot,ttsDeleteRoot])if(await deleteReady(root))deleteShapes.push(uiCatalogFileDeletePayload(root));

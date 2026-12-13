@@ -162,7 +162,10 @@ class OwnedNPCStore(NPCStore):
         if receipt is None:
             if tx['requestId'] is not None or tx['removes']:raise Conflict('invalid current-write journal')
         if tx.get('move') is not None:
-            if receipt.get('npcAnimationDeleteBinding'):
+            if receipt.get('npcDesignVariantDeleteBinding'):
+                from npc_design_store import recover_design_variant_move
+                recover_design_variant_move(self,tx)
+            elif receipt.get('npcAnimationDeleteBinding'):
                 from workflow_native_media import recover_named_animation_move
                 recover_named_animation_move(self,tx)
             else:self.recover_owner_folder_move(tx)

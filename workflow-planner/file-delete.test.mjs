@@ -124,3 +124,19 @@ test('published background layer deletion plans exactly one pinned set folder',(
  for(const path of ['meta',target.path+'/source.json',expected.officialRequestId])
   assert.throws(()=>plan({...payload,target:{...target,path}}));
 });
+
+test('NPC design variant file deletion is exact, never the original or fixed cutout',()=>{
+ const root='canonical-files/binari/npcs/design-variants',owner='npc.fixture';
+ const target={root,kind:'directory',path:owner+'/variant-'+'b'.repeat(64)},expected={sha256:'f'.repeat(64)};
+ const schemaVersion='ngs.file-delete.v1',projectId='binari';
+ const plan=(t,b=expected)=>{
+  const payload={schemaVersion,projectId,target:t,expected:b};
+  return buildPlan({officialRequestId:'request.official.'+'e'.repeat(64),requestType:'file.delete',schemaVersion,projectId,
+   payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:7});
+ };
+ assert.deepEqual(plan(target).tasks.map(t=>t.input),[{target,expected}]);
+ for(const path of [owner+'/cutout-'+'a'.repeat(64),owner+'/original','../'+target.path,target.path+'/image.png'])
+  assert.throws(()=>plan({...target,path}),/NGS_FILE_DELETE_PAYLOAD_INVALID/);
+ assert.throws(()=>plan({...target,kind:'file'}),/NGS_FILE_DELETE_PAYLOAD_INVALID/);
+ assert.throws(()=>plan(target,{sha256:'x'.repeat(64)}),/NGS_FILE_DELETE_PAYLOAD_INVALID/);
+});

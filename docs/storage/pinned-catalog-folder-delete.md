@@ -172,3 +172,21 @@ Markdown snapshot to history.
   authorized maintenance step. It validates the exact move receipts and tree
   before consolidating them, keeps original inode/recovery identity, and
   refuses unknown archive contents. It never restores a deleted document.
+
+## NPC design variations
+
+The existing `file.delete` / `file_delete` workflow accepts one relative variant
+under the logical root `canonical-files/binari/npcs/design-variants`.
+Use `<npc ID>/variant-<64 hex>` and pin the selected image with
+`expected: {sha256}`. Original and `cutout-<64 hex>` identifiers are not
+deletion targets. Request and the file resident use the dedicated PDS readiness
+route `GET /v1/storage/delete-target/npc-design-variant`; this delegates to the
+existing NPC Filex scope and its `workflowPinnedNpcDesignVariantDelete` capability.
+
+PDS checks the official claim and rejects queued or in-flight derivations using
+the exact selected revision. Under the owner storage journal, Filex verifies
+the manifest, rejects variants that are the parent of an existing variant, and
+quarantines the exact `npcs/<npc ID>/design/variants/<variant ID>/` directory.
+The revised design manifest and ownership record commit in the same journal.
+Previously published portraits are independent and remain intact. Replays with
+the same task verify the recovery archive without changing other owner files.

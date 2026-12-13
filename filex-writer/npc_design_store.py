@@ -281,3 +281,109 @@ def migrate_legacy(store,p):
                 store.commit_owned(None,None,{**media,prefix+'design/metadata.json':encoded(package),
                                              prefix+'.owned-assets.json':encoded(expected)})
         return {'ok':True,'applied':p['apply'],'entries':result}
+
+
+VARIANT_DELETE_ROOT='canonical-files/binari/npcs/design-variants'
+VARIANT_DELETE_PATH=NPC+r'/variant-[a-f0-9]{64}'
+TASK=r'workflow\.task\.[a-f0-9]{64}'
+
+
+def _variant_move(operation,owner,variant):
+    return {'operationId':operation,'target':{'root':VARIANT_DELETE_ROOT,
+            'path':owner+'/'+slot(variant).removesuffix('/image.png'),'kind':'directory'}}
+
+
+def _variant_archive(store,stamp):
+    from single_target_delete import SingleTargetDelete
+    return SingleTargetDelete(store,VARIANT_DELETE_ROOT,archive='.versions',slot=stamp)
+
+
+def _variant_folder_matches(folder,wanted):
+    import os,stat
+    try:
+        fd=os.open(folder,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+        try:
+            if os.listdir(fd)!=['image.png']:return False
+            with os.fdopen(os.open('image.png',os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=fd),'rb') as f:
+                info=os.fstat(f.fileno())
+                return (stat.S_ISREG(info.st_mode) and info.st_nlink==1 and info.st_dev==os.fstat(fd).st_dev
+                        and 0<info.st_size<=MAX and sha256(f.read(MAX+1)).hexdigest()==wanted)
+        finally:os.close(fd)
+    except OSError:return False
+
+
+def recover_design_variant_move(store,tx):
+    """Recover an interrupted exact directory move before publishing revised owner documents."""
+    receipt=tx['receipt'];where=receipt.get('npcDesignVariantDeleteTarget')
+    task=receipt.get('requestId');wanted=receipt.get('npcDesignVariantArchiveSha256')
+    if (not match(where,VARIANT_DELETE_PATH) or not match(task,TASK) or not match(wanted,SHA) or
+        tx['requestId']!=task or tx['removes'] or tx['move']!=_variant_move(task,*where.split('/'))):
+        raise Conflict('NPC_DESIGN_VARIANT_DELETE_JOURNAL_BINDING')
+    source=store.safe(tx['move']['target']['path'])
+    if source.exists() and not _variant_folder_matches(source,wanted):
+        raise Conflict('NPC_DESIGN_VARIANT_DELETE_BYTES_CHANGED')
+    stamp=receipt['npcDesignVariantArchiveVersion']
+    actual=_variant_archive(store,stamp).remove_locked(tx['move'])
+    if actual!=receipt['result'] or not _variant_folder_matches(store.archive_version_dir(stamp)/'target',wanted):
+        raise Conflict('NPC_DESIGN_VARIANT_DELETE_ARCHIVE_CHANGED')
+
+
+def remove_design_variant(store,command):
+    from single_target_delete import PinnedDeleteRejected
+    check(exact(command,('operationId','target','expected')))
+    target=command['target'];expected=command['expected'];task=command['operationId']
+    check(exact(target,('root','path','kind')) and target['root']==VARIANT_DELETE_ROOT and target['kind']=='directory'
+          and match(target['path'],VARIANT_DELETE_PATH) and exact(expected,('sha256',)) and match(expected['sha256'],SHA)
+          and match(task,TASK))
+    owner,variant=target['path'].split('/');prefix=owner+'/';relative=slot(variant)
+    binding=digest(command);move=_variant_move(task,owner,variant);wanted=expected['sha256']
+    marker=prefix+'design/metadata.json'
+    with store.lock():
+        store.require_no_migration()
+        try:state=store.state(owner)
+        except FileNotFoundError as exc:raise PinnedDeleteRejected('NPC_DESIGN_VARIANT_OWNER_MISSING') from exc
+        store.require_no_cleanup(state)
+        docs=store.documents_unlocked(owner)
+        if (state.get('npcId')!=owner or state.get('state')!='active' or owner not in docs['metadata.json']['characterOrder']
+            or docs.get(prefix+'metadata.json',{}).get('id')!=owner or marker not in docs):
+            raise PinnedDeleteRejected('NPC_DESIGN_VARIANT_OWNER_CHANGED')
+        package=docs[marker];rows=design_manifest(owner,package)
+        directory=store.safe(move['target']['path'])
+        prior=store.receipt_path(task)
+        if prior.exists():
+            receipt=json.loads(prior.read_bytes())
+            if (receipt.get('npcDesignVariantDeleteBinding')!=binding or receipt.get('generationId')!=state['generationId']
+                or receipt.get('npcDesignVariantArchiveSha256')!=wanted or any(row['id']==variant for row in rows)
+                or directory.exists()):
+                raise PinnedDeleteRejected('NPC_DESIGN_VARIANT_DELETE_REPLAY_CHANGED')
+            stamp=receipt['npcDesignVariantArchiveVersion']
+            _variant_archive(store,stamp).verify_recovery_locked(move,receipt['result']['recoveryId'])
+            if not _variant_folder_matches(store.archive_version_dir(stamp)/'target',wanted):
+                raise Conflict('NPC_DESIGN_VARIANT_DELETE_ARCHIVE_CHANGED')
+            return receipt['result']
+        selected=next((row for row in rows if row['id']==variant),None)
+        if not selected or selected['sha256']!=wanted or selected.get('locked'):
+            raise PinnedDeleteRejected('NPC_DESIGN_VARIANT_DELETE_SOURCE_CHANGED')
+        if any(row['source']['id']==variant for row in package['variants']):
+            raise PinnedDeleteRejected('NPC_DESIGN_VARIANT_DELETE_USED_BY_VARIANT')
+        before={path.removeprefix(prefix):body for path,body in docs.items() if path.startswith(prefix)}
+        current=plan(owner,before)
+        if store.manifests().get(owner)!=current:raise Conflict('NPC_DESIGN_VARIANT_DELETE_OWNER_MANIFEST')
+        if current['slots'].get(relative)!={'assetId':wanted+'.png','sha256':wanted}:
+            raise PinnedDeleteRejected('NPC_DESIGN_VARIANT_DELETE_SLOT_CHANGED')
+        updated={**package,'variants':[row for row in package['variants'] if row['id']!=variant]}
+        design_manifest(owner,updated)
+        next_plan=plan(owner,{**before,'design/metadata.json':updated})
+        if (next_plan['slots']!={k:v for k,v in current['slots'].items() if k!=relative} or
+            next_plan['nonSlotReferences']!=current['nonSlotReferences']):
+            raise Conflict('NPC_DESIGN_VARIANT_DELETE_SLOT_SCOPE')
+        if not _variant_folder_matches(directory,wanted):
+            raise PinnedDeleteRejected('NPC_DESIGN_VARIANT_DELETE_BYTES_CHANGED')
+        stamp=store.reserve_archive_version()
+        result={'ok':True,'operationId':task,'targetAbsent':True,
+                'recoveryId':sha256(json.dumps([VARIANT_DELETE_ROOT,task],separators=(',',':')).encode()).hexdigest()}
+        receipt={'requestId':task,'generationId':state['generationId'],'npcDesignVariantDeleteBinding':binding,
+                 'npcDesignVariantDeleteTarget':target['path'],'npcDesignVariantArchiveVersion':stamp,
+                 'npcDesignVariantArchiveSha256':wanted,'result':result}
+        store.commit_owned(task,receipt,{marker:encoded(updated),prefix+'.owned-assets.json':encoded(next_plan)},move=move)
+        return result

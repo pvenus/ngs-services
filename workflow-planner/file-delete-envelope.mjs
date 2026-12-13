@@ -4,6 +4,9 @@ export const propDeleteRoot='canonical-files/binari/props';
 export const npcAnimationItemDeleteRoot='canonical-files/binari/npcs/animation-items';
 export const npcAnimationItemDeletePath=/^(?:npc|character|entity|enemy)\.[a-z0-9._-]{2,80}\/(?:animation|request\.official)\.[a-f0-9]{64}$/u;
 export const validNpcAnimationItemDeletePath=value=>typeof value==='string'&&npcAnimationItemDeletePath.test(value);
+export const npcDesignVariantDeleteRoot='canonical-files/binari/npcs/design-variants';
+export const npcDesignVariantDeletePath=/^(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}\/variant-[a-f0-9]{64}$/u;
+export const validNpcDesignVariantDeletePath=path=>typeof path==='string'&&path===path.trim()&&npcDesignVariantDeletePath.test(path);
 export const npcPortraitGroupDeleteRoot='canonical-files/binari/npcs/portrait-groups';
 export const validNpcPortraitGroupDeletePath=path=>typeof path==='string'&&path===path.trim()&&/^(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}\/(?:standard-(?:idle|combat)|named-(?!(?:representative|con|prn|aux|nul|com[1-9]|lpt[1-9])$)[a-z0-9][a-z0-9_-]{0,47})$/u.test(path);
 export const npcDeleteRoot='canonical-files/binari/npcs';
@@ -57,6 +60,9 @@ export function validateFileDelete(value,projectId){
     typeof p.sha256==='string'&&p.sha256.length===64&&sha.test(p.sha256))
   expected={officialRequestId:p.officialRequestId,sha256:p.sha256};
 
+ if(common&&t.kind==='directory'&&t.root===npcDesignVariantDeleteRoot&&validNpcDesignVariantDeletePath(t.path)&&
+    exact(p,['sha256'])&&typeof p.sha256==='string'&&p.sha256.length===64&&sha.test(p.sha256))
+  expected={sha256:p.sha256};
  if(common&&t.kind==='directory'&&t.root===npcPortraitGroupDeleteRoot&&validNpcPortraitGroupDeletePath(t.path)&&
     exact(p,['sourceSha256'])&&typeof p.sourceSha256==='string'&&p.sourceSha256.length===64&&sha.test(p.sourceSha256))
   expected={sourceSha256:p.sourceSha256};
