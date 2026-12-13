@@ -43,7 +43,7 @@ const version='2025-06-18';
 const maxBody=96*1024,maxAttachmentBody=maxFbxBytes*4/3+8192;
 const known={
  [cinematicInvalid]:400,[cinematicUnavailable]:503,[cinematicSourceMissing]:404,[cinematicLegacyRetired]:422,[cinematicPlaybackStale]:409,
- [retiredNpcPlanningReason]:410,[propGenerateInvalid]:400,[propGenerateUnavailable]:503,[propGenerateMotionUnavailable]:503,[propMutationUnavailable]:503,[propRegenerateRetired]:422,
+ [retiredNpcPlanningReason]:410,NGS_NPC_PORTRAIT_DIRECTION_REPAIR_RETIRED:410,NPC_DESIGN_REFERENCE_REQUIRED:410,NGS_NPC_DESIGN_INVALID:400,[propGenerateInvalid]:400,[propGenerateUnavailable]:503,[propGenerateMotionUnavailable]:503,[propMutationUnavailable]:503,[propRegenerateRetired]:422,
  NGS_FILE_UPDATE_PAYLOAD_INVALID:400,NGS_FILE_DELETE_PAYLOAD_INVALID:400,NGS_FILE_DELETE_UNAVAILABLE:503,NGS_MAP_PAYLOAD_INVALID:400,NGS_ASSEMBLY_PAYLOAD_INVALID:400,NGS_ACTOR_PAYLOAD_INVALID:400,NGS_STORY_PAYLOAD_INVALID:400,NGS_TITLE_PAYLOAD_INVALID:400,
  [propImageInvalid]:400,[propImageUnavailable]:503,
  [layerInvalid]:400,[layerUnavailable]:503,[layerChildUnauthorized]:409,
@@ -511,9 +511,6 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
   if((site||params.name===submitTool)&&args?.requestType===propRegenerateType)throw Error(propRegenerateRetired);
   if(npcScaleTypes.includes(args?.requestType))throw Error('NGS_NPC_ANIMATION_SCALE_RETIRED');
   if(!site&&params.name===submitTool&&args?.requestType===eightType&&args.payload?.schemaVersion!==sixRawSchema)
-   throw Error('NGS_NPC_PORTRAIT_SIX_WAY_REQUIRED');
-  if(!site&&params.name===submitTool&&args?.requestType===directionRepairType&&
-     ['e','w'].includes(args.payload?.target?.direction))
    throw Error('NGS_NPC_PORTRAIT_SIX_WAY_REQUIRED');
   if(!site&&params.name===submitTool&&args?.requestType===npcAnimationGenerateType&&args.payload?.schemaVersion!==npcAnimationFinalSchema)
    throw Error('NGS_NPC_ANIMATION_GENERATE_VERSION_RETIRED');
