@@ -5,7 +5,7 @@ import plistlib
 from tempfile import TemporaryDirectory
 import unittest
 
-from filex_unified_runtime import (NAME, PROJECT, VOLUMES, CutoverFailure, compose,
+from filex_unified_runtime import (NAME, PROJECT, VOLUMES, CutoverFailure, ManagedHost, compose,
                                    cutover, guard_mounts, registry, render_pds, loaded_backend_selector,
                                    prove_backend_predecessor)
 from prepare_ngs_release import Refused, digest, json_bytes
@@ -67,6 +67,36 @@ class Fake:
 
 
 class UnifiedFilex(unittest.TestCase):
+    def test_backend_health_proves_current_npc_writer_and_pinned_delete(self):
+        pin='1'*64
+        design='/v1/npcs/ownership/workflow-design/readiness'
+        delete='/v1/storage/delete-target/npc-design-variant'
+        prop='/v1/props/ownership/workflow-package'
+        body={'/health':{'filexWriterScopesSha256':pin},
+              design:{'enabled':True,'schemaVersion':'workflow.npc-design-write'},
+              delete:{'enabled':True,'schemaVersion':'workflow.single-target-delete.v1',
+                      'roots':['canonical-files/binari/npcs/design-variants']},
+              prop:{'enabled':True}}
+        class Launch:
+            def wait_healthy(self,target,started,pid):self.waited=pid
+            def get(self,port,path):
+                assert port==8030
+                return json_bytes(body[path])
+        host=object.__new__(ManagedHost)
+        host.launch=Launch()
+        host.prove_backend({'pdsSha256':pin},{'pid':123})
+        self.assertEqual(host.launch.waited,123)
+        for key,value in [
+            ('/health',{'filexWriterScopesSha256':'2'*64}),
+            (design,{'enabled':True,'schemaVersion':'wrong'}),
+            (delete,{**body[delete],'roots':['canonical-files/binari/npcs']}),
+            (prop,{'enabled':False}),
+        ]:
+            old=body[key];body[key]=value
+            with self.subTest(key=key),self.assertRaisesRegex((Refused,ValueError),'FILEX_PDS_WRITER_PROOF'):
+                host.prove_backend({'pdsSha256':pin},{'pid':123})
+            body[key]=old
+
     def test_generated_scopes_and_four_readonly_existing_tokens(self):
         o=compose(IMAGE,REGISTRY)
         self.assertEqual(set(o['services']),{NAME})

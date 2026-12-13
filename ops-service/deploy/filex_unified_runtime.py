@@ -562,9 +562,16 @@ print('scopes-ok')
         health=json_load(self.launch.get(8030,'/health'))
         need(health.get('filexWriterScopesSha256')==plan['pdsSha256'],
              'FILEX_PDS_WRITER_PROOF')
-        # Same PDS workflow surfaces relied on by production read/claim.
-        for endpoint in ('/v1/npcs/ownership/workflow-preset','/v1/props/ownership/workflow-package'):
-            need(json_load(self.launch.get(8030,endpoint)).get('enabled') is True,'FILEX_PDS_WRITER_PROOF')
+        # Prove the current NPC workflow, not the retired preset writer.
+        design=json_load(self.launch.get(8030,'/v1/npcs/ownership/workflow-design/readiness'))
+        need(design=={'enabled':True,'schemaVersion':'workflow.npc-design-write'},
+             'FILEX_PDS_WRITER_PROOF')
+        delete=json_load(self.launch.get(8030,'/v1/storage/delete-target/npc-design-variant'))
+        need(delete=={'enabled':True,'schemaVersion':'workflow.single-target-delete.v1',
+                      'roots':['canonical-files/binari/npcs/design-variants']},
+             'FILEX_PDS_WRITER_PROOF')
+        prop=json_load(self.launch.get(8030,'/v1/props/ownership/workflow-package'))
+        need(prop.get('enabled') is True,'FILEX_PDS_WRITER_PROOF')
 
     def commit(self, plan, prior, now):
         from prepare_ngs_release import atomic_write
