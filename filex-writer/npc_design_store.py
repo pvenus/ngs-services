@@ -65,6 +65,66 @@ def pixels(a,cutout=False):
         raise ValueError('NPC_DESIGN_PNG') from exc
     raise ValueError('NPC_DESIGN_CUTOUT_ALPHA')
 
+def _rgba_rows(data):
+    w, h, depth, color, _, scan = _png(data, with_scanlines=True)
+    check(depth == 8 and color == 6 and w <= 4096 and h <= 4096 and w*h <= 8388608)
+    stride = w*4
+    prev = bytes(stride)
+    for y in range(h):
+        offset = (stride+1)*y
+        f = scan[offset]
+        row = bytearray(scan[offset+1:offset+1+stride])
+        if f:
+            for x in range(stride):
+                a = row[x-4] if x >= 4 else 0
+                b = prev[x]
+                c = prev[x-4] if x >= 4 else 0
+                if f == 1:
+                    v = a
+                elif f == 2:
+                    v = b
+                elif f == 3:
+                    v = (a+b)//2
+                else:
+                    p = a+b-c
+                    da, db, dc = abs(p-a), abs(p-b), abs(p-c)
+                    v = a if da <= db and da <= dc else b if db <= dc else c
+                row[x] = (row[x]+v)&255
+        prev = bytes(row)
+        yield prev
+
+
+def _verify_original_frame(raw, framed, original_dimensions, output_dimensions):
+    """Allow previously rendered matte inputs to close at their original size."""
+    if raw[25] != 6:
+        check(output_dimensions == original_dimensions)
+        return
+    w, h = original_dimensions
+    rows = list(_rgba_rows(raw))
+    left, top, right, bottom, clear = w, h, 0, 0, False
+    for y, row in enumerate(rows):
+        alpha = row[3::4]
+        clear |= 0 in alpha
+        visible = alpha.strip(b'\x00')
+        if visible:
+            lx = len(alpha)-len(alpha.lstrip(b'\x00'))
+            rx = len(alpha.rstrip(b'\x00'))
+            left, right = min(left,lx), max(right,rx)
+            top, bottom = min(top,y), y+1
+    if not clear:
+        check(output_dimensions == original_dimensions)
+        return
+    check(right > left and bottom > top)
+    ww, hh = right-left, bottom-top
+    mx, my = (ww+17)//18, (hh+17)//18
+    check(output_dimensions == (ww+2*mx,hh+2*my))
+    blank = bytes((ww+2*mx)*4)
+    side = bytes(mx*4)
+    for y, row in enumerate(_rgba_rows(framed)):
+        expected = blank if y < my or y >= my+hh else side + rows[top+y-my][left*4:right*4] + side
+        check(row == expected)
+
+
 def legacy_design(store,npc,meta):
     row=meta.get('portraitSets',{}).get('representative',{})
     aid=row.get('portraitAssetId');rid=row.get('requestId')
@@ -191,7 +251,7 @@ def call(store,op,p):
                    'retiredRequestIds':[],'previousGenerationId':None}
             writes[store.state_path(npc)]=encoded(state)
             root={**root,'characterOrder':[*root['characterOrder'],npc],'generationEpoch':rid}
-            locked={'id':'cutout-'+slug(oid),'sha256':hashes['cutout'],'name':'배경 제거','locked':True,
+            locked={'id':'cutout-'+slug(oid),'sha256':hashes['cutout'],'name':'투명 기준본','locked':True,
                     'source':{'id':'original','sha256':hashes['image']}}
             package={'npcId':npc,'original':row,'variants':[locked]}
             media={prefix+slot('original'):raw,prefix+slot(locked['id']):cutout}
@@ -464,7 +524,12 @@ def staged(store,op,p):
         if op=='alpha/reconcile':return call(store,'reconcile',p)
         image=p['artifact']['image']
         cutout=pixels(image,True)
-        check(struct.unpack_from('>II',cutout,16)==(receipt['width'],receipt['height']))
+        source_size=(receipt['width'],receipt['height'])
+        output_size=struct.unpack_from('>II',cutout,16)
+        if b['kind']=='original':
+            _verify_original_frame(raw,cutout,source_size,output_size)
+        else:
+            check(output_size==source_size)
         artifacts={'image':image}
         if b['kind']=='original':artifacts={'image':{'sha256':receipt['sha256'],'base64':b64encode(raw).decode('ascii')},'cutout':image}
         return call(store,'publish',{**p,'artifact':artifacts})

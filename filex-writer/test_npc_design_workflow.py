@@ -7,7 +7,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from fenced_store import ScopedNPCStore
-from npc_design_store import call, migrate_legacy, portrait_key
+from npc_design_store import call, migrate_legacy, portrait_key, staged
 from npc_store import digest,encoded
 from ownership_plan import plan
 from project_data_service.workflow_npc_design import binding,profile
@@ -40,6 +40,37 @@ class DesignTest(unittest.TestCase):
         p={'binding':b,'artifact':artifact,'claimStamp':stamp}
         if b['kind']=='original':p['profile']=profile(b)
         return call(self.store,'publish',p)
+
+    def test_framed_reference_commits_exact_subject_with_five_percent_while_raw_is_unchanged(self):
+        def art(width,height,x,y,color):
+            def chunk(tag,data):
+                return struct.pack('>I',len(data))+tag+data+struct.pack('>I',zlib.crc32(tag+data))
+            rows=[]
+            for yy in range(height):
+                row=bytearray(width*4)
+                if y<=yy<y+54:
+                    row[x*4:(x+72)*4]=bytes((color,25,49,255))*72
+                rows.append(b'\0'+row)
+            data=b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',width,height,8,6,0,0,0))+chunk(
+                b'IDAT',zlib.compress(b''.join(rows)))+chunk(b'IEND',b'')
+            from hashlib import sha256
+            return {'sha256':sha256(data).hexdigest(),'base64':base64.b64encode(data).decode()}
+        source=art(110,95,25,12,95)
+        framed=art(80,60,4,3,95)
+        binding=self.first
+        staged(self.store,'raw/publish',{'binding':binding,'artifact':{'image':source},'claimStamp':3})
+        packet={'binding':binding,'claimStamp':4,'profile':profile(binding)}
+        for wrong in (art(80,60,4,3,96),art(80,60,3,3,95),art(82,60,5,3,95)):
+            with self.assertRaises(ValueError):
+                staged(self.store,'alpha/publish',{**packet,'artifact':{'image':wrong}})
+        staged(self.store,'alpha/publish',{**packet,'artifact':{'image':framed}})
+        docs=self.store.documents_unlocked()[self.npc+'/design/metadata.json']
+        self.assertEqual(docs['original']['sha256'],source['sha256'])
+        locked=docs['variants'][0]
+        self.assertEqual(locked['sha256'],framed['sha256'])
+        self.assertTrue(locked['locked'])
+        self.assertEqual(self.store.safe(self.npc+'/design/original/image.png').read_bytes(),base64.b64decode(source['base64']))
+        self.assertEqual(self.store.safe(self.npc+'/design/variants/'+locked['id']+'/image.png').read_bytes(),base64.b64decode(framed['base64']))
 
     def test_original_variant_portrait_replay_and_readback(self):
         self.assertEqual(call(self.store,'read',{'binding':self.first}),{'source':None})
