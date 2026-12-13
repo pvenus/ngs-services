@@ -67,11 +67,22 @@ class WorkflowDelete:
             if creation_task is not None:
                 from .filex_cas_transport import PinnedDeleteRejected
                 origin=tx.receipt(creation_task) or {}
-                binding=origin.get('workflowPresetBinding',{})
+                preset=origin.get('workflowPresetBinding')
+                design=origin.get('npcDesignBinding')
                 expected_generation=origin.get('generationId')
+                # Both sources are committed Filex receipts. Do not trust an NPC ID
+                # supplied outside the original binding, or treat later edits as creation.
+                preset_valid=(type(preset) is dict and preset.get('taskId')==creation_task
+                    and preset.get('npcId')==identity['npcId'] and preset.get('projectId')=='binari'
+                    and origin.get('workflowPresetBindingHash')==digest(preset))
+                oid=design.get('officialRequestId') if type(design) is dict else None
+                design_valid=(type(oid) is str and re.fullmatch(r'request\.official\.[a-f0-9]{64}',oid)
+                    and set(design)=={'officialRequestId','taskId','kind','npcId','source','name'}
+                    and design.get('kind')=='original' and design.get('source') is None
+                    and design.get('taskId')==creation_task=='workflow.task.'+digest([oid,'npc_design_generate'])
+                    and design.get('npcId')==identity['npcId']=='npc.design-'+oid.rsplit('.',1)[1])
                 if (origin.get('status')!='committed' or origin.get('requestId')!=creation_task
-                    or type(binding) is not dict or binding.get('taskId')!=creation_task or binding.get('npcId')!=identity['npcId']
-                    or binding.get('projectId')!='binari' or origin.get('workflowPresetBindingHash')!=digest(binding)
+                    or not (preset_valid or design_valid) or (preset is not None and design is not None)
                     or type(expected_generation) is not str or not re.fullmatch(r'[a-f0-9]{48}',expected_generation)):
                     raise PinnedDeleteRejected('unknown NPC publication')
             prior=tx.receipt(identity['taskId'])

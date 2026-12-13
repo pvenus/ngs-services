@@ -56,6 +56,34 @@ class PinnedNpcDelete(NativeFixture):
         self.assertNotIn(owner,self.writer.snapshot()['documents']['metadata.json']['characterOrder'])
         self.assertEqual(self.post(claim,path=PATH),(200,result))
 
+    def test_direct_npc_requires_its_own_creation_receipt_then_removes_exact_folder(self):
+        from npc_design_store import call
+        from project_data_service.workflow_npc_design import profile
+        from test_npc_design_workflow import bind,image
+
+        self.configure()
+        original=bind('d',{'kind':'original','intent':'이름: Direct original'})
+        owner=original['npcId']
+        call(self.writer,'publish',{'binding':original,'profile':profile(original),
+                    'artifact':{'image':image(100,False),'cutout':image(100)},'claimStamp':25})
+        before=self.writer.owner_files(owner)
+        self.assertIn(owner+'/design/original/image.png',before)
+        original_receipt=self.writer.receipt(original['taskId'])
+        self.assertNotIn('workflowPresetBinding',original_receipt)
+        self.assertEqual(original_receipt['npcDesignBinding'],original)
+        neighbor=self.c['npcId']
+        other_files=self.writer.owner_files(neighbor)
+        wrong=self.delete_claim('e',neighbor,original['taskId'])
+        self.assertEqual(self.post(wrong,path=PATH),(409,{'error':'STORAGE_DELETE_STALE_TARGET'}))
+        self.assertEqual(self.writer.owner_files(neighbor),other_files)
+        valid=self.delete_claim('f',owner,original['taskId'])
+        status,result=self.post(valid,path=PATH)
+        self.assertEqual(status,200,result)
+        self.assertTrue(result['targetAbsent'])
+        self.assertEqual(self.writer.owner_files(owner),{})
+        self.assertEqual(self.writer.owner_files(neighbor),other_files)
+        self.assertEqual(self.post(valid,path=PATH),(200,result))
+
     def test_historical_folder_move_roundtrips_without_old_roots(self):
         from server import Conflict
 
