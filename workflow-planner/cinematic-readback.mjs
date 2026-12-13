@@ -133,7 +133,8 @@ export function verifyExtraCinematicReadback(candidate,value){
    (!Object.hasOwn(m,'storyDirection')||candidate.family===cinematicSourceType&&m.storyDirection&&
     /^request\.official\.[a-f0-9]{64}$/u.test(m.storyOwnerId)&&m.storyOwnerId!==m.storyDirection.storyId&&
     /^request\.official\.[a-f0-9]{64}$/u.test(m.storyDirection.storyId)&&Number.isSafeInteger(m.storyDirection.revision)&&m.storyDirection.revision>=1&&
-    Array.isArray(m.storyDirection.beatIds)&&m.storyDirection.beatIds.length===1&&/^[a-z][a-z0-9_-]{0,63}$/u.test(m.storyDirection.beatIds[0]))&&
+    Array.isArray(m.storyDirection.beatIds)&&m.storyDirection.beatIds.length===1&&/^[a-z][a-z0-9_-]{0,63}$/u.test(m.storyDirection.beatIds[0])&&
+    canonical(m.storyDirection)===canonical(candidate.references?.story??null))&&
    (!v2||m.variant==='pixel'&&m.parentRequestId===candidate.officialRequestId&&/^[a-f0-9]{64}$/u.test(m.sourceSha256)&&m.sourceSha256!==m.sha256)&&
    m.schemaVersion===(v2?'ngs.background-source-result.v2':background?'ngs.background-source-result.v1':'ngs.cinematic-source-result.v1')&&m.projectId==='binari'&&m.officialRequestId===candidate.officialRequestId&&
    (pixel?m.title===candidate.title+' · 픽셀 보정':m.title===candidate.title)&&(background?(m.width===1536&&m.height===1024||m.width===2560&&m.height===1440):[m.width,m.height].every(x=>Number.isInteger(x)&&x>=1&&x<=4096)&&m.width*m.height<=8388608)&&Number.isInteger(m.bytes)&&m.bytes>0&&m.bytes<=(background&&m.width===2560&&m.height===1440?16:8)*1024*1024&&

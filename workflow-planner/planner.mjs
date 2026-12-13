@@ -999,7 +999,13 @@ export class PlannerStore{
      const final=plan.tasks.at(-1),resultRef=rows.find(r=>r.task_id===final.id)?.result_ref;
      if(typeof resultRef!=='string')continue;
      if(['cinematic.sequence.upscale','background.animation.upscale'].includes(row.request_type)&&resultRef!==cinematicSequenceResultRef(row.official_request_id))continue;
-     if(uiAssetTypes.includes(row.request_type)&&resultRef!==`binari/ui/assets/${row.official_request_id}/manifest.json`||[cinematicSourceType,'cinematic.source.crop'].includes(row.request_type)&&!/^binari\/cinematics\/sources\/[a-f0-9]{64}\.json$/u.test(resultRef)||
+     // This is only a structural gate. PDS readback below must still prove
+     // the exact owner, chapter, request, and saved result before RS completes.
+     const storyDirectionParts=/^binari\/stories\/(?:request[.]official[.][a-f0-9]{64}\/)?directions\/(request[.]official[.][a-f0-9]{64})\/metadata[.]json$/u.exec(resultRef);
+     const storyDirection=row.request_type===cinematicSourceType&&plan.tasks[0].input.references?.story&&
+      storyDirectionParts?.[1]===row.official_request_id;
+     if(uiAssetTypes.includes(row.request_type)&&resultRef!==`binari/ui/assets/${row.official_request_id}/manifest.json`||
+        [cinematicSourceType,'cinematic.source.crop'].includes(row.request_type)&&!storyDirection&&!/^binari\/cinematics\/sources\/[a-f0-9]{64}\.json$/u.test(resultRef)||
         [backgroundPixelType,backgroundVisionType].includes(row.request_type)&&!/^binari\/cinematics\/backgrounds\/[a-f0-9]{64}\.json$/u.test(resultRef)||
         row.request_type===cinematicArchiveType&&resultRef!=='binari/cinematics/sequence-archive.json'||
         row.request_type===propAnimationRemoveType&&!/^prop\.package\.[a-f0-9]{64}$/u.test(resultRef))continue;

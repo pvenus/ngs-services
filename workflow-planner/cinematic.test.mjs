@@ -296,13 +296,51 @@ test('vision and nonvision v4 loop requests have separate no-pixel task chains',
 test('Story direction readback requires its independent result path and provenance',()=>{
  const id='request.official.'+'e'.repeat(64),parent='request.official.'+'f'.repeat(64),chapter='request.official.'+'d'.repeat(64);
  const resultRef=`binari/stories/directions/${id}/metadata.json`;
- const candidate={family:'cinematic.source.generate',officialRequestId:id,title:'연출',resultRef};
+ const candidate={family:'cinematic.source.generate',officialRequestId:id,title:'연출',resultRef,
+  references:{story:{storyId:chapter,revision:1,beatIds:['open']}}};
  const manifest={schemaVersion:'ngs.cinematic-source-result.v1',projectId:'binari',officialRequestId:id,title:'연출',
   sha256:'a'.repeat(64),bytes:57,width:16,height:16,storyOwnerId:parent,storyDirection:{storyId:chapter,revision:1,beatIds:['open']}};
  assert.equal(verifyExtraCinematicReadback(candidate,{ok:true,resultRef,manifest}),true);
  assert.equal(verifyExtraCinematicReadback(candidate,{ok:true,resultRef,manifest:{...manifest,storyOwnerId:chapter}}),false);
  const old='binari/cinematics/sources/'+manifest.sha256+'.json';
  assert.equal(verifyExtraCinematicReadback({...candidate,resultRef:old},{ok:true,resultRef:old,manifest}),false);
+});
+
+test('published nested story direction settles the existing request without restarting its image task',async()=>{
+ const {cinematicSourceType:type,cinematicSourceRequestSchema:schema,validateExtraCinematic}=await import('./cinematic-envelope.mjs');
+ const parent='request.official.'+'f'.repeat(64),chapter='request.official.'+'d'.repeat(64);
+ const story={storyId:chapter,revision:3,beatIds:['chapter-source']};
+ const references={backgroundSha256:null,characters:[],story,images:[
+  {kind:'portrait',npcId:'npc.seojin',posePreset:'representative',sha256:'c'.repeat(64)}]};
+ const payload={schemaVersion:schema,projectId:'binari',title:'정확한 챕터 연출',prompt:'정지 화면 한 장.',references};
+ const row={...request(payload),requestType:type,schemaVersion:schema,payloadSha256:sha(validateExtraCinematic(payload,'binari',type))};
+ const resultRef=`binari/stories/${parent}/directions/${oid}/metadata.json`;
+ const published={schemaVersion:'ngs.cinematic-source-result.v1',projectId:'binari',officialRequestId:oid,
+  title:payload.title,sha256:'b'.repeat(64),bytes:1024,width:1920,height:1080,storyOwnerId:parent,storyDirection:story};
+ let proof=null;
+ const statuses=[];
+ const store=new PlannerStore(':memory:',{cinematicEnabled:true,readCinematicPublication:async()=>proof});
+ const rs={call:async(name,args)=>{if(name==='request_workflow_list')return {requests:[],nextCursor:null};statuses.push(args);return args;}};
+ try{
+  store.stage(row);store.acknowledge(oid);
+  const save=store.db.prepare("UPDATE workflow_tasks SET status='completed', result_ref=?");
+  save.run(resultRef.replace(oid,chapter));
+  assert.equal(store.terminalReady().length,0);
+  save.run(resultRef);
+  const [entry]=store.terminalReady();
+  assert.equal(entry.publication.resultRef,resultRef);
+  assert.equal((await pollOnce(store,rs)).completed,0);
+  proof={ok:true,resultRef,manifest:{...published,storyDirection:{...story,revision:2}}};
+  assert.equal((await pollOnce(store,rs)).completed,0);
+  proof={ok:true,resultRef,manifest:{...published,storyOwnerId:'request.official.'+'9'.repeat(64)}};
+  assert.equal((await pollOnce(store,rs)).completed,0);
+  proof={ok:true,resultRef,manifest:published};
+  assert.equal((await pollOnce(store,rs)).completed,1);
+  assert.deepEqual(statuses,[{officialRequestId:oid,status:'completed'}]);
+  const tasks=store.db.prepare('SELECT status,result_ref FROM workflow_tasks').all().map(x=>({...x}));
+  assert.deepEqual(tasks,[{status:'completed',result_ref:resultRef}]);
+  assert.equal(store.db.prepare('SELECT reason FROM workflow_runs').get().reason,'RS_COMPLETED');
+ }finally{store.close();}
 });
 
 test('Story direction ordered pins pass both Request and Planner and plan one image task',async()=>{
