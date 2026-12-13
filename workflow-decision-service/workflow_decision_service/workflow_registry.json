@@ -4225,11 +4225,11 @@
     "candidateCount": 1,
     "modelCalls": 1,
     "dependsOn": [],
-    "description": "Produce one NPC design original plus its locked alpha cutout, one variation, or one center portrait. Variations and portraits use the exact selected image pin from this NPC. Do not create a separate planning category.",
+    "description": "Produce one NPC design original plus its locked alpha cutout, one variation, or one center portrait. Variants use a pinned existing design variant. Center portraits use a pinned design variant or published center portrait from the same NPC. Both require an explicit user request. Do not create a separate planning category.",
     "inputs": [
       "kind",
       "intent",
-      "NPC ID and exact original/variant PNG pin for downstream creation"
+      "NPC ID and exact variant or published center portrait PNG pin for the applicable downstream creation"
     ],
     "outputs": [
       "one canonical image result (and mandatory alpha cutout for original)"

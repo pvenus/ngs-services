@@ -22,3 +22,16 @@ test('official Local and verified Space use one direct image task for each kind'
   assert.throws(()=>buildPlan(request(payload)));
  }
 });
+
+test('formal portrait intake and planning allow existing center portrait pins, not processed images',()=>{
+ const check=(kind,id)=>({...base,kind,npcId:'npc.seojin',source:{id,sha256:'d'.repeat(64)}});
+ const registered=(payload,sourceId)=>({sourceId,requestType:designType,idempotencyKey:'portrait-source',payload});
+ for(const id of ['named-portrait/test','portrait/representative/portrait']){
+  const payload=check('portrait',id);
+  assert.doesNotThrow(()=>validateOfficialSubmit(registered(payload,'local')));
+  assert.doesNotThrow(()=>validateVerifiedSpaceSubmit(registered(payload,'space')));
+  assert.equal(buildPlan(request(payload)).tasks[0].input.source.id,id);
+  assert.throws(()=>buildPlan(request(check('variant',id))));
+ }
+ assert.throws(()=>buildPlan(request(check('portrait','portrait/idle/pixel'))));
+});

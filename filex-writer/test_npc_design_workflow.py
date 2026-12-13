@@ -73,6 +73,38 @@ class DesignTest(unittest.TestCase):
         self.assertEqual(self.store.documents_unlocked()[self.npc+'/design/metadata.json'],updated)
         self.store.verify_owner_closure(self.npc,self.store.owner_files(self.npc))
 
+    def test_published_center_as_source_keeps_design_and_existing_portrait_unchanged(self):
+        self.write(self.first,self.art)
+        prefix=self.npc+'/'
+        m=self.store.safe(prefix+'design/metadata.json')
+        before=m.read_bytes()
+        slot=json.loads(before)['variants'][0]
+        portrait=bind('b',{'kind':'portrait','intent':'이름: 기준 초상','npcId':self.npc,
+                            'source':{k:slot[k] for k in ('id','sha256')}})
+        base=image(118)
+        self.write(portrait,{'image':base})
+        key=portrait_key(portrait['officialRequestId'])
+        pinned={'id':'named-portrait/'+key,'sha256':base['sha256']}
+        next_portrait=bind('c',{'kind':'portrait','intent':'다른 표정','npcId':self.npc,'source':pinned})
+        self.assertEqual(call(self.store,'read',{'binding':next_portrait})['source'],
+                         {**pinned,'base64':base['base64']})
+        standard=bind('d',{'kind':'portrait','intent':'대표를 참조','npcId':self.npc,
+                           'source':{**pinned,'id':'portrait/representative/portrait'}})
+        self.assertEqual(call(self.store,'read',{'binding':standard})['source']['base64'],base['base64'])
+        from server import Conflict
+        changed=bind('e',{'kind':'portrait','intent':'잘못된 원본','npcId':self.npc,
+                          'source':{**pinned,'sha256':'0'*64}})
+        with self.assertRaisesRegex(Conflict,'NPC_DESIGN_SOURCE_CHANGED'):
+            call(self.store,'read',{'binding':changed})
+        variant=bind('f',{'kind':'variant','intent':'실패해야 함','npcId':self.npc,'source':pinned})
+        with self.assertRaises(ValueError):call(self.store,'read',{'binding':variant})
+        result=self.write(next_portrait,{'image':image(119)})
+        self.assertTrue(result['resultRef'].endswith('/image.png'))
+        self.assertEqual(m.read_bytes(),before)
+        self.assertEqual(self.store.safe(prefix+'assets/portraits/'+key+'/image.png').read_bytes(),
+                         base64.b64decode(base['base64']))
+        self.store.verify_owner_closure(self.npc,self.store.owner_files(self.npc))
+
     def test_import_legacy_preserves_every_old_asset_and_protects_authored_images(self):
         path=self.store.safe('metadata.json');root=json.loads(path.read_bytes())
         legacy='npc.legacy';rid='workflow.task.'+'f'*64;art=image(25)

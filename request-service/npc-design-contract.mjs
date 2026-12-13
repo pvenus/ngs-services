@@ -3,7 +3,9 @@ export const designSchema='ngs.npc-design-generate';
 export const designTask='npc_design_generate';
 const kind=['original','variant','portrait'];
 const npc='^(?:npc|character)\\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}$';
-const id='^(?:cutout|variant)-[a-f0-9]{64}$';
+const variantId='(?:cutout|variant)-[a-f0-9]{64}';
+const portraitId='(?:named-portrait/[a-z0-9][a-z0-9_-]{0,47}|portrait/(?:representative|idle|combat)/portrait)';
+const sourceId=k=>'^(?:'+variantId+(k==='portrait'?'|'+portraitId:'')+')$';
 const hash='^[a-f0-9]{64}$';
 const string=(value,pattern)=>typeof value==='string'&&value.trim()===value&&new RegExp(pattern,'u').test(value);
 const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
@@ -14,14 +16,14 @@ export function validateNPCDesign(p,project){
     !exact(p,p.kind==='original'?core:[...core,'npcId','source'])||
     typeof t!=='string'||!t.isWellFormed()||t.trim()!==t||t.length<1||[...t].length>2000||Buffer.byteLength(t)>6000||
     /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u.test(t)||
-    p.kind!=='original'&&(!string(p.npcId,npc)||!exact(p.source,['id','sha256'])||!string(p.source.id,id)||!string(p.source.sha256,hash)))throw Error('NGS_NPC_DESIGN_INVALID');
+    p.kind!=='original'&&(!string(p.npcId,npc)||!exact(p.source,['id','sha256'])||!string(p.source.id,sourceId(p.kind))||!string(p.source.sha256,hash)))throw Error('NGS_NPC_DESIGN_INVALID');
  return JSON.stringify(Object.fromEntries(Object.keys(p).sort().map(k=>[k,k==='source'?{id:p.source.id,sha256:p.source.sha256}:p[k]])));
 }
 const props={schemaVersion:{const:designSchema},projectId:{const:'binari'},intent:{type:'string',minLength:1,maxLength:2000}};
-const downstream={npcId:{type:'string',pattern:npc},source:{type:'object',required:['id','sha256'],additionalProperties:false,
- properties:{id:{type:'string',pattern:id},sha256:{type:'string',pattern:hash}}}};
+const downstream=k=>({npcId:{type:'string',pattern:npc},source:{type:'object',required:['id','sha256'],additionalProperties:false,
+ properties:{id:{type:'string',pattern:sourceId(k)},sha256:{type:'string',pattern:hash}}}});
 export const designPayloadSchema={oneOf:kind.map(k=>{
- const properties={...props,kind:{const:k},...(k==='original'?{}:downstream)};
+ const properties={...props,kind:{const:k},...(k==='original'?{}:downstream(k))};
  return {type:'object',required:Object.keys(properties),additionalProperties:false,properties};
 })};
 export const designOwner=(oid,input)=>input.npcId??'npc.design-'+oid.split('.').at(-1);

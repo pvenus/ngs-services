@@ -2,6 +2,7 @@
 import re
 SHA=r'[a-f0-9]{64}'
 ID=r'(?:original|(?:cutout|variant)-[a-f0-9]{64})'
+PORTRAIT=r'named-portrait/[a-z0-9][a-z0-9_-]{0,47}|portrait/(?:representative|idle|combat)/portrait'
 NPC=r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}'
 OFFICIAL=r'request\.official\.[a-f0-9]{64}'
 LIMIT=1024*1024

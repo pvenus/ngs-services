@@ -35,8 +35,10 @@ def validate_aggregate(request,request_type):
    raise ValueError('NGS_NPC_DESIGN_INVALID')
   if kind!='original':
    source=request['source']
+   allowed=r'(?:cutout|variant)-[a-f0-9]{64}'
+   if kind=='portrait':allowed+=r'|named-portrait/[a-z0-9][a-z0-9_-]{0,47}|portrait/(?:representative|idle|combat)/portrait'
    if (not match(r'(?:npc|character)[.][A-Za-z0-9][A-Za-z0-9._-]{0,120}',request['npcId']) or type(source)is not dict or
-       set(source)!={'id','sha256'} or not match(r'(?:cutout|variant)-[a-f0-9]{64}',source['id']) or
+       set(source)!={'id','sha256'} or not match(allowed,source['id']) or
        not match(r'[a-f0-9]{64}',source['sha256'])):
     raise ValueError('NGS_NPC_DESIGN_INVALID')
   return

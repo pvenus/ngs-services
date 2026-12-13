@@ -6,7 +6,7 @@ import json
 import secrets
 import struct
 import zlib
-from npc_design_manifest import OFFICIAL,NPC,SHA,LIMIT,check,design_manifest,exact,match,name,pin,slot
+from npc_design_manifest import OFFICIAL,NPC,SHA,LIMIT,PORTRAIT,check,design_manifest,exact,match,name,pin,slot
 from npc_store import encoded,digest
 from npc_document import decode
 from ownership_plan import plan
@@ -26,11 +26,15 @@ def result_ref(b):
     return 'binari/npcs/'+b['npcId']+('/assets/portraits/'+portrait_key(b['officialRequestId'])+'/image.png'
                                      if b['kind']=='portrait' else '/design/metadata.json')
 
+def valid_source(source,kind):
+    return (kind in ('variant','portrait') and pin(source) and source['id']!='original' or
+            kind=='portrait' and exact(source,('id','sha256')) and match(source['sha256'],SHA) and match(source['id'],PORTRAIT))
+
 def validate(b):
     check(exact(b,('officialRequestId','taskId','kind','npcId','source','name')) and match(b['officialRequestId'],OFFICIAL) and
           match(b['taskId'],r'workflow\.task\.[a-f0-9]{64}') and b['taskId']=='workflow.task.'+digest([b['officialRequestId'],'npc_design_generate']) and
           match(b['npcId'],NPC) and name(b['name']) and (b['kind']=='original' and b['npcId']==owner_for(b['officialRequestId']) and b['source'] is None
-              or b['kind'] in ('variant','portrait') and pin(b['source']) and b['source']['id']!='original'))
+              or valid_source(b['source'],b['kind'])))
 
 def pixels(a,cutout=False):
     check(exact(a,('sha256','base64')) and match(a['sha256'],SHA) and
@@ -87,8 +91,30 @@ def read_source(store,b,docs,state):
     if state['state']!='active' or state['npcId']!=npc or prefix+'metadata.json' not in docs:
         raise Conflict('NPC_DESIGN_OWNER_UNAVAILABLE')
     manifest=docs.get(prefix+'design/metadata.json');virtual={}
+    source=b['source'];item=source['id']
+    if b['kind']=='portrait' and match(item,PORTRAIT):
+        # Use the same canonical slots as the public center-portrait picker.
+        # Do not accept a free path, a directional/postprocessed lane, or another owner's bytes.
+        meta=docs[prefix+'metadata.json']
+        if item.startswith('named-portrait/'):
+            key=item.split('/')[1]
+            asset=meta.get('namedPortraits',{}).get(key,{}).get('assetId')
+            relative='assets/portraits/'+key+'/image.png'
+        else:
+            key=item.split('/')[1]
+            asset=meta.get('portraitSets',{}).get(key,{}).get('portraitAssetId')
+            relative='assets/portraits/'+key+'/portrait.png'
+        h=source['sha256']
+        owned=store.manifests().get(npc,{}).get('slots',{}).get(relative)
+        if asset!=h+'.png' or owned!={'assetId':asset,'sha256':h}:
+            raise Conflict('NPC_DESIGN_SOURCE_CHANGED')
+        path=store.safe(prefix+relative)
+        check(0<path.stat().st_size<=MAX)
+        raw=path.read_bytes()
+        if sha256(raw).hexdigest()!=h:raise Conflict('NPC_DESIGN_SOURCE_CHANGED')
+        png(raw)
+        return raw,manifest,virtual
     if manifest is None:manifest,virtual=legacy_design(store,npc,docs[prefix+'metadata.json'])
-    source=b['source']
     rows=design_manifest(npc,manifest)
     if not any(r['id']==source['id'] and r['sha256']==source['sha256'] for r in rows):
         raise Conflict('NPC_DESIGN_SOURCE_CHANGED')
@@ -196,9 +222,11 @@ def call(store,op,p):
         before={k.removeprefix(prefix):v for k,v in docs.items() if k.startswith(prefix)}
         if b['kind']!='original' and store.manifests().get(npc)!=plan(npc,before):
             raise Conflict('NPC_DESIGN_OWNER_CHANGED')
-        docs.update({meta_key:meta,marker:package})
-        design_manifest(npc,package)
-        check(len(encoded(package))<=LIMIT)
+        docs[meta_key]=meta
+        if package is not None:
+            docs[marker]=package
+            design_manifest(npc,package)
+            check(len(encoded(package))<=LIMIT)
         manifest=plan(npc,{k.removeprefix(prefix):v for k,v in docs.items() if k.startswith(prefix)})
         if b['kind'] in ('original','portrait'):
             all_docs=store.documents_unlocked()
@@ -208,7 +236,9 @@ def call(store,op,p):
                   'operationHash':digest([b,hashes]),'documentHash':digest(document)}}
             writes.update({meta_key:encoded(meta),order_key:encoded(root)})
         writes.update({**media,**representative})
-        writes.update({marker:encoded(package),prefix+'.owned-assets.json':encoded(manifest)})
+        if package is not None and (b['kind'] in ('original','variant') or virtual):
+            writes[marker]=encoded(package)
+        writes[prefix+'.owned-assets.json']=encoded(manifest)
         receipt={**result,'requestId':rid,'status':'committed','npcDesignBinding':b,'hashes':hashes,
                  'generationId':state['generationId'],'paths':{k:sha256(v).hexdigest() for k,v in media.items()}}
         store.commit_owned(rid,receipt,writes)

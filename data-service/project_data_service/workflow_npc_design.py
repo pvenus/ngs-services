@@ -22,6 +22,7 @@ MAX=8*1024*1024
 BODY=2*4*((MAX+2)//3)+128*1024
 OWNER=r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}'
 IMAGE=r'(?:cutout|variant)-[a-f0-9]{64}'
+PORTRAIT=r'named-portrait/[a-z0-9][a-z0-9_-]{0,47}|portrait/(?:representative|idle|combat)/portrait'
 NEW_TITLE={'original':'', 'variant':'변형 이미지','portrait':'포트레이트'}
 
 def design_input(p):
@@ -32,7 +33,7 @@ def design_input(p):
          valid_text(p['intent'],2000) and len(p['intent'].encode())<=6000)
     if p['kind']!='original':
         s=p['source']
-        need(match(p['npcId'],OWNER) and keys(s,('id','sha256')) and match(s['id'],IMAGE) and match(s['sha256'],HASH))
+        need(match(p['npcId'],OWNER) and keys(s,('id','sha256')) and match(s['id'],IMAGE if p['kind']=='variant' else IMAGE+'|'+PORTRAIT) and match(s['sha256'],HASH))
     return {k:p[k] for k in fields}
 
 def owner(oid):return 'npc.design-'+oid.rsplit('.',1)[1]
