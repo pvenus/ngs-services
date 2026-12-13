@@ -363,14 +363,20 @@ def remove_design_variant(store,command):
         selected=next((row for row in rows if row['id']==variant),None)
         if not selected or selected['sha256']!=wanted or selected.get('locked'):
             raise PinnedDeleteRejected('NPC_DESIGN_VARIANT_DELETE_SOURCE_CHANGED')
-        if any(row['source']['id']==variant for row in package['variants']):
-            raise PinnedDeleteRejected('NPC_DESIGN_VARIANT_DELETE_USED_BY_VARIANT')
         before={path.removeprefix(prefix):body for path,body in docs.items() if path.startswith(prefix)}
         current=plan(owner,before)
         if store.manifests().get(owner)!=current:raise Conflict('NPC_DESIGN_VARIANT_DELETE_OWNER_MANIFEST')
         if current['slots'].get(relative)!={'assetId':wanted+'.png','sha256':wanted}:
             raise PinnedDeleteRejected('NPC_DESIGN_VARIANT_DELETE_SLOT_CHANGED')
-        updated={**package,'variants':[row for row in package['variants'] if row['id']!=variant]}
+        # Keep each published child byte-for-byte, including its original source pin.
+        # The removed pin is history only: read_source still resolves active rows and their own bytes.
+        remaining=[row for row in package['variants'] if row['id']!=variant]
+        pinned_by_remaining={row['source']['id'] for row in remaining}
+        historical={item:h for item,h in {**package.get('archivedSources',{}),variant:wanted}.items()
+                    if item in pinned_by_remaining}
+        updated={**package,'variants':remaining}
+        updated.pop('archivedSources',None)
+        if historical:updated['archivedSources']=historical
         design_manifest(owner,updated)
         next_plan=plan(owner,{**before,'design/metadata.json':updated})
         if (next_plan['slots']!={k:v for k,v in current['slots'].items() if k!=relative} or

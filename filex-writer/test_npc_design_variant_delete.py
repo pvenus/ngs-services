@@ -2,7 +2,7 @@
 import unittest
 
 from npc_design_manifest import slot
-from npc_design_store import VARIANT_DELETE_ROOT,remove_design_variant
+from npc_design_store import VARIANT_DELETE_ROOT,call,remove_design_variant
 
 from single_target_delete import PinnedDeleteRejected
 from test_npc_design_workflow import bind,image
@@ -44,7 +44,7 @@ class VariantDeleteTest(unittest.TestCase):
         with self.assertRaises(PinnedDeleteRejected):
             remove_design_variant(self.store,self.command(self.variant,seed='2'))
 
-    def test_locked_hash_owner_leaf_and_exact_folder_checks(self):
+    def test_locked_hash_owner_and_exact_folder_checks(self):
         command=self.command(self.variant)
         with self.assertRaises(ValueError):remove_design_variant(self.store,self.command(self.base))
         with self.assertRaises(PinnedDeleteRejected):remove_design_variant(self.store,self.command(self.variant,owner='npc.other'))
@@ -53,11 +53,41 @@ class VariantDeleteTest(unittest.TestCase):
         self.store.write(sibling,b'extra file')
         with self.assertRaises(PinnedDeleteRejected):remove_design_variant(self.store,command)
         sibling.unlink()
-        nested={'id':'variant-'+'c'*64,'sha256':image(77)['sha256']}
-        self.add_variant('c',self.variant,image(77))
-        with self.assertRaises(PinnedDeleteRejected):remove_design_variant(self.store,command)
-        self.assertTrue(remove_design_variant(self.store,self.command(nested,seed='2'))['targetAbsent'])
         self.assertTrue(remove_design_variant(self.store,command)['targetAbsent'])
+
+    def test_published_child_stays_independent_after_source_is_archived(self):
+        from server import Conflict
+        from base64 import b64decode
+        art=image(77);nested={'id':'variant-'+'c'*64,'sha256':art['sha256']}
+        child=bind('c',{'kind':'variant','intent':'후속 디자인','npcId':self.npc,'source':self.variant})
+        self.write(child,{'image':art})
+        parent_command=self.command(self.variant)
+        result=remove_design_variant(self.store,parent_command)
+        self.assertEqual(remove_design_variant(self.store,parent_command),result)
+        parent_path=self.store.safe(self.npc+'/'+slot(self.variant['id']))
+        child_path=self.store.safe(self.npc+'/'+slot(nested['id']))
+        self.assertFalse(parent_path.parent.exists())
+        self.assertEqual(child_path.read_bytes(),b64decode(art['base64']))
+        marker=self.npc+'/design/metadata.json'
+        design=self.store.documents_unlocked()[marker]
+        self.assertEqual(design['archivedSources'],{self.variant['id']:self.variant['sha256']})
+        self.assertEqual([v['id'] for v in design['variants']],[self.base['id'],nested['id']])
+        self.assertEqual(design['variants'][1]['source'],self.variant)
+        self.assertTrue(call(self.store,'result',{'binding':child})['ok'])
+        stale=bind('d',{'kind':'variant','intent':'삭제된 출처','npcId':self.npc,'source':self.variant})
+        with self.assertRaisesRegex(Conflict,'NPC_DESIGN_SOURCE_CHANGED'):
+            call(self.store,'read',{'binding':stale})
+        with self.assertRaisesRegex(Conflict,'NPC_DESIGN_SOURCE_CHANGED'):
+            self.write(stale,{'image':image(78)})
+        successor=bind('e',{'kind':'variant','intent':'남은 출처','npcId':self.npc,'source':nested})
+        self.assertEqual(call(self.store,'read',{'binding':successor})['source']['base64'],art['base64'])
+        self.write(successor,{'image':image(79)})
+        self.store.verify_owner_closure(self.npc,self.store.owner_files(self.npc))
+        self.assertTrue(remove_design_variant(self.store,self.command(nested,seed='2'))['targetAbsent'])
+        design=self.store.documents_unlocked()[marker]
+        self.assertEqual(design['archivedSources'],{nested['id']:nested['sha256']})
+        self.assertEqual(design['variants'][1]['source'],nested)
+        self.store.verify_owner_closure(self.npc,self.store.owner_files(self.npc))
 
     def test_interrupted_move_recovers_exact_archive(self):
         original=self.store.recover_owned
@@ -159,7 +189,18 @@ store.close();"""
         self.assertTrue(self.store.safe(owner+'/'+slot(selected['id'])).is_file())
         with sqlite3.connect(db) as sql:
             sql.execute("UPDATE workflow_tasks SET status='completed' WHERE task_key='npc_design_generate'")
+        # A source is still in use when the generated raw image awaits alpha publication.
+        self.assertEqual(pds(PATH,packet,409)['error'],'STORAGE_DELETE_STALE_TARGET')
+        child=bind('c',{'kind':'variant','intent':'게시된 후속 변형','npcId':owner,'source':selected})
+        child_art=image(79)
+        fixture.DesignTest.write(self,child,{'image':child_art})
+        with sqlite3.connect(db) as sql:
+            sql.execute("UPDATE workflow_tasks SET status='completed' WHERE task_key='npc_design_remove_background'")
         reply=pds(PATH,packet)
         self.assertEqual(reply['operationId'],claim['taskId'])
         self.assertTrue(reply['targetAbsent'])
         self.assertFalse(self.store.safe(owner+'/'+slot(selected['id'])).exists())
+        self.assertTrue(self.store.safe(owner+'/'+slot('variant-'+'c'*64)).is_file())
+        doc=self.store.documents_unlocked()[owner+'/design/metadata.json']
+        self.assertEqual(doc['variants'][-1]['source'],selected)
+        self.assertEqual(doc['archivedSources'],{selected['id']:selected['sha256']})
