@@ -38,7 +38,7 @@ function newNpc(key='modern'){
  return {officialRequestId:'request.official.'+sha(key),projectId:'binari',requestType:'npc.design.generate',
   schemaVersion:payload.schemaVersion,payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:1795290000000};
 }
-test('new NPC plans an image only; legacy preset and planning authoring never get a DAG',async t=>{
+test('new NPC plans raw rendering and dependent alpha; legacy preset and planning authoring never get a DAG',async t=>{
  const store=fixture(t).open(),legacy=row(),modern=newNpc(),out=[];
  assert.throws(()=>store.stage(legacy),/NPC_PLANNING_WORKFLOW_RETIRED/);
  for(const requestType of ['npc.planning.add','npc.planning.update'])assert.throws(()=>store.stage({...legacy,requestType}),/NPC_PLANNING_WORKFLOW_RETIRED/);
@@ -46,14 +46,18 @@ test('new NPC plans an image only; legacy preset and planning authoring never ge
  const report=await pollOnce(store,rs);
  assert.deepEqual(out,[{officialRequestId:legacy.officialRequestId,status:'failed'},{officialRequestId:modern.officialRequestId,status:'planned'}]);
  assert.equal(report.failed,1);assert.equal(report.staged,1);
- assert.deepEqual(tasks(store).map(t=>[t.task_type,t.worker_type]),[['npc.design.generate','image']]);
+ const [raw,alpha]=tasks(store);
+ assert.deepEqual(tasks(store).map(t=>[t.task_type,t.worker_type]),
+  [['npc.design.generate','image'],['npc.design.remove-background','postprocess']]);
+ assert.equal(alpha.depends_on_task_id,raw.task_id);
 });
 test('an interrupted active acknowledgment is rechecked and cannot duplicate the task',async t=>{
  const f=fixture(t);let s=f.open();const r=newNpc();
  assert.equal((await pollOnce(s,service([r],()=>{throw Error('response lost');}))).pending,1);
  s.close();s=f.open();
  assert.equal((await pollOnce(s,service([]))).acknowledged,1);
- assert.equal(tasks(s).length,1);
+ assert.equal(tasks(s).length,2);
+ assert.equal(tasks(s)[1].depends_on_task_id,tasks(s)[0].task_id);
  assert.equal(s.stage(r),false);
  assert.throws(()=>s.stage({...r,registeredAt:0}),/WORKFLOW_REPLAY_CHANGED/);
 });
