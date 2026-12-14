@@ -44,7 +44,7 @@ def pair(v,animated,small=False):
 def manifest(v):
     need(type(v)is dict)
     original=keys(v.get('media'),('detail',))
-    need(keys(v,KEYS|({'sourceProp'} if 'sourceProp' in v else set())|({'scaleVariants'} if 'scaleVariants' in v else set())|({'scaleSourcePixel'} if 'scaleSourcePixel' in v else set())|({'renderOriginal'} if 'renderOriginal' in v else set())) and v['schemaVersion']=='ngs.prop-package.v1' and v['projectId']=='binari' and
+    need(keys(v,KEYS|({'sourceProp'} if 'sourceProp' in v else set())|({'familyProp'} if 'familyProp' in v else set())|({'scaleVariants'} if 'scaleVariants' in v else set())|({'scaleSourcePixel'} if 'scaleSourcePixel' in v else set())|({'renderOriginal'} if 'renderOriginal' in v else set())) and v['schemaVersion']=='ngs.prop-package.v1' and v['projectId']=='binari' and
          prop_id(v['propId']) and number(v['revision'],1,MAX_REVISION) and official(v['officialRequestId']) and
          hex64(v['requestSha256']) and hex64(v['designContextSha256']) and title(v['title']) and
          (v['parentSha256'] is None if v['revision']==1 else hex64(v['parentSha256'])) and
@@ -53,6 +53,11 @@ def manifest(v):
     if 'sourceProp' in v:
         ref=v['sourceProp'];need(original and keys(ref,('propId','revision','sha256')) and
             prop_id(ref['propId']) and ref['propId']!=v['propId'] and number(ref['revision'],1,MAX_REVISION) and hex64(ref['sha256']))
+    if 'familyProp' in v:
+        family=v['familyProp']
+        need('sourceProp' in v and keys(family,('propId','revision','sha256')) and
+             prop_id(family['propId']) and family['propId'] not in (v['propId'],v['sourceProp']['propId']) and
+             number(family['revision'],1,MAX_REVISION) and hex64(family['sha256']))
     if original:
         a=media['detail']
         need(keys(a,('assetId','sha256','bytes','width','height','mediaType','frameDurationsMs')) and

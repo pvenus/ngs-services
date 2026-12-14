@@ -255,7 +255,7 @@ console.log(JSON.stringify(JSON.parse(arg).map(([requestType,payload])=>buildPla
                              {'prop_design':'completed','prop_base':'completed','prop_detail':'failed','prop_pixel':'pending','prop_pack_publish':'pending'})
 
     def test_original_and_variant_publish_without_automatic_pixel_or_scale(self):
-        def produce(prop,marker,ref=None):
+        def produce(prop,marker,ref=None,expected_ref_media=None,family=None):
             self.register_generate(self.db,profile='original',prop=prop,marker=marker,reference=ref)
             graph=build_graph(self.oid,'prop.generate',self.payload)
             self.assertEqual(list(graph),['prop_base','prop_detail','prop_pack_publish'])
@@ -268,7 +268,7 @@ console.log(JSON.stringify(JSON.parse(arg).map(([requestType,payload])=>buildPla
                     self.assertEqual(packet['intent'],self.payload['intent'])
                     self.assertEqual(packet['context']['contextSha256'],DESIGN_HASH)
                     self.assertNotIn('design',packet)
-                    if ref:self.assertEqual(packet['reference']['sha256'],parent['media']['detail']['sha256'])
+                    if ref:self.assertEqual(packet['reference']['sha256'],expected_ref_media['sha256'])
                 if key=='prop_base':
                     # Match the provider's real ancillary provenance chunk.
                     body=b'caBX'+b'fixture provenance box'
@@ -290,6 +290,7 @@ console.log(JSON.stringify(JSON.parse(arg).map(([requestType,payload])=>buildPla
             m=self.api('/prepare',{'claim':final})['manifest']
             self.assertEqual(set(m['media']),{'detail'})
             self.assertEqual(m.get('sourceProp'),ref)
+            self.assertEqual(m.get('familyProp'),family)
             self.assertNotIn('scaleVariants',m)
             self.assertEqual(m['renderOriginal']['sha256'],sha(raw_original))
             self.assertEqual((m['renderOriginal']['width'],m['renderOriginal']['height']),(1536,1024))
@@ -301,7 +302,11 @@ console.log(JSON.stringify(JSON.parse(arg).map(([requestType,payload])=>buildPla
             self.assertEqual(base64.b64decode(served['base64']),raw_original)
             return m
         parent=produce(PROP,'c')
-        child=produce('broken-test-prop','d',self.pin(parent))
+        child=produce('broken-test-prop','d',self.pin(parent),parent['media']['detail'])
+        grandchild=produce('chipped-test-prop','f',self.pin(child),child['media']['detail'],self.pin(parent))
+        head=self.filex_writer(WRITER+'/head',{'propId':grandchild['propId']})['pointer']
+        self.assertEqual(head['sourceProp'],self.pin(child))
+        self.assertEqual(head['familyProp'],self.pin(parent))
         self.assertNotEqual(parent['media']['detail']['sha256'],child['media']['detail']['sha256'])
         self.assertEqual(self.filex_writer(WRITER+'/head',{'propId':'broken-test-prop'})['pointer']['sourceProp'],self.pin(parent))
         selected=self.pin(child)

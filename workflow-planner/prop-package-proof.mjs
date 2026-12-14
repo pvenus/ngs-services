@@ -69,7 +69,7 @@ function checkClip(clip,base,members){
 }
 function checkGeneralManifest(m){
  need(exactProp(m,['schemaVersion','officialRequestId','projectId','propId','requestSha256','designContextSha256',
-  'revision','title','media','interaction','parentSha256','animations',...(Object.hasOwn(m??{},'sourceProp')?['sourceProp']:[]),...(Object.hasOwn(m??{},'scaleVariants')?['scaleVariants']:[]),...(Object.hasOwn(m??{},'scaleSourcePixel')?['scaleSourcePixel']:[]),...(Object.hasOwn(m??{},'renderOriginal')?['renderOriginal']:[])])&&m.schemaVersion==='ngs.prop-package.v1'&&
+  'revision','title','media','interaction','parentSha256','animations',...(Object.hasOwn(m??{},'sourceProp')?['sourceProp']:[]),...(Object.hasOwn(m??{},'familyProp')?['familyProp']:[]),...(Object.hasOwn(m??{},'scaleVariants')?['scaleVariants']:[]),...(Object.hasOwn(m??{},'scaleSourcePixel')?['scaleSourcePixel']:[]),...(Object.hasOwn(m??{},'renderOriginal')?['renderOriginal']:[])])&&m.schemaVersion==='ngs.prop-package.v1'&&
   m.projectId==='binari'&&clipId(m.propId)&&validId(m.officialRequestId)&&propHash(m.requestSha256)&&propHash(m.designContextSha256)&&
   positive(m.revision,Number.MAX_SAFE_INTEGER-1)&&(m.revision===1?m.parentSha256===null:propHash(m.parentSha256))&&cleanTitle(m.title)&&
   exactProp(m.interaction,['pixelOpen','detailTrigger'])&&Array.isArray(m.animations)&&m.animations.length<=1024);
@@ -86,6 +86,11 @@ function checkGeneralManifest(m){
   const pin=m.sourceProp;
   need(exactProp(pin,['propId','revision','sha256'])&&clipId(pin.propId)&&pin.propId!==m.propId&&
     positive(pin.revision,Number.MAX_SAFE_INTEGER-1)&&propHash(pin.sha256));
+ }
+ if(Object.hasOwn(m,'familyProp')){
+  const pin=m.familyProp;
+  need(m.sourceProp&&exactProp(pin,['propId','revision','sha256'])&&clipId(pin.propId)&&pin.propId!==m.propId&&pin.propId!==m.sourceProp.propId&&
+   positive(pin.revision,Number.MAX_SAFE_INTEGER-1)&&propHash(pin.sha256));
  }
  if(Object.hasOwn(m,'scaleSourcePixel'))checkMedia(m.scaleSourcePixel,'still','detail',true);
  if(Object.hasOwn(m,'scaleVariants')){
@@ -145,7 +150,7 @@ function checkManifest(m,scope,members,prior){
     checkClip(clip,m.media,members);
    }
   }else if(['append-scales','replace-scales'].includes(scope.operation)){
-   for(const field of ['media','designContextSha256','title','interaction','animations','scaleSourcePixel','sourceProp','renderOriginal'])need(matches(m[field],prior[field]));
+   for(const field of ['media','designContextSha256','title','interaction','animations','scaleSourcePixel','sourceProp','familyProp','renderOriginal'])need(matches(m[field],prior[field]));
    const old=new Map((prior.scaleVariants??[]).map(x=>[x.scalePercent,x]));
    const next=new Map((m.scaleVariants??[]).map(x=>[x.scalePercent,x]));
    const selected=new Set(scope.scalePercents);

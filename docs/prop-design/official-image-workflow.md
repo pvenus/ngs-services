@@ -44,3 +44,16 @@ This uses actual Request Service/Planner/Image task code, PDS HTTP, the
 concept writer, and the existing media Filex HTTP writer. Only the image
 provider is replaced with a recording synthetic renderer. It does not
 send a production request, invoke a real model, or change live Filex.
+
+### Published prop variations as references
+
+Variant creation selects only the current prop's original or one of its
+published variations; the background layer picker remains available for new
+original creation, not the variant dialog. The same request type and exact
+`propId` / revision / manifest-hash pin are used. PDS reads the selected
+published PNG, including when the selected package is itself a variation,
+without substituting its original's pixels. Source authorization and all
+pin, hash, claimed-stage and byte checks remain in force. For a variation
+of a variation, the package keeps `sourceProp` as the exact image reference
+and stores `familyProp` as the owning original's pin. The generated asset
+can still be listed and used if an intermediate variant is later removed.

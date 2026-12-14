@@ -186,6 +186,7 @@ class RealPropAuthority:
                     source_prop=ref.get('prop',ref if 'propId' in ref else None) if p.get('presentationProfile')=='original' else None
                     need(m.get('sourceProp')==source_prop)
                     if source_prop:scope['sourceProp']=source_prop
+                    if not replayed:need(m.get('familyProp')==self.reference_family(source_prop,p['propId']))
                     if 'scalePercents' in p:scope['scalePercents']=p['scalePercents']
                 d=digest(m);return {'scope':scope,'members':members,'manifestSha256':d,'resultRef':ref_name(PUBLISH,d)}
             yield prepare
@@ -236,6 +237,8 @@ class RealPropAuthority:
                 need(media['detail']['width']==media['detail']['height']==1024 and
                      min(out['renderOriginal']['width'],out['renderOriginal']['height'])>=1024)
             if source_prop:out['sourceProp']=source_prop
+            family=self.reference_family(source_prop,p['propId'])
+            if family:out['familyProp']=family
             if 'scalePercents' in p:
                 variants,_,basis=self.derive_scales(run,rows,p,read_bytes=False)
                 out['scaleVariants']=variants
@@ -340,6 +343,17 @@ class RealPropAuthority:
         need(operation in ('read','asset'))
         self.planner.authorized_pin(packet['pin'] if operation=='asset' else packet)
 
+    def reference_family(self,pin,target):
+        if pin is None:return None
+        # The exact reference stays in sourceProp; catalog ownership survives its deletion.
+        try:
+            m=self.writer(WRITER+'/read',pin)['manifest']
+        except FileNotFoundError:raise ReferenceChanged() from None
+        need(m['propId']==pin['propId'] and m['revision']==pin['revision'] and digest(m)==pin['sha256'])
+        family=m.get('familyProp') or m.get('sourceProp')
+        if family:need(family['propId'] not in (target,pin['propId']))
+        return family
+
     def reference_artifact(self,pin):
         # References come only from the exact active CREATE claim, never paths,
         # arbitrary uploads or a current-version substitution.
@@ -371,7 +385,6 @@ class RealPropAuthority:
             manifest=self.writer(WRITER+'/read',pin)['manifest']
             need(manifest['propId']==pin['propId'] and manifest['revision']==pin['revision'] and
                  digest(manifest)==pin['sha256'])
-            need(not manifest.get('sourceProp'))
             m=manifest['media']['detail']
             need(m['mediaType']=='image/png' and 0<m['bytes']<=MAX_IMAGE_REFERENCE and m['assetId']==m['sha256']+'.png')
             asset=self.writer(WRITER+'/asset',{'pin':pin,'assetId':m['assetId']})

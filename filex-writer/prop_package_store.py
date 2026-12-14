@@ -136,7 +136,7 @@ def successor(a,b,scope):
     if scope['operation'] in ('append-animation','remove-animation'):
         need(all(a.get(k)==b.get(k) for k in ('scaleVariants','scaleSourcePixel','renderOriginal')))
     if scope['operation'] in ('append-scales','replace-scales'):
-        need(all(a.get(k)==b.get(k) for k in ('media','title','interaction','designContextSha256','animations','scaleSourcePixel','sourceProp','renderOriginal')))
+        need(all(a.get(k)==b.get(k) for k in ('media','title','interaction','designContextSha256','animations','scaleSourcePixel','sourceProp','familyProp','renderOriginal')))
         old={r['scalePercent']:r for r in a.get('scaleVariants',[])}
         new={r['scalePercent']:r for r in b['scaleVariants']}
         selected=set(scope['scalePercents'])
@@ -294,10 +294,11 @@ class PropPackageStore(Store):
     def head_locked(self,prop):
         try:row=read_json(self.beneath(prop,'metadata.json'),8192)
         except FileNotFoundError:return None
-        need(keys(row,('schemaVersion','projectId','title',*PIN_KEYS,*(('sourceProp',) if 'sourceProp' in row else ()))) and row['schemaVersion']==HEAD_SCHEMA and
+        need(keys(row,('schemaVersion','projectId','title',*PIN_KEYS,*(('sourceProp',) if 'sourceProp' in row else ()),*(('familyProp',) if 'familyProp' in row else ()))) and row['schemaVersion']==HEAD_SCHEMA and
              row['projectId']=='binari' and title(row['title']) and row['propId']==prop)
         pin({k:row[k] for k in PIN_KEYS})
         if 'sourceProp' in row:need(pin(row['sourceProp'])['propId']!=prop)
+        if 'familyProp' in row:need('sourceProp' in row and pin(row['familyProp'])['propId'] not in (prop,row['sourceProp']['propId']))
         return row
     def remove_package(self,command):
         from single_target_delete import PinnedDeleteRejected,SingleTargetDelete,validate_target
@@ -425,7 +426,7 @@ class PropPackageStore(Store):
         m=read_json(self.beneath(prop,'releases',str(n),'manifest.json'),MAX_MANIFEST)
         d=sha(manifest(m));need(m['propId']==prop and m['revision']==n)
         if d!=q['sha256']:raise FileNotFoundError('prop pin not present')
-        if n==head['revision']:need(head['sha256']==q['sha256'] and head['title']==m['title'] and head.get('sourceProp')==m.get('sourceProp'))
+        if n==head['revision']:need(head['sha256']==q['sha256'] and head['title']==m['title'] and head.get('sourceProp')==m.get('sourceProp') and head.get('familyProp')==m.get('familyProp'))
         return m
     def asset_locked(self,prop,m,asset):
         member=all_media(m).get(asset)
@@ -533,7 +534,7 @@ class PropPackageStore(Store):
                 finally:
                     if staging.exists():shutil.rmtree(staging)
             pointer={'schemaVersion':HEAD_SCHEMA,'projectId':'binari','propId':prop,'title':m['title'],
-                     'revision':n,'sha256':c['manifestSha256'],**({'sourceProp':m['sourceProp']} if 'sourceProp' in m else {})}
+                     'revision':n,'sha256':c['manifestSha256'],**{k:m[k] for k in ('sourceProp','familyProp') if k in m}}
             if modern:
                 with self._meta_lock():
                     self._start_catalog_tx(prop,sha(wire(pointer)))
