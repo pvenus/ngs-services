@@ -256,6 +256,14 @@ class CategoryWorkflow:
                     and (op!='update' or match(a['expectedSourceSha256'],r'[a-f0-9]{64}'))
                     and '\0' not in a['content']),'CONCEPT_WORKFLOW_ARTIFACT')
             if key=='category_generate' and op=='update':
+                snap=self.source.snapshot()
+                _,section=self.selected(snap,p)
+                require(section is not None,'CONCEPT_WORKFLOW_TARGET_MISSING')
+                source=self.current_markdown(snap,p)
+                require(source['sourceSha256']==a['expectedSourceSha256'],'CONCEPT_WORKFLOW_OVERWRITE_SOURCE_CHANGED')
+                require(len(a['content'].encode())<=1024*1024 and
+                        (source['mode']!='authored' or text(a['content'],12000)), 'CONCEPT_WORKFLOW_OVERWRITE_BODY')
+                self.updated_section(section,a['content'],source['mode'])
                 return {'ok':True,'resultRef':self.stage(c['taskId'],artifact=a)}
             action='remove' if delete else op
             h=digest({'officialRequestId':c['officialRequestId'],'taskId':c['taskId'],'payload':p,'artifact':a})

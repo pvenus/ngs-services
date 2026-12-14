@@ -54,7 +54,7 @@ class Tests(unittest.TestCase):
         self.source=FilexConcept(transport_factory=lambda:FilexCASTransport(cf))
         st=self.db.stat()
         self.pds=self.service(Handler)
-        self.pds.workflow_concept_category=CategoryWorkflow(self.source,PrivatePlannerClaim(str(self.db),st.st_dev,st.st_ino))
+        self.pds.workflow_concept_category=CategoryWorkflow(self.source,PrivatePlannerClaim(str(self.db),st.st_dev,st.st_ino),root/'concept-stage.sqlite3')
     def claim(self,op,cid,title,key,*,oid=None,parent=None,group=None,headings=None):
         oid=oid or self.oid
         p=dict(schemaVersion=SCHEMA,projectId='binari',operation=op,categoryId=cid,groupId=group,title=title,
@@ -66,6 +66,10 @@ class Tests(unittest.TestCase):
                        (oid,'binari','concept.category.workflow',SCHEMA,encoded(p).decode(),digest(p)))
             db.execute("INSERT INTO workflow_tasks(task_id,official_request_id,task_key,task_type,worker_type,task_input,result_ref,updated_at,depends_on_task_id,status) VALUES(?,?,?,?,?,?,NULL,2,?,'running')",
                        (tid,oid,key,'concept.category-delete' if lane=='file' else 'concept.category-generate',lane,encoded({'categoryId':cid}).decode(),parent))
+            if op=='update' and key=='category_generate':
+                db.execute("INSERT INTO workflow_tasks VALUES(?,?,?,?,?,?,NULL,1,?,'pending')",
+                    (task(oid,'category_publish'),oid,'category_publish','concept.category-publish','file',
+                     encoded({'categoryId':cid}).decode(),tid))
         return dict(officialRequestId=oid,taskId=tid,projectId='binari',categoryId=cid,payloadSha256=digest(p),claimStamp=2)
     def complete(self,c):
         with sqlite3.connect(self.db) as db:db.execute("UPDATE workflow_tasks SET status='completed' WHERE task_id=?",(c['taskId'],))
@@ -325,8 +329,20 @@ class Tests(unittest.TestCase):
                 writes.append(content)
             return original(path_arg,content)
         with patch.object(self.writer,'write',side_effect=track),patch.object(SingleTargetDelete,'remove_locked',side_effect=AssertionError('delete forbidden')):
-            self.assertEqual(self.overwrite(upd,'Test 9',body,basis['sourceSha256']),(200,{'ok':True}))
-            self.assertEqual(self.overwrite(upd,'Test 9',body,basis['sourceSha256']),(200,{'ok':True}))
+            status,staged=self.overwrite(upd,'Test 9',body,basis['sourceSha256'])
+            self.assertEqual(status,200)
+            self.assertEqual(self.overwrite(upd,'Test 9',body,basis['sourceSha256']),(200,staged))
+            staged_metadata=self.source.current()
+            self.assertEqual(staged_metadata['document'],previous)
+            self.assertEqual(path.read_bytes(),old)
+            self.assertEqual(writes,[])
+            pub={**upd,'taskId':task(upd['officialRequestId'],'category_publish'),'claimStamp':3}
+            self.assertEqual(self.request({'claim':pub})[0],403)
+            with sqlite3.connect(self.db) as con:
+                con.execute("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE task_id=?",(staged['resultRef'],upd['taskId']))
+                con.execute("UPDATE workflow_tasks SET status='running',updated_at=3 WHERE task_id=?",(pub['taskId'],))
+            self.assertEqual(self.request({'claim':pub}),(200,{'ok':True}))
+            self.assertEqual(self.request({'claim':pub}),(200,{'ok':True}))
         self.assertEqual(writes,[body.encode()]);self.assertEqual(path.read_bytes(),body.encode())
         self.assertEqual(set((self.data/'.versions').iterdir()),versions)
         self.assertEqual(self.overwrite(stale,'Test 9',body,basis['sourceSha256'])[0],403)
