@@ -5,6 +5,7 @@ import copy
 import hashlib
 import json
 import re
+import sqlite3
 
 from .workflow_save_reservation import optionally_save
 from .workflow_markdown_stage import markdown_stage
