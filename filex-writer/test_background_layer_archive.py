@@ -7,14 +7,14 @@ from server import Conflict
 class ArchiveTest(unittest.TestCase):
     def test_quarantines_only_partial_set_and_refuses_late_writes(self):
         with tempfile.TemporaryDirectory() as tmp:
-            store=CinematicProjectStore(tmp)
+            (Path(tmp)/'cinematics').mkdir();store=CinematicProjectStore(Path(tmp)/'cinematics')
             oid='request.official.'+'a'*64
             bundle='background.layers.'+hash_parts(['background.layer.workflow',oid])
             data={'parentId':oid,'bundleId':bundle}
-            untouched=store.layout_path('background-layer-sets/unrelated.png')
+            untouched=store.layout_path('background-layer/unrelated.png')
             untouched.parent.mkdir()
             untouched.write_bytes(b'neighbour')
-            src='background-layer-sets/'+bundle+'/a.png'
+            src='background-layer/'+bundle+'/a.png'
             store.write(store.layout_path(src),b'fixture')
             proof=call(store,'archive',data)
             self.assertEqual(call(store,'archive',data),proof)
@@ -25,7 +25,7 @@ class ArchiveTest(unittest.TestCase):
 
     def test_does_not_archive_catalogued_set(self):
         with tempfile.TemporaryDirectory() as tmp:
-            store=CinematicProjectStore(tmp)
+            (Path(tmp)/'cinematics').mkdir();store=CinematicProjectStore(Path(tmp)/'cinematics')
             oid='request.official.'+'a'*64
             bundle='background.layers.'+hash_parts(['background.layer.workflow',oid])
             dump(store,CATALOG,{'schemaVersion':CATALOG_SCHEMA,'itemIds':[bundle],'entries':{bundle:{}}})
@@ -34,7 +34,7 @@ class ArchiveTest(unittest.TestCase):
     def test_published_layer_deletion_checks_exact_pin_and_replay(self):
         from single_target_delete import PinnedDeleteRejected
         with tempfile.TemporaryDirectory() as tmp:
-            store=CinematicProjectStore(tmp)
+            (Path(tmp)/'cinematics').mkdir();store=CinematicProjectStore(Path(tmp)/'cinematics')
             bid='background.layers.'+'a'*64
             other='background.layers.'+'b'*64
             oid='request.official.'+'c'*64
@@ -44,7 +44,7 @@ class ArchiveTest(unittest.TestCase):
             entries={}
             def add(id,**extra):
                 row={'id':id,'revision':2,'officialRequestId':oid,**extra}
-                dump(store,f'background-layer-sets/{id}/source.json',row)
+                dump(store,f'background-layer/{id}/source.json',row)
                 entries[id]={'sha256':sha(wire(row)),'revision':2,'officialRequestId':oid}
                 dump(store,CATALOG,{'schemaVersion':CATALOG_SCHEMA,'entries':entries,'itemIds':sorted(entries)})
             add(bid,depthGroup='regenerate-three',assets=[{'id':x,'role':x} for x in ('original','far','middle','near')])
@@ -54,9 +54,9 @@ class ArchiveTest(unittest.TestCase):
             result=remove_background_layer_folder(store,command)
             self.assertIs(result['targetAbsent'],True)
             self.assertEqual(remove_background_layer_folder(store,command),result)
-            self.assertTrue(store.layout_path(f'background-layer-sets/{other}/source.json').exists())
-            self.assertFalse(store.layout_path(f'background-layer-sets/{bid}').exists())
-            self.assertTrue(store.layout_path('background-layer-sets/.storage-quarantine/'+result['recoveryId']+'/target/source.json').exists())
+            self.assertTrue(store.layout_path(f'background-layer/{other}/source.json').exists())
+            self.assertFalse(store.layout_path(f'background-layer/{bid}').exists())
+            self.assertTrue(store.layout_path('background-layer/.storage-quarantine/'+result['recoveryId']+'/target/source.json').exists())
             with self.assertRaisesRegex(Conflict,'DELETED'):
                 call(store,'set',{'parentId':oid,'bundleId':bid})
 
@@ -64,7 +64,7 @@ class ArchiveTest(unittest.TestCase):
     def test_reference_chain_protects_base_but_allows_intermediate_and_later_variations(self):
         from single_target_delete import PinnedDeleteRejected
         with tempfile.TemporaryDirectory() as tmp:
-            store=CinematicProjectStore(tmp)
+            (Path(tmp)/'cinematics').mkdir();store=CinematicProjectStore(Path(tmp)/'cinematics')
             ids={k:'background.layers.'+k*64 for k in 'abc'}
             requests={k:'request.official.'+k*64 for k in 'abc'}
             assets=[{'id':x,'role':x,'sha256':str(i)*64}
@@ -74,7 +74,7 @@ class ArchiveTest(unittest.TestCase):
             def add(k,**extra):
                 bid=ids[k]
                 row={'id':bid,'revision':1,'officialRequestId':requests[k],**extra}
-                dump(store,f'background-layer-sets/{bid}/source.json',row)
+                dump(store,f'background-layer/{bid}/source.json',row)
                 entries[bid]={'sha256':sha(wire(row)),'revision':1,'officialRequestId':requests[k]}
                 dump(store,CATALOG,{'schemaVersion':CATALOG_SCHEMA,'entries':entries,'itemIds':sorted(entries)})
             def ref(k):
@@ -89,9 +89,9 @@ class ArchiveTest(unittest.TestCase):
             self.assertTrue(delete('b')['targetAbsent'])
             with self.assertRaisesRegex(PinnedDeleteRejected,'initial 3-layer split'):
                 delete('a')
-            self.assertTrue(store.layout_path(f'background-layer-sets/{ids["a"]}/source.json').exists())
-            self.assertFalse(store.layout_path(f'background-layer-sets/.deleted/{ids["a"]}.json').exists())
-            kept=store.layout_path(f'background-layer-sets/{ids["c"]}/source.json')
+            self.assertTrue(store.layout_path(f'background-layer/{ids["a"]}/source.json').exists())
+            self.assertFalse(store.layout_path(f'background-layer/.deleted/{ids["a"]}.json').exists())
+            kept=store.layout_path(f'background-layer/{ids["c"]}/source.json')
             self.assertTrue(kept.exists())
             self.assertIn(ids["b"],kept.read_text())
             self.assertTrue(delete('c')['targetAbsent'])
@@ -108,7 +108,7 @@ class ArchiveTest(unittest.TestCase):
     def test_archiving_ordinary_set_retains_normal_comparison_in_vision_set(self):
         import json
         with tempfile.TemporaryDirectory() as tmp:
-            store=CinematicProjectStore(tmp)
+            (Path(tmp)/'cinematics').mkdir();store=CinematicProjectStore(Path(tmp)/'cinematics')
             source='background.layers.'+'a'*64
             vision='background.layers.'+'b'*64
             oid='request.official.'+'c'*64
@@ -120,13 +120,13 @@ class ArchiveTest(unittest.TestCase):
                         'reference':{'bundleId':source,'officialRequestId':oid,'sha256':original}}
             entries={}
             for row in [source_row,vision_row]:
-                dump(store,f'background-layer-sets/{row["id"]}/source.json',row)
+                dump(store,f'background-layer/{row["id"]}/source.json',row)
                 entries[row['id']]={'sha256':sha(wire(row)),'revision':1,'officialRequestId':row['officialRequestId']}
             dump(store,CATALOG,{'schemaVersion':CATALOG_SCHEMA,'itemIds':list(entries),'entries':entries})
-            store.write(store.layout_path(f'background-layer-sets/{source}/{normal_sha}.png'),normal)
+            store.write(store.layout_path(f'background-layer/{source}/{normal_sha}.png'),normal)
             command={'operationId':'workflow.task.'+'e'*64,
                      'target':{'root':LAYER_DELETE_ROOT,'kind':'directory','path':source},
                      'expected':{'revision':1,'officialRequestId':oid}}
             self.assertTrue(remove_background_layer_folder(store,command)['targetAbsent'])
-            self.assertEqual(store.layout_path(f'background-layer-sets/{vision}/{normal_sha}.png').read_bytes(),normal)
-            self.assertEqual(json.loads(store.layout_path(f'background-layer-sets/{vision}/source.json').read_text()),vision_row)
+            self.assertEqual(store.layout_path(f'background-layer/{vision}/{normal_sha}.png').read_bytes(),normal)
+            self.assertEqual(json.loads(store.layout_path(f'background-layer/{vision}/source.json').read_text()),vision_row)

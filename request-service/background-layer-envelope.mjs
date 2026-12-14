@@ -21,7 +21,7 @@ export const layerChildKey=(parentId,index)=>'background.layer.'+digest([layerCr
 export const layerSetId=(parentId)=>'background.layers.'+digest([layerCreateType,parentId]);
 export const layerImageKey='background_layer_render';
 export const layerOfficialChildId=clientKey=>'request.official.'+digest(['request.official.v1','local','binari',clientKey]);
-export const layerManifest=(bundleId,parentId,index,id)=>'binari/cinematics/background-layer-sets/'+bundleId+'/versions/'+parentId+'/'+String(index).padStart(2,'0')+'-'+id+'.json';
+export const layerManifest=(bundleId,parentId,index,id)=>'binari/background-layer/'+bundleId+'/versions/'+parentId+'/'+String(index).padStart(2,'0')+'-'+id+'.json';
 const exact=(v,fields)=>Boolean(v)&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===fields.length&&fields.every(k=>Object.hasOwn(v,k));
 const text=(v,max)=>typeof v==='string'&&v===v.trim()&&v.isWellFormed()&&[...v].length>0&&[...v].length<=max&&!/[\p{Cc}\p{Cs}\u2028\u2029]/u.test(v);
 const id=v=>typeof v==='string'&&/^[a-z][a-z0-9-]{0,35}$/u.test(v)&&v!=='original';

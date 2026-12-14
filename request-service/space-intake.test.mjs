@@ -263,7 +263,7 @@ test('owner-refetched Space map and assembly tickets use exact Local contracts a
  backgroundDelete.target.kind='file';
  const records=[['map.generate',mapGeneration],['map.update',mapUpdate],['assembly.generate',assemblyGeneration],
   ['assembly.update',assemblyUpdate],['assembly.generate',assemblyV1],['file.delete',mapDelete],['file.delete',assemblyDelete],['file.delete',npcDelete],['file.delete',propDelete],['file.delete',backgroundDelete],
-  ['file.delete',deletion('canonical-files/binari/cinematics/background-layer-sets','background.layers.'+'d'.repeat(64))],
+  ['file.delete',deletion('canonical-files/binari/background-layer','background.layers.'+'d'.repeat(64))],
   ['file.delete',deletion('canonical-files/binari/cinematics','sequences/'+assemblyId,{sourceSha256:'a'.repeat(64)})],
   ['file.delete',deletion('canonical-files/binari/motion-presets','sword-attack-flat-2d',{presetSha256:'a'.repeat(64)})],
   ['file.delete',deletion('canonical-files/binari/ui-assets',mapId,{sha256:'a'.repeat(64)})],

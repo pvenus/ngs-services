@@ -537,7 +537,7 @@ class BackgroundLayerFixture(UnifiedFixture):
             nonlocal moved_fixture_legacy
             if op=='set' and p.get('replaceSection')=='props' and not moved_fixture_legacy:
                 # Represent an intact pre-upgrade 1x asset at the old location.
-                bundle=self.data/'cinematics'/'background-layer-sets'/p['bundleId']
+                bundle=self.data/'background-layer'/p['bundleId']
                 first=next(d for d in (bundle/'.prop-atlas-sources').iterdir() if d.name!=p['parentId'])
                 for file in first.iterdir():
                     file.rename(bundle/'versions'/first.name/file.name)
@@ -612,7 +612,7 @@ class BackgroundLayerFixture(UnifiedFixture):
         self.assertEqual(len(live_writer_checks),(20 if replace_sheet else 16 if prop_sheet else 8 if continuation or two_plate else (16 if detail_mid else 14) if depth_tabs else (20 if vision else 12 if seven else 11) if split_only else 15)-(4 if legacy_seed else 0))
         continuation=continuation or two_plate
         summary=json.loads(result.stdout)
-        target=summary['target'];root=self.data/'cinematics'/'background-layer-sets'
+        target=summary['target'];root=self.data/'background-layer'
         catalog=json.loads((root/'meta'/'content.json').read_bytes())
         self.assertEqual(catalog['schemaVersion'],'ngs.background-layer-folder-catalog.v1')
         if continuation:

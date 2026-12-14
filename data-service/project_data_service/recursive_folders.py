@@ -280,24 +280,25 @@ _CINEMATIC_DIRECT=(_CINEMATIC,'@root')
 _BACKGROUND=(_CINEMATIC,'background-archive')
 _BACKGROUND_DIRECT=(*_BACKGROUND,'@root')
 _DIRECT_ALIASES=(_CINEMATIC_DIRECT,_BACKGROUND_DIRECT)
-_CINEMATIC_GROUPS=('map-start','actors','character-designs','assemblies','background-layer-sets','assembly-props','background-archive','maps','meta','scene-index','sources','results','sequences')
+_CINEMATIC_GROUPS=('map-start','actors','character-designs','assemblies','assembly-props','background-archive','maps','meta','scene-index','sources','results','sequences')
 _UI_GROUPS=('assets','titles')
-_LAYERS='background-layer-sets'
+_LAYERS='background-layer'
 _ASSEMBLY_PROPS='assembly-props'
 _CINEMATIC_ITEMS={'maps':'map','assemblies':'assembly',_LAYERS:'background-layer',_ASSEMBLY_PROPS:'assembly-prop'}
 _PROP_ITEM=re.compile(r'prop\.assembly\.[a-f0-9]{64}')
 _LAYER_ITEM=re.compile(r'background\.layers\.[a-f0-9]{64}')
 _OFFICIAL_ITEM=re.compile(r'request\.official\.[a-f0-9]{64}')
 _ITEM=re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}')
-_OPTIONAL_CATALOGS={('scenes',),('stories',),('character-plans',),('prop-documents',),('motion-presets',),('cinematics',),('ui-assets',),('ui','assets'),('ui','titles'),('props',),('bgm',),('effect',),('tts',),_BACKGROUND,*((_CINEMATIC,group) for group in _CINEMATIC_ITEMS)}
+_OPTIONAL_CATALOGS={('scenes',),('stories',),('character-plans',),('prop-documents',),('motion-presets',),('cinematics',),('ui-assets',),('ui','assets'),('ui','titles'),('props',),('bgm',),('effect',),('tts',),_BACKGROUND,(_LAYERS,),*((_CINEMATIC,group) for group in _CINEMATIC_ITEMS)}
 
 def _valid_folder(scope):
     if len(scope)<=1:return True
     if scope in _DIRECT_ALIASES:return True
     if scope[:2]==_BACKGROUND and len(scope)==3:return scope[2] in ('meta','sequences') or SHA.fullmatch(scope[2]) is not None
     if len(scope)==3 and scope[0]==_CINEMATIC and scope[1] in _CINEMATIC_ITEMS:
-        return scope[2]=='meta' or ({_LAYERS:_LAYER_ITEM,_ASSEMBLY_PROPS:_PROP_ITEM}.get(scope[1],_OFFICIAL_ITEM)).fullmatch(scope[2]) is not None
+        return scope[2]=='meta' or ({_ASSEMBLY_PROPS:_PROP_ITEM}.get(scope[1],_OFFICIAL_ITEM)).fullmatch(scope[2]) is not None
     if scope[0]=='scenes':return len(scope)==2 and SHA.fullmatch(scope[1]) is not None
+    if scope[0]==_LAYERS:return len(scope)==2 and (scope[1]=='meta' or _LAYER_ITEM.fullmatch(scope[1]) is not None)
     if len(scope)==2:
         return (scope[0]=='stories' or scope[0] in ('character-plans','prop-documents') and _OFFICIAL_ITEM.fullmatch(scope[1]) is not None or scope[0] in (*_SCOPED_CATALOGS,'props') and _ITEM.fullmatch(scope[1]) is not None or
                 scope[0]==_CINEMATIC and scope[1] in _CINEMATIC_GROUPS or
@@ -427,8 +428,7 @@ def _discover_new_catalogs(folders,root,project,project_path,name,device,*,asset
             if marker is None:return []
             groups=_CINEMATIC_GROUPS if actor_scopes else tuple(g for g in _CINEMATIC_GROUPS if g not in ('actors','character-designs'))
             children=[name+'/'+child for child in _child_dirs(cinema,device,groups)
-                      if (child!=_LAYERS or cinematic_item_scopes and background_layer_scopes)
-                      and (child!=_ASSEMBLY_PROPS or cinematic_item_scopes and prop_assembly_scopes)
+                      if (child!=_ASSEMBLY_PROPS or cinematic_item_scopes and prop_assembly_scopes)
                       and (child!='map-start' or cinematic_item_scopes and map_start_scopes)]
             try:
                 with _under(cinema,('scenes',)) as scenes:
@@ -498,6 +498,18 @@ def sync_folders(folders,scope,*,motion_preset_scopes=False,catalog_scopes=False
                     names.extend('scenes/'+child for child in children)
                     if observed!=_stat(os.fstat(scenes)):_bad()
                 if check!=_checkpoint(folders,root,cinema_path):_bad()
+            if name==_LAYERS:
+                if catalog_scopes!=3 or not background_layer_scopes:names.pop()
+                else:
+                    path=paths+(_LAYERS,)
+                    check=_checkpoint(folders,root,path)
+                    with _under(project,(_LAYERS,)) as domain:
+                        marker=_catalog_marker(domain)
+                        if marker is not None:
+                            ids=_cinematic_item_ids(domain,_LAYERS)
+                            if ids is None or marker!=_catalog_marker(domain):_bad()
+                            names.extend(_LAYERS+'/'+item for item in (*ids,'meta'))
+                    if check!=_checkpoint(folders,root,path):_bad()
             if name in _DIRECT_CATALOGS and (name!='ui-assets' or catalog_scopes==3) or name==_MOTION and (motion_preset_scopes or catalog_scopes):
                 with _under(project,(name,)) as domain:
                     checkpoint=_stat(os.fstat(domain))
@@ -583,7 +595,7 @@ def compare(folders,value,*,operation='internal_compare'):
         from .story_sync_snapshot import document_path
         selector=lambda path, directory: directory or not document_path('stories', path)
     alias=scope_folder in _DIRECT_ALIASES
-    direct_only=alias or (scope_folder is not None and len(scope_folder)==3 and scope_folder[:2] in ((_CINEMATIC,_LAYERS),(_CINEMATIC,_ASSEMBLY_PROPS)))
+    direct_only=alias or (scope_folder is not None and (len(scope_folder)==2 and scope_folder[0]==_LAYERS or len(scope_folder)==3 and scope_folder[:2]==(_CINEMATIC,_ASSEMBLY_PROPS)))
     folder=scope_folder[:-1] if alias else scope_folder
     for item in value['files']:
         if (type(item) is not dict or set(item)!={'path','sha256'} or not isinstance(item['sha256'],str)

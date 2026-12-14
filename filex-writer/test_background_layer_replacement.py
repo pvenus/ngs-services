@@ -18,7 +18,9 @@ class BackgroundLayerReplacement(unittest.TestCase):
     def setUp(self):
         temp=TemporaryDirectory()
         self.addCleanup(temp.cleanup)
-        self.store=CinematicProjectStore(Path(temp.name).resolve())
+        cinematics=Path(temp.name).resolve()/'cinematics'
+        cinematics.mkdir()
+        self.store=CinematicProjectStore(cinematics)
         self.base='background.layers.'+'a'*64
         self.detail='background.layers.'+'b'*64
         self.original='request.official.'+'a'*64

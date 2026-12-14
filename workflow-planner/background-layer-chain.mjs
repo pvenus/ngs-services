@@ -19,7 +19,7 @@ export const validateBackgroundLayerRequest = p => validateLayer(layerCreateType
 const assetKey = (id, index) => index === 0 ? 'original' : id;
 export const bundleIdFor = parentId => 'background.layers.' + digest([requestType, parentId]);
 export const imageRunKey = (parentId, index) => 'background.layer.' + digest([requestType, parentId, index]);
-const outputPath = (bundleId, parentId, index, key) => 'binari/cinematics/background-layer-sets/' + bundleId + '/versions/' + parentId + '/' +
+const outputPath = (bundleId, parentId, index, key) => 'binari/background-layer/' + bundleId + '/versions/' + parentId + '/' +
   String(index).padStart(2, '0') + '-' + key + '.json';
 
 export function buildLayerImagePlan(p, parentId, masterSha256, {nearThree=false}={}) {

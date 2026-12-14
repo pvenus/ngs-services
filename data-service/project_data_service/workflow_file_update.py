@@ -22,7 +22,7 @@ MAP_ROOT='canonical-files/binari/cinematics/maps'
 ASSEMBLY_ROOT='canonical-files/binari/cinematics/assemblies'
 TITLE_ROOT='canonical-files/binari/ui/titles'
 SPRITE_ROOT='canonical-files/binari/npcs'
-PLACEMENT_ROOT='canonical-files/binari/cinematics/background-layer-sets'
+PLACEMENT_ROOT='canonical-files/binari/background-layer'
 SPRITE_BATCH=r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}/spritesheets/request\.official\.[a-f0-9]{64}/(?:n|ne|e|se|s|sw|w|nw)/(?:quarter|pixel|source)/frames'
 SPRITE_STAGES=('position','reorder','delete-renumber')
 def stage_key(stage):return 'sprite_frames_'+stage.replace('-','_')
@@ -303,7 +303,7 @@ class BackgroundPlacement:
                      0<=b['start']<b['end']<=2880)
             seen.add(a['id'])
     def result_ref(self,bid,rev):
-        return f'binari/cinematics/background-layer-sets/{bid}/placement.json'
+        return f'binari/background-layer/{bid}/placement.json'
     def read(self,provider,bid,rev):
         path=PLACEMENT_WRITER+'/revision'
         with background_placement_writer(path):

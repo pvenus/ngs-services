@@ -12,9 +12,9 @@ from background_layer_png import inspect_background_layer_png, MAX_BYTES, PROP_A
 from server import Conflict
 
 ROUTE = '/v1/workflow/background-layers'
-BASE = 'background-layer-sets'
+BASE = 'background-layer'
 CATALOG = BASE + '/meta/content.json'
-LAYER_DELETE_ROOT='canonical-files/binari/cinematics/background-layer-sets'
+LAYER_DELETE_ROOT='canonical-files/binari/background-layer'
 CATALOG_SCHEMA = 'ngs.background-layer-folder-catalog.v1'
 MASTER = 'category.add.f32e8c81a6de299eb8dca2007545cdfc'
 VISION_MASTER = 'category.add.2cf78db06e4c4db6b3dfab058936fd7d'
@@ -149,9 +149,15 @@ def slot_valid(p):
 def receipt_for(slot, png, proof):
     return dict(schemaVersion=RECEIPT, status='published', childKey=child_key(slot['parentId'], slot['index']),
                 parentId=slot['parentId'], bundleId=slot['bundleId'], index=slot['index'],
-                path='binari/cinematics/' + slot_path(slot), sha256=sha(png),
+                path='binari/' + slot_path(slot), sha256=sha(png),
                 originalSha256=slot['originalSha256'], masterSha256=slot['masterSha256'],
                 width=proof['width'], height=proof['height'], alpha=proof['alpha'])
+
+
+def matches_slot_ref(path,slot):
+    current='binari/'+slot_path(slot)
+    legacy=current.replace('binari/background-layer/','binari/cinematics/background-layer-sets/',1)
+    return path in (current,legacy)
 
 
 def read_image(store, slot):
@@ -173,11 +179,11 @@ def read_image(store, slot):
              exact(receipt,('schemaVersion','status','reason','childKey','parentId','bundleId','index','path','originalSha256','masterSha256')) and
              receipt['schemaVersion']==RECEIPT and receipt['reason']==SKIP_ROLES[slot['id']] and
              all(receipt[k]==slot[k] for k in ('parentId','bundleId','index')) and
-             receipt['path']=='binari/cinematics/'+slot_path(slot) and
+             matches_slot_ref(receipt['path'],slot) and
              receipt['childKey']==child_key(slot['parentId'],slot['index']) and
              digest(receipt['originalSha256']) and digest(receipt['masterSha256']))
         return saved, None
-    need(receipt['path'] == 'binari/cinematics/' + slot_path(slot) and
+    need(matches_slot_ref(receipt['path'],slot) and
          receipt['index'] == slot['index'] and receipt['bundleId'] == slot['bundleId'] and
          receipt['parentId'] == slot['parentId'] and digest(receipt['sha256']) and
          receipt['childKey'] == child_key(slot['parentId'], slot['index']))
@@ -348,7 +354,7 @@ def publish_image(store, packet):
         need((group=='detail-eight' or not split and slot['id']=='whole-props' and slot['index']==3 and slot['role']=='near') and SKIP_ROLES.get(slot['id'])==packet['skipped'])
         receipt=dict(schemaVersion=RECEIPT,status='skipped',reason=packet['skipped'],
                      childKey=child_key(slot['parentId'],slot['index']),
-                     path='binari/cinematics/'+slot_path(slot),
+                     path='binari/'+slot_path(slot),
                      **{k:slot[k] for k in ('parentId','bundleId','index','originalSha256','masterSha256')})
         saved={'receipt':receipt,'role':slot['role']}
         save_immutable(store,slot_path(slot),saved)

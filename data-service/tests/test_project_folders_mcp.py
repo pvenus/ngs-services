@@ -630,11 +630,10 @@ class Tests(unittest.TestCase):
         owner='request.official.'+'7'*64
         bundle='background.layers.'+'a'*64
         orphan='background.layers.'+'b'*64
-        base='cinematics/background-layer-sets'
+        base='background-layer'
         asset='c'*64+'.png'
         def write(path,raw):
             p=project/path;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(raw)
-        write('cinematics/meta/content.json',b'{}')
         source=b'{"title":"layers"}'
         write(f'{base}/meta/content.json',json.dumps({
             'schemaVersion':'ngs.background-layer-folder-catalog.v1','itemIds':[bundle],
@@ -653,11 +652,9 @@ class Tests(unittest.TestCase):
 
     def test_layer_catalog_gateway_accepts_unsorted_ids_without_domain_metadata_but_checks_scope(self):
         project=self.file.parent
-        base=project/'cinematics/background-layer-sets'
+        base=project/'background-layer'
         a='background.layers.'+'a'*64
         b='background.layers.'+'b'*64
-        (project/'cinematics/meta').mkdir(parents=True)
-        (project/'cinematics/meta/content.json').write_text('{}')
         (base/'meta').mkdir(parents=True)
         for item in (a,b):
             (base/item).mkdir()
@@ -670,7 +667,7 @@ class Tests(unittest.TestCase):
         write([b,a],entries)
         result=call()
         self.assertFalse(result.get('isError',False))
-        self.assertTrue(set('cinematics/background-layer-sets/'+i for i in (a,b))<=set(result['structuredContent']['folders']))
+        self.assertTrue(set('background-layer/'+i for i in (a,b))<=set(result['structuredContent']['folders']))
         for ids,invalid in (([a,a],entries),([a,'../bad'],entries),([a,b],{a:{}})):
             write(ids,invalid)
             error=call()

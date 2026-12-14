@@ -174,7 +174,11 @@ def bind_scopes(registry, root, credentials, *, verify_mounts=None):
                   'media':MediaStore,'props':PropPackageStore,'audio-data':Store,'character-data':Store,'cinematics':CinematicProjectStore,'ui':UiAssetStore}
     stores={r.id:constructors[r.profile](roots[r.id]) for r in registry if r.profile!='audio'}
     for r in registry:
-        if r.profile=='cinematics':stores[r.id].refresh_background_creation_order()
+        if r.profile=='cinematics':
+            if 'background-layer' in roots:
+                _require(roots['background-layer'].name=='background-layer')
+                stores[r.id].background_layer_root=roots['background-layer']
+            stores[r.id].refresh_background_creation_order()
     for r in registry:
         if r.profile in ('concept','motion'):
             stores[r.id].namespace=CANONICAL_NAMESPACE+r.folder+'/'

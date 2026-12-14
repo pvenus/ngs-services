@@ -24,7 +24,7 @@ export const characterPlanDeletePath=path=>typeof path==='string'&&/^request[.]o
 export const actorDeleteRoot='canonical-files/binari/cinematics/actors';
 export const assemblyDeleteRoot='canonical-files/binari/cinematics/assemblies';
 export const assemblyPropDeleteRoot='canonical-files/binari/cinematics/assembly-props';
-export const backgroundLayerDeleteRoot='canonical-files/binari/cinematics/background-layer-sets';
+export const backgroundLayerDeleteRoot='canonical-files/binari/background-layer';
 export const mapDeleteRoot='canonical-files/binari/cinematics/maps';
 export const backgroundDeleteRoot='canonical-files/binari/cinematics/backgrounds';
 const background=/^[a-f0-9]{64}\.(?:png|json)$/u;

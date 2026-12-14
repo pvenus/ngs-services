@@ -129,6 +129,10 @@ class CinematicStore(Store):
   if parts[0]=='scenes':
    root=self.scene_root()
    parts=parts[1:]
+  elif parts[0]=='background-layer':
+   root=getattr(self,'background_layer_root',self.root.parent/'background-layer')
+   require(not root.is_symlink(),'cinematic layout path link')
+   parts=parts[1:]
   for part in parts:
    require(part not in ('','.','..'),'cinematic layout relative path')
    root=root/part

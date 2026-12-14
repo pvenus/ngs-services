@@ -93,7 +93,11 @@ def child_id(parent,index):return 'request.official.'+digest(['request.official.
 def bundle_id(parent):return 'background.layers.'+digest([CREATE,parent])
 def checkpoint_suffix(p):return '-rendered' if p.get(ATLAS_STAGE)=='render' else ''
 def staged_slot(p):return {k:p[k] for k in (*SLOT_KEYS,ATLAS_STAGE) if k in p}
-def result_ref(p):return f'binari/cinematics/background-layer-sets/{p["bundleId"]}/versions/{p["parentId"]}/{p["index"]:02d}-{p["id"]}{checkpoint_suffix(p)}.json'
+def matches_result_ref(path,p):
+    current=result_ref(p)
+    return path in (current,current.replace('binari/background-layer/','binari/cinematics/background-layer-sets/',1))
+
+def result_ref(p):return f'binari/background-layer/{p["bundleId"]}/versions/{p["parentId"]}/{p["index"]:02d}-{p["id"]}{checkpoint_suffix(p)}.json'
 
 
 def planned(db,request_id,types):
@@ -277,7 +281,7 @@ class WorkflowBackgroundLayers:
             inp={**slot,'masterSha256':master,'originalSha256':pinned_hash,'previousSha256':prior_hash,
                  **({'nativeFar':True} if fresh and i in NATIVE_FAR_INDICES else {})}
             if i==index:return inp
-            need(task['status']=='completed' and task['result_ref']==result_ref(inp))
+            need(task['status']=='completed' and matches_result_ref(task['result_ref'],inp))
             proof=self.image_proof(inp)
             if i==0:original=proof['sha256']
             previous=proof['sha256']
@@ -341,13 +345,13 @@ class WorkflowBackgroundLayers:
             need((p.get('splitGroupInternal')=='detail-eight' or p['id']=='whole-props' and is_ground_prop(self.parent(p['parentId'])[1])) and p['id'] in SKIP_ROLES and
                  exact(m,('schemaVersion','status','reason','childKey','parentId','bundleId','index','path','originalSha256','masterSha256')) and
                  m['schemaVersion']=='ngs.background-layer-published.v1' and m['reason']==SKIP_ROLES[p['id']] and
-                 m['childKey']==child_key(p['parentId'],p['index']) and m['path']==result_ref(p) and
+                 m['childKey']==child_key(p['parentId'],p['index']) and matches_result_ref(m['path'],p) and
                  all(m[k]==p[k] for k in ('parentId','bundleId','index','masterSha256','originalSha256')))
             return m
         need(exact(m,('schemaVersion','status','childKey','parentId','bundleId','index','path','sha256','originalSha256','masterSha256','width','height','alpha')) and
              m['schemaVersion']=='ngs.background-layer-published.v1' and m['status']=='published' and
              m['childKey']==child_key(p['parentId'],p['index']) and all(m[k]==p[k] for k in ('parentId','bundleId','index','masterSha256','originalSha256')) and
-             m['path']==result_ref(p) and hs(m['sha256']) and m['sha256']!=p['originalSha256'] and
+             matches_result_ref(m['path'],p) and hs(m['sha256']) and m['sha256']!=p['originalSha256'] and
              valid_layer_geometry(m['width'],m['height'],p.get('aspectRatio'),native_far=p.get('nativeFar') is True,prop_atlas=p.get(ATLAS_STAGE)=='upscale') and self.valid_alpha(p,m['alpha']))
         return m
 
@@ -370,7 +374,7 @@ class WorkflowBackgroundLayers:
         terminal=inp
         if single and strict_json(task['task_input'].encode()).get('batch') is True:
             terminal=next(x for t,x in reversed(graph) if t['task_id']==task['task_id'])
-        need(task['status']=='completed' and task['result_ref']==result_ref(terminal))
+        need(task['status']=='completed' and matches_result_ref(task['result_ref'],terminal))
         return inp,self.image_proof(inp)
 
     def validate_child(self,p):
@@ -414,7 +418,7 @@ class WorkflowBackgroundLayers:
             if op=='result':
                 with self.planner.snapshot() as db:
                     _,task,inp=checked_image(db,request_id)
-                    need(task['status']=='completed' and task['result_ref']==result_ref(inp))
+                    need(task['status']=='completed' and matches_result_ref(task['result_ref'],inp))
                 return self.image_proof(inp)
             row,parent=self.parent(request_id)
             with self.planner.snapshot() as db:
@@ -482,7 +486,7 @@ class WorkflowBackgroundLayers:
                         _,graph=single_graph(db,request_id,include_atlas_render=True)
                         task,slot=next((t,x) for t,x in graph if x.get(ATLAS_STAGE)=='render')
                     draft={**inp,ATLAS_STAGE:'render'}
-                    need(task['status']=='completed' and task['result_ref']==result_ref(draft))
+                    need(task['status']=='completed' and matches_result_ref(task['result_ref'],draft))
                     proof=self.image_proof(draft)
                     out['reference']={**self.reference_bytes(draft,proof),'width':proof['width'],'height':proof['height']}
                 elif inp['index']:

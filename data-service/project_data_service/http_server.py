@@ -816,8 +816,7 @@ def serve(storage_root: Path, host: str, port: int):
         server.project_folders = configure_project_folders(project_folders_root, host, validate_mount=False)
         checkpoints=[(('binari','motion-presets'),'.motion-tx.json'),
                      (('binari','cinematics'),'.scene-tx.json'),
-                     (('binari','cinematics','background-archive'),None),
-                     (('binari','cinematics','background-layer-sets'),None),
+                                          (('binari','background-layer'),None),
                      (('binari','cinematics','assembly-props'),None),
                      *[(('binari','cinematics',group),'.catalog-txn.json') for group in ('maps','assemblies')],
                      (('binari','props'),'.catalog-txn.json'),
