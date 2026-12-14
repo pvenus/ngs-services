@@ -230,7 +230,7 @@ def map_context(store,p):
     need(type(ids)is list and 0<len(ids)<=24 and len(set(ids))==len(ids) and
          all(match(v,re.compile(r'background\.[a-f0-9]{64}\Z')) for v in ids))
     wanted={v[-64:]:v for v in ids}; found={}
-    root=store.root/'backgrounds'
+    root=store.layout_path('backgrounds')
     need(not root.is_symlink())
     if not root.is_dir():raise FileNotFoundError('no map backgrounds')
     def candidates():

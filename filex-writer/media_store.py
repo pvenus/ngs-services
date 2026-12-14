@@ -120,8 +120,13 @@ class CinematicStore(Store):
    for group in _CINE_ITEM_GROUPS:cinematic_item_recover(self,group)
    yield
  def layout_path(self,relative):
+  parts=relative.split('/')
+  # Keep immutable legacy receipts and journals valid after the physical move.
+  if parts[0]=='backgrounds' and (self.root/'background-archive').exists():
+   require(not (self.root/'backgrounds').exists(),'ambiguous standalone background archive')
+   parts[0]='background-archive'
   root=self.root
-  for part in relative.split('/'):
+  for part in parts:
    require(part not in ('','.','..'),'cinematic layout relative path')
    root=root/part
    require(not root.is_symlink(),'cinematic layout path link')
@@ -249,11 +254,11 @@ class CinematicStore(Store):
  def _ensure_unretired_source(self,sha256):
   CinematicTargetDelete(self).ensure_source_active(sha256)
  def _path(self,folder,name):
-  require(folder in ('sources','results','backgrounds') and not (self.root/folder).is_symlink(),'cinematic folder')
+  require(folder in ('sources','results','backgrounds') and not self.layout_path(folder).is_symlink(),'cinematic folder')
   if folder=='backgrounds' and re.fullmatch(r'[a-f0-9]{64}\.(?:json|png)',name) and self.background_catalog() is not None:
    h,ext=name.rsplit('.',1)
    return self.layout_path('backgrounds/'+h+'/source.'+ext)
-  p=self.root/folder/name
+  p=self.layout_path(folder+'/'+name)
   require(not p.is_symlink(),'cinematic symlink')
   return p
  def _scene_dir(self,source):
@@ -1228,7 +1233,7 @@ class CinematicProjectStore(CinematicPlaybackStore):
   return {'ok':True,'operationId':rid,'targetAbsent':True,'recoveryId':proof}
  def _private_result(self,folder,oid):
   require(cinematic_match(oid,CINEMATIC_ID) and folder in ('.source-receipts','.source-abandoned','.archive-receipts','.background-receipts','.background-abandoned'),'cinematic receipt')
-  directory=self.root/folder;require(not directory.is_symlink(),'cinematic receipt folder')
+  directory=self.layout_path(folder);require(not directory.is_symlink(),'cinematic receipt folder')
   return directory/(oid+'.json')
  def _direction_path(self,m,leaf,*,historical=False):
   from story_store import story_path

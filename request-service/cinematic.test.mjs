@@ -43,7 +43,7 @@ test('MCP advertises scoped cinematic only when ready and rejects missing digest
 
 });
 
-test('local and independently verified Space background animations share exact reference checks',async t=>{
+test('local and independently verified Space both reject new standalone background animations',async t=>{
  const {backgroundAnimationType:type,backgroundAnimationSpiritualSchema:schema}=await import('./cinematic-envelope.mjs');
  const parent=await mkdtemp(join(await realpath(tmpdir()),'background-animation-rs-'));t.after(()=>rm(parent,{recursive:true,force:true}));
  const pixel='b'.repeat(64),refs={pixel,spiritual:'a'.repeat(64)};
@@ -62,17 +62,13 @@ test('local and independently verified Space background animations share exact r
   return (await r.json()).result;
  };
  const packet={sourceId:'local',requestType:type,idempotencyKey:'fixture-background-pair',payload};
- assert.equal((await call('request_submit',packet)).structuredContent.error,cinematicUnavailable);
+ assert.equal((await call('request_submit',packet)).structuredContent.error,'NGS_STANDALONE_BACKGROUND_RETIRED');
  supported=true;
- assert.equal((await call('request_submit',{...packet,payload:{...payload,references:{pixel,cinematic:'a'.repeat(64)}}})).structuredContent.error,'NGS_CINEMATIC_PAYLOAD_INVALID');
- assert.equal((await call('request_submit',{...packet,payload:{...payload,motionPrompt:'A leaf stops.'}})).structuredContent.error,'NGS_CINEMATIC_PAYLOAD_INVALID');
- assert.equal((await call('request_submit',packet)).structuredContent.error,cinematicSourceMissing);
- const submitSpace=()=>call('request_submit_space',{queueId:'fixture-space-background'});
- assert.equal((await submitSpace()).structuredContent.error,cinematicSourceMissing);
  exists=true;
- assert.equal((await call('request_submit',packet)).structuredContent.status,'registered');
- assert.equal((await submitSpace()).structuredContent.status,'registered');
- assert.deepEqual((await call('request_workflow_list',{limit:8})).structuredContent.requests.map(x=>x.payload),[payload,payload]);
+ assert.equal((await call('request_submit',packet)).structuredContent.error,'NGS_STANDALONE_BACKGROUND_RETIRED');
+ assert.equal((await call('request_submit_space',{queueId:'fixture-space-background'})).structuredContent.error,'NGS_STANDALONE_BACKGROUND_RETIRED');
+ assert.deepEqual((await call('request_workflow_list',{limit:8})).structuredContent.requests,[]);
+
 });
 
 test('only official UI generation is advertised and submitted without a cinematic flag',async t=>{

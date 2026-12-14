@@ -39,6 +39,16 @@ class BackgroundFolderCatalog(unittest.TestCase):
         added,_=self.create(2)
         self.assertCountEqual(self.store.background_catalog()['itemIds'],[h,added['sha256']])
 
+    def test_archived_physical_catalog_keeps_legacy_receipts_and_source_paths(self):
+        original,raw=self.create(1)
+        h=original['sha256']
+        self.store.migrate_background_layout()
+        (self.root/'backgrounds').rename(self.root/'background-archive')
+        self.assertFalse((self.root/'backgrounds').exists())
+        self.assertEqual(self.store.background_catalog()['itemIds'],[h])
+        self.assertEqual(self.store._path('backgrounds',h+'.png').read_bytes(),raw)
+        self.assertEqual(self.store.cinematic_source_result({'officialRequestId':original['officialRequestId']},background=True),original)
+
     def test_both_legacy_file_commands_verify_one_timestamped_archive(self):
         original,raw=self.create(1)
         h=original['sha256']

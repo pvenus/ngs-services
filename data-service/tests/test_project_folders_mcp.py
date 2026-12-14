@@ -210,14 +210,14 @@ class Tests(unittest.TestCase):
     def test_cinematic_and_ui_catalog_scopes_fence_exact_subtrees(self):
         project=self.file.parent
         for rel in ('cinematics/meta/content.json','cinematics/scenes/scene1/source.png',
-                    'cinematics/backgrounds/sequences/animation/frame.png','cinematics/maps/map1/metadata.json',
+                    'cinematics/background-archive/sequences/animation/frame.png','cinematics/maps/map1/metadata.json',
                     'cinematics/actors/actor1/metadata.json','cinematics/.actor-receipts/actor1/hidden.json',
                     'stories/story1/metadata.json','stories/.receipts/story1/hidden.json',
                     'ui-assets/asset1/metadata.json','ui-assets/meta/content.json',
                     'ui/titles/title1/metadata.json'):
             path=project/rel;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(b'fixture')
         roots=self.value('npc_project_sync_folders',scope='binari')['folders']
-        self.assertEqual(roots,['cinematics','stories','ui'])
+        self.assertEqual(roots,['cinematics','stories','ui','ui-assets'])
         active=self.value('npc_project_sync_folders',scope='binari',catalogScopes=True)['folders']
         self.assertNotIn('cinematics/actors',active)
         self.assertIn('stories',active)
@@ -227,9 +227,9 @@ class Tests(unittest.TestCase):
         negotiated=self.value('npc_project_sync_folders',scope='binari',catalogScopes=3,actorScopes=True)
         self.assertEqual({key:value for key,value in negotiated.items() if key!='folders'},
                          {'scope':'binari','catalogScopes':3,'actorScopes':True})
-        self.assertEqual(set(negotiated['folders']),set(active)|{'cinematics/actors'})
-        self.assertEqual(set(active),set(roots+['cinematics/@root','cinematics/backgrounds','cinematics/maps',
-            'cinematics/meta','cinematics/scenes/scene1','ui-assets','ui-assets/asset1','ui-assets/meta','ui/titles']))
+        self.assertEqual(set(negotiated['folders']),set(active)|{'cinematics/actors','ui-assets/asset1','ui-assets/meta'})
+        self.assertEqual(set(active),set(roots+['cinematics/@root','cinematics/background-archive','cinematics/maps',
+            'cinematics/meta','cinematics/scenes/scene1','ui/titles']))
         source=configured(project.parent,'127.0.0.1')
         source.read_checkpoints=((('binari','cinematics'),'.scene-tx.json'),(('binari','ui','assets'),'.catalog-txn.json'))
         root_old={'path':'cinematics/sequence-archive.json','sha256':'a'*64}
@@ -237,7 +237,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(recursive_folders.compare(source,removed)['deleted'],[root_old])
         old=project/root_old['path'];old.write_bytes(b'old')
         self.assertEqual(recursive_folders.compare(source,removed)['groups'][0]['folder'],'cinematics/@root')
-        for target in ('cinematics/scenes/scene1','cinematics/actors','stories','cinematics/backgrounds','ui-assets/asset1','ui/titles'):
+        for target in ('cinematics/scenes/scene1','cinematics/actors','stories','cinematics/background-archive','ui-assets/asset1','ui/titles'):
             data=recursive_folders.compare(source,{'scope':'binari','folder':target,'files':[]})
             self.assertTrue(all(row['path'].startswith(target+'/') for row in data['groups'][0]['files']))
         journal=project/'cinematics'/'.scene-tx.json';journal.write_bytes(b'{}')
@@ -249,25 +249,25 @@ class Tests(unittest.TestCase):
 
     def test_asset_catalog_revision_two_preserves_old_reads_and_fences_direct_cleanup(self):
         project=self.file.parent;owner='a'*64
-        for rel in ('cinematics/meta/content.json',f'cinematics/backgrounds/{owner}/source.png',
-                    'cinematics/backgrounds/sequences/animation-a/frame.png','cinematics/backgrounds/meta/content.json',
+        for rel in ('cinematics/meta/content.json',f'cinematics/background-archive/{owner}/source.png',
+                    'cinematics/background-archive/sequences/animation-a/frame.png','cinematics/background-archive/meta/content.json',
                     'props/chest/metadata.json','props/meta/content.json'):
             path=project/rel;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(b'fixture')
         scopes=lambda **opts:set(self.value('npc_project_sync_folders',scope='binari',**opts)['folders'])
         self.assertEqual(scopes(),{'cinematics','props'})
-        self.assertEqual(scopes(catalogScopes=True),{'cinematics','cinematics/@root','cinematics/meta','cinematics/backgrounds','props'})
+        self.assertEqual(scopes(catalogScopes=True),{'cinematics','cinematics/@root','cinematics/meta','cinematics/background-archive','props'})
         self.assertEqual(scopes(catalogScopes=2)-scopes(catalogScopes=True),{
-            f'cinematics/backgrounds/{owner}','cinematics/backgrounds/meta','cinematics/backgrounds/@root',
-            'cinematics/backgrounds/sequences','props/chest','props/meta'})
+            f'cinematics/background-archive/{owner}','cinematics/background-archive/meta','cinematics/background-archive/@root',
+            'cinematics/background-archive/sequences','props/chest','props/meta'})
         source=configured(project.parent,'127.0.0.1')
-        source.read_checkpoints=((('binari','cinematics'),'.scene-tx.json'),(('binari','cinematics','backgrounds'),None),
+        source.read_checkpoints=((('binari','cinematics'),'.scene-tx.json'),(('binari','cinematics','background-archive'),None),
                                  (('binari','props'),'.catalog-txn.json'))
-        cleanup={'scope':'binari','folder':'cinematics/backgrounds/@root','includeDeleted':True,
-            'files':[{'path':'cinematics/backgrounds/'+owner+'.png','sha256':'f'*64}]}
+        cleanup={'scope':'binari','folder':'cinematics/background-archive/@root','includeDeleted':True,
+            'files':[{'path':'cinematics/background-archive/'+owner+'.png','sha256':'f'*64}]}
         result=recursive_folders.compare(source,cleanup)
         self.assertEqual(result['deleted'],cleanup['files']);self.assertEqual(result['groups'],[])
         with self.assertRaisesRegex(recursive_folders.FolderError,'FOLDER_COMPARE_INVALID'):
-            recursive_folders.compare(source,{**cleanup,'files':[{'path':f'cinematics/backgrounds/{owner}/source.png','sha256':'f'*64}]})
+            recursive_folders.compare(source,{**cleanup,'files':[{'path':f'cinematics/background-archive/{owner}/source.png','sha256':'f'*64}]})
         (project/'cinematics'/'.background-tx.json').write_bytes(b'{}')
         with self.assertRaisesRegex(recursive_folders.FolderError,'FOLDER_DOMAIN_COMMIT_IN_PROGRESS'):
             recursive_folders.compare(source,cleanup)

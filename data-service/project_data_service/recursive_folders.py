@@ -277,10 +277,10 @@ _MOTION='motion-presets'
 _SCOPED_CATALOGS=(*_DIRECT_CATALOGS,_MOTION)
 _CINEMATIC='cinematics'
 _CINEMATIC_DIRECT=(_CINEMATIC,'@root')
-_BACKGROUND=(_CINEMATIC,'backgrounds')
+_BACKGROUND=(_CINEMATIC,'background-archive')
 _BACKGROUND_DIRECT=(*_BACKGROUND,'@root')
 _DIRECT_ALIASES=(_CINEMATIC_DIRECT,_BACKGROUND_DIRECT)
-_CINEMATIC_GROUPS=('map-start','actors','character-designs','assemblies','background-layer-sets','assembly-props','backgrounds','maps','meta','scene-index','sources','results','sequences')
+_CINEMATIC_GROUPS=('map-start','actors','character-designs','assemblies','background-layer-sets','assembly-props','background-archive','maps','meta','scene-index','sources','results','sequences')
 _UI_GROUPS=('assets','titles')
 _LAYERS='background-layer-sets'
 _ASSEMBLY_PROPS='assembly-props'
@@ -432,8 +432,8 @@ def _discover_new_catalogs(folders,root,project,project_path,name,device,*,asset
                 with _under(cinema,('scenes',)) as scenes:
                     children.extend(name+'/scenes/'+child for child in _child_dirs(scenes,device))
             except FileNotFoundError:pass
-            if asset_scopes and name+'/backgrounds' in children:
-                with _under(cinema,('backgrounds',)) as backgrounds:
+            if asset_scopes and name+'/background-archive' in children:
+                with _under(cinema,('background-archive',)) as backgrounds:
                     marker_bg=_catalog_marker(backgrounds)
                     if marker_bg is not None:
                         children.extend('/'.join((*_BACKGROUND,child)) for child in _child_dirs(backgrounds,device)
