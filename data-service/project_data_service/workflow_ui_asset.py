@@ -22,7 +22,7 @@ def ui_design(snapshot):
     hierarchy=doc.get('hierarchy',{})
     groups=hierarchy.get('groups',[])
     occurrences=[g.get('id') for g in groups for cid in g.get('categoryIds',[]) if cid==DESIGN]
-    need(doc.get('projectId')=='ProjectBS' and occurrences==['group.art-design'] and DESIGN not in hierarchy.get('archivedCategoryIds',[]))
+    need(doc.get('projectId')=='ProjectBS' and (snapshot.get('schemaVersion')=='ngs.concept-reference.v1' or occurrences==['group.art-design']) and DESIGN not in hierarchy.get('archivedCategoryIds',[]))
     found=[s for s in doc.get('sections',[]) if s.get('id')==DESIGN]
     need(len(found)==1 and found[0].get('title')==TITLE)
     fields=found[0].get('fields',[])

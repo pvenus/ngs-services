@@ -255,6 +255,10 @@ class AudioTtsDialogue:
     def acting_guide(self):
         try:
             with self.source_reader() as src:
+                targets=getattr(src,'concept_targets',{})
+                if targets:
+                    result=read_flat_concept_guide(src,targets[TTS_GUIDE_ID],None)
+                    return {**result,'markdown':result['markdown'].strip()}
                 try:
                     index=json.loads(src.get(TTS_GUIDE_INDEX,256*1024))
                 except FileNotFoundError:

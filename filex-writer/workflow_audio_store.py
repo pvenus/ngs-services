@@ -13,6 +13,9 @@ PREFIX=PROJECT+'audio/'
 MAX_WAV=24*1024*1024
 MAX_SOURCE=256*1024
 DIRECT='direct'
+# Stable roles established before the shared Concept catalog is retired.
+SOUND_GUIDES=frozenset(('category.add.2f09359d691c17b6298a75e664efd15f',
+                        'category.add.0adcca8b3609488a9bb0c7caeb03a7d6'))
 SEPARATE_PATH='/v1/workflow/audio-separate'
 IMPORT_PATH='/v1/workflow/audio-import'
 EFFECT_PATH='/v1/workflow/audio-effect'
@@ -546,6 +549,24 @@ class AudioResult:
     def concept_locked(self,cid):
         require(match(cid,CID) and cid!=DIRECT)
         root_path=self.store.path(self.store.namespace+'metadata.json')
+        raw_targets=os.environ.get('NGS_CONCEPT_REFERENCE_TARGETS')
+        targets=json.loads(raw_targets) if raw_targets else {}
+        if raw_targets:
+            require(type(targets) is dict and SOUND_GUIDES<=targets.keys() and
+                    all(match(target,OFFICIAL) for target in targets.values()) and
+                    len(set(targets.values()))==len(targets))
+        if targets or not root_path.exists():
+            require(cid in ({targets[role] for role in SOUND_GUIDES} if targets else SOUND_GUIDES))
+            meta=self.store.path(self.store.namespace+'sections/'+cid+'/metadata.json')
+            row=json.loads(bytes_of(meta,64*1024))
+            require(type(row) is dict and set(row)=={'id','title','updatedAt','intent','officialRequestId','revision','markdownSha256'} and
+                    row['id']==cid and type(row['intent']) is str and bool(row['intent'].strip()) and
+                    type(row['updatedAt']) is int and 0<=row['updatedAt']<2**53 and
+                    type(row['revision']) is int and 1<=row['revision']<2**53 and
+                    match(row['officialRequestId'],OFFICIAL) and match(row['markdownSha256'],SHA))
+            raw=bytes_of(self.store.md_path(cid),MAX_SOURCE)
+            require(sha(raw)==row['markdownSha256'])
+            return self.source(cid,row['title'],raw.decode('utf-8'),row['markdownSha256'])
         root=json.loads(bytes_of(root_path,4*1024*1024))
         hierarchy=root['document']['hierarchy']
         grouped=[g['id'] for g in hierarchy['groups'] if cid in g['categoryIds']]

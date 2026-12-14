@@ -5,6 +5,7 @@ import re
 
 from .concept_filex import FilexConcept
 from .filex_read import digest
+from .flat_concept_references import flat_sections
 from .workflow_concept_category import RPC
 
 PROJECT='binari'
@@ -72,12 +73,26 @@ def prop_from(snapshot,row):
     return {'role':'prop-design','categoryId':PROP,'sha256':proof['sha256'],'markdown':text}
 
 class PropDesignContext:
-    def __init__(self,source):
+    def __init__(self,source,flat_reader=flat_sections):
         require(isinstance(source,FilexConcept))
         self.source=source
+        self.flat_reader=flat_reader
 
     def read(self,project_id):
         require(project_id==PROJECT,'PROP_DESIGN_PROJECT_DENIED')
+        sections=self.flat_reader((MASTER,PROP))
+        if sections is not None:
+            master_row,prop_row=sections
+            base='sections/'+MASTER+'/'
+            docs={'metadata.json':{'document':{'hierarchy':{}}},
+                  base+'metadata.json':{'id':MASTER,'fieldIds':[field['id'] for field in master_row['fields']]}}
+            docs.update({base+'fields/'+field['id']+'.json':field for field in master_row['fields']})
+            master=master_from({'documents':docs})
+            text=prop_row['fields'][0]['value']; physical=sha(text.encode())
+            prop=prop_from({'markdownSections':{PROP:{'mode':'authored','sha256':physical}}},
+                           {'categoryId':PROP,'title':prop_row['title'],'source':text,'sourceSha256':physical,'mode':'authored'})
+            require(self.flat_reader((MASTER,PROP))==sections,'PROP_DESIGN_SOURCE_CHANGED')
+            return context(master,prop)
         before=self.source.snapshot();group_members(before)
         master=master_from(before)
         with self.source.factory() as transport:
@@ -87,6 +102,9 @@ class PropDesignContext:
         after=self.source.snapshot();group_members(after)
         require(master_from(after)==master and after['markdownSections'].get(PROP)==before['markdownSections'][PROP],
                 'PROP_DESIGN_SOURCE_CHANGED')
+        return context(master,prop)
+
+def context(master,prop):
         sources=[master,prop]
         return {'schemaVersion':SCHEMA,'projectId':PROJECT,'sources':sources,
                 'contextSha256':digest([[part['role'],part['categoryId'],part['sha256']] for part in sources])}

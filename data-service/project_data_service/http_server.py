@@ -292,9 +292,15 @@ class Handler(DomainHandler):
                     return self.respond(405,{'error':'method_not_allowed'})
                 except (ValueError,KeyError,TypeError) as exc:return self.respond(422,{'error':str(exc)})
                 finally:journal.close()
-            if path in ('/api/concept','/api/concept/publication-capability','/api/concept/publication-preview','/api/revisions','/docs/MasterConcept.schema.json','/v1/concept/export') or path.startswith('/api/revisions/'):
+            if path in ('/api/concept','/api/concept/reference','/api/concept/publication-capability','/api/concept/publication-preview','/api/revisions','/docs/MasterConcept.schema.json','/v1/concept/export') or path.startswith('/api/revisions/'):
                 if self.client_address[0]!='127.0.0.1' or self.headers.get('Host') not in ('127.0.0.1:'+str(self.server.server_port),'localhost:'+str(self.server.server_port)) or self.headers.get('Origin') not in (None,'http://127.0.0.1:'+str(self.server.server_port),'http://localhost:'+str(self.server.server_port)):
                     return self.respond(403,{'error':'concept_loopback_required'})
+                if path=='/api/concept/reference':
+                    from .flat_concept_references import IMAGE_SCOPES,reference_snapshot
+                    match=re.fullmatch(r'scope=([a-z-]+)',parsed.query)
+                    if not match or match[1] not in IMAGE_SCOPES:return self.respond(422,{'error':'concept_scope_unsupported'})
+                    if self.command not in ('GET','HEAD'):return self.respond(405,{'error':'method_not_allowed'})
+                    return self.respond(200,reference_snapshot(self.server.app.concept.current,IMAGE_SCOPES[match[1]]))
                 if parsed.query:return self.respond(422,{'error':'concept_query_unsupported'})
                 module=self.server.app.concept
                 if path=='/api/concept/publication-preview' and self.command=='POST':
@@ -302,15 +308,30 @@ class Handler(DomainHandler):
                 if path=='/api/concept' and self.command=='PUT':
                     value,replayed=module.save(self.read_json());return self.respond(200,value,{'Idempotency-Replayed':str(replayed).lower()})
                 if self.command not in ('GET','HEAD'):return self.respond(405,{'error':'method_not_allowed'})
+                from .flat_concept_references import projected_current,reference_mapping
+                mapped=reference_mapping()
+                current=lambda:projected_current(module.current,expose_new_ids=True,targets=mapped)
                 if path=='/api/concept/publication-capability':value=module.publication_capability()
-                elif path=='/api/concept':value=module.current()
-                elif path=='/api/revisions':value={'revisions':module.history()}
-                elif path=='/v1/concept/export':value=module.export()
+                elif path=='/api/concept':value=current()
+                elif path=='/api/revisions':
+                    if mapped:
+                        e=current();value={'revisions':[{k:e[k] for k in ('revision','savedAt','note')}]}
+                    else:value={'revisions':module.history()}
+                elif path=='/v1/concept/export':
+                    if mapped:
+                        from .concept import ROOT
+                        from .request_primitives import canonical
+                        envelope=current();schema=(ROOT/'schema.json').read_text()
+                        value={'envelope':envelope,'schema':schema,'sourceRevisionVector':{
+                            'concept':envelope['revision'],'concept.document':hashlib.sha256(canonical(envelope).encode()).hexdigest(),
+                            'concept.schema':hashlib.sha256(schema.encode()).hexdigest()},'authority':'filex'}
+                    else:value=module.export()
                 elif path=='/docs/MasterConcept.schema.json':value=json.loads((Path(__file__).parent/'concept_validation/schema.json').read_text())
                 else:
                     n=path.rsplit('/',1)[-1]
                     if not n.isdecimal():return self.respond(404,{'error':'not_found'})
-                    value=module.revision(int(n))
+                    value=current() if mapped else module.revision(int(n))
+                    if value is not None and value['revision']!=int(n):value=None
                 return self.respond(200,value) if value is not None else self.respond(404,{'error':'concept_not_found'})
             if path=='/v1/domains/export':
                 if self.client_address[0]!='127.0.0.1' or self.headers.get('Host')!='127.0.0.1:'+str(self.server.server_port) or self.headers.get('Origin') not in (None,'http://127.0.0.1:'+str(self.server.server_port)):return self.respond(403,{'error':'loopback_required'})
@@ -822,7 +843,9 @@ def serve(storage_root: Path, host: str, port: int):
         server.workflow_cinematic=WorkflowCinematic(planner)
         from .workflow_background_layers import WorkflowBackgroundLayers
         from .background_layer_runtime import active_background_layer_runtime,active_adaptive_background_runtime
-        server.workflow_background_layers=WorkflowBackgroundLayers(planner,app.concept.current,
+        from .flat_concept_references import reference_snapshot
+        from .workflow_background_layers import MASTER,VISION_MASTER
+        server.workflow_background_layers=WorkflowBackgroundLayers(planner,lambda:reference_snapshot(app.concept.current,(MASTER,VISION_MASTER)),
             activation=lambda:active_background_layer_runtime(planner.path))
         if os.environ.get('PDS_ADAPTIVE_BACKGROUND_WORKFLOW')!='0':
             from functools import partial
@@ -840,7 +863,7 @@ def serve(storage_root: Path, host: str, port: int):
                 raise ValueError('BACKGROUND_ADAPTIVE_EXISTING_SOURCE_UNAVAILABLE')
             server.workflow_adaptive_backgrounds=WorkflowAdaptiveBackgrounds(
                 planner,AdaptiveCheckpoints(os.environ.get('PDS_ADAPTIVE_BACKGROUND_STAGE_ROOT',str(planner.path.parent/'adaptive-background-stage'))),
-                activation=adaptive_activation,design=lambda:get_design(app.concept.current()),
+                activation=adaptive_activation,design=lambda:get_design(reference_snapshot(app.concept.current,(MASTER,))),
                 resolver=adaptive_existing_source,publish=partial(publish_with_filex,lambda:writer('cinematics')))
         from .workflow_npc_i2v import WorkflowNpcI2v
         server.workflow_npc_i2v=WorkflowNpcI2v(planner)
@@ -875,7 +898,8 @@ def serve(storage_root: Path, host: str, port: int):
         server.workflow_cinematic_background_pixel_draft=WorkflowCinematicProject(planner,DRAFT)
         server.workflow_cinematic_sequence_remove=WorkflowCinematicProject(planner,ARCHIVE)
         from .workflow_ui_asset import WorkflowUiAsset
-        server.workflow_ui_generate=WorkflowUiAsset(planner,app.concept.current)
+        from .workflow_ui_asset import DESIGN as UI_DESIGN
+        server.workflow_ui_generate=WorkflowUiAsset(planner,lambda:reference_snapshot(app.concept.current,(UI_DESIGN,)))
         from .workflow_prop_animation_remove import WorkflowPropAnimationRemove
         server.workflow_prop_animation_remove=WorkflowPropAnimationRemove(planner)
     from .workflow_prop_image import configured as configure_prop_image
@@ -890,7 +914,8 @@ def serve(storage_root: Path, host: str, port: int):
         from .filex_read import private_read
         server.portrait_registrar=PortraitRegistrar(app.domains.npcs,private_read(os.environ['PDS_PORTRAIT_SERVICE_TOKEN_FILE']).decode().strip())
     from .planning_items import PlanningItems
-    server.planning_items = PlanningItems(concept_reader=app.concept.current,npc_reader=(app.domains.npcs.current if app.domains.enabled else None))
+    from .flat_concept_references import projected_current
+    server.planning_items = PlanningItems(concept_reader=lambda:projected_current(app.concept.current),npc_reader=(app.domains.npcs.current if app.domains.enabled else None))
     if os.environ.get('PDS_DIRECT_PORTRAIT_PAIR_CONFIG'):
         from .portrait_pair_configuration import configured
         server.direct_portrait_pairs=configured(os.environ['PDS_DIRECT_PORTRAIT_PAIR_CONFIG'],media=getattr(server,'media_artifacts',None),registrar=getattr(server,'portrait_registrar',None),planning=server.planning_items)

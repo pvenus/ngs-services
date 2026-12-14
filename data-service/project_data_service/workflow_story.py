@@ -57,6 +57,8 @@ class WorkflowStory(WorkflowCinematic):
     def authoring_guide(self):
         with self.source_reader() as source:
             try:
+                targets=getattr(source,'concept_targets',{})
+                if targets:return read_flat_concept_guide(source,targets[STORY_GUIDE_ID],None)
                 try:
                     index=strict_json(source.get(TTS_GUIDE_INDEX,256*1024))
                 except FileNotFoundError:
