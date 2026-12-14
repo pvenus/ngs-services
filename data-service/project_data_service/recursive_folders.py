@@ -169,7 +169,7 @@ def _cached(pin,sha=None):
         if len(_HASH_CACHE)>_HASH_MAX:_HASH_CACHE.popitem(last=False)
 
 
-def _read(fd,name,initial,*,keep=False,window=None,png=False):
+def _read(fd,name,initial,*,keep=False,window=None,png=False,allow_cache=True):
     with os.fdopen(os.open(name,FILE_FLAGS,dir_fd=fd),'rb')as stream:
         before=os.fstat(stream.fileno())
         if _stat(before)!=_stat(initial):_bad()
@@ -182,7 +182,7 @@ def _read(fd,name,initial,*,keep=False,window=None,png=False):
         # Reuse only a fully read SHA for the exact inode, device, size,
         # timestamps and link count, with the same pre/post FD and path checks.
         # Large-file chunking does not re-read all previous bytes one MiB at a time.
-        use_cache=(png or before.st_size>MAX_LEGACY_BUFFERED_FILE) and (not keep or window is not None)
+        use_cache=allow_cache and (png or before.st_size>MAX_LEGACY_BUFFERED_FILE) and (not keep or window is not None)
         # A generic file SHA is never evidence that those bytes passed PNG validation.
         cache_key=('png',pin) if png else pin
         digest=_cached(cache_key) if use_cache else None
@@ -235,7 +235,7 @@ def _read_header(fd,name,item,*,keep=False,window=None):
     return sha,(raw if window is None else raw[window[0]:window[1]]) if keep else None
 
 
-def _inventory(fd,*,hash_files,scope_parts,root_only=False):
+def _inventory(fd,*,hash_files,scope_parts,root_only=False,allow_cache=True):
     meta={};hashes={};path_bytes=files=dirs=0
     def walk(folder,base=()):
         nonlocal path_bytes,files,dirs
@@ -263,7 +263,7 @@ def _inventory(fd,*,hash_files,scope_parts,root_only=False):
                 if files>MAX_ENTRIES:_bad(409,'FOLDER_TREE_LIMIT')
                 meta[path]=_stat(item)
                 if hash_files:
-                    digest=_read_header(folder,name,item)[0] if _header(scope_parts+path) else _read(folder,name,item)[0]
+                    digest=_read_header(folder,name,item)[0] if _header(scope_parts+path) else _read(folder,name,item,allow_cache=allow_cache)[0]
                     hashes[path]=(digest,item.st_size)
             else:_bad(409,'FOLDER_SOURCE_UNSAFE')
         if _stat(os.fstat(folder))!=_stat(parent):_bad()

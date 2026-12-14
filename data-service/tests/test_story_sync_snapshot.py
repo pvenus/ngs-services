@@ -1,0 +1,79 @@
+import hashlib
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+from project_data_service.project_folders import configured, FolderError
+from project_data_service import story_sync_snapshot as snap
+
+
+class SnapshotTest(unittest.TestCase):
+    def setUp(self):
+        work = TemporaryDirectory()
+        self.addCleanup(work.cleanup)
+        root = Path(work.name).resolve() / 'canonical-files'
+        self.stories = root / 'binari' / 'stories'
+        self.stories.mkdir(parents=True)
+        self.now = 0
+        self.manager = snap.StorySnapshots(configured(root,'127.0.0.1',validate_mount=False), clock=lambda:self.now)
+
+    def get(self, action, **args):
+        return self.manager.request(dict(scope='binari',action=action,**args))
+
+    def write(self, name, value=b'story'):
+        p = self.stories / name / 'story.md'
+        p.parent.mkdir(exist_ok=True)
+        p.write_bytes(value)
+        return p
+
+    def test_cold_start_and_swap_after_skipping_entire_sync(self):
+        with self.assertRaisesRegex(FolderError, 'NOT_READY'):
+            self.get('begin')
+        self.write('A')
+        d = self.write('D')
+        self.assertTrue(self.manager.refresh('binari'))
+        first = self.get('begin')
+        d.unlink()
+        d.parent.rmdir()
+        self.write('E', b'new story')
+        with patch.object(snap,'scan',side_effect=AssertionError('must skip scan')):
+            self.assertFalse(self.manager.refresh('binari'))
+        self.assertEqual(self.get('files',lease=first['lease'],folder='D')['files'][0]['path'],'stories/D/story.md')
+        self.get('end',lease=first['lease'])
+        self.assertEqual(self.get('begin',sha256=first['sha256']),{'sha256':first['sha256']})
+        self.assertTrue(self.manager.refresh('binari'))
+        second = self.get('begin',sha256=first['sha256'])
+        self.assertNotEqual(first['sha256'],second['sha256'])
+        self.assertEqual([f['name'] for f in second['folders']],['A','E'])
+        self.assertEqual(self.get('files',lease=second['lease'],folder='E')['files'][0]['sha256'],hashlib.sha256(b'new story').hexdigest())
+        self.assertEqual(self.get('files',lease=second['lease'],folder='D')['files'],[])
+
+    def test_sync_that_starts_and_finishes_mid_scan_invalidates_whole_result(self):
+        p = self.write('A')
+        self.manager.refresh('binari')
+        first = self.get('begin')
+        self.get('end',lease=first['lease'])
+        p.write_bytes(b'changed')
+        real_scan = snap.scan
+        def interleave(*args):
+            current = real_scan(*args)
+            lease = self.get('begin')['lease']
+            self.get('end',lease=lease)
+            return current
+        with patch.object(snap,'scan',side_effect=interleave):
+            self.assertFalse(self.manager.refresh('binari'))
+        self.assertEqual(self.get('begin',sha256=first['sha256']),{'sha256':first['sha256']})
+
+    def test_scan_error_preserves_previous_and_expired_lease_does_not_block(self):
+        self.write('A')
+        self.manager.refresh('binari')
+        first = self.get('begin')
+        self.now = snap.LEASE_SECONDS
+        with patch.object(snap,'scan',side_effect=OSError('interrupted')):
+            with self.assertRaises(OSError):
+                self.manager.refresh('binari')
+        with self.assertRaisesRegex(FolderError,'LEASE_EXPIRED'):
+            self.get('renew',lease=first['lease'])
+        self.assertEqual(self.get('begin',sha256=first['sha256']),{'sha256':first['sha256']})
+        self.assertTrue(self.manager.refresh('binari'))

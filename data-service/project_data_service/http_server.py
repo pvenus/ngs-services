@@ -910,6 +910,12 @@ def serve(storage_root: Path, host: str, port: int):
             previous_signals[sig] = signal.signal(sig, lambda *_: stopped.set())
     server.timeout = .5
     stop_heartbeat = None
+    if hasattr(server, 'project_folders'):
+        from .story_sync_snapshot import StorySnapshots
+        folders = server.project_folders
+        folders.story_snapshots = StorySnapshots(folders)
+        threading.Thread(target=folders.story_snapshots.run, args=(stopped,),
+                         name='stories-sync-snapshot', daemon=True).start()
     if hasattr(server,'workflow_delete'):
         from .workflow_save_reservation import expire_document_saves
         from .workflow_delete_claim import ClaimDenied

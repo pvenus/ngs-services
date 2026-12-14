@@ -1,0 +1,7 @@
+# PDS-MCP stories source snapshot
+
+The PDS folder MCP rebuilds the canonical stories inventory once per 30-second interval, after the previous sweep finishes. The rebuild hashes file bytes without the legacy lookup cache, checks the filesystem before and after the pass, and publishes every per-folder list plus the category digest with one in-memory assignment. No JSON is written to canonical folders. The snapshot contains path, SHA-256 and size, not source bytes.
+
+Until the first successful sweep, the new tool is not ready. An interrupted sweep preserves the old snapshot. With a source-to-Space pass holding a lease, a scheduled rebuild is skipped. If a pass starts at any point during a rebuild, the rebuild is discarded even if the pass ends before the rebuild finishes. No pending result is published at release; the next scheduled pass scans again.
+
+`npc_stories_sync_snapshot` supports `begin` (optionally with the last applied category digest), `files` (one top-level folder, using its lease), `renew`, and `end`. A matching category digest returns only the digest. Leases are renewed by the sender while syncing and expire after three minutes without renewal if the sender disappears. This controls publication of the snapshot, not writes to the canonical source. The original file-chunk checks still verify actual bytes, and Space's existing live deletion confirmation is retained. Older compare/chunk tools remain compatible and the NGS receiver is unchanged.
