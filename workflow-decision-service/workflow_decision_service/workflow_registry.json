@@ -4434,11 +4434,11 @@
   {
     "candidateCount": 1,
     "dependsOn": [],
-    "description": "현재 Markdown 원문과 수정 지시를 바탕으로 같은 메인 스토리 원문 한 개를 갱신한다.",
+    "description": "현재 Markdown 원문과 수정 지시로 본문 하나를 생성한다. 제목은 선택 입력의 정확한 값을 파일 게시 단계에서 메타로 확정하며 기존 스토리 ID는 유지한다.",
     "generationKind": "structure",
     "id": "story.revise",
     "inputs": [
-      "exact current story.md, revision, and requested edits"
+      "exact current story.md, revision, requested edits, and optional exact title"
     ],
     "modelCalls": 1,
     "outputPolicy": {

@@ -6,7 +6,7 @@ import re
 from datetime import datetime, timezone
 import stat
 import time
-from story_contract import LIMIT,MARKDOWN_LIMIT,OFFICIAL,exact,match,revision,state,markdown_state,markdown_filename,character_link,wire,story_parts,script_markdown,restore_story_source,SCRIPT_SOURCE_LIMIT
+from story_contract import LIMIT,MARKDOWN_LIMIT,OFFICIAL,exact,match,revision,state,markdown_state,markdown_filename,character_link,wire,story_parts,script_markdown,restore_story_source,SCRIPT_SOURCE_LIMIT,text
 from server import Conflict
 from types import SimpleNamespace
 from single_target_delete import PinnedDeleteRejected,SingleTargetDelete,STAMP,validate_target
@@ -466,14 +466,17 @@ def expected_pin(expect):
     return exact(expect,('revision','officialRequestId')) and revision(expect['revision']) and match(expect['officialRequestId'],OFFICIAL)
 
 def packet_ok(packet):
-    if not exact(packet,('expected','state')) or not state(packet['state']):return False
+    rename=type(packet)is dict and 'previousTitle' in packet
+    if not exact(packet,('expected','state')+(('previousTitle',) if rename else ())) or not state(packet['state']):return False
     expect=packet['expected'];v=packet['state'];n=v['revision']
+    if rename and (expect is None or 'markdown' not in v or any(k in v for k in ('character','design','propDocument')) or
+                   not text(packet['previousTitle'],100) or packet['previousTitle']==v['title']):return False
     return (expect is None and n==1 or expected_pin(expect) and n==expect['revision']+1 and v['officialRequestId']!=expect['officialRequestId'])
 
-def require_base(current,v,expected):
+def require_base(current,v,expected,previous_title=None):
     if expected is None:
         if current is not None:raise Conflict('story already exists')
-    elif current is None or current['revision']!=expected['revision'] or current['officialRequestId']!=expected['officialRequestId'] or current['intent']!=v['intent'] or current['title']!=v['title']:
+    elif current is None or current['revision']!=expected['revision'] or current['officialRequestId']!=expected['officialRequestId'] or current['intent']!=v['intent'] or current['title']!=(v['title'] if previous_title is None else previous_title):
         raise Conflict('story revision changed')
 
 def finish_pending(store,path,pending,packet,aid,is_character=False,is_prop=False):
@@ -483,7 +486,7 @@ def finish_pending(store,path,pending,packet,aid,is_character=False,is_prop=Fals
     raw,metadata=story_payload(v)
     current=canonical_read(store,path,LIMIT)
     if current!=metadata:
-        require_base(current,v,packet['expected'])
+        require_base(current,v,packet['expected'],packet.get('previousTitle'))
         source_path=path.with_name(markdown_filename(v))
         need(not source_path.is_symlink())
         try:previous=store._read(source_path,SCRIPT_SOURCE_LIMIT)
@@ -581,7 +584,7 @@ def call(store,operation,packet):
             same=all(current.get(k)==v[k] for k in v if k not in ('script','markdown') or n!=1)
             if set(current)!=set(v) or not same:raise Conflict('story retry changed input')
             return current
-        require_base(current,v,expect)
+        require_base(current,v,expect,packet.get('previousTitle'))
         prior_refs=current.get('references',[]) if current else []
         require_design_bases(store,v.get('design'),[r for r in v.get('references',[]) if r not in prior_refs])
         new_docs=set(v.get('propDocumentReferences',[]))-set((current or {}).get('propDocumentReferences',[]))

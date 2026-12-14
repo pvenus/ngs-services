@@ -113,12 +113,12 @@ export function validateStory(v,type){
  }
  const i=storyTypes.indexOf(type),base=['schemaVersion','projectId'],pin=['storyId','expectedRevision','expectedOfficialRequestId'];
  const hasCast=v!==null&&typeof v==='object'&&Object.hasOwn(v,'cast');
- if(i<0||!exact(v,i===0?[...base,'title','intent',...(hasCast?['cast']:[])]:i===1?[...base,...pin,'script','bindings']:[...base,...pin,'instructions','cast'])||
+ if(i<0||!exact(v,i===0?[...base,'title','intent',...(hasCast?['cast']:[])]:i===1?[...base,...pin,'script','bindings']:[...base,...pin,'instructions','cast',...(v&&Object.hasOwn(v,'title')?['title']:[])])||
   v.schemaVersion!==storySchemas[i]||v.projectId!=='binari'||!(
    i===0?txt(v.title,100)&&txt(v.intent,4000)&&(!hasCast||validStoryCast(v.cast)):
    ident(v.storyId,official)&&ident(v.expectedOfficialRequestId,official)&&
     Number.isSafeInteger(v.expectedRevision)&&v.expectedRevision>=1&&v.expectedRevision<Number.MAX_SAFE_INTEGER&&
-    (i===1?validStoryScript(v.script)&&validStoryBindings(v.bindings,v.script):txt(v.instructions,4000)&&validStoryCast(v.cast))))
+    (i===1?validStoryScript(v.script)&&validStoryBindings(v.bindings,v.script):(!Object.hasOwn(v,'title')||txt(v.title,100))&&txt(v.instructions,4000)&&validStoryCast(v.cast))))
   throw Error('NGS_STORY_PAYLOAD_INVALID');
  const raw=canonical(v);
  if(size(raw)>44*1024)throw Error('NGS_STORY_PAYLOAD_INVALID');
@@ -146,7 +146,8 @@ const chapterDesign=obj({kind:{const:'chapter'},story:designPinSchema,chapter:{t
 const dialogueDesign=obj({kind:{const:'dialogue'},story:designPinSchema,chapter:designPinSchema});
 const baseStoryPayloadSchemas=[{oneOf:[envelope(0,primary),envelope(0,{...primary,cast:castSchema})]},
  envelope(1,{...pin,script:storyScriptSchema,bindings:bindingSchema}),
- envelope(2,{...pin,instructions:str(1,4000),cast:castSchema}),
+ {oneOf:[envelope(2,{...pin,instructions:str(1,4000),cast:castSchema}),
+  envelope(2,{...pin,instructions:str(1,4000),cast:castSchema,title:primary.title})]},
  {oneOf:[envelope(3,{...primary,design:chapterDesign}),envelope(3,{...primary,...pin,design:chapterDesign}),envelope(3,{...primary,design:dialogueDesign,cast:castSchema})]}];
 
 const designId=(id=>ident(id,official));

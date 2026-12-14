@@ -187,13 +187,13 @@ def request(v,kind,*,historical=False):
     if type(v)is not dict or kind not in REQUEST:return False
     base=('schemaVersion','projectId')
     pin=('storyId','expectedRevision','expectedOfficialRequestId')
-    extra=(('title','intent')+(('cast',) if 'cast' in v else ())) if kind==REQUEST[0] else pin+(('script','bindings') if kind==REQUEST[1] else ('instructions','cast'))
+    extra=(('title','intent')+(('cast',) if 'cast' in v else ())) if kind==REQUEST[0] else pin+(('script','bindings') if kind==REQUEST[1] else ('instructions','cast')+(('title',) if 'title' in v else ()))
     if not (exact(v,base+extra) and v['schemaVersion']==MAP[kind] and v['projectId']=='binari'):return False
     if kind==REQUEST[0]:
         ok=text(v['title'],100) and text(v['intent'],4000) and ('cast' not in v or cast(v['cast']))
     else:
         ok=match(v['storyId'],OFFICIAL) and revision(v['expectedRevision'],SAFE_INT-1) and match(v['expectedOfficialRequestId'],OFFICIAL)
-        ok=ok and (script(v['script']) and bindings(v['bindings'],v['script']) if kind==REQUEST[1] else text(v['instructions'],4000) and cast(v['cast']))
+        ok=ok and (script(v['script']) and bindings(v['bindings'],v['script']) if kind==REQUEST[1] else text(v['instructions'],4000) and cast(v['cast']) and ('title' not in v or text(v['title'],100)))
     return ok and len(wire(v))<=44*1024
 
 def markdown(v):

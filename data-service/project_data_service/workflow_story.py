@@ -225,7 +225,7 @@ class WorkflowStory(WorkflowCinematic):
                     _,prior=self.current_base(p)
                     need('design' not in prior and 'character' not in prior)
                     context['priorMarkdown']=prior['markdown'] if 'markdown' in prior else legacy_main_markdown(prior)
-                    context['title']=prior['title']
+                    context['title']=p.get('title',prior['title'])
                     context['intent']=prior['intent']
                 return context
         if op=='result':
@@ -252,7 +252,7 @@ class WorkflowStory(WorkflowCinematic):
             with exact_claim(self.planner,packet['claim'],planned) as (oid,p), save_handoff(self.planner,packet['claim'],require_reservation=True) as reserved:
                 is_character,sid,revision=request_identity(p,oid)
                 is_prop=p['schemaVersion']==MAP['prop.document']
-                expect=None;intent=p.get('intent');title=p.get('title');bindings=empty_bindings()
+                expect=None;intent=p.get('intent');title=p.get('title');bindings=empty_bindings();previous_title=None
                 md=None;authored=None;cast=None
                 main=p['schemaVersion'] in (MAP['story.generate'],MAP['story.revise'])
                 chapter_md=p.get('design',{}).get('kind')=='chapter'
@@ -289,6 +289,9 @@ class WorkflowStory(WorkflowCinematic):
                 if 'storyId' in p:
                     expect,prior=self.current_base(p)
                     intent=prior['intent'];title=prior['title']
+                    if p['schemaVersion']==MAP['story.revise'] and p.get('title',title)!=title:
+                        previous_title=title
+                        title=p['title']
                     if reference_edit:
                         need('design' not in prior and 'character' not in prior and (not resource_edit or 'markdown' in prior))
                         if 'markdown' in prior:md=prior['markdown']
@@ -346,7 +349,10 @@ class WorkflowStory(WorkflowCinematic):
                              all(b['kind']!='cinematic' for b in authored['beats']))
                 need(state(proposed))
                 if 'script' in proposed:self.verify_dialogues(proposed)
-                published=self.storage('',{'expected':expect,'state':proposed})
+                # The verified request is the title authority; the document worker submits Markdown only.
+                publication={'expected':expect,'state':proposed}
+                if previous_title is not None:publication['previousTitle']=previous_title
+                published=self.storage('',publication)
                 self.verify(p,oid,published)
                 need(published['title']==title and published['intent']==intent)
                 parent=character_parent(p)
@@ -372,6 +378,7 @@ class WorkflowStory(WorkflowCinematic):
             return
         need(state(v) and v['storyId']==sid and v['officialRequestId']==oid and
              v['revision']==revision+1 and
+             (p['schemaVersion']!=MAP['story.revise'] or 'title' not in p or v['title']==p['title']) and
              ('backgroundReferences' not in p or 'markdown' in v and v.get('backgroundReferences',[])==p['backgroundReferences']) and
              ('propDocumentReferences' not in p or 'markdown' in v and v.get('propDocumentReferences',[])==p['propDocumentReferences']) and
              ('propReferences' not in p or 'markdown' in v and v.get('propReferences',[])==p['propReferences']) and
