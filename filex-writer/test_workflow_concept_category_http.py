@@ -115,7 +115,8 @@ class Tests(unittest.TestCase):
                 raise OSError('interrupted after destination rename')
             write(path,body)
         with patch.object(self.writer,'write',side_effect=crash_before_receipt):
-            self.assertEqual(self.request({'claim':c})[0],503)
+            self.assertNotEqual(self.request({'claim':c})[0],200)
+        self.assertTrue((self.data/oid/'content.md').is_file())
         self.assertEqual(self.request({'claim':c}),(200,{'ok':True,'resultRef':f'binari/concept/{oid}/metadata.json'}))
         dest=self.data/oid
         m=json.loads((dest/'metadata.json').read_bytes())

@@ -1,9 +1,12 @@
 """Scoped Markdown authority, with crash-recoverable switching and legacy read projection."""
+import ctypes
+import errno
 import hashlib
 import json
 import os
 import re
 import stat
+import sys
 import tempfile
 import time
 from datetime import datetime, timezone
@@ -23,6 +26,24 @@ ITEM_METADATA='item-metadata'
 RANKS='_sectionOrderAuthoritative'
 LIMIT=1024*1024
 CID=re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}')
+
+def publish_new_directory(stage,target):
+    """Atomic publication must never replace an existing directory, even if empty."""
+    libc=ctypes.CDLL(None,use_errno=True)
+    a,b=os.fsencode(stage),os.fsencode(target)
+    if sys.platform=='darwin' and hasattr(libc,'renamex_np'):
+        rename=libc.renamex_np
+        rename.argtypes=(ctypes.c_char_p,ctypes.c_char_p,ctypes.c_uint)
+        rc=rename(a,b,4) # RENAME_EXCL
+    elif sys.platform=='linux' and hasattr(libc,'renameat2'):
+        rename=libc.renameat2
+        rename.argtypes=(ctypes.c_int,ctypes.c_char_p,ctypes.c_int,ctypes.c_char_p,ctypes.c_uint)
+        rc=rename(-100,a,-100,b,1) # AT_FDCWD, RENAME_NOREPLACE
+    else:raise OSError(errno.ENOTSUP,'atomic no-replace directory publication unavailable')
+    if rc!=0:
+        code=ctypes.get_errno()
+        if code in (errno.EEXIST,errno.ENOTEMPTY):raise Conflict('concept copy destination already exists')
+        raise OSError(code,os.strerror(code))
 
 def parse(text):
     """A structured migration file has readable values, never a duplicate JSON body."""
@@ -331,7 +352,7 @@ class ConceptMarkdown:
                 self.write(stage/'metadata.json',encoded(new_meta))
                 verify(stage,new_meta)
                 if target.exists():raise Conflict('concept copy destination already exists')
-                os.rename(stage,target)
+                publish_new_directory(stage,target)
                 for parent in (target.parent,stage.parent):
                     fd=os.open(parent,os.O_RDONLY|os.O_DIRECTORY)
                     try:os.fsync(fd)
