@@ -415,6 +415,10 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
   const {categoryId,operation}=row.payload;
   if(operation==='update')return {payload,tasks:markdownTasks(row.officialRequestId,'concept.category-generate',{categoryId})};
   const id=key=>'workflow.task.'+sha(canonical([row.officialRequestId,key]));
+  if(operation==='copy'){
+   ensure(categoryId!==row.officialRequestId,'NGS_CONCEPT_CATEGORY_PAYLOAD_INVALID');
+   return {payload,tasks:[{id:id('category_copy'),key:'category_copy',type:'concept.category-copy',workerType:'file',dependsOn:null,input:{categoryId}}]};
+  }
   const tasks=[];
   if(operation==='replace'||operation==='remove')tasks.push({id:id('category_delete'),key:'category_delete',
    type:'concept.category-delete',workerType:'file',dependsOn:null,input:{categoryId}});
@@ -915,6 +919,12 @@ export class PlannerStore{
         (t.type===productionType?byId.get(t.id).result_ref===productionRef(t.input):
           t.type===namedPortraitType?byId.get(t.id).result_ref===namedPortraitRef(namedPortraitHasWorkerKey(row.schema_version)?{...t.input,key:namedPortraitWorkerKey(t.id)}:t.input):byId.get(t.id).result_ref===null)))
       result.push({official_request_id:row.official_request_id});
+     continue;
+    }
+    if(row.request_type===conceptCategoryRequestType&&JSON.parse(row.payload).operation==='copy'){
+     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,2);
+     if(plan&&rows.length===1&&exactStoredTask(rows[0],plan.tasks[0])&&
+        rows[0].result_ref==='binari/concept/'+row.official_request_id+'/metadata.json')result.push({official_request_id:row.official_request_id});
      continue;
     }
     if(storyTypes.includes(row.request_type)){

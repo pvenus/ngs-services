@@ -193,3 +193,16 @@ revision graph, or explicitly replan unfinished revisions under the same
 official request IDs. The retired execution graphs are not accepted by
 PDS and completed history is not rewritten. Do not remove the private
 staging database while any file task depends on it.
+
+### Master Concept exact copy (no AI)
+
+`concept.category.workflow` with `operation: copy` pins the existing
+`categoryId`, display `title`, `sourceRevision`, and `sourceMarkdownSha256`.
+It has exactly one file task. The returned official request ID becomes
+the new item ID and the directory name. Filex copies the UTF-8 Markdown
+bytes as-is, including any original comments, and creates the normal
+seven-field item metadata. The old item, its links, and any existing
+catalog stay unchanged. Its private source-to-target record binds
+retries, rejects conflicting duplicates, and can recover a crash after
+the new directory becomes visible. A non-Markdown source must be
+handled separately, not reconstructed or silently copied from JSON.

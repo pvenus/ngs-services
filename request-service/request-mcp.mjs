@@ -95,7 +95,8 @@ const npcAnimationGeneratePayload={...npcAnimationRegeneratePayload,properties:{
  required:[...npcAnimationRegeneratePayload.required,'portrait','animationNames']};
 const conceptId={type:'string',pattern:conceptCategoryIdPattern},groupId={type:'string',pattern:conceptCategoryGroupIdPattern};
 const conceptPayload={type:'object',properties:{schemaVersion:{const:conceptCategorySchema},projectId:{const:'binari'},
- operation:{enum:['add','update','migrate','remove']},categoryId:conceptId,
+ operation:{enum:['add','update','migrate','remove','copy']},categoryId:conceptId,
+ sourceRevision:{type:'integer',minimum:1,maximum:Number.MAX_SAFE_INTEGER},sourceMarkdownSha256:{type:'string',pattern:'^[a-f0-9]{64}$'},
  groupId:{anyOf:[groupId,{type:'null'}]},title:{type:'string',minLength:1,maxLength:120},
  outline:{type:'string',maxLength:4000},requirements:{type:'string',maxLength:4000},
  requiredSections:{type:'array',minItems:1,maxItems:16,uniqueItems:true,items:{type:'string',minLength:1,maxLength:80}}},
@@ -106,7 +107,9 @@ const conceptPayload={type:'object',properties:{schemaVersion:{const:conceptCate
   {if:{properties:{operation:{const:'add'}}},then:{properties:{outline:{minLength:1}}},
    else:{properties:{outline:{const:''}}}},
   {if:{properties:{operation:{const:'update'}}},then:{properties:{requirements:{minLength:1}}}},
-  {if:{properties:{operation:{enum:['migrate','remove']}}},then:{properties:{requirements:{const:''}}}},
+  {if:{properties:{operation:{enum:['migrate','remove','copy']}}},then:{properties:{requirements:{const:''}}}},
+  {if:{properties:{operation:{const:'copy'}}},then:{required:['sourceRevision','sourceMarkdownSha256']},
+   else:{not:{anyOf:[{required:['sourceRevision']},{required:['sourceMarkdownSha256']}]}}},
  ]};
 const audioPayload={type:'object',properties:{
  schemaVersion:{const:audioSchema},projectId:{const:'binari'},kind:{const:audioKind},

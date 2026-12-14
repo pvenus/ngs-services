@@ -136,10 +136,10 @@ test('concept planner creates only exact add/update/migrate/remove task graphs a
  const graph={add:[['category_generate','concept.category-generate','document',null]],
   update:[['markdown_revise','concept.category-generate','document',null],['markdown_publish','markdown.revise.publish','file','markdown_revise']],
   migrate:[['category_generate','concept.category-generate','document',null]],
-  remove:[['category_delete','concept.category-delete','file',null]]};
- const concept=Object.keys(graph).map(mode=>conceptRow(mode));
+  remove:[['category_delete','concept.category-delete','file',null]],copy:[['category_copy','concept.category-copy','file',null]]};
+ const concept=Object.keys(graph).map(mode=>conceptRow(mode,mode==='copy'?{sourceRevision:3,sourceMarkdownSha256:'a'.repeat(64)}:{}));
  const result=await pollOnce(store,service([npc,...concept]));
- assert.equal(result.staged,4);assert.equal(result.acknowledged,4);
+ assert.equal(result.staged,5);assert.equal(result.acknowledged,5);
  for(const item of concept){
   const same=tasks(store).filter(x=>x.official_request_id===item.officialRequestId);
   assert.deepEqual(same.map(x=>[x.task_key,x.task_type,x.worker_type,same.find(d=>d.task_id===x.depends_on_task_id)?.task_key??null]),graph[item.payload.operation]);

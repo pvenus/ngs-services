@@ -40,18 +40,22 @@ def required_headings(value):
 
 def payload(value):
     keys={'schemaVersion','projectId','operation','categoryId','groupId','title','outline','requirements'}
-    require(type(value)is dict and set(value) in (keys,keys|{'requiredSections'})
+    require(type(value)is dict and set(value) in (keys,keys|{'requiredSections'},keys|{'sourceRevision','sourceMarkdownSha256'})
             and value['schemaVersion']==SCHEMA and value['projectId']=='binari','CONCEPT_WORKFLOW_PAYLOAD')
     require('requiredSections' not in value or value['operation']=='add' and required_headings(value['requiredSections']),
             'CONCEPT_WORKFLOW_REQUIRED_HEADINGS')
     op=value['operation'];cid=value['categoryId']
+    copy_keys={'sourceRevision','sourceMarkdownSha256'}
+    require((copy_keys<=set(value))==(op=='copy') and
+            (op!='copy' or type(value['sourceRevision']) is int and 1<=value['sourceRevision']<2**53 and match(value['sourceMarkdownSha256'],r'[a-f0-9]{64}')),
+            'CONCEPT_WORKFLOW_COPY_SOURCE_PIN')
     def workflow_text(v,minimum,maximum):
         return type(v)is str and minimum<=len(v)<=maximum and v==v.strip().strip('﻿').strip() and not re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]',v)
-    require(op in ('add','replace','migrate','remove','update') and match(cid,CID)
+    require(op in ('add','replace','migrate','remove','update','copy') and match(cid,CID)
             and (match(cid,r'category\.add\.[0-9a-f]{32}') and match(value['groupId'],r'[A-Za-z0-9][A-Za-z0-9._:-]{0,127}')
                  if op=='add' else value['groupId'] is None)
             and workflow_text(value['title'],1,120) and not re.search(r'[\t\r\n\u2028\u2029]',value['title'])
-            and (value['outline']==value['requirements']=='' if op in ('migrate','remove') else
+            and (value['outline']==value['requirements']=='' if op in ('migrate','remove','copy') else
                  value['outline']=='' and workflow_text(value['requirements'],1,4000) if op=='update' else
                  workflow_text(value['outline'],1,4000) and workflow_text(value['requirements'],0,4000)),
             'CONCEPT_WORKFLOW_PAYLOAD')
@@ -92,7 +96,7 @@ class CategoryWorkflow:
                 and match(c['payloadSha256'],r'[a-f0-9]{64}') and match(c['categoryId'],CID) and c['projectId']=='binari'
                 and type(c['claimStamp'])is int and 0<c['claimStamp']<2**53,'CONCEPT_WORKFLOW_CLAIM_DENIED')
         oid=c['officialRequestId'];tid=c['taskId'];cid=c['categoryId']
-        stages={'category_delete':('concept.category-delete','file'),'category_generate':('concept.category-generate','document'),'markdown_revise':('concept.category-generate','document'),'markdown_publish':('markdown.revise.publish','file')}
+        stages={'category_copy':('concept.category-copy','file'),'category_delete':('concept.category-delete','file'),'category_generate':('concept.category-generate','document'),'markdown_revise':('concept.category-generate','document'),'markdown_publish':('markdown.revise.publish','file')}
         key=next((k for k in stages if task(oid,k)==tid),None)
         require(key is not None,'CONCEPT_WORKFLOW_CLAIM_DENIED')
         lane=stages[key]
@@ -107,7 +111,8 @@ class CategoryWorkflow:
         require(p['categoryId']==cid and r['payload']==canonical(p).decode() and r['payload_sha256']==c['payloadSha256']==digest(p)
                 and ((key=='category_delete' and p['operation'] in ('remove','replace')) or
                      (key=='category_generate' and p['operation'] in ('add','migrate','replace')) or
-                     (key in ('markdown_revise','markdown_publish') and p['operation']=='update')),'CONCEPT_WORKFLOW_CLAIM_DENIED')
+                     (key in ('markdown_revise','markdown_publish') and p['operation']=='update') or
+                     (key=='category_copy' and p['operation']=='copy' and cid!=oid)),'CONCEPT_WORKFLOW_CLAIM_DENIED')
         prev=task(oid,'category_delete') if key=='category_generate' and p['operation']=='replace' else None
         if key=='markdown_revise':
             require(db.execute("""SELECT 1 FROM workflow_tasks WHERE task_id=? AND official_request_id=? AND task_key='markdown_publish'
@@ -221,6 +226,19 @@ class CategoryWorkflow:
                     require(s is not None,'CONCEPT_WORKFLOW_TARGET_MISSING')
                     source=self.source_text(snap,s)
                 return {'categoryId':cid,'title':p['title'],'source':source}
+            if key=='category_copy':
+                require(storage_target is None and set(envelope)=={'claim'},'CONCEPT_WORKFLOW_COPY_SCOPE')
+                oid=c['officialRequestId']
+                pin={'id':cid,'title':p['title'],'revision':p['sourceRevision'],'markdownSha256':p['sourceMarkdownSha256']}
+                with self.source.factory() as t:
+                    record=t.call('POST',RPC,{'officialRequestId':oid,'source':pin})
+                require(type(record) is dict and set(record)=={'source','metadata','status'} and
+                        record['status']=='committed' and record['source']==pin,'CONCEPT_WORKFLOW_COPY_RECEIPT')
+                meta=record['metadata']
+                require(type(meta) is dict and set(meta)=={'id','title','updatedAt','intent','officialRequestId','revision','markdownSha256'} and
+                        meta['id']==meta['officialRequestId']==oid and meta['title']==pin['title'] and
+                        meta['revision']==1 and meta['markdownSha256']==pin['markdownSha256'],'CONCEPT_WORKFLOW_COPY_RECEIPT')
+                return {'ok':True,'resultRef':f'binari/concept/{oid}/metadata.json'}
             delete=key=='category_delete'
             builtins=required_categories()
             require(not(delete and cid in builtins),'CONCEPT_REQUIRED_CATEGORY_REMOVAL_DENIED')

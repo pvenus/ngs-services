@@ -80,6 +80,57 @@ class Tests(unittest.TestCase):
             with urlopen(r,timeout=10) as response:return response.status,json.load(response)
         except HTTPError as e:
             with e:return e.code,json.load(e)
+    def test_exact_copy_requires_official_file_claim_pins_source_and_preserves_original(self):
+        from concept_markdown import sha
+        from project_data_service.workflow_concept_category import as_markdown
+        section=next(s for s in self.original['sections'] if s['id']==self.custom)
+        first=self.claim('migrate',self.custom,section['title'],'category_generate')
+        source=as_markdown(section)
+        self.assertEqual(self.publish(first,section['title'],source),(200,{'ok':True}))
+        file=self.data/self.custom/'content.md'
+        origin=file.read_bytes();self.assertEqual(origin,source.encode())
+        root_meta=(self.data/'meta/content.json').read_bytes()
+        source_revision=self.writer.md_index()[self.custom].get('revision',self.writer._physical_root_metadata()['revision'])
+        def plan(oid,*,sha256=sha(origin),rev=source_revision,title=section['title']):
+            p=dict(schemaVersion=SCHEMA,projectId='binari',operation='copy',categoryId=self.custom,groupId=None,
+                   title=title,outline='',requirements='',sourceRevision=rev,sourceMarkdownSha256=sha256)
+            tid=task(oid,'category_copy')
+            with sqlite3.connect(self.db) as db:
+                db.execute("INSERT INTO workflow_runs VALUES(?,?,?,?,?,?,1,'planned',1,NULL)",
+                           (oid,'binari','concept.category.workflow',SCHEMA,encoded(p).decode(),digest(p)))
+                db.execute("INSERT INTO workflow_tasks VALUES(?,?,?,?,?,?,NULL,2,NULL,'running')",
+                           (tid,oid,'category_copy','concept.category-copy','file',encoded({'categoryId':self.custom}).decode()))
+            return dict(officialRequestId=oid,taskId=tid,projectId='binari',categoryId=self.custom,payloadSha256=digest(p),claimStamp=2)
+        for marker,params in [('2',{'sha256':'0'*64}),('3',{'rev':88}),('4',{'title':'wrong title'})]:
+            oid='request.official.'+marker*64
+            self.assertNotEqual(self.request({'claim':plan(oid,**params)})[0],200)
+            self.assertFalse((self.data/oid).exists())
+        oid='request.official.'+'5'*64;c=plan(oid)
+        self.assertEqual(self.request({'claim':{**c,'taskId':task(oid,'category_generate')}})[0],403)
+        self.assertEqual(self.request({'claim':c,'artifact':{}})[0],403)
+        self.assertFalse((self.data/oid).exists())
+        write=self.writer.write
+        def crash_before_receipt(path,body):
+            if path.parent.name=='.markdown-copies' and json.loads(body).get('status')=='committed':
+                raise OSError('interrupted after destination rename')
+            write(path,body)
+        with patch.object(self.writer,'write',side_effect=crash_before_receipt):
+            self.assertEqual(self.request({'claim':c})[0],503)
+        self.assertEqual(self.request({'claim':c}),(200,{'ok':True,'resultRef':f'binari/concept/{oid}/metadata.json'}))
+        dest=self.data/oid
+        m=json.loads((dest/'metadata.json').read_bytes())
+        self.assertEqual(set(m),{'id','title','updatedAt','intent','officialRequestId','revision','markdownSha256'})
+        self.assertEqual((m['id'],m['officialRequestId'],m['title'],m['revision'],m['markdownSha256']),
+                         (oid,oid,section['title'],1,sha(origin)))
+        self.assertEqual((dest/'content.md').read_bytes(),origin)
+        self.assertEqual(file.read_bytes(),origin)
+        self.assertEqual((self.data/'meta/content.json').read_bytes(),root_meta)
+        self.assertEqual(self.request({'claim':c})[0],200)
+        another='request.official.'+'6'*64
+        self.assertNotEqual(self.request({'claim':plan(another)})[0],200)
+        self.assertFalse((self.data/another).exists())
+        self.assertEqual(len(list((self.data/'.markdown-copies').glob('*.json'))),1)
+
     def publish(self,c,title,content):
         return self.request(dict(claim=c,artifact=dict(schemaVersion='workflow.concept-category-markdown.v1',
                  categoryId=c['categoryId'],title=title,content=content)))

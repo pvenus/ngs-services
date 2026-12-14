@@ -18,11 +18,13 @@ export function validRequiredSections(value){
   [...value].every(label=>fits(label,1,80)&&!/[\t\r\n\u0085\u2028\u2029]/u.test(label));
 }
 export function validateConceptCategory(value,projectId){
+ const copy=value?.operation==='copy',copyFields=['sourceRevision','sourceMarkdownSha256'];
  const hasSections=value!=null&&Object.hasOwn(value,'requiredSections');
- if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==fields.length+Number(hasSections)||
+ if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==fields.length+Number(hasSections)+(copy?copyFields.length:0)||
   (hasSections&&(value.operation!=='add'||!validRequiredSections(value.requiredSections)))||
-  !fields.every(k=>Object.hasOwn(value,k))||projectId!=='binari'||value.projectId!==projectId||
-  value.schemaVersion!==conceptCategorySchema||!['add','replace','update','migrate','remove'].includes(value.operation)||
+  ![...fields,...(copy?copyFields:[])].every(k=>Object.hasOwn(value,k))||
+  (copy&&(!Number.isSafeInteger(value.sourceRevision)||value.sourceRevision<1||typeof value.sourceMarkdownSha256!=='string'||!/^[a-f0-9]{64}$/.test(value.sourceMarkdownSha256)))||projectId!=='binari'||value.projectId!==projectId||
+  value.schemaVersion!==conceptCategorySchema||!['add','replace','update','migrate','remove','copy'].includes(value.operation)||
   typeof value.categoryId!=='string'||value.categoryId!==value.categoryId.trim()||
   !(value.operation==='add'?conceptCategoryAddId:conceptCategoryId).test(value.categoryId)||
   (value.operation==='add'?(typeof value.groupId!=='string'||value.groupId!==value.groupId.trim()||!conceptCategoryGroupId.test(value.groupId)):
@@ -33,6 +35,6 @@ export function validateConceptCategory(value,projectId){
   throw Error('NGS_CONCEPT_CATEGORY_PAYLOAD_INVALID');
  // Sorted keys and ordered required sections are part of the canonical request hash.
  // Historical add did not carry requiredSections; retain its exact hash.
- const selected=hasSections?[...fields,'requiredSections']:fields;
+ const selected=hasSections?[...fields,'requiredSections']:copy?[...fields,...copyFields]:fields;
  return JSON.stringify(Object.fromEntries([...selected].sort().map(k=>[k,value[k]])));
 }

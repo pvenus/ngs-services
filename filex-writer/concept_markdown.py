@@ -4,6 +4,7 @@ import json
 import os
 import re
 import stat
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -256,6 +257,89 @@ class ConceptMarkdown:
         if sha(raw)!=info['sha256']:raise Conflict('concept markdown source mismatch')
         return {'categoryId':cid,'title':info['title'],'source':raw.decode('utf-8'),
                 'sourceSha256':info['sha256'],'mode':info['mode']}
+
+    def markdown_exact_copy(self, packet):
+        """Copy a pinned canonical item without changing the original or its catalog."""
+        if type(packet) is not dict or set(packet)!={'officialRequestId','source'}:
+            raise ValueError('concept copy fields')
+        oid=packet['officialRequestId'];source=packet['source']
+        if (type(oid) is not str or not re.fullmatch(r'request[.]official[.][a-f0-9]{64}',oid) or
+            type(source) is not dict or set(source)!={'id','title','revision','markdownSha256'} or
+            self.category_id(source['id'])!=source['id'] or source['id']==oid or
+            type(source['title']) is not str or not source['title'].strip() or len(source['title'])>120 or
+            type(source['revision']) is not int or not 1<=source['revision']<2**53 or
+            type(source['markdownSha256']) is not str or not re.fullmatch('[a-f0-9]{64}',source['markdownSha256'])):
+            raise ValueError('concept copy source')
+        target=self.lifecycle_internal(oid)
+        receipts=self.lifecycle_internal('.markdown-copies')
+        proof=self.lifecycle_internal('.markdown-copies/'+digest({'id':source['id'],'revision':source['revision']})+'.json')
+        def verify(folder,meta):
+            if (not folder.is_dir() or folder.is_symlink() or set(p.name for p in folder.iterdir())!={'content.md','metadata.json'} or
+                any((folder/name).is_symlink() for name in ('content.md','metadata.json')) or
+                (folder/'content.md').stat().st_size>LIMIT or (folder/'metadata.json').stat().st_size>64*1024 or
+                sha((folder/'content.md').read_bytes())!=meta['markdownSha256'] or
+                json.loads((folder/'metadata.json').read_bytes())!=meta):
+                raise Conflict('concept copy destination changed')
+        with self.lock():
+            if proof.exists() and proof.stat().st_size>64*1024:raise Conflict('concept copy proof invalid')
+            record=json.loads(proof.read_bytes()) if proof.exists() else None
+            if record is not None:
+                if (type(record) is not dict or set(record)!={'source','metadata','status'} or record['source']!=source or
+                    record['metadata'].get('id')!=oid or record['status'] not in ('prepared','committed')):
+                    raise Conflict('concept copy source already mapped')
+                if target.exists():
+                    verify(target,record['metadata'])
+                    if record['status']=='prepared':
+                        record={**record,'status':'committed'}
+                        self.write(proof,encoded(record))
+                    return record
+                if record['status']=='committed':raise Conflict('concept copy destination missing')
+            elif target.exists():raise Conflict('concept copy destination already exists')
+            # The owned source can be legacy indexed Markdown or already flat.
+            metadata=self.item_metadata_path(source['id'])
+            found=None
+            if metadata.exists() and metadata.stat().st_size<=64*1024:
+                found=json.loads(metadata.read_bytes())
+            if type(found) is dict and 'markdownSha256' in found:
+                if set(found)!={'id','title','updatedAt','intent','officialRequestId','revision','markdownSha256'}:
+                    raise Conflict('concept flat copy source metadata')
+                intent=found['intent']
+                if type(intent) is not str or not intent.strip():raise Conflict('concept copy intent')
+            else:
+                info=self.md_index().get(source['id'])
+                if info is None:raise FileNotFoundError('concept copy source not canonical Markdown')
+                found={'id':source['id'],'title':info['title'],'revision':info.get('revision',self._physical_root_metadata()['revision']),'markdownSha256':info['sha256']}
+                intent='기존 마스터 컨셉 원문 복제'
+            if any(found.get(key)!=value for key,value in source.items()):
+                raise Conflict('concept copy source changed')
+            body=self.md_path(source['id'])
+            if not body.is_file() or body.is_symlink() or not 0<body.stat().st_size<=LIMIT:
+                raise Conflict('concept copy source body')
+            raw=body.read_bytes()
+            if sha(raw)!=source['markdownSha256'] or not raw.decode('utf-8').strip():
+                raise Conflict('concept copy source hash')
+            if record is None:
+                new_meta={'id':oid,'title':source['title'],'updatedAt':int(time.time()*1000),'intent':intent,
+                          'officialRequestId':oid,'revision':1,'markdownSha256':source['markdownSha256']}
+                record={'source':source,'metadata':new_meta,'status':'prepared'}
+                receipts.mkdir(mode=0o700,exist_ok=True)
+                self.write(proof,encoded(record))
+            new_meta=record['metadata']
+            with tempfile.TemporaryDirectory(prefix='.stage-',dir=receipts) as tmp:
+                stage=Path(tmp)/'item';stage.mkdir(mode=0o755)
+                self.write(stage/'content.md',raw)
+                self.write(stage/'metadata.json',encoded(new_meta))
+                verify(stage,new_meta)
+                if target.exists():raise Conflict('concept copy destination already exists')
+                os.rename(stage,target)
+                for parent in (target.parent,stage.parent):
+                    fd=os.open(parent,os.O_RDONLY|os.O_DIRECTORY)
+                    try:os.fsync(fd)
+                    finally:os.close(fd)
+            verify(target,new_meta)
+            committed={**record,'status':'committed'}
+            self.write(proof,encoded(committed))
+            return committed
 
     def scope_delete_command(self,rid,cid,*,historical=False):
         self.md_path(cid)
