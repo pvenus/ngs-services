@@ -271,7 +271,7 @@ class MapStartWorkflow(UnifiedFixture):
         payload = {'schemaVersion':'ngs.file-update.v1','projectId':'binari',
                    'target':{'root':'canonical-files/binari/maps/start-map-workspace/map-start','path':'placement','kind':'metadata'},
                    'expected':{'revision':0,'officialRequestId':None},'content':self.content}
-        if spatial or ritual or recipes:payload['target']['root']='canonical-files/binari/cinematics/map-start'
+        if spatial or ritual:payload['target']['root']='canonical-files/binari/cinematics/map-start'
         if spatial:
             from media_store import cinematic_item_migrate
             from map_store import updating,map_base
@@ -347,7 +347,7 @@ store.close();
         self.assertEqual(receipt['officialRequestId'],registered['officialRequestId'])
         self.assertEqual(receipt['content'],payload['content'])
         self.assertEqual(receipt,load(self.store,'map-start/'+payload['target']['path']+'.json'))
-        if not (spatial or ritual or recipes):
+        if not (spatial or ritual):
             filename=payload['target']['path']+'.json'
             self.assertEqual(receipt,json.loads((self.data/'maps'/'start-map-workspace'/'map-start'/filename).read_text()))
             self.assertFalse((self.data/'cinematics'/'map-start'/filename).exists())
