@@ -72,6 +72,18 @@ class Tests(unittest.TestCase):
         follow=self.value(name,scope='binari',action='begin',sha256=active['sha256'])
         self.assertNotEqual(active['sha256'],follow['sha256'])
 
+    def test_live_delete_confirmation_is_narrowed_to_one_story_folder(self):
+        canonical=self.folders.root/'binari'/'stories'
+        (canonical/'A').mkdir(parents=True)
+        (canonical/'B').mkdir()
+        (canonical/'B'/'story.md').write_bytes(b'unrelated')
+        missing={'path':'stories/A/story.md','sha256':hashlib.sha256(b'old').hexdigest()}
+        result=self.value('npc_folders_compare',scope='binari',folder='stories/A',files=[missing],includeDeleted=True)
+        self.assertEqual(result,{'scope':'binari','groups':[],'deleted':[missing]})
+        (canonical/'A'/'story.md').write_bytes(b'old')
+        restored=self.value('npc_folders_compare',scope='binari',folder='stories/A',files=[missing],includeDeleted=True)
+        self.assertEqual(restored['deleted'],[])
+
     def test_genuine_stateless_initialize_tool_list_and_discovery(self):
         base=self.rpc('initialize',{'protocolVersion':VERSION,'capabilities':{},'clientInfo':{'name':'fixture','version':'1'}})['result']
         self.assertEqual(base['protocolVersion'],VERSION)
