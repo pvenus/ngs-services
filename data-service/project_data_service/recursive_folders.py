@@ -235,7 +235,7 @@ def _read_header(fd,name,item,*,keep=False,window=None):
     return sha,(raw if window is None else raw[window[0]:window[1]]) if keep else None
 
 
-def _inventory(fd,*,hash_files,scope_parts,root_only=False,allow_cache=True):
+def _inventory(fd,*,hash_files,scope_parts,root_only=False,allow_cache=True,allowed_root=None):
     meta={};hashes={};path_bytes=files=dirs=0
     def walk(folder,base=()):
         nonlocal path_bytes,files,dirs
@@ -243,7 +243,7 @@ def _inventory(fd,*,hash_files,scope_parts,root_only=False,allow_cache=True):
         if dirs>MAX_DIRS:_bad(409,'FOLDER_TREE_LIMIT')
         parent=os.fstat(folder);meta[base]=_stat(parent)
         for name in sorted(os.listdir(folder)):
-            if name.startswith('.'):continue
+            if name.startswith('.') or not base and allowed_root is not None and not allowed_root(name):continue
             path=base+(name,);key='/'.join(path)
             try:_parts(key)
             except FolderError:_bad(409,'FOLDER_SOURCE_UNSAFE')

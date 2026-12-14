@@ -36,16 +36,19 @@ class SnapshotTest(unittest.TestCase):
         self.assertEqual(self.manager.request({**args,'action':'ready'}),{'state':'not-ready'})
         self.assertTrue(self.manager.refresh('binari','concept'))
         self.assertEqual(self.manager.request({**args,'action':'ready'}),{'state':'legacy'})
-        old.unlink()
-        parent=concept/'world'
+        (concept/'world').mkdir()
+        (concept/'world'/'content.md').write_bytes(b'old content to preserve')
+        parent=concept/('request.official.'+'a'*64)
         parent.mkdir()
         (parent/'content.md').write_bytes(b'document without metadata yet')
         self.manager.folders.read_checkpoints=((('binari','concept'),'.concept-markdown.json'),)
         self.assertTrue(self.manager.refresh('binari','concept'))
         self.assertEqual(self.manager.request({**args,'action':'ready'}),{'state':'ready'})
         current=self.manager.request({**args,'action':'begin'})
-        self.assertEqual(self.manager.request({**args,'action':'files','lease':current['lease'],'folder':'world'})['files'][0]['path'],
-            'concept/world/content.md')
+        self.assertEqual(self.manager.request({**args,'action':'files','lease':current['lease'],'folder':parent.name})['files'][0]['path'],
+            'concept/'+parent.name+'/content.md')
+        self.assertEqual([r['name'] for r in current['folders']],[parent.name])
+        self.assertTrue(old.is_file())
         self.assertFalse(self.manager.refresh('binari','concept'))
         self.manager.request({**args,'action':'end','lease':current['lease']})
         self.assertTrue(self.manager.refresh('binari','stories'))

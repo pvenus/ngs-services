@@ -50,14 +50,16 @@ def scan(folders, scope, category='stories'):
             checkpoint = files._checkpoint(folders, root, path)
             parent = files._stat(os.fstat(project))
             opened = False
+            layout = {} if category=='stories' else {'allowed_root':files._OFFICIAL_ITEM.fullmatch}
             try:
                 with files._under(project, (category,)) as directory:
                     opened = True
-                    if category == 'concept' and files._catalog_marker(directory) is not None:
+                    legacy = category=='concept' and files._catalog_marker(directory) is not None
+                    before, hashes = files._inventory(directory, hash_files=True, scope_parts=path, allow_cache=False,**layout)
+                    if legacy and not hashes:
                         files._bad(409,LEGACY)
-                    before, hashes = files._inventory(directory, hash_files=True, scope_parts=path, allow_cache=False)
                 with files._under(project, (category,)) as directory:
-                    after, _ = files._inventory(directory, hash_files=False, scope_parts=path)
+                    after, _ = files._inventory(directory, hash_files=False, scope_parts=path,**layout)
                 if before != after:
                     files._bad()
             except FileNotFoundError:
