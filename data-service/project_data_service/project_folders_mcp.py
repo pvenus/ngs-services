@@ -6,6 +6,7 @@ from . import recursive_folders as files
 
 VERSION='2025-06-18'
 _FILE='npc_folder_file_chunk'
+_STORIES='npc_category_sync_v1_snapshot'
 _COMPARE='npc_folders_compare'
 _LIST='npc_project_folders_list'
 _SYNC_FOLDERS='npc_project_sync_folders'
@@ -41,7 +42,11 @@ _COMPARE_ARGS['properties']['includeDeleted']={'type':'boolean','const':True}
 _COMPARE_OUT=object_(scope=_PATH,groups=array(object_(folder=_PATH,files=array(object_(path=_PATH,sha256=_HASH,size=integer(files.MAX_TRANSFER_INTEGER))))))
 _COMPARE_OUT['properties']['deleted']=array(object_(path=_PATH,sha256=_HASH),files.MAX_ENTRIES)
 _FILE_ARGS=object_(scope=_PATH,path=_PATH,sha256=_HASH,offset=integer(files.MAX_TRANSFER_INTEGER))
+_STORIES_ARGS=object_(scope=_PATH,category={'enum':['stories','concept']},action={'enum':['ready','begin','files','renew','end']})
+_STORIES_ARGS['properties'].update(lease=_HASH,sha256=_HASH,folder=_PATH)
 TOOLS=[
+    {'name':_STORIES,'description':'Read or hold an in-memory category snapshot until source-to-Space synchronization ends. An uninitialized snapshot is unavailable.',
+     'inputSchema':_STORIES_ARGS},
     {'name':_LIST,'description':'List active canonical project folders. Read only.',
      'inputSchema':_LIST_ARGS,'outputSchema':object_(projects=array(_TEXT)),'annotations':_ANNOTATIONS},
     {'name':_COMPARE,'description':'Compare public canonical files recursively under one scope, optionally limited to one top-level project folder. Returns changed or missing files; opt in to also report supplied paths absent from the source. This tool does not delete.',
@@ -72,7 +77,7 @@ def _text(value):
 
 
 def _call(handler,id,folders,name,args):
-    mapping={_LIST:_LIST_ARGS,_SYNC_FOLDERS:_SYNC_ARGS,_COMPARE:_COMPARE_ARGS,_FILE:_FILE_ARGS}
+    mapping={_LIST:_LIST_ARGS,_SYNC_FOLDERS:_SYNC_ARGS,_COMPARE:_COMPARE_ARGS,_FILE:_FILE_ARGS,_STORIES:_STORIES_ARGS}
     if not isinstance(name,str) or name not in mapping:return _error(handler,id,-32602,'Unknown tool')
     required=set(mapping[name]['required'])
     allowed=set(mapping[name]['properties'])
@@ -99,6 +104,10 @@ def _call(handler,id,folders,name,args):
             if args.get('catalogScopes')==3 and args.get('actorScopes') is True:
                 value.update(catalogScopes=3,actorScopes=True)
         elif name==_COMPARE:value=files.compare(folders,args,operation='mcp_compare')
+        elif name==_STORIES:
+            manager=getattr(folders,'story_snapshots',None)
+            if manager is None:files._bad(503,'STORIES_SNAPSHOT_NOT_READY')
+            value=manager.request(args)
         else:
             with files.fetch_capacity(args['scope']).hold('mcp_file_chunk',args['scope']):
                 raw,size=files.fetch_chunk(folders,args['scope'],args['path'],args['sha256'],args['offset'])

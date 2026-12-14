@@ -169,7 +169,7 @@ def _cached(pin,sha=None):
         if len(_HASH_CACHE)>_HASH_MAX:_HASH_CACHE.popitem(last=False)
 
 
-def _read(fd,name,initial,*,keep=False,window=None,png=False):
+def _read(fd,name,initial,*,keep=False,window=None,png=False,allow_cache=True):
     with os.fdopen(os.open(name,FILE_FLAGS,dir_fd=fd),'rb')as stream:
         before=os.fstat(stream.fileno())
         if _stat(before)!=_stat(initial):_bad()
@@ -182,7 +182,7 @@ def _read(fd,name,initial,*,keep=False,window=None,png=False):
         # Reuse only a fully read SHA for the exact inode, device, size,
         # timestamps and link count, with the same pre/post FD and path checks.
         # Large-file chunking does not re-read all previous bytes one MiB at a time.
-        use_cache=(png or before.st_size>MAX_LEGACY_BUFFERED_FILE) and (not keep or window is not None)
+        use_cache=allow_cache and (png or before.st_size>MAX_LEGACY_BUFFERED_FILE) and (not keep or window is not None)
         # A generic file SHA is never evidence that those bytes passed PNG validation.
         cache_key=('png',pin) if png else pin
         digest=_cached(cache_key) if use_cache else None
@@ -235,7 +235,7 @@ def _read_header(fd,name,item,*,keep=False,window=None):
     return sha,(raw if window is None else raw[window[0]:window[1]]) if keep else None
 
 
-def _inventory(fd,*,hash_files,scope_parts,root_only=False):
+def _inventory(fd,*,hash_files,scope_parts,root_only=False,allow_cache=True,allowed_root=None):
     meta={};hashes={};path_bytes=files=dirs=0
     def walk(folder,base=()):
         nonlocal path_bytes,files,dirs
@@ -243,7 +243,7 @@ def _inventory(fd,*,hash_files,scope_parts,root_only=False):
         if dirs>MAX_DIRS:_bad(409,'FOLDER_TREE_LIMIT')
         parent=os.fstat(folder);meta[base]=_stat(parent)
         for name in sorted(os.listdir(folder)):
-            if name.startswith('.'):continue
+            if name.startswith('.') or not base and allowed_root is not None and not allowed_root(name):continue
             path=base+(name,);key='/'.join(path)
             try:_parts(key)
             except FolderError:_bad(409,'FOLDER_SOURCE_UNSAFE')
@@ -263,7 +263,7 @@ def _inventory(fd,*,hash_files,scope_parts,root_only=False):
                 if files>MAX_ENTRIES:_bad(409,'FOLDER_TREE_LIMIT')
                 meta[path]=_stat(item)
                 if hash_files:
-                    digest=_read_header(folder,name,item)[0] if _header(scope_parts+path) else _read(folder,name,item)[0]
+                    digest=_read_header(folder,name,item)[0] if _header(scope_parts+path) else _read(folder,name,item,allow_cache=allow_cache)[0]
                     hashes[path]=(digest,item.st_size)
             else:_bad(409,'FOLDER_SOURCE_UNSAFE')
         if _stat(os.fstat(folder))!=_stat(parent):_bad()
@@ -297,7 +297,7 @@ def _valid_folder(scope):
     if len(scope)==3 and scope[0]==_CINEMATIC and scope[1] in _CINEMATIC_ITEMS:
         return scope[2]=='meta' or ({_LAYERS:_LAYER_ITEM,_ASSEMBLY_PROPS:_PROP_ITEM}.get(scope[1],_OFFICIAL_ITEM)).fullmatch(scope[2]) is not None
     if len(scope)==2:
-        return (scope[0] in (*_SCOPED_CATALOGS,'props') and _ITEM.fullmatch(scope[1]) is not None or
+        return (scope[0]=='stories' or scope[0] in (*_SCOPED_CATALOGS,'props') and _ITEM.fullmatch(scope[1]) is not None or
                 scope[0]==_CINEMATIC and scope[1] in _CINEMATIC_GROUPS or
                 scope[0]=='ui' and scope[1] in _UI_GROUPS)
     return (len(scope)==3 and (scope[:2]==(_CINEMATIC,'scenes') or
@@ -333,7 +333,7 @@ def _checkpoint(folders,root,paths):
                     try:os.stat(item,dir_fd=domain,follow_symlinks=False)
                     except FileNotFoundError:pass
                     else:_bad(409,'FOLDER_DOMAIN_COMMIT_IN_PROGRESS')
-                if scope[1:] in _OPTIONAL_CATALOGS:
+                if scope[1:] in _OPTIONAL_CATALOGS or scope[1:]==('concept',):
                     out.append((_stat(os.fstat(domain)),_catalog_marker(domain)))
                     continue
                 if scope[-1] in _DIRECT_CATALOGS:
