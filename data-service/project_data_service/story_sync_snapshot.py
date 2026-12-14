@@ -1,4 +1,5 @@
 """In-memory source inventory shared by document categories, independent of Filex."""
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 import hashlib
 import json
@@ -14,12 +15,24 @@ from . import recursive_folders as files
 LOG = logging.getLogger(__name__)
 INTERVAL = 30
 LEASE_SECONDS = 180
-CATEGORIES = ('stories', 'concept', 'character-plans', 'prop-documents')
+ASSET_CATEGORIES = ('cinematics','titles','assemblies','actors','maps','scenes','background-layers','ui-assets','npcs','props','motion-presets','tts','bgm','effect')
+CATEGORIES = ('stories', 'concept', 'character-plans', 'prop-documents', *ASSET_CATEGORIES)
 LEGACY = 'CATEGORY_SNAPSHOT_LEGACY_LAYOUT'
 
 
 def document_path(category, parts, directory=False):
-    if not parts or not files._OFFICIAL_ITEM.fullmatch(parts[0]):
+    if not parts:
+        return False
+    if category in ASSET_CATEGORIES:
+        if category=='cinematics' and parts[0] not in ('map-start','character-designs','assembly-props','background-archive','meta','scene-index','sources','results','sequences','stories'):
+            return False
+        if category=='background-layers' and len(parts)>1 and (directory or len(parts)>2):
+            return False
+        return bool(files._valid_folder((category, parts[0])) and (directory or len(parts) > 1))
+    if category == 'stories' and parts[0] == 'directions':
+        return (directory and (len(parts) == 1 or len(parts) == 2 and files._OFFICIAL_ITEM.fullmatch(parts[1]))) or (
+            not directory and len(parts) == 3 and files._OFFICIAL_ITEM.fullmatch(parts[1]) and parts[2] in ('metadata.json','source.png'))
+    if not files._OFFICIAL_ITEM.fullmatch(parts[0]):
         return False
     if len(parts) == 1:
         return directory
@@ -31,6 +44,9 @@ def document_path(category, parts, directory=False):
         'prop-documents': {'overview': 'overview.md'},
     }
     branch, *rest = parts[1:]
+    if category == 'stories' and branch == 'directions':
+        return (directory and (not rest or len(rest) == 1 and files._OFFICIAL_ITEM.fullmatch(rest[0]))) or (
+            not directory and len(rest) == 2 and files._OFFICIAL_ITEM.fullmatch(rest[0]) and rest[1] in ('metadata.json','source.png'))
     name = branches[category].get(branch)
     if not name:
         return False
@@ -63,6 +79,7 @@ class Slot:
     current: Snapshot | None = None
     sync_epoch: int = 0
     legacy: bool = False
+    refreshing: bool = False
     leases: dict = field(default_factory=dict)
 
 
@@ -79,6 +96,15 @@ def scan(folders, scope, category='stories'):
                 with files._under(project, (category,)) as directory:
                     opened = True
                     legacy = category=='concept' and files._catalog_marker(directory) is not None
+                    if category in ('maps','assemblies','background-layers'):
+                        marker=files._catalog_marker(directory)
+                        published=files._cinematic_item_ids(directory,category) if marker else None
+                        allow=set(published or ())
+                        if marker:
+                            allow.add('meta')
+                        if category=='maps':
+                            allow.add('start-map-workspace')
+                        layout['select']=lambda parts,isdir: bool(parts and parts[0] in allow and document_path(category,parts,isdir))
                     before, hashes = files._inventory(directory, hash_files=True, scope_parts=path, allow_cache=False,**layout)
                     if legacy and not hashes:
                         files._bad(409,LEGACY)
@@ -112,7 +138,6 @@ class StorySnapshots:
         self.clock = clock
         self.slots = {}
         self.lock = threading.Lock()
-        self.scan_lock = threading.Lock()
 
     def _expire(self, slot):
         now = self.clock()
@@ -121,13 +146,14 @@ class StorySnapshots:
                 del slot.leases[key]
 
     def refresh(self, scope, category='stories'):
-        with self.scan_lock:
-            with self.lock:
-                slot = self.slots.setdefault((scope,category), Slot())
-                self._expire(slot)
-                if slot.leases:
-                    return False
-                epoch = slot.sync_epoch
+        with self.lock:
+            slot = self.slots.setdefault((scope,category), Slot())
+            self._expire(slot)
+            if slot.leases or slot.refreshing:
+                return False
+            epoch = slot.sync_epoch
+            slot.refreshing = True
+        try:
             try:
                 new = scan(self.folders, scope, category)
                 legacy = False
@@ -140,26 +166,38 @@ class StorySnapshots:
                     return False
                 slot.current,slot.legacy = new,legacy
                 return True
+        finally:
+            with self.lock:
+                slot.refreshing = False
 
     def run(self, stop, interval=INTERVAL):
-        while not stop.is_set():
-            try:
-                projects = self.folders.projects()
-                for scope in projects:
-                    if stop.is_set():
-                        return
-                    for category in CATEGORIES:
-                        try:
-                            self.refresh(scope,category)
-                        except (OSError, FolderError):
-                            LOG.warning('snapshot not published for %s/%s', scope,category)
-                with self.lock:
-                    for key in list(self.slots):
-                        if key[0] not in projects and not self.slots[key].leases:
-                            del self.slots[key]
-            except (OSError, FolderError):
-                LOG.warning('stories snapshot source unavailable')
-            stop.wait(interval)
+        # Small independent category scans stay responsive while a media
+        # category finishes hashing. A root never has overlapping scans.
+        pending = {}
+        with ThreadPoolExecutor(max_workers=3, thread_name_prefix='ngs-category-snapshot') as pool:
+            while not stop.is_set():
+                try:
+                    projects = self.folders.projects()
+                    for key, job in tuple(pending.items()):
+                        if job.done():
+                            del pending[key]
+                            try:job.result()
+                            except (OSError, FolderError):
+                                LOG.warning('snapshot not published for %s/%s', *key)
+                    for scope in projects:
+                        for category in CATEGORIES:
+                            key = scope,category
+                            if key not in pending:
+                                pending[key] = pool.submit(self.refresh,*key)
+                    with self.lock:
+                        for key in list(self.slots):
+                            if key[0] not in projects and not self.slots[key].leases and not self.slots[key].refreshing:
+                                del self.slots[key]
+                except (OSError, FolderError):
+                    LOG.warning('category snapshot source unavailable')
+                stop.wait(interval)
+            for job in pending.values():
+                job.cancel()
 
     def request(self, args):
         scope, action = args['scope'], args['action']

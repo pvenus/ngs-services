@@ -73,6 +73,41 @@ class Tests(unittest.TestCase):
         follow=self.value(name,scope='binari',category='stories',action='begin',sha256=active['sha256'])
         self.assertNotEqual(active['sha256'],follow['sha256'])
 
+    def test_indexed_asset_catalog_omits_staging_and_updates_only_its_own_group(self):
+        from project_data_service.story_sync_snapshot import StorySnapshots
+        self.folders.story_snapshots=source=StorySnapshots(self.folders)
+        root=self.folders.root/'binari'
+        base=root/'background-layers'
+        one,two,orphan=('background.layers.'+letter*64 for letter in 'abc')
+        for name in (one,two,orphan):
+            (base/name/'versions').mkdir(parents=True)
+            (base/name/'versions'/'private.json').write_bytes(b'old provenance')
+            (base/name/'source.json').write_bytes(name.encode())
+        (base/'meta').mkdir()
+        marker={'itemIds':[one,two],'entries':{one:{},two:{}}}
+        (base/'meta'/'content.json').write_text(json.dumps(marker))
+        (root/'tts'/'voice2').mkdir(parents=True)
+        (root/'tts'/'voice2'/'voice.wav').write_bytes(b'voice')
+        self.assertTrue(source.refresh('binari','background-layers'))
+        self.assertTrue(source.refresh('binari','tts'))
+        tool='npc_category_sync_v1_snapshot'
+        def acquire(category,**extra):
+            return self.value(tool,scope='binari',category=category,action='begin',**extra)
+        layer=acquire('background-layers')
+        self.assertEqual(set(x['name'] for x in layer['folders']),{one,two,'meta'})
+        before=self.value(tool,scope='binari',category='background-layers',action='files',lease=layer['lease'],folder=one)
+        self.assertEqual([r['path'] for r in before['files']],[f'background-layers/{one}/source.json'])
+        (base/one/'source.json').write_bytes(b'new')
+        self.assertFalse(source.refresh('binari','background-layers'))
+        self.assertTrue(source.refresh('binari','tts'))
+        self.value(tool,scope='binari',category='background-layers',action='end',lease=layer['lease'])
+        self.assertTrue(source.refresh('binari','background-layers'))
+        next_layer=acquire('background-layers',sha256=layer['sha256'])
+        before_hashes={r['name']:r['sha256'] for r in layer['folders']}
+        self.assertEqual([r['name'] for r in next_layer['folders'] if before_hashes[r['name']]!=r['sha256']],[one])
+        audio=acquire('tts')
+        self.assertEqual(acquire('tts',sha256=audio['sha256']),{'sha256':audio['sha256']})
+
     def test_live_delete_confirmation_is_narrowed_to_one_story_folder(self):
         canonical=self.folders.root/'binari'/'stories'
         (canonical/'A').mkdir(parents=True)

@@ -43,7 +43,8 @@ _COMPARE_ARGS['properties']['includeDeleted']={'type':'boolean','const':True}
 _COMPARE_OUT=object_(scope=_PATH,groups=array(object_(folder=_PATH,files=array(object_(path=_PATH,sha256=_HASH,size=integer(files.MAX_TRANSFER_INTEGER))))))
 _COMPARE_OUT['properties']['deleted']=array(object_(path=_PATH,sha256=_HASH),files.MAX_ENTRIES)
 _FILE_ARGS=object_(scope=_PATH,path=_PATH,sha256=_HASH,offset=integer(files.MAX_TRANSFER_INTEGER))
-_STORIES_ARGS=object_(scope=_PATH,category={'enum':['stories','concept','character-plans','prop-documents']},action={'enum':['ready','begin','files','renew','end']})
+from .story_sync_snapshot import CATEGORIES as _INDEXED_CATEGORIES
+_STORIES_ARGS=object_(scope=_PATH,category={'enum':list(_INDEXED_CATEGORIES)},action={'enum':['ready','begin','files','renew','end']})
 _STORIES_ARGS['properties'].update(lease=_HASH,sha256=_HASH,folder=_PATH)
 TOOLS=[
     {'name':_STORIES,'description':'Read or hold an in-memory category snapshot until source-to-Space synchronization ends. An uninitialized snapshot is unavailable.',

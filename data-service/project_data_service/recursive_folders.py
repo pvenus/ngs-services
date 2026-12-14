@@ -303,7 +303,7 @@ def _valid_folder(scope):
     if scope[0]=='maps':
         return len(scope)==2 and (scope[1] in ('meta','start-map-workspace') or _OFFICIAL_ITEM.fullmatch(scope[1]) is not None)
     if len(scope)==2:
-        return (scope[0]=='stories' or scope[0] in ('character-plans','prop-documents') and _OFFICIAL_ITEM.fullmatch(scope[1]) is not None or scope[0] in (*_SCOPED_CATALOGS,'props') and _ITEM.fullmatch(scope[1]) is not None or
+        return (scope[0]=='stories' or scope[0] in ('character-plans','prop-documents') and _OFFICIAL_ITEM.fullmatch(scope[1]) is not None or scope[0] in (*_SCOPED_CATALOGS,'props','bgm','tts','effect') and _ITEM.fullmatch(scope[1]) is not None or
                 scope[0]==_CINEMATIC and scope[1] in _CINEMATIC_GROUPS or
                 scope[0]=='ui' and scope[1] in _UI_GROUPS)
     return (len(scope)==3 and (scope[:2]==(_CINEMATIC,'scenes') or
