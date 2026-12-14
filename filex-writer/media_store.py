@@ -1129,6 +1129,7 @@ class CinematicProjectStore(CinematicPlaybackStore):
            cinematic_match(expected['sourceRequestId'],CINEMATIC_ID) and
            cinematic_match(operation,r'workflow\.task\.[a-f0-9]{64}'),'background deletion binding')
   except (ValueError,KeyError) as exc:raise PinnedDeleteRejected('background deletion rejected before moving') from exc
+  if (self.root/'background-archive').exists():raise PinnedDeleteRejected('standalone background archive is read-only')
   digest=target['path'].split('.')[0];oid=expected['sourceRequestId']
   if target['kind']=='directory':return self.remove_background_folder(command,digest,oid)
   if self.background_catalog() is not None:

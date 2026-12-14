@@ -120,7 +120,7 @@ function validateSubmit(value,sourceId,allowedType){
 export const validateOfficialSubmit=value=>{
  if(value?.requestType==='npc.portrait.add')throw Error('NPC_DESIGN_REFERENCE_REQUIRED');
  if(retiredNpcPlanningTypes.includes(value?.requestType))throw Error(retiredNpcPlanningReason);
- if(retiredStandaloneBackgroundTypes.includes(value?.requestType))throw Error(retiredStandaloneBackgroundReason);
+ if(retiredStandaloneBackgroundTypes.includes(value?.requestType)||value?.requestType==='file.delete'&&value?.payload?.target?.root==='canonical-files/binari/cinematics/backgrounds')throw Error(retiredStandaloneBackgroundReason);
  if(value?.requestType==='motion-preset.convert-2d')throw Error('NGS_MOTION_PRESET_CONVERT_2D_RETIRED');
  if(value?.requestType===directionRepairType)throw Error('NGS_NPC_PORTRAIT_DIRECTION_REPAIR_RETIRED');
  if(value?.requestType===eightType&&value.payload?.schemaVersion!==sixRawSchema)throw Error('NGS_NPC_PORTRAIT_SIX_WAY_REQUIRED');
@@ -132,7 +132,7 @@ export const validatePlannerLayerSubmit=value=>validateSubmit(value,'local',type
 export const validateVerifiedSpaceSubmit=value=>{
  if(value?.requestType==='npc.portrait.add')throw Error('NPC_DESIGN_REFERENCE_REQUIRED');
  if(retiredNpcPlanningTypes.includes(value?.requestType))throw Error(retiredNpcPlanningReason);
- if(retiredStandaloneBackgroundTypes.includes(value?.requestType))throw Error(retiredStandaloneBackgroundReason);
+ if(retiredStandaloneBackgroundTypes.includes(value?.requestType)||value?.requestType==='file.delete'&&value?.payload?.target?.root==='canonical-files/binari/cinematics/backgrounds')throw Error(retiredStandaloneBackgroundReason);
  if(value?.requestType==='motion-preset.convert-2d')throw Error('NGS_MOTION_PRESET_CONVERT_2D_RETIRED');
  const p=value?.payload,type=value?.requestType;
  if(type===directionRepairType)throw Error('NGS_NPC_PORTRAIT_DIRECTION_REPAIR_RETIRED');

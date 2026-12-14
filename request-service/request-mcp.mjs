@@ -464,7 +464,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
   if(await deleteReady(npcPortraitGroupDeleteRoot))deleteShapes.push(npcPortraitGroupFileDeletePayload);
   if(await deleteReady(motionPresetDeleteRoot))deleteShapes.push(motionPresetFileDeletePayload);
   for(const root of [uiDeleteRoot,titleDeleteRoot,effectDeleteRoot,ttsDeleteRoot])if(await deleteReady(root))deleteShapes.push(uiCatalogFileDeletePayload(root));
-  if(await deleteReady(backgroundDeleteRoot))deleteShapes.push(backgroundFileDeletePayload);
+  // Standalone backgrounds are archived; no new mutation request.
   if(await deleteReady(cinematicDeleteRoot))deleteShapes.push(cinematicFileDeletePayload);
   if(await deleteReady(backgroundLayerDeleteRoot))deleteShapes.push(backgroundLayerFileDeletePayload);
   if(await deleteReady(assemblyPropDeleteRoot))deleteShapes.push(assemblyPropFileDeletePayload);
