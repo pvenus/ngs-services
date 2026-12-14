@@ -69,3 +69,30 @@ class CinematicFolderCatalog(unittest.TestCase):
         self.assertEqual(new.cinematic_sequence_result({'officialRequestId':kept['officialRequestId']}),kept)
         self.assertIn(kept['officialRequestId'],new.folder_catalog()['sequenceLocations'])
         self.assertFalse((self.root/self.store.SCENE_JOURNAL).exists())
+
+    def test_cutover_keeps_assets_receipts_writes_and_delete_bound_to_the_same_scene(self):
+        from scene_root_migration import migrate
+        cinema=self.root/'project'/'cinematics'
+        cinema.mkdir(parents=True)
+        (self.root/'sources').rename(cinema/'sources')
+        self.root=cinema;self.store=CinematicProjectStore(cinema)
+        original=self.sequence(oid('c'))
+        self.store.migrate_layout()
+        before=cinema/'scenes'
+        after=cinema.parent/'scenes'
+        plan=migrate(self.store)
+        self.assertEqual(plan['scenes'],1)
+        self.assertTrue(before.is_dir());self.assertFalse(after.exists())
+        self.assertEqual(migrate(self.store,apply=True),plan)
+        self.assertFalse(before.exists())
+        self.assertTrue((after/self.source/'source.png').is_file())
+        self.assertEqual(migrate(self.store,apply=True)['alreadyMoved'],True)
+        self.assertEqual(self.store.cinematic_sequence_result({'officialRequestId':oid('c')}),original)
+        self.sequence(oid('d'))
+        self.assertTrue((after/self.source/'sequences'/oid('d')/'manifest.json').is_file())
+        command={'operationId':'workflow.task.'+'a'*64,
+                 'target':{'root':ROOT,'path':'scenes/'+self.source+'/sequences/'+oid('d'),'kind':'directory'},
+                 'expected':{'sourceSha256':self.source,'sequenceId':oid('d')}}
+        receipt=CinematicTargetDelete(self.store).remove(command)
+        self.assertEqual(CinematicTargetDelete(self.store).remove(command),receipt)
+        self.assertFalse((after/self.source/'sequences'/oid('d')).exists())

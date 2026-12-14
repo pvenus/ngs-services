@@ -118,13 +118,22 @@ Compact v2 background requests use 17 Wan frames (model alignment), take 16 as t
 
 ## One folder per cinematic scene
 
-A new source (or migrated legacy source) is stored as `cinematics/scenes/<source-sha256>/`.
+A new source (or migrated legacy source) is stored as `scenes/<source-sha256>/` after the scene-root cutover.
 The directory contains `source.png`, `source.json`, its `sequences/<request-id>/`
 (manifest, frames, and timeline revisions), and any `results/` movie pair.
 `scene-index/` stores only lookup keys for the existing request-ID API. The
 manifest and digest still bind each lookup to its source. Background assets and
 grouped background sequences are not moved. Existing workflow receipts retain
 their logical IDs; they do not point consumers directly at a filesystem mount.
+
+For existing data, stop scene writers and PDS/replica sync, and run
+`python filex-writer/scene_root_migration.py <project>/cinematics` to report the
+cutover without modifying files. The cinematic folder catalog must be active.
+Use `--apply-offline` after reviewing the report: it atomically renames the
+whole source directory on the existing filesystem, leaving archived data,
+catalog entries and receipts intact. Do not start with competing root trees:
+the migration rejects that case. Restart compatible Local, Space, Viewer and
+PDS/sender together; sync copies scene items before retiring their old paths.
 
 An editable actor deletes an individual scene via the existing `file.delete`
 contract, passing the exact `scenes/<sha256>` directory and its source SHA. PDS

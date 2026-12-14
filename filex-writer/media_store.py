@@ -126,6 +126,9 @@ class CinematicStore(Store):
    require(not (self.root/'backgrounds').exists(),'ambiguous standalone background archive')
    parts[0]='background-archive'
   root=self.root
+  if parts[0]=='scenes':
+   root=self.scene_root()
+   parts=parts[1:]
   for part in parts:
    require(part not in ('','.','..'),'cinematic layout relative path')
    root=root/part
@@ -155,6 +158,18 @@ class CinematicStore(Store):
   return value
  def publish_catalog(self,catalog):
   self.write(self.layout_path(self.FOLDER_INDEX),wire(validate_folder_catalog(catalog)))
+ def scene_root(self):
+  # Presence of the top-level directory is the explicit offline cutover.
+  primary=self.root.parent/'scenes'
+  legacy=self.root/'scenes'
+  require(not primary.is_symlink() and not legacy.is_symlink(),'cinematic scene root link')
+  require(not primary.exists() or primary.is_dir(),'cinematic scene root type')
+  return primary if primary.exists() else legacy
+ def layout_relative(self,path):
+  scenes=self.scene_root()
+  if path.is_relative_to(scenes):
+   return (Path('scenes')/path.relative_to(scenes)).as_posix()
+  return path.relative_to(self.root).as_posix()
  def layout_move(self,source,target):
   before=self.layout_path(source);after=self.layout_path(target)
   if not before.exists():
@@ -165,9 +180,11 @@ class CinematicStore(Store):
   os.rename(before,after)
   changed_dirs={before.parent}
   parent=after.parent
-  while parent!=self.root:
+  while parent not in (self.root,self.root.parent):
    changed_dirs.add(parent);parent=parent.parent
-  for folder in sorted(changed_dirs,key=lambda p:len(p.parts),reverse=True)+[self.root]:seq_sync_dir(folder)
+  if parent==self.root.parent:changed_dirs.add(parent)
+  changed_dirs.add(self.root)
+  for folder in sorted(changed_dirs,key=lambda p:len(p.parts),reverse=True):seq_sync_dir(folder)
  def recover_scene_transaction(self):
   p=self.layout_path(self.SCENE_JOURNAL)
   try:raw=self._read(p,1024*1024)
@@ -263,7 +280,7 @@ class CinematicStore(Store):
   return p
  def _scene_dir(self,source):
   require(cinematic_match(source,CINEMATIC_DIGEST),'cinematic scene key')
-  base=self.root/'scenes';scene=base/source
+  base=self.scene_root();scene=base/source
   require(not base.is_symlink() and not scene.is_symlink(),'cinematic scene links')
   return scene
  def _scene_child(self,scene,folder,name):
@@ -385,7 +402,7 @@ class CinematicStore(Store):
      if pth.exists() and self._read(pth,CINEMATIC_MAX)!=data:raise Conflict('cinematic staged result changed')
      if not pth.exists():self.write(pth,data)
      dest=self._scene_child(scene,'results',oid+'.'+ext)
-     moves.append((pth.relative_to(self.root).as_posix(),dest.relative_to(self.root).as_posix()))
+     moves.append((pth.relative_to(self.root).as_posix(),self.layout_relative(dest)))
     catalog['resultLocations'][oid]=source
     self.commit_scene_transaction(catalog,moves)
     if stage.is_dir():stage.rmdir()
@@ -675,7 +692,7 @@ class CinematicSequenceStore(CinematicStore):
     if entry['kind']=='scene':
      require(self._scene_dir(manifest['sourceSha256']).is_dir(),'cinematic sequence source folder')
     catalog['sequenceLocations'][oid]=entry
-    self.commit_scene_transaction(catalog,[(stage.relative_to(self.root).as_posix(),final.relative_to(self.root).as_posix())])
+    self.commit_scene_transaction(catalog,[(stage.relative_to(self.root).as_posix(),self.layout_relative(final))])
     return self._seq_result(oid)
    # The rename is the single visibility boundary. Its source and destination
    # are siblings in the same controlled mount. Folders are committed once.
@@ -863,7 +880,7 @@ class CinematicProjectStore(CinematicPlaybackStore):
   sources=set();used=[];out={'scenes':0,'movedSources':0,'movedSequences':0,'nestedSequences':0,
                            'backgroundSequences':0,'archivedFolders':0,'retirementMarkers':0,'results':0}
   moves=[];records={}
-  def rel(path):return path.relative_to(self.root).as_posix()
+  def rel(path):return self.layout_relative(path)
   def move(before,after):
    src=rel(before);dst=rel(after) if isinstance(after,Path) else after
    require(not self.layout_path(dst).exists() and all(d!=dst and b!=src for b,d in moves),'cinematic migration collision')
@@ -1403,7 +1420,7 @@ class CinematicProjectStore(CinematicPlaybackStore):
      for oid in sorted(selection-existing):
       entry=catalog['sequenceLocations'].pop(oid,None)
       require(entry is not None and entry['kind']=='scene','cinematic archive scene only')
-      source=self.located_sequence(oid,entry).relative_to(self.root).as_posix()
+      source=self.layout_relative(self.located_sequence(oid,entry))
       stamp=self.archive_slot(used);used.append(stamp)
       moves.append((source,'.versions/'+stamp+'/target'))
       records['.versions/'+stamp+'/archive.json']={'sequenceId':oid,'sourceSha256':entry['sourceSha256'],'officialRequestId':p['officialRequestId']}
@@ -2099,7 +2116,9 @@ def title_verify_pins(store,content):
         if entry is None:path=title_safe(cinema,'sequences',oid,'manifest.json')
         else:
             title_need(title_keys(entry,('sourceSha256',)) and title_match(entry['sourceSha256'],title_SHA))
-            path=title_safe(cinema,'scenes',entry['sourceSha256'],'sequences',oid,'manifest.json')
+            root=title_safe(project,'scenes')
+            if not root.is_dir():root=title_safe(cinema,'scenes')
+            path=title_safe(root,entry['sourceSha256'],'sequences',oid,'manifest.json')
         manifest=json.loads(title_pinned_bytes(store,path,p,65536))
         title_need(type(manifest)is dict and manifest.get('schemaVersion')=='ngs.cinematic-sequence-result.v1' and
              manifest.get('projectId')=='binari' and manifest.get('officialRequestId')==oid and
