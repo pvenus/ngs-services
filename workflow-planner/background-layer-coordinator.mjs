@@ -1,4 +1,4 @@
-import {buildLayerImagePlan,nextLayerChainAction} from './background-layer-chain.mjs';
+import {buildLayerImagePlan,nextLayerChainAction,matchesLayerResultPath} from './background-layer-chain.mjs';
 import {expectedLayerChild} from './background-layer-verified-ports.mjs';
 import {layerImageType,layerOfficialChildId,layerPlannerSubmitTool,layerImageKey,layerSchemas,layerHash} from './background-layer-envelope.mjs';
 import {canonical,sha} from './envelope.mjs';
@@ -31,7 +31,7 @@ export async function coordinateBackgroundLayers({parent,rs,readChild,ports}){
   if(task.status!=='completed'){
    records.push({key:item.idempotencyKey,status:task.save_started_at!==null?'stored':task.status==='running'?'running':'queued'});break;
   }
-  if(task.result_ref!==item.outputPath)throw failure('CHILD_RESULT_MISMATCH');
+  if(!matchesLayerResultPath(task.result_ref,item.outputPath))throw failure('CHILD_RESULT_MISMATCH');
   const receipt=await ports.readPublication({officialRequestId:expectedId});
   if(receipt===null){records.push({key:item.idempotencyKey,status:'pending-verification'});break;}
   records.push({key:item.idempotencyKey,status:'published',receipt});

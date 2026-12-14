@@ -21,6 +21,7 @@ export const bundleIdFor = parentId => 'background.layers.' + digest([requestTyp
 export const imageRunKey = (parentId, index) => 'background.layer.' + digest([requestType, parentId, index]);
 const outputPath = (bundleId, parentId, index, key) => 'binari/background-layer/' + bundleId + '/versions/' + parentId + '/' +
   String(index).padStart(2, '0') + '-' + key + '.json';
+export const matchesLayerResultPath=(path,current)=>path===current||path===current.replace('binari/background-layer/','binari/cinematics/background-layer-sets/');
 
 export function buildLayerImagePlan(p, parentId, masterSha256, {nearThree=false}={}) {
   const updating=p?.schemaVersion===layerUpdateSchema;
@@ -50,7 +51,7 @@ export function verifyLayerPublication(plan, receipt, originalSha256) {
     'schemaVersion','status','childKey','parentId','bundleId','index','path','sha256','originalSha256','width','height','alpha','masterSha256',
   ]) || receipt.schemaVersion !== outputSchema ||
       receipt.childKey !== plan.idempotencyKey || receipt.parentId !== plan.parentId ||
-      receipt.bundleId !== plan.bundleId || receipt.path !== plan.outputPath || receipt.index !== plan.index ||
+      receipt.bundleId !== plan.bundleId || !matchesLayerResultPath(receipt.path,plan.outputPath) || receipt.index !== plan.index ||
       !hash(receipt.sha256) || receipt.masterSha256 !== plan.masterSha256 ||
       receipt.width !== plan.expectedWidth || receipt.height !== plan.expectedHeight ||
       receipt.alpha !== plan.expectedAlpha || (plan.index === 0 ? receipt.originalSha256 !== null :

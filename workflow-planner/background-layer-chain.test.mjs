@@ -110,3 +110,9 @@ test('a route-continuation request still generates a new original then three lay
  assert.notEqual(plan[0].bundleId,pin.bundleId);
  assert.throws(()=>validateLayer(layerCreateType,{...brief,sceneReference:{...pin,viewpoint:''}}));
 });
+
+test('moved historical receipt is verified only for the exact same slot',()=>{
+  const path=plan[0].outputPath.replace('binari/background-layer/','binari/cinematics/background-layer-sets/');
+  assert.equal(nextLayerChainAction(plan,[record(0,'published',{path})]).item.index,1);
+  assert.throws(()=>nextLayerChainAction(plan,[record(0,'published',{path:path.replace('00-original','01-far')})]),/PUBLISH_BINDING_INVALID/);
+});
