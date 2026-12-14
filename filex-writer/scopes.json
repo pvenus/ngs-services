@@ -10,7 +10,7 @@
     {"id": "effect", "folder": "effect", "credential": "concept", "profile": "audio-data"},
     {"id": "tts", "folder": "tts", "credential": "concept", "profile": "audio-data"},
     {"id": "props", "folder": "props", "credential": "concept", "profile": "props"},
-    {"id": "background-layer", "folder": "background-layer", "credential": "media", "profile": "character-data"},
+    {"id": "background-layers", "folder": "background-layers", "credential": "media", "profile": "character-data"},
     {"id": "maps", "folder": "maps", "credential": "media", "profile": "character-data"},
     {"id": "cinematics", "folder": "cinematics", "credential": "media", "profile": "cinematics"},
     {"id": "scenes", "folder": "scenes", "credential": "media", "profile": "character-data"},

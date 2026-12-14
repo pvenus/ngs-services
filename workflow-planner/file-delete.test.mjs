@@ -114,7 +114,7 @@ test('named NPC animation folder deletion is planned as one exact pinned operati
 });
 
 test('published background layer deletion plans exactly one pinned set folder',()=>{
- const target={root:'canonical-files/binari/background-layer',path:'background.layers.'+'a'.repeat(64),kind:'directory'};
+ const target={root:'canonical-files/binari/background-layers',path:'background.layers.'+'a'.repeat(64),kind:'directory'};
  const expected={revision:2,officialRequestId:'request.official.'+'b'.repeat(64)};
  const plan=payload=>buildPlan({officialRequestId:'request.official.'+'c'.repeat(64),requestType:'file.delete',
   schemaVersion:payload.schemaVersion,projectId:'binari',payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:1});

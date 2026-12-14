@@ -8,7 +8,7 @@ from pathlib import Path
 import stat
 
 OLD = Path('cinematics/background-layer-sets')
-NEW = Path('background-layer')
+NEW = Path('background-layers')
 
 
 def migrate(root: Path, *, apply: bool = False):

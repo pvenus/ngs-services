@@ -27,7 +27,7 @@ const spriteBatchContent=p=>mapFields(p,['basis','frames'])&&Array.isArray(p.bas
 const pin=p=>mapFields(p,['revision','officialRequestId'])&&Number.isSafeInteger(p.revision)&&
  p.revision>=1&&p.revision<Number.MAX_SAFE_INTEGER&&officialId(p.officialRequestId);
 
-export const backgroundPlacementRoot='canonical-files/binari/background-layer';
+export const backgroundPlacementRoot='canonical-files/binari/background-layers';
 const placementIds=['sky','distant-scenery','whole-ground','scene-props','left-foreground-props','right-foreground-props'];
 const placementBundle=v=>typeof v==='string'&&v.length===82&&/^background\.layers\.[a-f0-9]{64}$/u.test(v);
 const placementCoordinate=v=>Number.isInteger(v)&&Math.abs(v)<=16384;
@@ -54,7 +54,7 @@ export const validBackgroundPlacement=(p,id)=>mapFields(p,['canvas','assets',...
   placementBundle(a.sourceBundleId)&&a.sourceBundleId===id&&
   typeof a.sha256==='string'&&a.sha256.length===64&&/^[a-f0-9]{64}$/u.test(a.sha256)&&
   placementCoordinate(a.x)&&placementCoordinate(a.y)&&Number.isInteger(a.scale)&&a.scale>=1&&a.scale<=400&&typeof a.visible==='boolean');
-export const backgroundPlacementRef=(id,revision)=>'binari/background-layer/'+id+'/placement.json';
+export const backgroundPlacementRef=(id,revision)=>'binari/background-layers/'+id+'/placement.json';
 
 // Adapters own content validation. Never accept arbitrary filesystem paths or partial patches.
 const targets=Object.freeze({

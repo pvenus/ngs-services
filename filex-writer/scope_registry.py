@@ -180,9 +180,9 @@ def bind_scopes(registry, root, credentials, *, verify_mounts=None):
         stores['ui'].titles_root=production_roots['titles']
     for r in registry:
         if r.profile=='cinematics':
-            if 'background-layer' in roots:
-                _require(roots['background-layer'].name=='background-layer')
-                stores[r.id].background_layer_root=roots['background-layer']
+            if 'background-layers' in roots:
+                _require(roots['background-layers'].name=='background-layers')
+                stores[r.id].background_layer_root=roots['background-layers']
             if 'maps' in roots:stores[r.id].maps_root=roots['maps']
             stores[r.id].refresh_background_creation_order()
     for r in registry:

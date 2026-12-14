@@ -132,8 +132,8 @@ class CinematicStore(Store):
   if parts[0]=='scenes':
    root=self.scene_root()
    parts=parts[1:]
-  elif parts[0]=='background-layer':
-   root=getattr(self,'background_layer_root',self.root.parent/'background-layer')
+  elif parts[0]=='background-layers':
+   root=getattr(self,'background_layer_root',self.root.parent/'background-layers')
    require(not root.is_symlink(),'cinematic layout path link')
    parts=parts[1:]
   elif parts[0]=='maps' and hasattr(self,'maps_root'):

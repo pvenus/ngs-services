@@ -95,9 +95,9 @@ def checkpoint_suffix(p):return '-rendered' if p.get(ATLAS_STAGE)=='render' else
 def staged_slot(p):return {k:p[k] for k in (*SLOT_KEYS,ATLAS_STAGE) if k in p}
 def matches_result_ref(path,p):
     current=result_ref(p)
-    return path in (current,current.replace('binari/background-layer/','binari/cinematics/background-layer-sets/',1))
+    return path in (current,current.replace('binari/background-layers/','binari/cinematics/background-layer-sets/',1))
 
-def result_ref(p):return f'binari/background-layer/{p["bundleId"]}/versions/{p["parentId"]}/{p["index"]:02d}-{p["id"]}{checkpoint_suffix(p)}.json'
+def result_ref(p):return f'binari/background-layers/{p["bundleId"]}/versions/{p["parentId"]}/{p["index"]:02d}-{p["id"]}{checkpoint_suffix(p)}.json'
 
 
 def planned(db,request_id,types):

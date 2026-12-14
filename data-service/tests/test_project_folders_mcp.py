@@ -630,7 +630,7 @@ class Tests(unittest.TestCase):
         owner='request.official.'+'7'*64
         bundle='background.layers.'+'a'*64
         orphan='background.layers.'+'b'*64
-        base='background-layer'
+        base='background-layers'
         asset='c'*64+'.png'
         def write(path,raw):
             p=project/path;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes(raw)
@@ -652,7 +652,7 @@ class Tests(unittest.TestCase):
 
     def test_layer_catalog_gateway_accepts_unsorted_ids_without_domain_metadata_but_checks_scope(self):
         project=self.file.parent
-        base=project/'background-layer'
+        base=project/'background-layers'
         a='background.layers.'+'a'*64
         b='background.layers.'+'b'*64
         (base/'meta').mkdir(parents=True)
@@ -667,7 +667,7 @@ class Tests(unittest.TestCase):
         write([b,a],entries)
         result=call()
         self.assertFalse(result.get('isError',False))
-        self.assertTrue(set('background-layer/'+i for i in (a,b))<=set(result['structuredContent']['folders']))
+        self.assertTrue(set('background-layers/'+i for i in (a,b))<=set(result['structuredContent']['folders']))
         for ids,invalid in (([a,a],entries),([a,'../bad'],entries),([a,b],{a:{}})):
             write(ids,invalid)
             error=call()

@@ -160,7 +160,7 @@ class BackgroundPlacementWorkflow(UnifiedFixture):
         self.content['hillZones']={'left':[{'x':200,'y':600,'width':300,'height':100,'angle':-12}],
                                    'right':[{'x':1700,'y':600,'width':300,'height':100}]}
         payload = {'schemaVersion':'ngs.file-update.v1','projectId':'binari',
-                   'target':{'root':'canonical-files/binari/background-layer','path':self.detail_id,'kind':'metadata'},
+                   'target':{'root':'canonical-files/binari/background-layers','path':self.detail_id,'kind':'metadata'},
                    'expected': self.pin, 'content': self.content}
         script = r"""
 import {PlannerStore,pollOnce} from './workflow-planner/planner.mjs';

@@ -40,7 +40,7 @@ class BackgroundLayerRootMigration(TestCase):
         from background_layer_store import matches_slot_ref, slot_path
         slot={'bundleId':'background.layers.'+'a'*64,'parentId':'request.official.'+'b'*64,'index':1,'id':'original'}
         current='binari/'+slot_path(slot)
-        old=current.replace('binari/background-layer/','binari/cinematics/background-layer-sets/',1)
+        old=current.replace('binari/background-layers/','binari/cinematics/background-layer-sets/',1)
         self.assertTrue(matches_slot_ref(current,slot))
         self.assertTrue(matches_slot_ref(old,slot))
         self.assertFalse(matches_slot_ref(old,{**slot,'index':2}))

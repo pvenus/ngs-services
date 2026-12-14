@@ -12,9 +12,9 @@ from background_layer_png import inspect_background_layer_png, MAX_BYTES, PROP_A
 from server import Conflict
 
 ROUTE = '/v1/workflow/background-layers'
-BASE = 'background-layer'
+BASE = 'background-layers'
 CATALOG = BASE + '/meta/content.json'
-LAYER_DELETE_ROOT='canonical-files/binari/background-layer'
+LAYER_DELETE_ROOT='canonical-files/binari/background-layers'
 CATALOG_SCHEMA = 'ngs.background-layer-folder-catalog.v1'
 MASTER = 'category.add.f32e8c81a6de299eb8dca2007545cdfc'
 VISION_MASTER = 'category.add.2cf78db06e4c4db6b3dfab058936fd7d'
@@ -156,7 +156,7 @@ def receipt_for(slot, png, proof):
 
 def matches_slot_ref(path,slot):
     current='binari/'+slot_path(slot)
-    legacy=current.replace('binari/background-layer/','binari/cinematics/background-layer-sets/',1)
+    legacy=current.replace('binari/background-layers/','binari/cinematics/background-layer-sets/',1)
     return path in (current,legacy)
 
 

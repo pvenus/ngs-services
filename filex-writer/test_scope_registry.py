@@ -132,8 +132,8 @@ class UnifiedFixture(unittest.TestCase):
         self.call('/v1/scopes/cinematics'+suffix,'media',{},status=400)
         self.call('/v1/scopes/cinematics'+suffix,'concept',{},status=401)
         self.call('/v1/scopes/ui'+suffix,'media',{},status=404)
-        self.call('/v1/scopes/background-layer'+suffix,'media',{},status=404)
-        self.assertEqual(list((self.data/'background-layer').iterdir()),[])
+        self.call('/v1/scopes/background-layers'+suffix,'media',{},status=404)
+        self.assertEqual(list((self.data/'background-layers').iterdir()),[])
 
     def test_missing_or_wrong_secret_mount_refuses_start(self):
         req={str(self.data/key.folder) for key in self.scope}

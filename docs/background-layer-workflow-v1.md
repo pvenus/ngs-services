@@ -18,7 +18,7 @@
 
 ## 적용 경로와 검증
 - 정식 Request MCP가 `background.layer.workflow`(신규)와 `background.layer.update`(기존 세트 ID 및 기대 revision)를 받는다. Workflow Decision의 정적 레지스트리를 호출하는 범용 경로가 아니라, Request와 Planner에서 명시적으로 등록하고 검증하는 typed 경로다.
-- 같은 세트는 수정 후에도 `background-layer/<id>/`를 유지한다. `source.json`은 활성 revision, `<sha256>.png`는 해시 고정 원본·레이어, `versions/<official-request-id>/`는 검증 이력이다. 공통 목록 규칙 `meta/content.json`의 `itemIds`와 `entries[id].sha256`가 정확한 source.json을 지정한다. 갱신은 예상 revision을 검증하고 인덱스를 마지막으로 게시한다.
+- 같은 세트는 수정 후에도 `background-layers/<id>/`를 유지한다. `source.json`은 활성 revision, `<sha256>.png`는 해시 고정 원본·레이어, `versions/<official-request-id>/`는 검증 이력이다. 공통 목록 규칙 `meta/content.json`의 `itemIds`와 `entries[id].sha256`가 정확한 source.json을 지정한다. 갱신은 예상 revision을 검증하고 인덱스를 마지막으로 게시한다.
 - 서비스 테스트는 로컬 정식 등록부터 Planner, Image Worker 어댑터, PDS, 인증된 Filex HTTP 저장까지 실행해 신규/수정과 해시·순서 제약을 검증한다. 이미지 바이트만 테스트 픽스처로 대체하므로 실제 이미지 품질 확인은 별도다.
 - 운영 요청은 새 Request·Planner·이미지 워커·PDS·Filex와 게시된 레이어 마스터 컨셉이 모두 준비를 증명할 때만 열린다. 공식 Filex 이미지 준비에는 이 변경을 포함한 OPS 준비기가 먼저 필요하다. 기존 스코프와 일반 배경은 바뀌지 않는다.
 
@@ -126,6 +126,6 @@ PDS가 해시를 검증한 같은 `far` PNG를 하늘판과 나머지 원경판�
 
 ### Storage cutover
 
-The independently mounted `background-layer/` category holds the layer catalog, sets and its internal journals. The Cinematics grant and existing workflow endpoints still govern access. The Filex `background-layer` mount does not own an additional request/write API.
+The independently mounted `background-layers/` category holds the layer catalog, sets and its internal journals. The Cinematics grant and existing workflow endpoints still govern access. The Filex `background-layers` mount does not own an additional request/write API.
 
 With canonical writers and replica senders stopped and layer placement/delete requests drained, run `filex-writer/migrate_background_layer_root.py <canonical-project-directory>` to inspect the move; add `--apply` during the coordinated deployment. The move keeps the original bundle IDs, assets and receipt bytes. Do not rewrite hashed historical refs. Deploy the Filex mount, PDS/planner/request/worker and the three clients together. Verify the new catalog and a sample of its assets in the replicas before separately retiring any stale legacy replica copies.
