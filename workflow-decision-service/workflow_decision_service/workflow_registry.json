@@ -4438,7 +4438,7 @@
     "generationKind": "structure",
     "id": "story.revise",
     "inputs": [
-      "exact current story.md, revision, requested edits, and optional exact title"
+      "exact current story.md, revision, requested edits, optional exact title, and authorized story packages and character plans"
     ],
     "modelCalls": 1,
     "outputPolicy": {

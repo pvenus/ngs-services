@@ -6,7 +6,7 @@ import re
 from datetime import datetime, timezone
 import stat
 import time
-from story_contract import LIMIT,MARKDOWN_LIMIT,OFFICIAL,exact,match,revision,state,markdown_state,markdown_filename,character_link,wire,story_parts,script_markdown,restore_story_source,SCRIPT_SOURCE_LIMIT,text
+from story_contract import LIMIT,MARKDOWN_LIMIT,OFFICIAL,exact,match,revision,state,markdown_state,markdown_filename,character_link,wire,story_parts,script_markdown,restore_story_source,SCRIPT_SOURCE_LIMIT,text,story_link
 from server import Conflict
 from types import SimpleNamespace
 from single_target_delete import PinnedDeleteRejected,SingleTargetDelete,STAMP,validate_target
@@ -508,7 +508,7 @@ def require_design_bases(store,design,refs):
     def source(pin):
         is_character=pin.get('kind','').startswith('character-')
         row=read_character(store,pin['id']) if is_character else read_story(store,pin['id'])
-        if row is None or (not character_link(pin) and (row['revision']!=pin['revision'] or row['officialRequestId']!=pin['officialRequestId'])):
+        if row is None or (not (character_link(pin) or story_link(pin)) and (row['revision']!=pin['revision'] or row['officialRequestId']!=pin['officialRequestId'])):
             raise Conflict('story source revision changed or character link unavailable')
         _,saved=receipt(store,row['storyId'],row['officialRequestId'],row['revision'],is_character)
         need(saved==publication_proof(row))
@@ -540,8 +540,37 @@ def require_cinematic_bindings(store,data):
             try:store._result(cid)
             except FileNotFoundError as exc:raise Conflict('story cinematic not published') from exc
 
+def story_bundle(store,packet):
+    need(exact(packet,('storyId','officialRequestId','revision','bundle')) and packet['bundle'] is True and
+         match(packet['storyId'],OFFICIAL) and match(packet['officialRequestId'],OFFICIAL) and revision(packet['revision']))
+    sid=packet['storyId']
+    with store.lock():
+        main=read_story(store,sid)
+        if not main or 'design' in main or not all(main[key]==packet[key] for key in ('revision','officialRequestId')):
+            raise Conflict('reference story changed or unavailable')
+        _,proof=receipt(store,sid,main['officialRequestId'],main['revision'])
+        need(proof==publication_proof(main))
+        # One hop only. Enumerate actual published child heads without opening
+        # linked Stories, unpublished work, or direction image files.
+        result={'main':main,'chapters':[],'dialogues':[]}
+        for kind,group in (('chapter','chapters'),('dialogue','dialogues')):
+            parent=story_path(store,sid,group)
+            if not parent.is_dir():continue
+            for folder in sorted(parent.iterdir()):
+                if not match(folder.name,OFFICIAL):continue
+                child=read(store,story_path(store,sid,group,folder.name,'metadata.json'),folder.name)
+                if child is None:continue
+                design=child.get('design',{})
+                need(design.get('kind')==kind and design.get('story',{}).get('id')==sid)
+                _,proof=receipt(store,folder.name,child['officialRequestId'],child['revision'])
+                need(proof==publication_proof(child))
+                result[group].append(child)
+                if len(wire(result))>450*1024:raise Conflict('STORY_CONTINUITY_TOO_LARGE')
+        return result
+
 def call(store,operation,packet):
     if operation=='result':
+        if type(packet)is dict and 'bundle' in packet:return story_bundle(store,packet)
         head=type(packet)is dict and packet.get('current') is True
         is_character=type(packet)is dict and packet.get('character') is True
         is_prop=type(packet)is dict and packet.get('propDocument') is True

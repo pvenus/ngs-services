@@ -280,7 +280,14 @@ s.close();"""
         call(PATH,{'claim':use,'content':{'markdown':text}})
         self.assertEqual(call(PATH+'/result',{'officialRequestId':writer_id})['ok'],True)
         previous={'id':OID('a'),'officialRequestId':OID('c'),'revision':2,'kind':'story'}
-        result_story=stage('story-with-continuity',{**create,'references':[previous]},'story.generate')
+        result_story=stage('story-with-continuity',{**create,'references':[previous,fresh]},'story.generate')
+        ctx=call(PATH+'/context',{'claim':result_story})
+        self.assertEqual([item['kind'] for item in ctx['continuity']],['story','character-overview'])
+        package=ctx['continuity'][0]
+        self.assertIn('##',package['markdown'])
+        self.assertEqual([(c['id'],c['markdown']) for c in package['chapters']],[(unique('chapter-one'),chapter_md)])
+        self.assertEqual([(d['id'],d['chapterId'],d['script']) for d in package['dialogues']],
+                         [(unique('dialogue-one'),unique('chapter-one'),dialogue_script)])
         call(PATH,{'claim':result_story,'content':{'markdown':text}})
         parent_id=unique('story-with-continuity')
         links=[{'kind':r['kind'],'id':r['id']} for r in [fresh,*plan_refs]]
@@ -295,7 +302,7 @@ s.close();"""
         else:
             call(PATH,{'claim':attach,'content':{}})
         attached=json.loads((self.data/'stories'/parent_id/'overview'/'metadata.json').read_bytes())
-        self.assertEqual((attached['references'],attached['revision']),([previous,*links],2))
+        self.assertEqual((attached['references'],attached['revision']),([{'kind':'story','id':OID('a')},*links],2))
         self.assertTrue(call(PATH+'/result',{'officialRequestId':unique('attach-global-cast')})['ok'])
         future={'schemaVersion':'ngs.story-revise.v1','projectId':'binari','storyId':parent_id,
                 'expectedRevision':2,'expectedOfficialRequestId':unique('attach-global-cast'),'instructions':'말투 반영',
@@ -307,7 +314,14 @@ s.close();"""
                     'characterReferences':[]},'story.update')
         call(PATH,{'claim':clear,'content':{}})
         detached=json.loads((self.data/'stories'/parent_id/'overview'/'metadata.json').read_bytes())
-        self.assertEqual((detached['references'],detached['revision']),([previous],3))
+        self.assertEqual((detached['references'],detached['revision']),([{'kind':'story','id':OID('a')}],3))
+        self.assertEqual((self.data/'stories'/parent_id/'overview'/'story.md').read_text(),text)
+        detach_story=stage('detach-story-reference',{'schemaVersion':'ngs.story-update.v1','projectId':'binari',
+            'storyId':parent_id,'expectedRevision':3,'expectedOfficialRequestId':unique('clear-global-cast'),
+            'storyReferences':[]},'story.update')
+        call(PATH,{'claim':detach_story,'content':{}})
+        self.assertNotIn('references',json.loads((self.data/'stories'/parent_id/'overview'/'metadata.json').read_bytes()))
+        self.assertTrue(child.exists())
         self.assertEqual((self.data/'stories'/parent_id/'overview'/'story.md').read_text(),text)
         # The plan keeps the old overview as creation provenance even after that overview is regenerated.
         plan_id=unique('plan-a');plan_dir=char_dir/overview_id/'plans'/plan_id

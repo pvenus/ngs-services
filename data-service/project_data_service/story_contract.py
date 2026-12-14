@@ -97,12 +97,18 @@ def character_link(v):
 def character_links(v):
     return type(v)is list and len(v)<=16 and all(character_link(r) for r in v) and len({r['id'] for r in v})==len(v)
 
+def story_link(v):
+    return exact(v,('kind','id')) and v['kind']=='story' and match(v['id'],OFFICIAL)
+
+def story_link_ids(v):
+    return type(v)is list and len(v)<=16 and all(match(i,OFFICIAL) for i in v) and len(set(v))==len(v)
+
 def stored_references(v):
-    return (type(v)is list and 1<=len(v)<=16 and all(character_link(r) or references([r]) for r in v) and
+    return (type(v)is list and 1<=len(v)<=16 and all(character_link(r) or story_link(r) or references([r]) for r in v) and
             len({r['id'] for r in v})==len(v))
 
 def link_references(refs):
-    return [({'kind':r['kind'],'id':r['id']} if r['kind'].startswith('character-') else r) for r in refs]
+    return [({'kind':r['kind'],'id':r['id']} if r['kind']=='story' or r['kind'].startswith('character-') else r) for r in refs]
 
 def markdown_filename(v):
     if 'propDocument' in v:return 'overview.md'
@@ -167,6 +173,12 @@ def request(v,kind,*,historical=False):
                 v['schemaVersion']==MAP[kind] and v['projectId']=='binari' and match(v['storyId'],OFFICIAL) and
                 revision(v['expectedRevision'],SAFE_INT-1) and match(v['expectedOfficialRequestId'],OFFICIAL) and
                 background_ids(refs))
+    if type(v)is dict and 'storyReferences' in v:
+        refs=v['storyReferences']
+        return (kind=='story.update' and exact(v,('schemaVersion','projectId','storyId','expectedRevision','expectedOfficialRequestId','storyReferences')) and
+                v['schemaVersion']==MAP[kind] and v['projectId']=='binari' and match(v['storyId'],OFFICIAL) and
+                revision(v['expectedRevision'],SAFE_INT-1) and match(v['expectedOfficialRequestId'],OFFICIAL) and
+                story_link_ids(refs) and v['storyId'] not in refs)
     if type(v)is dict and 'characterReferences' in v:
         refs=v['characterReferences']
         return (kind=='story.update' and exact(v,('schemaVersion','projectId','storyId','expectedRevision','expectedOfficialRequestId','characterReferences')) and
@@ -175,7 +187,7 @@ def request(v,kind,*,historical=False):
                 character_links(refs) and all(r['id']!=v['storyId'] for r in refs))
     if type(v)is dict and 'references' in v:
         refs=v['references']
-        return kind!='story.update' and (not isinstance(v.get('design'),dict) or v['design'].get('kind')!='chapter') and references(refs) and all(r['id']!=v.get('storyId') and (historical or kind!='story.generate' or not r['kind'].startswith('character-')) for r in refs) and len(wire(v))<=44*1024 and request({k:x for k,x in v.items() if k!='references'},kind)
+        return kind!='story.update' and (not isinstance(v.get('design'),dict) or v['design'].get('kind')!='chapter') and (references(refs) or kind=='story.revise' and refs==[]) and all(r['id']!=v.get('storyId') and (historical or kind not in ('story.generate','story.revise') or r['kind'] not in ('chapter','dialogue')) for r in refs) and len(wire(v))<=44*1024 and request({k:x for k,x in v.items() if k!='references'},kind,historical=historical)
     if kind=='story.derive':
         if type(v)is dict and type(v.get('design'))is dict and v['design'].get('kind')=='chapter' and (not historical or 'cast' not in v):
             editing='storyId' in v

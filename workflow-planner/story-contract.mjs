@@ -92,6 +92,15 @@ export function validateStory(v,type){
   if(!characterRequest(v))throw Error('NGS_STORY_PAYLOAD_INVALID');
   return canonical(v);
  }
+ if(v&&Object.hasOwn(v,'storyReferences')){
+  const {storyReferences}=v;
+  if(type!==storyTypes[1]||!exact(v,['schemaVersion','projectId','storyId','expectedRevision','expectedOfficialRequestId','storyReferences'])||
+    v.schemaVersion!==storySchemas[1]||v.projectId!=='binari'||!ident(v.storyId,official)||!ident(v.expectedOfficialRequestId,official)||
+    !Number.isSafeInteger(v.expectedRevision)||v.expectedRevision<1||v.expectedRevision>=Number.MAX_SAFE_INTEGER||
+    !Array.isArray(storyReferences)||storyReferences.length>16||new Set(storyReferences).size!==storyReferences.length||
+    storyReferences.some(id=>!ident(id,official)||id===v.storyId))throw Error('NGS_STORY_PAYLOAD_INVALID');
+  return canonical(v);
+ }
  if(v&&Object.hasOwn(v,'characterReferences')){
   const {characterReferences}=v;
   if(type!==storyTypes[1]||!exact(v,['schemaVersion','projectId','storyId','expectedRevision','expectedOfficialRequestId','characterReferences'])||
@@ -103,7 +112,7 @@ export function validateStory(v,type){
  }
  if(v&&Object.hasOwn(v,'references')){
   const {references,...rest}=v;
-  if(type===storyTypes[1]||!validStoryReferences(references)||references.some(r=>r.id===rest.storyId||type===storyTypes[0]&&r.kind.startsWith('character-')||rest.design?.kind==='chapter')||
+  if(type===storyTypes[1]||!(validStoryReferences(references)||type===storyTypes[2]&&Array.isArray(references)&&!references.length)||references.some(r=>r.id===rest.storyId||[storyTypes[0],storyTypes[2]].includes(type)&&['chapter','dialogue'].includes(r.kind)||rest.design?.kind==='chapter')||
      size(canonical(v))>44*1024)throw Error('NGS_STORY_PAYLOAD_INVALID');
   validateStory(rest,type);return canonical(v);
  }
@@ -169,15 +178,17 @@ export const validStoryReferences=refs=>Array.isArray(refs)&&refs.length>=1&&ref
   ['story','chapter','dialogue','character-overview','character-plan'].includes(r.kind)&&designPin({id:r.id,revision:r.revision,officialRequestId:r.officialRequestId}));
 
 const referencesSchema=array(obj({...designPinSchema.properties,kind:{enum:['story','chapter','dialogue','character-overview','character-plan']}}),1,16);
-const initialReferencesSchema=array(obj({...designPinSchema.properties,kind:{enum:['story','chapter','dialogue']}}),1,16);
+const storyLinkKinds={enum:['story','character-overview','character-plan']};
+const initialReferencesSchema=array(obj({...designPinSchema.properties,kind:storyLinkKinds}),1,16);
+const reviseReferencesSchema=array(obj({...designPinSchema.properties,kind:storyLinkKinds}),0,16);
 const withReferences=(v,refs)=>v.oneOf?{oneOf:v.oneOf.map(row=>withReferences(row,refs))}:{...v,properties:{...v.properties,references:refs}};
 export const storyPayloadSchemas=[
  ...baseStoryPayloadSchemas.map((v,i)=>{
   if(i===3)return {oneOf:[...v.oneOf.slice(0,2),withReferences(v.oneOf[2],referencesSchema)]};
-  if(i!==1)return withReferences(v,i===0?initialReferencesSchema:referencesSchema);
+  if(i!==1)return withReferences(v,i===0?initialReferencesSchema:i===2?reviseReferencesSchema:referencesSchema);
   const {script,bindings,...base}=v.properties;
   return {oneOf:[v,obj({...base,characterReferences:array(obj({id,kind:{enum:['character-overview','character-plan']}}),0,16)}),
-   obj({...base,propDocumentReferences:array(id,0,128)})]};
+   obj({...base,propDocumentReferences:array(id,0,128)}),obj({...base,storyReferences:array(id,0,16)})]};
  }),
  {oneOf:[
   envelope(4,{...primary,action:{enum:['generate','regenerate','plan']},

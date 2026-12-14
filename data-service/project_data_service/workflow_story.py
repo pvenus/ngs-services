@@ -1,6 +1,6 @@
 """PDS-owned Story publication, tied to the exact planned document claim."""
 import hashlib
-from .story_contract import PATH,CAP,WRITER,TASK,REQUEST,MAP,STATE,OFFICIAL,LIMIT,NPC,exact,match,request,state,script,markdown,legacy_main_markdown,legacy_character_markdown,link_references,empty_bindings,result_ref,request_identity,character_parent
+from .story_contract import PATH,CAP,WRITER,TASK,REQUEST,MAP,STATE,OFFICIAL,LIMIT,NPC,exact,match,request,state,script,markdown,legacy_main_markdown,legacy_character_markdown,link_references,empty_bindings,result_ref,request_identity,character_parent,wire
 from .filex_read import FilexRead, STORY_GUIDE_BODY, STORY_GUIDE_ID, TTS_GUIDE_INDEX, STORY_NPC_ROOT, STORY_NPC_INDEX, concept_guide_marker, digest
 from .filex_writer_binding import writer as connect
 from .workflow_cinematic import WorkflowCinematic,CinematicConflict,need,serve as serve_workflow
@@ -97,6 +97,24 @@ class WorkflowStory(WorkflowCinematic):
     def ordered_references(self,refs):
         result=[]
         for pin in refs:
+            if pin['kind']=='story':
+                bundle=self.storage('result',{'storyId':pin['id'],'revision':pin['revision'],
+                                               'officialRequestId':pin['officialRequestId'],'bundle':True},missing=True)
+                need(exact(bundle,('main','chapters','dialogues')) and state(bundle['main']))
+                v=bundle['main']
+                need('design' not in v and all(v[k]==pin[p] for k,p in [('storyId','id'),('revision','revision'),('officialRequestId','officialRequestId')]))
+                item={'kind':'story','title':v['title'],'markdown':v['markdown'] if 'markdown' in v else legacy_main_markdown(v)}
+                for kind,group in (('chapter','chapters'),('dialogue','dialogues')):
+                    need(type(bundle[group]) is list)
+                    item[group]=[]
+                    for child in bundle[group]:
+                        need(state(child) and child['design']['kind']==kind and child['design']['story']['id']==v['storyId'])
+                        row={'id':child['storyId'],'title':child['title']}
+                        if kind=='dialogue':row['chapterId']=child['design']['chapter']['id']
+                        row.update({'markdown':child['markdown']} if 'markdown' in child else {'script':child['script']})
+                        item[group].append(row)
+                result.append(item)
+                continue
             v=self.read_design_pin(pin,pin['kind'].startswith('character-'))
             found='character-'+v['character']['kind'] if v.get('character') else v.get('design',{}).get('kind','story')
             need(pin['kind']==found)
@@ -108,6 +126,7 @@ class WorkflowStory(WorkflowCinematic):
             elif 'markdown' in v:item['markdown']=v['markdown']
             else:item['script']=v['script']
             result.append(item)
+        if len(wire(result))>450*1024:raise CinematicConflict('STORY_CONTINUITY_TOO_LARGE')
         return result
 
     def design_sources(self,design):
@@ -257,7 +276,7 @@ class WorkflowStory(WorkflowCinematic):
                 main=p['schemaVersion'] in (MAP['story.generate'],MAP['story.revise'])
                 chapter_md=p.get('design',{}).get('kind')=='chapter'
                 resource_edit=any(k in p for k in ('propReferences','backgroundReferences','propDocumentReferences'))
-                reference_edit=resource_edit or 'characterReferences' in p
+                reference_edit=resource_edit or 'characterReferences' in p or 'storyReferences' in p
                 content=packet['content']
                 link_edit=(is_character and p['action']=='link-npc') or (is_prop and p['action']=='link-images')
                 if link_edit:need(exact(content,()))
@@ -332,9 +351,16 @@ class WorkflowStory(WorkflowCinematic):
                     selected=p['characterReferences']
                     merged=[r for r in old if not r['kind'].startswith('character-')]+selected
                     if merged:proposed['references']=merged
-                elif p.get('references'):
-                    self.ordered_references(p['references'])
-                    proposed['references']=link_references(p['references']) if main else p['references']
+                elif 'storyReferences' in p:
+                    merged=[r for r in prior.get('references',[]) if r['kind'].startswith('character-')]+[
+                        {'kind':'story','id':sid} for sid in p['storyReferences']]
+                    if merged:proposed['references']=merged
+                elif 'references' in p:
+                    if p['references']:
+                        # Full context is read for rendering; publication checks the
+                        # selected heads without downloading their child narratives again.
+                        for ref in p['references']:self.read_design_pin(ref,ref['kind'].startswith('character-'))
+                        proposed['references']=link_references(p['references']) if main else p['references']
                 elif 'storyId' in p and p['schemaVersion'] in (MAP['story.update'],MAP['story.revise']) and 'references' in prior:
                     proposed['references']=link_references(prior['references'])
                 if p['schemaVersion']==MAP['story.derive']:
@@ -383,8 +409,9 @@ class WorkflowStory(WorkflowCinematic):
              ('propDocumentReferences' not in p or 'markdown' in v and v.get('propDocumentReferences',[])==p['propDocumentReferences']) and
              ('propReferences' not in p or 'markdown' in v and v.get('propReferences',[])==p['propReferences']) and
              ('characterReferences' not in p or [r for r in v.get('references',[]) if r['kind'].startswith('character-')]==p['characterReferences']) and
-             ('markdown' in v or 'cast' not in p or v.get('cast')==p['cast']) and v.get('design')==p.get('design') and ('references' not in p or v.get('references')==(link_references(p['references']) if 'markdown' in v else p['references'])) and
-             (v.get('script')==p['script'] and v.get('bindings')==p['bindings'] if p['schemaVersion']==MAP['story.update'] and 'characterReferences' not in p and 'propReferences' not in p and 'backgroundReferences' not in p and 'propDocumentReferences' not in p else
+             ('storyReferences' not in p or [r['id'] for r in v.get('references',[]) if r['kind']=='story']==p['storyReferences']) and
+             ('markdown' in v or 'cast' not in p or v.get('cast')==p['cast']) and v.get('design')==p.get('design') and ('references' not in p or v.get('references',[])==(link_references(p['references']) if 'markdown' in v else p['references'])) and
+             (v.get('script')==p['script'] and v.get('bindings')==p['bindings'] if p['schemaVersion']==MAP['story.update'] and 'characterReferences' not in p and 'propReferences' not in p and 'backgroundReferences' not in p and 'propDocumentReferences' not in p and 'storyReferences' not in p else
               'storyId' in p or v['title']==p['title'] and v['intent']==p['intent'] and v.get('bindings',empty_bindings())==empty_bindings()))
 
 def serve(handler):
