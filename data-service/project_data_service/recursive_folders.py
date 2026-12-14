@@ -673,15 +673,18 @@ def _fetch(folders,scope,path,hash_,offset=None):
                 initial=os.stat(name,dir_fd=directory,follow_symlinks=False)
                 if not stat.S_ISREG(initial.st_mode) or initial.st_nlink!=1:
                     _bad(409,'FOLDER_SOURCE_UNSAFE')
-                if offset is not None and offset>initial.st_size:_bad(416,'FOLDER_OFFSET_INVALID')
+                # If a pinned source shrank between chunks, classify the
+                # verified SHA change before the now out-of-range offset.
+                start=min(offset,initial.st_size) if offset is not None else None
+                window=None if start is None else (start,start+CHUNK)
                 if _header(parents+(name,)):
-                    sha,raw=_read_header(directory,name,initial,keep=True,
-                                          window=None if offset is None else (offset,offset+CHUNK))
-                elif offset is not None:sha,raw=_read(directory,name,initial,keep=True,window=(offset,offset+CHUNK))
+                    sha,raw=_read_header(directory,name,initial,keep=True,window=window)
+                elif window is not None:sha,raw=_read(directory,name,initial,keep=True,window=window)
                 else:sha,raw=_read(directory,name,initial,keep=True)
                 with _under(root,parents)as check:
                     if _stat(os.fstat(check))!=_stat(os.fstat(directory)):_bad()
                 if sha!=hash_ or checkpoint!=_checkpoint(folders,root,parents+(name,)):_bad()
+                if offset is not None and offset>initial.st_size:_bad(416,'FOLDER_OFFSET_INVALID')
                 return raw,initial.st_size
         except FileNotFoundError:_bad()
 

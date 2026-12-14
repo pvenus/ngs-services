@@ -143,3 +143,33 @@ class SnapshotTest(unittest.TestCase):
             self.get('renew',lease=first['lease'])
         self.assertEqual(self.get('begin',sha256=first['sha256']),{'sha256':first['sha256']})
         self.assertTrue(self.manager.refresh('binari'))
+
+    def test_advertised_file_mutation_blocks_reuse_and_refreshes_after_all_leases_end(self):
+        from project_data_service import recursive_folders as files
+        path = 'npcs/meta/content.json'
+        source = self.stories.parent / path
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b'old')
+        args = dict(category='npcs')
+        self.assertTrue(self.manager.refresh('binari', 'npcs'))
+        local = self.get('begin', **args)
+        space = self.get('begin', **args)
+        old = self.get('files', **args, lease=local['lease'], folder='meta')['files'][0]
+        source.write_bytes(b'new metadata')
+        with self.assertRaisesRegex(FolderError, 'FOLDER_SOURCE_CHANGED'):
+            files.fetch_chunk(self.manager.folders, 'binari', path, old['sha256'], 0)
+        self.manager.mark_source_changed('binari', path, old['sha256'])
+        with self.assertRaisesRegex(FolderError, 'STORIES_SNAPSHOT_SOURCE_CHANGED'):
+            self.get('begin', **args, sha256=local['sha256'])
+        with self.assertRaisesRegex(FolderError, 'STORIES_SNAPSHOT_SOURCE_CHANGED'):
+            self.get('renew', **args, lease=space['lease'])
+        self.get('end', **args, lease=local['lease'])
+        self.assertFalse(self.manager.refresh('binari', 'npcs'))
+        self.get('end', **args, lease=space['lease'])
+        self.assertTrue(self.manager.refresh('binari', 'npcs'))
+        self.manager.mark_source_changed('binari', path, old['sha256'])
+        latest = self.get('begin', **args, sha256=local['sha256'])
+        fresh = self.get('files', **args, lease=latest['lease'], folder='meta')['files'][0]
+        self.assertNotEqual(fresh['sha256'], old['sha256'])
+        self.assertEqual(files.fetch_chunk(self.manager.folders, 'binari', path, fresh['sha256'], 0)[0], b'new metadata')
+        self.get('end', **args, lease=latest['lease'])

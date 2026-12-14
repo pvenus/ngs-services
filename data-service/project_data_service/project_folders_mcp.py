@@ -118,6 +118,10 @@ def _call(handler,id,folders,name,args):
                        'base64':base64.b64encode(raw).decode('ascii')}
                 return _result(handler,id,{'content':_text(value),'structuredContent':value,'isError':False})
     except FolderError as exc:
+        if name == _FILE and exc.status == 409 and str(exc) == 'FOLDER_SOURCE_CHANGED':
+            manager = getattr(folders, 'story_snapshots', None)
+            if manager is not None:
+                manager.mark_source_changed(args['scope'], args['path'], args['sha256'])
         return _result(handler,id,{'content':_text({'error':str(exc),'status':exc.status}),'isError':True})
     except OSError:
         return _result(handler,id,{'content':_text({'error':'FOLDER_SOURCE_UNAVAILABLE','status':503}),'isError':True})

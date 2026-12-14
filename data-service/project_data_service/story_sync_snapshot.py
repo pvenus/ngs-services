@@ -80,6 +80,7 @@ class Slot:
     sync_epoch: int = 0
     legacy: bool = False
     refreshing: bool = False
+    source_changed: bool = False
     leases: dict = field(default_factory=dict)
 
 
@@ -145,6 +146,23 @@ class StorySnapshots:
             if expires <= now:
                 del slot.leases[key]
 
+    def mark_source_changed(self, scope, path, sha256):
+        # Only invalidate the generation that actually advertised these bytes.
+        # A late response against an older generation must not dirty its replacement.
+        category, sep, relative = path.partition('/')
+        if not sep or category not in CATEGORIES:
+            return
+        child, _, remainder = relative.partition('/')
+        name = child if remainder else ''
+        with self.lock:
+            slot = self.slots.get((scope, category))
+            if not slot or not slot.current or slot.source_changed:
+                return
+            folder = slot.current.folders.get(name)
+            if folder and any(key == path and digest == sha256 for key, digest, _ in folder.rows):
+                slot.source_changed = True
+                slot.sync_epoch += 1
+
     def refresh(self, scope, category='stories'):
         with self.lock:
             slot = self.slots.setdefault((scope,category), Slot())
@@ -165,6 +183,7 @@ class StorySnapshots:
                 if slot.leases or slot.sync_epoch != epoch:
                     return False
                 slot.current,slot.legacy = new,legacy
+                slot.source_changed = False
                 return True
         finally:
             with self.lock:
@@ -174,31 +193,58 @@ class StorySnapshots:
         # Small independent category scans stay responsive while a media
         # category finishes hashing. A root never has overlapping scans.
         pending = {}
-        with ThreadPoolExecutor(max_workers=3, thread_name_prefix='ngs-category-snapshot') as pool:
+        repair_due = {}
+        next_sweep = time.monotonic()
+        projects = ()
+        # Reserve a worker for stale snapshots so a long media sweep cannot
+        # starve an invalidated category. Same-slot scans still never overlap.
+        with ThreadPoolExecutor(max_workers=3, thread_name_prefix='ngs-category-snapshot') as pool, \
+             ThreadPoolExecutor(max_workers=1, thread_name_prefix='ngs-category-recovery') as recovery:
             while not stop.is_set():
+                now = time.monotonic()
                 try:
-                    projects = self.folders.projects()
-                    for key, job in tuple(pending.items()):
+                    for key, (job, urgent) in tuple(pending.items()):
                         if job.done():
                             del pending[key]
-                            try:job.result()
+                            try:
+                                if job.result():
+                                    repair_due.pop(key, None)
                             except (OSError, FolderError):
                                 LOG.warning('snapshot not published for %s/%s', *key)
                             except Exception:
                                 LOG.exception('category scan failed for %s/%s', *key)
-                    for scope in projects:
-                        for category in CATEGORIES:
-                            key = scope,category
-                            if key not in pending:
-                                pending[key] = pool.submit(self.refresh,*key)
+                    sweep = now >= next_sweep
+                    if sweep:
+                        next_sweep = now + interval
+                        projects = self.folders.projects()
                     with self.lock:
-                        for key in list(self.slots):
-                            if key[0] not in projects and not self.slots[key].leases and not self.slots[key].refreshing:
+                        for key, slot in tuple(self.slots.items()):
+                            self._expire(slot)
+                            if key[0] not in projects and not slot.leases and not slot.refreshing:
                                 del self.slots[key]
+                                repair_due.pop(key, None)
+                        dirty = {key for key, slot in self.slots.items() if slot.source_changed}
+                        for key in dirty:
+                            task = pending.get(key)
+                            if task and not task[1] and task[0].cancel():
+                                del pending[key]
+                        recoverable = [key for key in dirty if not self.slots[key].leases and
+                                       not self.slots[key].refreshing and key not in pending and
+                                       repair_due.get(key, 0) <= now]
+                    if recoverable and not any(urgent for _, urgent in pending.values()):
+                        key = sorted(recoverable, key=lambda key: (repair_due.get(key, 0), key))[0]
+                        repair_due[key] = now + 5
+                        pending[key] = recovery.submit(self.refresh, *key), True
+                    if sweep:
+                        for scope in projects:
+                            for category in CATEGORIES:
+                                key = scope, category
+                                if key not in pending and key not in dirty:
+                                    pending[key] = pool.submit(self.refresh, *key), False
                 except (OSError, FolderError):
                     LOG.warning('category snapshot source unavailable')
-                stop.wait(interval)
-            for job in pending.values():
+                stop.wait(min(interval, 2))
+            for job, _ in pending.values():
                 job.cancel()
 
     def request(self, args):
@@ -213,7 +259,7 @@ class StorySnapshots:
         if action=='ready' and not optional:
             with self.lock:
                 slot=self.slots.get((scope,category))
-                return {'state':'legacy' if slot and slot.legacy else 'ready' if slot and slot.current else 'not-ready'}
+                return {'state':'legacy' if slot and slot.legacy else 'ready' if slot and slot.current and not slot.source_changed else 'not-ready'}
         if (action == 'begin' and optional <= {'sha256'} and ('sha256' not in args or isinstance(known, str) and files.SHA.fullmatch(known))):
             pass
         elif (action in ('files','renew','end') and isinstance(lease, str) and files.SHA.fullmatch(lease)
@@ -231,6 +277,8 @@ class StorySnapshots:
             if current is None:
                 files._bad(503, 'STORIES_SNAPSHOT_NOT_READY')
             if action == 'begin':
+                if slot.source_changed:
+                    files._bad(409, 'STORIES_SNAPSHOT_SOURCE_CHANGED')
                 if current.sha256 == known:
                     return {'sha256':current.sha256}
                 if len(slot.leases) >= 16:
@@ -247,6 +295,8 @@ class StorySnapshots:
             if lease not in slot.leases:
                 files._bad(409, 'STORIES_SNAPSHOT_LEASE_EXPIRED')
             if action == 'renew':
+                if slot.source_changed:
+                    files._bad(409, 'STORIES_SNAPSHOT_SOURCE_CHANGED')
                 slot.leases[lease] = self.clock() + LEASE_SECONDS
                 return {'ok':True}
             selected = current.folders.get(folder)

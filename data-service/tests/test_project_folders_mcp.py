@@ -73,6 +73,42 @@ class Tests(unittest.TestCase):
         follow=self.value(name,scope='binari',category='stories',action='begin',sha256=active['sha256'])
         self.assertNotEqual(active['sha256'],follow['sha256'])
 
+    def test_pinned_chunk_conflict_recovers_through_live_mcp_without_manual_refresh(self):
+        from project_data_service.story_sync_snapshot import StorySnapshots
+        self.folders.story_snapshots = source = StorySnapshots(self.folders)
+        relative = 'npcs/meta/content.json'
+        path = self.file.parent / relative
+        path.parent.mkdir(parents=True)
+        previous=b'old'+b'a'*CHUNK
+        path.write_bytes(previous)
+        self.assertTrue(source.refresh('binari', 'npcs'))
+        snapshot = 'npc_category_sync_v1_snapshot'
+        args = dict(scope='binari', category='npcs')
+        active = self.value(snapshot, **args, action='begin')
+        path.write_bytes(b'new')
+        chunk = self.tool('npc_folder_file_chunk', scope='binari', path=relative,
+                          sha256=hashlib.sha256(previous).hexdigest(), offset=CHUNK)
+        self.assertEqual(json.loads(chunk['content'][0]['text']), {'error':'FOLDER_SOURCE_CHANGED','status':409})
+        denied = self.tool(snapshot, **args, action='begin')
+        self.assertEqual(json.loads(denied['content'][0]['text'])['error'], 'STORIES_SNAPSHOT_SOURCE_CHANGED')
+        self.value(snapshot, **args, action='end', lease=active['lease'])
+        stop = threading.Event()
+        worker = threading.Thread(target=source.run, args=(stop, 0.02), daemon=True)
+        worker.start()
+        try:
+            deadline = monotonic() + 3
+            while self.value(snapshot, **args, action='ready') != {'state':'ready'}:
+                if monotonic() >= deadline:self.fail('scheduled recovery did not replace stale inventory')
+                stop.wait(.02)
+            new = self.value(snapshot, **args, action='begin', sha256=active['sha256'])
+            entry = self.value(snapshot, **args, action='files', lease=new['lease'], folder='meta')['files'][0]
+            content = self.value('npc_folder_file_chunk', scope='binari', path=relative, sha256=entry['sha256'], offset=0)
+            self.assertEqual(base64.b64decode(content['base64']), b'new')
+            self.value(snapshot, **args, action='end', lease=new['lease'])
+        finally:
+            stop.set()
+            worker.join(3)
+
     def test_indexed_asset_catalog_omits_staging_and_updates_only_its_own_group(self):
         from project_data_service.story_sync_snapshot import StorySnapshots
         self.folders.story_snapshots=source=StorySnapshots(self.folders)
@@ -562,7 +598,12 @@ class Tests(unittest.TestCase):
         # Even a preserved mtime cannot reuse a stale identity/pin.
         os.utime(self.file,ns=(pin.st_atime_ns,pin.st_mtime_ns))
         self.assertTrue(self.tool('npc_folder_file_chunk',**args,offset=size-4)['isError'])
-        self.assertEqual(json.loads(self.tool('npc_folder_file_chunk',**args,offset=size+1)['content'][0]['text'])['status'],416)
+        self.assertEqual(json.loads(self.tool('npc_folder_file_chunk',**args,offset=size+1)['content'][0]['text'])['status'],409)
+        digest=hashlib.sha256()
+        with self.file.open('rb') as stream:
+            while data:=stream.read(CHUNK):digest.update(data)
+        current={**args,'sha256':digest.hexdigest()}
+        self.assertEqual(json.loads(self.tool('npc_folder_file_chunk',**current,offset=size+1)['content'][0]['text'])['status'],416)
 
     def test_rejects_web_origins_and_unverified_inputs(self):
         empty={'jsonrpc':'2.0','id':7,'method':'tools/list'}
