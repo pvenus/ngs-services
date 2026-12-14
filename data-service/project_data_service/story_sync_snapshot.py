@@ -14,9 +14,33 @@ from . import recursive_folders as files
 LOG = logging.getLogger(__name__)
 INTERVAL = 30
 LEASE_SECONDS = 180
-CATEGORIES = ('stories', 'concept')
+CATEGORIES = ('stories', 'concept', 'character-plans', 'prop-documents')
 LEGACY = 'CATEGORY_SNAPSHOT_LEGACY_LAYOUT'
 
+
+def document_path(category, parts, directory=False):
+    if not parts or not files._OFFICIAL_ITEM.fullmatch(parts[0]):
+        return False
+    if len(parts) == 1:
+        return directory
+    if category == 'concept':
+        return not directory and len(parts) == 2 and parts[1] in ('content.md', 'metadata.json')
+    branches = {
+        'stories': {'overview': 'story.md', 'chapters': 'chapter.md', 'dialogues': 'dialogue.md'},
+        'character-plans': {'overview': 'overview.md', 'plans': 'plan.md'},
+        'prop-documents': {'overview': 'overview.md'},
+    }
+    branch, *rest = parts[1:]
+    name = branches[category].get(branch)
+    if not name:
+        return False
+    if branch != 'overview':
+        if not rest:
+            return directory
+        if not files._OFFICIAL_ITEM.fullmatch(rest[0]):
+            return False
+        rest = rest[1:]
+    return directory if not rest else not directory and len(rest) == 1 and rest[0] in (name, 'metadata.json')
 
 def digest(value):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
@@ -50,7 +74,7 @@ def scan(folders, scope, category='stories'):
             checkpoint = files._checkpoint(folders, root, path)
             parent = files._stat(os.fstat(project))
             opened = False
-            layout = {} if category=='stories' else {'allowed_root':files._OFFICIAL_ITEM.fullmatch}
+            layout = {'select': lambda parts, directory: document_path(category, parts, directory)}
             try:
                 with files._under(project, (category,)) as directory:
                     opened = True
@@ -74,9 +98,6 @@ def scan(folders, scope, category='stories'):
             if files._stat(os.fstat(project)) != parent or checkpoint != files._checkpoint(folders, root, path):
                 files._bad()
             files._verify_root(folders, root)
-    if category == 'concept' and any(len(parts)!=2 or parts[0]=='meta' or parts[1] not in ('metadata.json','content.md')
-                                     for parts in hashes):
-        files._bad(409,'CATEGORY_SNAPSHOT_UNSUPPORTED_LAYOUT')
     grouped = {}  # A document-store replica cannot represent empty directories.
     for path, (sha, size) in sorted(hashes.items(), key=lambda entry: '/'.join(entry[0])):
         group = path[0] if len(path) > 1 else ''

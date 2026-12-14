@@ -235,7 +235,7 @@ def _read_header(fd,name,item,*,keep=False,window=None):
     return sha,(raw if window is None else raw[window[0]:window[1]]) if keep else None
 
 
-def _inventory(fd,*,hash_files,scope_parts,root_only=False,allow_cache=True,allowed_root=None):
+def _inventory(fd,*,hash_files,scope_parts,root_only=False,allow_cache=True,allowed_root=None,select=None):
     meta={};hashes={};path_bytes=files=dirs=0
     def walk(folder,base=()):
         nonlocal path_bytes,files,dirs
@@ -251,6 +251,7 @@ def _inventory(fd,*,hash_files,scope_parts,root_only=False,allow_cache=True,allo
             if path_bytes>8*1024*1024 or len(path)+len(scope_parts)>64:
                 _bad(409,'FOLDER_TREE_LIMIT')
             item=os.stat(name,dir_fd=folder,follow_symlinks=False)
+            if select is not None and not select(path, stat.S_ISDIR(item.st_mode)):continue
             if root_only and stat.S_ISDIR(item.st_mode):continue
             if item.st_dev!=parent.st_dev:_bad(409,'FOLDER_SOURCE_UNSAFE')
             if stat.S_ISDIR(item.st_mode):
@@ -297,7 +298,7 @@ def _valid_folder(scope):
     if len(scope)==3 and scope[0]==_CINEMATIC and scope[1] in _CINEMATIC_ITEMS:
         return scope[2]=='meta' or ({_LAYERS:_LAYER_ITEM,_ASSEMBLY_PROPS:_PROP_ITEM}.get(scope[1],_OFFICIAL_ITEM)).fullmatch(scope[2]) is not None
     if len(scope)==2:
-        return (scope[0]=='stories' or scope[0] in (*_SCOPED_CATALOGS,'props') and _ITEM.fullmatch(scope[1]) is not None or
+        return (scope[0]=='stories' or scope[0] in ('character-plans','prop-documents') and _OFFICIAL_ITEM.fullmatch(scope[1]) is not None or scope[0] in (*_SCOPED_CATALOGS,'props') and _ITEM.fullmatch(scope[1]) is not None or
                 scope[0]==_CINEMATIC and scope[1] in _CINEMATIC_GROUPS or
                 scope[0]=='ui' and scope[1] in _UI_GROUPS)
     return (len(scope)==3 and (scope[:2]==(_CINEMATIC,'scenes') or
@@ -506,7 +507,7 @@ def sync_folders(folders,scope,*,motion_preset_scopes=False,catalog_scopes=False
     return {'scope':scope,'folders':names}
 
 
-def _compare_folder(folders,root,paths,folder,*,include_deleted,direct_only=False):
+def _compare_folder(folders,root,paths,folder,*,include_deleted,direct_only=False,select=None):
     target=paths+folder
     # Open and verify the project separately even when the selected folder was
     # removed. An unavailable project/mount is not evidence of deletion.
@@ -519,7 +520,7 @@ def _compare_folder(folders,root,paths,folder,*,include_deleted,direct_only=Fals
             with _under(project,folder) as directory:
                 opened=True
                 checkpoint=_checkpoint(folders,root,target) if folder else ()
-                options={'scope_parts':target,'root_only':direct_only or not folder or len(folder)==1 and folder[0] in _DIRECT_CATALOGS}
+                options={'scope_parts':target,'select':select,'root_only':direct_only or not folder or len(folder)==1 and folder[0] in _DIRECT_CATALOGS}
                 before,actual=_inventory(directory,hash_files=True,**options)
                 with _under(project,folder) as check:
                     after,_=_inventory(check,hash_files=False,**options)
@@ -553,7 +554,7 @@ def _compare_folder(folders,root,paths,folder,*,include_deleted,direct_only=Fals
 def compare(folders,value,*,operation='internal_compare'):
     fields={'scope','files'}
     if (type(value) is not dict or not fields<=set(value)
-        or set(value)-fields-{'includeDeleted','folder'}
+        or set(value)-fields-{'includeDeleted','folder','excludeStoryDocuments'}
         or 'includeDeleted' in value and value['includeDeleted'] is not True
         or type(value['files']) is not list or len(value['files'])>MAX_ENTRIES):
         _bad(400,'FOLDER_COMPARE_INVALID')
@@ -562,6 +563,13 @@ def compare(folders,value,*,operation='internal_compare'):
     scope_folder=_parts(value['folder'],empty=True) if 'folder' in value else None
     if scope_folder is not None and (not _valid_folder(scope_folder) or len(paths)!=1 or not PROJECT.fullmatch(paths[0])):
         _bad(400,'FOLDER_COMPARE_INVALID')
+    exclude=value.get('excludeStoryDocuments')
+    if 'excludeStoryDocuments' in value and (exclude is not True or scope_folder!=('stories',)):
+        _bad(400,'FOLDER_COMPARE_INVALID')
+    selector=None
+    if exclude:
+        from .story_sync_snapshot import document_path
+        selector=lambda path, directory: directory or not document_path('stories', path)
     alias=scope_folder in _DIRECT_ALIASES
     direct_only=alias or (scope_folder is not None and len(scope_folder)==3 and scope_folder[:2] in ((_CINEMATIC,_LAYERS),(_CINEMATIC,_ASSEMBLY_PROPS)))
     folder=scope_folder[:-1] if alias else scope_folder
@@ -574,10 +582,11 @@ def compare(folders,value,*,operation='internal_compare'):
                 or folder and (key[:len(folder)]!=folder or len(key)<=len(folder))
                 or folder and (direct_only or len(folder)==1 and folder[0] in _DIRECT_CATALOGS) and len(key)!=len(folder)+1):
             _bad(400,'FOLDER_COMPARE_INVALID')
+        if selector is not None and not selector(key[1:],False):_bad(400,'FOLDER_COMPARE_INVALID')
         seen[key]=item['sha256']
     if folder is not None:
         with _SCOPED_COMPARE.hold(operation,'/'.join(paths+scope_folder)),folders._root() as root:
-            actual=_compare_folder(folders,root,paths,folder,include_deleted=include_deleted,direct_only=direct_only)
+            actual=_compare_folder(folders,root,paths,folder,include_deleted=include_deleted,direct_only=direct_only,select=selector)
     else:
         capacity=_ROOT_COMPARE if _root_scope(paths) else _SCOPED_COMPARE
         with capacity.hold(operation,value['scope']),folders._root() as root:

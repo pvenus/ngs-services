@@ -21,9 +21,12 @@ class SnapshotTest(unittest.TestCase):
     def get(self, action, **args):
         return self.manager.request(dict(scope='binari',action=action,**args))
 
+    def item(self, name):
+        return 'request.official.'+name.lower()*64
+
     def write(self, name, value=b'story'):
-        p = self.stories / name / 'story.md'
-        p.parent.mkdir(exist_ok=True)
+        p = self.stories / self.item(name) / 'overview' / 'story.md'
+        p.parent.mkdir(parents=True,exist_ok=True)
         p.write_bytes(value)
         return p
 
@@ -54,6 +57,42 @@ class SnapshotTest(unittest.TestCase):
         self.assertTrue(self.manager.refresh('binari','stories'))
         self.assertEqual(self.get('begin')['folders'],[])
 
+    def test_four_document_roots_exclude_non_documents_before_hash_and_legacy_owns_only_complement(self):
+        from project_data_service import recursive_folders as files
+        item = self.item('A')
+        owned = {
+            'stories': f'{item}/overview/story.md',
+            'concept': f'{item}/content.md',
+            'character-plans': f'{item}/overview/overview.md',
+            'prop-documents': f'{item}/overview/overview.md',
+        }
+        media = f'{item}/directions/{self.item("D")}/source.png'
+        for category, name in {**owned, 'stories/media': media}.items():
+            path = self.stories.parent/category.split('/')[0]/name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'data')
+        seen = []
+        read = files._read
+        def tracked(fd, name, *args, **kwargs):
+            seen.append(name)
+            return read(fd, name, *args, **kwargs)
+        with patch.object(files, '_read', side_effect=tracked):
+            for category, name in owned.items():
+                self.assertTrue(self.manager.refresh('binari', category))
+                opened = self.get('begin', category=category)
+                rows = self.get('files', category=category, lease=opened['lease'], folder=item)['files']
+                self.assertEqual([row['path'] for row in rows], [category+'/'+name])
+            self.assertNotIn('source.png', seen)
+            seen.clear()
+            legacy = files.compare(self.manager.folders, {'scope':'binari','folder':'stories',
+                'files':[], 'includeDeleted':True,'excludeStoryDocuments':True})
+            self.assertEqual([row['path'] for group in legacy['groups'] for row in group['files']], ['stories/'+media])
+            self.assertEqual(seen,['source.png'])
+        with self.assertRaisesRegex(FolderError,'COMPARE_INVALID'):
+            files.compare(self.manager.folders, {'scope':'binari','folder':'stories',
+                'files':[{'path':'stories/'+owned['stories'],'sha256':'a'*64}],
+                'includeDeleted':True,'excludeStoryDocuments':True})
+
     def test_cold_start_and_swap_after_skipping_entire_sync(self):
         with self.assertRaisesRegex(FolderError, 'NOT_READY'):
             self.get('begin')
@@ -66,15 +105,15 @@ class SnapshotTest(unittest.TestCase):
         self.write('E', b'new story')
         with patch.object(snap,'scan',side_effect=AssertionError('must skip scan')):
             self.assertFalse(self.manager.refresh('binari'))
-        self.assertEqual(self.get('files',lease=first['lease'],folder='D')['files'][0]['path'],'stories/D/story.md')
+        self.assertEqual(self.get('files',lease=first['lease'],folder=self.item('D'))['files'][0]['path'],'stories/'+self.item('D')+'/overview/story.md')
         self.get('end',lease=first['lease'])
         self.assertEqual(self.get('begin',sha256=first['sha256']),{'sha256':first['sha256']})
         self.assertTrue(self.manager.refresh('binari'))
         second = self.get('begin',sha256=first['sha256'])
         self.assertNotEqual(first['sha256'],second['sha256'])
-        self.assertEqual([f['name'] for f in second['folders']],['A','E'])
-        self.assertEqual(self.get('files',lease=second['lease'],folder='E')['files'][0]['sha256'],hashlib.sha256(b'new story').hexdigest())
-        self.assertEqual(self.get('files',lease=second['lease'],folder='D')['files'],[])
+        self.assertEqual([f['name'] for f in second['folders']],[self.item('A'),self.item('E')])
+        self.assertEqual(self.get('files',lease=second['lease'],folder=self.item('E'))['files'][0]['sha256'],hashlib.sha256(b'new story').hexdigest())
+        self.assertEqual(self.get('files',lease=second['lease'],folder=self.item('D'))['files'],[])
 
     def test_sync_that_starts_and_finishes_mid_scan_invalidates_whole_result(self):
         p = self.write('A')

@@ -58,14 +58,15 @@ class Tests(unittest.TestCase):
         response=self.tool(name,scope='binari',category='stories',action='begin')
         self.assertTrue(response['isError'])
         self.assertEqual(json.loads(response['content'][0]['text'])['error'],'STORIES_SNAPSHOT_NOT_READY')
-        path=self.folders.root/'binari'/'stories'/'A'
+        oid='request.official.'+'a'*64
+        path=self.folders.root/'binari'/'stories'/oid/'overview'
         path.mkdir(parents=True)
         (path/'story.md').write_bytes(b'old')
         self.folders.story_snapshots.refresh('binari')
         active=self.value(name,scope='binari',category='stories',action='begin')
         (path/'story.md').write_bytes(b'new')
         self.assertFalse(self.folders.story_snapshots.refresh('binari'))
-        pinned=self.value(name,scope='binari',category='stories',action='files',lease=active['lease'],folder='A')
+        pinned=self.value(name,scope='binari',category='stories',action='files',lease=active['lease'],folder=oid)
         self.assertEqual(pinned['files'][0]['sha256'],hashlib.sha256(b'old').hexdigest())
         self.value(name,scope='binari',category='stories',action='end',lease=active['lease'])
         self.assertTrue(self.folders.story_snapshots.refresh('binari'))

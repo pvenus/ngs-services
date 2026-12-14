@@ -38,11 +38,12 @@ _SYNC_ARGS['properties']['mapStartScopes']={'type':'boolean','const':True}
 _SYNC_ARGS['properties']['catalogScopes']={'oneOf':[{'type':'boolean','const':True},{'type':'integer','enum':[2,3]}]}
 _COMPARE_ARGS=object_(scope=_PATH,files=array(object_(path=_PATH,sha256=_HASH),files.MAX_ENTRIES))
 _COMPARE_ARGS['properties']['folder']={'type':'string','maxLength':255,'description':'One top-level folder name; empty selects direct project files only.'}
+_COMPARE_ARGS['properties']['excludeStoryDocuments']={'type':'boolean','const':True}
 _COMPARE_ARGS['properties']['includeDeleted']={'type':'boolean','const':True}
 _COMPARE_OUT=object_(scope=_PATH,groups=array(object_(folder=_PATH,files=array(object_(path=_PATH,sha256=_HASH,size=integer(files.MAX_TRANSFER_INTEGER))))))
 _COMPARE_OUT['properties']['deleted']=array(object_(path=_PATH,sha256=_HASH),files.MAX_ENTRIES)
 _FILE_ARGS=object_(scope=_PATH,path=_PATH,sha256=_HASH,offset=integer(files.MAX_TRANSFER_INTEGER))
-_STORIES_ARGS=object_(scope=_PATH,category={'enum':['stories','concept']},action={'enum':['ready','begin','files','renew','end']})
+_STORIES_ARGS=object_(scope=_PATH,category={'enum':['stories','concept','character-plans','prop-documents']},action={'enum':['ready','begin','files','renew','end']})
 _STORIES_ARGS['properties'].update(lease=_HASH,sha256=_HASH,folder=_PATH)
 TOOLS=[
     {'name':_STORIES,'description':'Read or hold an in-memory category snapshot until source-to-Space synchronization ends. An uninitialized snapshot is unavailable.',
