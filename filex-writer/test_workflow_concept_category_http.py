@@ -80,7 +80,7 @@ class Tests(unittest.TestCase):
             with urlopen(r,timeout=10) as response:return response.status,json.load(response)
         except HTTPError as e:
             with e:return e.code,json.load(e)
-    def test_exact_copy_requires_official_file_claim_pins_source_and_preserves_original(self):
+    def test_exact_copy_and_flat_revision_require_claims_pin_source_and_preserve_legacy(self):
         from concept_markdown import sha
         from project_data_service.workflow_concept_category import as_markdown
         section=next(s for s in self.original['sections'] if s['id']==self.custom)
@@ -131,6 +131,48 @@ class Tests(unittest.TestCase):
         self.assertNotEqual(self.request({'claim':plan(another)})[0],200)
         self.assertFalse((self.data/another).exists())
         self.assertEqual(len(list((self.data/'.markdown-copies').glob('*.json'))),1)
+
+        def stage_edit(marker,body,expected_revision,expected_sha):
+            edit=self.claim('update',oid,m['title'],'category_generate',oid='request.official.'+marker*64)
+            publish={**edit,'taskId':task(edit['officialRequestId'],'markdown_publish'),'claimStamp':3}
+            self.assertEqual(self.request({'claim':publish})[0],403)
+            expected=dict(schemaVersion='workflow.concept-category-markdown.v1',categoryId=oid,title=m['title'],
+                          content=body,expectedSourceRevision=expected_revision,expectedSourceSha256=expected_sha)
+            st,read=self.request({'claim':edit},'/read');self.assertEqual(st,200)
+            self.assertEqual(read['sourceSha256'],expected_sha)
+            self.assertEqual(read['sourceRevision'],expected_revision)
+            self.assertEqual(self.request({'claim':edit,'artifact':{**expected,'expectedSourceRevision':expected_revision+1}})[0],403)
+            before=(dest/'metadata.json').read_bytes()
+            code,artifact=self.request({'claim':edit,'artifact':expected});self.assertEqual(code,200)
+            self.assertEqual((dest/'metadata.json').read_bytes(),before)
+            self.assertEqual(sha((dest/'content.md').read_bytes()),expected_sha)
+            with sqlite3.connect(self.db) as db:
+                db.execute("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE task_id=?",(artifact['resultRef'],edit['taskId']))
+                db.execute("UPDATE workflow_tasks SET status='running',updated_at=3 WHERE task_id=?",(publish['taskId'],))
+            return publish
+        body='# '+m['title']+'\n\n## 한글 본문\n\n새로운 원문입니다.\n'
+        update=stage_edit('7',body,1,sha(origin))
+        def crash_on_revise_commit(path,raw):
+            if path.parent.name=='.markdown-revisions' and json.loads(raw).get('status')=='committed':
+                raise OSError('interrupted after exchange')
+            write(path,raw)
+        with patch.object(self.writer,'write',side_effect=crash_on_revise_commit):
+            self.assertNotEqual(self.request({'claim':update})[0],200)
+        self.assertEqual((dest/'content.md').read_text(),body)
+        self.assertEqual(self.request({'claim':update}),(200,{'ok':True}))
+        after=json.loads((dest/'metadata.json').read_bytes())
+        self.assertEqual((after['id'],after['title'],after['intent'],after['revision'],after['officialRequestId'],after['markdownSha256']),
+                         (oid,m['title'],m['intent'],2,update['officialRequestId'],sha(body.encode())))
+        self.assertGreater(after['updatedAt'],m['updatedAt'])
+        body2=body+'다음 개정.\n'
+        later=stage_edit('8',body2,2,sha(body.encode()))
+        competing=stage_edit('9',body+'오래된 변경\n',2,sha(body.encode()))
+        self.assertEqual(self.request({'claim':later}),(200,{'ok':True}))
+        self.assertNotEqual(self.request({'claim':competing})[0],200)
+        self.assertEqual(self.request({'claim':update}),(200,{'ok':True}))
+        self.assertEqual((dest/'content.md').read_text(),body2)
+        self.assertEqual(file.read_bytes(),origin)
+        self.assertEqual((self.data/'meta/content.json').read_bytes(),root_meta)
 
     def publish(self,c,title,content):
         return self.request(dict(claim=c,artifact=dict(schemaVersion='workflow.concept-category-markdown.v1',

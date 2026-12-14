@@ -160,6 +160,14 @@ class CategoryWorkflow:
                 'CONCEPT_WORKFLOW_MARKDOWN_SOURCE_CHANGED')
         return r
 
+    def current_flat_markdown(self,p):
+        with self.source.factory() as t:r=t.call('POST',RPC,{'readFlatCategoryId':p['categoryId']})
+        require(type(r) is dict and set(r)=={'categoryId','title','source','sourceSha256','sourceRevision'} and
+                (r['categoryId'],r['title'])==(p['categoryId'],p['title']) and type(r['sourceRevision']) is int and
+                1<=r['sourceRevision']<2**53-1 and type(r['source']) is str and
+                hashlib.sha256(r['source'].encode()).hexdigest()==r['sourceSha256'],'CONCEPT_FLAT_WORKFLOW_SOURCE_CHANGED')
+        return r
+
     @staticmethod
     def updated_section(old,content,mode):
         if mode=='authored':
@@ -212,10 +220,12 @@ class CategoryWorkflow:
         # Exact read-only Planner claim and role binding for the entire short PDS publish.
         with self.verifier.snapshot() as db:
             key,p,prev=self.auth(db,c);op=p['operation'];cid=p['categoryId']
+        flat=op=='update' and match(cid,r'request[.]official[.][a-f0-9]{64}')
         with optionally_save(self.verifier,c,not reading and storage_target is None and key!='markdown_revise'):
             if reading:
                 require(key in ('category_generate','markdown_revise') and op in ('migrate','replace','update'),'CONCEPT_WORKFLOW_READ_DENIED')
                 if op=='update':
+                    if flat:return self.current_flat_markdown(p)
                     snap=self.source.snapshot();_,s=self.selected(snap,p)
                     require(s is not None,'CONCEPT_WORKFLOW_TARGET_MISSING')
                     r=self.current_markdown(snap,p)
@@ -246,12 +256,37 @@ class CategoryWorkflow:
                 require(set(envelope)=={'claim'},'CONCEPT_WORKFLOW_ARTIFACT')
                 a=self.stage(prev[0],ref=prev[1])
             artifact_keys={'schemaVersion','categoryId','title','content'}|({'expectedSourceSha256'} if op=='update' else set())
-            require((delete and set(envelope)=={'claim'}) or
+            require(flat or (delete and set(envelope)=={'claim'}) or
                     (not delete and type(a)is dict and set(a)==artifact_keys
                     and (a['schemaVersion'],a['categoryId'],a['title'])==('workflow.concept-category-markdown.v1',cid,p['title'])
                     and text(a['content'],1024*1024 if op in ('migrate','update') else 12000)
                     and (op!='update' or match(a['expectedSourceSha256'],r'[a-f0-9]{64}'))
                     and '\0' not in a['content']),'CONCEPT_WORKFLOW_ARTIFACT')
+            if flat:
+                require(key in ('markdown_revise','markdown_publish') and storage_target is None and
+                        type(a) is dict and set(a)==artifact_keys|{'expectedSourceRevision'} and
+                        (a['schemaVersion'],a['categoryId'],a['title'])==('workflow.concept-category-markdown.v1',cid,p['title']) and
+                        match(a['expectedSourceSha256'],r'[a-f0-9]{64}') and type(a['expectedSourceRevision']) is int and
+                        1<=a['expectedSourceRevision']<2**53-1 and text(a['content'],12000) and
+                        a['content'].splitlines()[0]=='# '+p['title'] and re.search(r'^## [^#\s]',a['content'],re.M) and
+                        not re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]',a['content']),'CONCEPT_FLAT_WORKFLOW_ARTIFACT')
+                if key=='markdown_revise':
+                    source=self.current_flat_markdown(p)
+                    require(source['sourceSha256']==a['expectedSourceSha256'] and source['sourceRevision']==a['expectedSourceRevision'],
+                            'CONCEPT_FLAT_WORKFLOW_OVERWRITE_CHANGED')
+                    return {'ok':True,'resultRef':self.stage(c['taskId'],artifact=a)}
+                body={k:a[k] for k in ('categoryId','title','content','expectedSourceSha256','expectedSourceRevision')}
+                body['officialRequestId']=c['officialRequestId']
+                with self.source.factory() as t:receipt=t.call('POST',RPC,body)
+                require(type(receipt) is dict and set(receipt)=={'inputHash','metadata','status'} and
+                        receipt['status']=='committed' and receipt['inputHash']==digest(body) and
+                        type(receipt['metadata']) is dict,'CONCEPT_FLAT_WORKFLOW_RECEIPT')
+                m=receipt['metadata']
+                require(set(m)=={'id','title','updatedAt','intent','officialRequestId','revision','markdownSha256'} and
+                        (m['id'],m['officialRequestId'],m['title'],m['revision'],m['markdownSha256'])==
+                        (cid,body['officialRequestId'],p['title'],body['expectedSourceRevision']+1,hashlib.sha256(body['content'].encode()).hexdigest()),
+                        'CONCEPT_FLAT_WORKFLOW_RECEIPT')
+                return {'ok':True}
             if key=='markdown_revise':
                 snap=self.source.snapshot()
                 _,section=self.selected(snap,p)

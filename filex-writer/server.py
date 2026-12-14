@@ -692,6 +692,9 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                             raise ValueError('concept markdown transport')
                         if set(data)=={'previousRequestId'}:return self.reply(200,store.markdown_previous(data['previousRequestId']))
                         if set(data)=={'readCategoryId'}:return self.reply(200,store.markdown_current(data['readCategoryId']))
+                        if set(data)=={'readFlatCategoryId'}:return self.reply(200,store.markdown_flat_current(data['readFlatCategoryId']))
+                        if set(data)=={'officialRequestId','categoryId','title','expectedSourceSha256','expectedSourceRevision','content'}:
+                            return self.reply(200,store.markdown_flat_update(data))
                         if set(data)=={'officialRequestId','source'}:return self.reply(200,store.markdown_exact_copy(data))
                         return self.reply(200,store.markdown_commit(data))
                     if url.path == '/v1/concept/restore-scope':raise ValueError('MASTER_RECOVERY_FEATURE_REMOVED')

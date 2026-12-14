@@ -206,3 +206,13 @@ catalog stay unchanged. Its private source-to-target record binds
 retries, rejects conflicting duplicates, and can recover a crash after
 the new directory becomes visible. A non-Markdown source must be
 handled separately, not reconstructed or silently copied from JSON.
+
+An official-ID flat Master Concept item can use the same Markdown revision
+workflow. PDS reads the item directly without reading the legacy Concept
+catalog. Staging keeps a pin to the original digest and revision; the
+Filex writer checks both again before atomically exchanging the item's
+Markdown and seven-field metadata. A revision does not change the stable ID,
+title or intent. Old inline structure markers are cleaned only from model
+context outside fenced examples; exact copied source bytes are unchanged
+until a new revision is explicitly published. Group-free new-item creation
+and active reference cutover are separate.

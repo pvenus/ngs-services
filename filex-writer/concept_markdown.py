@@ -27,18 +27,18 @@ RANKS='_sectionOrderAuthoritative'
 LIMIT=1024*1024
 CID=re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}')
 
-def publish_new_directory(stage,target):
-    """Atomic publication must never replace an existing directory, even if empty."""
+def publish_new_directory(stage,target,*,exchange=False):
+    """Atomically publish an unused directory or exchange both files for an existing item."""
     libc=ctypes.CDLL(None,use_errno=True)
     a,b=os.fsencode(stage),os.fsencode(target)
     if sys.platform=='darwin' and hasattr(libc,'renamex_np'):
         rename=libc.renamex_np
         rename.argtypes=(ctypes.c_char_p,ctypes.c_char_p,ctypes.c_uint)
-        rc=rename(a,b,4) # RENAME_EXCL
+        rc=rename(a,b,2 if exchange else 4) # RENAME_SWAP / RENAME_EXCL
     elif sys.platform=='linux' and hasattr(libc,'renameat2'):
         rename=libc.renameat2
         rename.argtypes=(ctypes.c_int,ctypes.c_char_p,ctypes.c_int,ctypes.c_char_p,ctypes.c_uint)
-        rc=rename(-100,a,-100,b,1) # AT_FDCWD, RENAME_NOREPLACE
+        rc=rename(-100,a,-100,b,2 if exchange else 1) # AT_FDCWD, RENAME_EXCHANGE / RENAME_NOREPLACE
     else:raise OSError(errno.ENOTSUP,'atomic no-replace directory publication unavailable')
     if rc!=0:
         code=ctypes.get_errno()
@@ -278,6 +278,88 @@ class ConceptMarkdown:
         if sha(raw)!=info['sha256']:raise Conflict('concept markdown source mismatch')
         return {'categoryId':cid,'title':info['title'],'source':raw.decode('utf-8'),
                 'sourceSha256':info['sha256'],'mode':info['mode']}
+
+    def _flat_snapshot(self,cid):
+        if type(cid) is not str or not re.fullmatch(r'request[.]official[.][a-f0-9]{64}',cid):
+            raise ValueError('concept flat item identity')
+        folder=self.lifecycle_internal(cid)
+        if not folder.is_dir() or set(p.name for p in folder.iterdir())!={'content.md','metadata.json'}:
+            raise Conflict('concept flat item folder')
+        meta_file=self.item_metadata_path(cid);body=self.md_path(cid)
+        if not meta_file.is_file() or not body.is_file() or not 0<meta_file.stat().st_size<=64*1024 or not 0<body.stat().st_size<=LIMIT:
+            raise Conflict('concept flat item files')
+        m=json.loads(meta_file.read_bytes());raw=body.read_bytes();decoded=raw.decode('utf-8')
+        if (type(m) is not dict or set(m)!={'id','title','updatedAt','intent','officialRequestId','revision','markdownSha256'} or
+            m['id']!=cid or type(m['title']) is not str or not m['title'].strip() or type(m['intent']) is not str or not m['intent'].strip() or
+            type(m['updatedAt']) is not int or not 0<=m['updatedAt']<2**53 or
+            type(m['revision']) is not int or not 1<=m['revision']<2**53-1 or type(m['officialRequestId']) is not str or
+            not re.fullmatch(r'request[.]official[.][a-f0-9]{64}',m['officialRequestId']) or m['markdownSha256']!=sha(raw) or not decoded.strip()):
+            raise Conflict('concept flat item metadata or body')
+        return m,decoded
+
+    def markdown_flat_current(self,cid):
+        with self.lock():
+            meta,source=self._flat_snapshot(cid)
+        return {'categoryId':cid,'title':meta['title'],'source':source,'sourceSha256':meta['markdownSha256'],'sourceRevision':meta['revision']}
+
+    def markdown_flat_update(self,p):
+        if type(p) is not dict or set(p)!={'officialRequestId','categoryId','title','expectedSourceSha256','expectedSourceRevision','content'}:
+            raise ValueError('concept flat revision fields')
+        oid,cid,content=p['officialRequestId'],p['categoryId'],p['content']
+        if (type(oid) is not str or not re.fullmatch(r'request[.]official[.][a-f0-9]{64}',oid) or oid==cid or
+            type(p['expectedSourceRevision']) is not int or not 1<=p['expectedSourceRevision']<2**53-1 or
+            type(p['expectedSourceSha256']) is not str or not re.fullmatch('[a-f0-9]{64}',p['expectedSourceSha256']) or
+            type(p['title']) is not str or not p['title'].strip() or len(p['title'])>120 or
+            type(content) is not str or not 0<len(content)<=12000 or
+            content.splitlines()[0]!='# '+p['title'] or not re.search(r'^## [^#\s]',content,re.M) or
+            re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]',content)):
+            raise ValueError('concept flat revision binding')
+        root=self.lifecycle_internal('.markdown-revisions')
+        receipt=self.lifecycle_internal('.markdown-revisions/'+oid+'.json')
+        h=digest(p)
+        def read_receipt(f):
+            return json.loads(f.read_bytes()) if f.exists() and 0<f.stat().st_size<=64*1024 else None
+        with self.lock():
+            current,_=self._flat_snapshot(cid)
+            def committed(f,r):
+                done={**r,'status':'committed'}
+                self.write(f,encoded(done))
+                return done
+            record=read_receipt(receipt)
+            if record is not None:
+                if record.get('inputHash')!=h or record.get('metadata',{}).get('id')!=cid:
+                    raise Conflict('concept flat revision changed retry')
+                if record['status']=='committed':return record
+                if record['status']!='prepared':raise Conflict('concept flat revision receipt')
+                if record['metadata']==current:return committed(receipt,record)
+            if (current['title']!=p['title'] or current['revision']!=p['expectedSourceRevision'] or
+                current['markdownSha256']!=p['expectedSourceSha256']):
+                raise Conflict('concept flat source changed')
+            # Finalize any earlier, published-but-unacknowledged revision before superseding it.
+            prior=self.lifecycle_internal('.markdown-revisions/'+current['officialRequestId']+'.json')
+            pending=read_receipt(prior)
+            if pending is not None and pending.get('metadata')==current and pending.get('status')=='prepared':
+                committed(prior,pending)
+            if record is None:
+                m={**current,'revision':current['revision']+1,'officialRequestId':oid,
+                   'updatedAt':max(current['updatedAt']+1,int(time.time()*1000)),'markdownSha256':sha(content.encode())}
+                record={'inputHash':h,'metadata':m,'status':'prepared'}
+                root.mkdir(mode=0o700,exist_ok=True)
+                self.write(receipt,encoded(record))
+            elif record['metadata']['revision']!=current['revision']+1:
+                raise Conflict('concept flat revision receipt revision')
+            target=self.lifecycle_internal(cid)
+            with tempfile.TemporaryDirectory(prefix='.stage-',dir=root) as tmp:
+                stage=Path(tmp)/'item';stage.mkdir(mode=0o755)
+                self.write(stage/'content.md',content.encode())
+                self.write(stage/'metadata.json',encoded(record['metadata']))
+                publish_new_directory(stage,target,exchange=True)
+                for parent in (target.parent,stage.parent):
+                    fd=os.open(parent,os.O_RDONLY|os.O_DIRECTORY)
+                    try:os.fsync(fd)
+                    finally:os.close(fd)
+            if self._flat_snapshot(cid)!=(record['metadata'],content):raise Conflict('concept flat verify')
+            return committed(receipt,record)
 
     def markdown_exact_copy(self, packet):
         """Copy a pinned canonical item without changing the original or its catalog."""
