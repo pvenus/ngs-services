@@ -172,3 +172,13 @@ Portrait-generated sheets and explicit single-direction upscale are unchanged.
 `title.generate` (`ngs.title-generate.v1`) admits one fully authored portable title document. The document worker emits one validated document; it never uses a model. PDS binds the save to the exact claim and verifies the published sequence manifest and any supplied UI/audio SHA-256 references in existing Filex scopes. Only PDS completes the task. `file.update` with target `canonical-files/binari/ui/titles` uses the same checks and must bind the current revision and writer request ID. The published head at `ui/titles/<id>/metadata.json` consists only of `id`, `revision`, `officialRequestId`, and `content`. Hidden immutable revisions support Planner readback, but are not synchronized to consumers.
 
 `actor.generate` and `actor.update` each queue one `actor_metadata` document task. Creation sends the user settings and generation intent to Codex for character notes only. Metadata updates preserve the original intent and compare the exact published revision and request ID; no model or media generation is performed. The document worker publishes through loopback PDS `/v1/actors/ownership/workflow-actor`; scoped Filex owns the canonical `cinematics/actors/<actorId>/metadata.json` and a private replay receipt. Planner marks official completion only after exact publication readback. Project sync clients may opt in to discovering `cinematics/actors` at the existing `npc_project_sync_folders` tool with `catalogScopes` and `actorScopes:true`.
+
+Master Concept `update` now plans `category_generate` (document) followed
+by `category_publish` (file/post-publication). The document task stages
+Markdown privately in PDS and completes with its digest-pinned receipt;
+the file task is claimable only after that receipt. It verifies the
+source revision through the existing Filex commit and publishes metadata
+and Markdown together. The current canonical schema and other concept
+operations are unchanged. An old unfinished single-task update must be
+reconciled/replanned before execution; it will not silently publish under
+the retired graph.

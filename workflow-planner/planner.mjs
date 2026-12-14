@@ -409,6 +409,7 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
    type:'concept.category-delete',workerType:'file',dependsOn:null,input:{categoryId}});
   if(operation!=='remove')tasks.push({id:id('category_generate'),key:'category_generate',
    type:'concept.category-generate',workerType:'document',dependsOn:operation==='replace'?id('category_delete'):null,input:{categoryId}});
+  if(operation==='update')tasks.push({id:id('category_publish'),key:'category_publish',type:'concept.category-publish',workerType:'file',dependsOn:id('category_generate'),input:{categoryId}});
   return {payload,tasks};
  }
  // Legacy combat envelopes requested an unsupported dedicated portrait workflow.

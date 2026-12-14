@@ -134,7 +134,7 @@ test('concept planner creates only exact add/update/migrate/remove task graphs a
  store.db.exec("UPDATE workflow_tasks SET status='completed'; UPDATE workflow_runs SET reason='RS_COMPLETED'");
  const old=tasks(store);
  const graph={add:[['category_generate','concept.category-generate','document',null]],
-  update:[['category_generate','concept.category-generate','document',null]],
+  update:[['category_generate','concept.category-generate','document',null],['category_publish','concept.category-publish','file','category_generate']],
   migrate:[['category_generate','concept.category-generate','document',null]],
   remove:[['category_delete','concept.category-delete','file',null]]};
  const concept=Object.keys(graph).map(mode=>conceptRow(mode));
