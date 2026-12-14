@@ -244,7 +244,9 @@ class MapStartWorkflow(UnifiedFixture):
         self.run_chain(False,spatial=True)
 
     def run_chain(self,portals,ritual=False,spatial=False):
-        StartMapTests.seed(self, CinematicProjectStore(self.data/'cinematics'))
+        store=CinematicProjectStore(self.data/'cinematics')
+        store.maps_root=self.data/'maps'
+        StartMapTests.seed(self,store)
         repo = Path(__file__).resolve().parents[1]
         worker = Path(os.environ.get('MAP_START_TEST_WORKERS', repo.parent/'workers'))
         db = self.root/'planner.sqlite'
@@ -269,6 +271,7 @@ class MapStartWorkflow(UnifiedFixture):
         payload = {'schemaVersion':'ngs.file-update.v1','projectId':'binari',
                    'target':{'root':'canonical-files/binari/maps/start-map-workspace/map-start','path':'placement','kind':'metadata'},
                    'expected':{'revision':0,'officialRequestId':None},'content':self.content}
+        if spatial or ritual or recipes:payload['target']['root']='canonical-files/binari/cinematics/map-start'
         if spatial:
             from media_store import cinematic_item_migrate
             from map_store import updating,map_base
@@ -344,6 +347,10 @@ store.close();
         self.assertEqual(receipt['officialRequestId'],registered['officialRequestId'])
         self.assertEqual(receipt['content'],payload['content'])
         self.assertEqual(receipt,load(self.store,'map-start/'+payload['target']['path']+'.json'))
+        if not (spatial or ritual or recipes):
+            filename=payload['target']['path']+'.json'
+            self.assertEqual(receipt,json.loads((self.data/'maps'/'start-map-workspace'/'map-start'/filename).read_text()))
+            self.assertFalse((self.data/'cinematics'/'map-start'/filename).exists())
         if spatial:
             self.assertEqual(load(self.store,META),self.start_original)
             self.assertEqual(load(self.store,PORTALS),self.portals_original)
