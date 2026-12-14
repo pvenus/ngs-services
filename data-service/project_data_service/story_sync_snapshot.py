@@ -184,6 +184,8 @@ class StorySnapshots:
                             try:job.result()
                             except (OSError, FolderError):
                                 LOG.warning('snapshot not published for %s/%s', *key)
+                            except Exception:
+                                LOG.exception('category scan failed for %s/%s', *key)
                     for scope in projects:
                         for category in CATEGORIES:
                             key = scope,category

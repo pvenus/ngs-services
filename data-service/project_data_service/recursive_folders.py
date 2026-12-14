@@ -403,8 +403,9 @@ def _cinematic_item_ids(domain,group):
         if type(entries) is not dict or len(entries)!=len(ids) or any(item_id not in entries for item_id in ids):
             _bad(409,'FOLDER_SOURCE_UNSAFE')
         return ids
+    label='assembly' if group=='assemblies' else _CINEMATIC_ITEMS[group]
     if (type(value)is not dict or set(value)!={'schemaVersion','itemIds','entries'} or
-        value['schemaVersion']!=f'ngs.{_CINEMATIC_ITEMS[group]}-folder-catalog.v1' or
+        value['schemaVersion']!=f'ngs.{label}-folder-catalog.v1' or
         type(value['itemIds'])is not list or type(value['entries'])is not dict or
         value['itemIds']!=sorted(value['entries']) or len(value['itemIds'])>MAX_DIRS or
         not all(_OFFICIAL_ITEM.fullmatch(oid) and type(entry)is dict and set(entry)=={'revision','sha256'} and

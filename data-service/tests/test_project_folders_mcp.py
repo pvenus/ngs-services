@@ -86,6 +86,9 @@ class Tests(unittest.TestCase):
         (base/'meta').mkdir()
         marker={'itemIds':[one,two],'entries':{one:{},two:{}}}
         (base/'meta'/'content.json').write_text(json.dumps(marker))
+        (root/'assemblies'/'meta').mkdir(parents=True)
+        (root/'assemblies'/'meta'/'content.json').write_text(json.dumps({'schemaVersion':'ngs.assembly-folder-catalog.v1','itemIds':[],'entries':{}}))
+        self.assertTrue(source.refresh('binari','assemblies'))
         (root/'tts'/'voice2').mkdir(parents=True)
         (root/'tts'/'voice2'/'voice.wav').write_bytes(b'voice')
         self.assertTrue(source.refresh('binari','background-layers'))
