@@ -40,12 +40,15 @@ class BackgroundFolderCatalog(unittest.TestCase):
         self.assertCountEqual(self.store.background_catalog()['itemIds'],[h,added['sha256']])
 
     def test_archived_physical_catalog_keeps_legacy_receipts_and_source_paths(self):
+        from map_store import map_context
         original,raw=self.create(1)
         h=original['sha256']
         self.store.migrate_background_layout()
         (self.root/'backgrounds').rename(self.root/'background-archive')
         self.assertFalse((self.root/'backgrounds').exists())
         self.assertEqual(self.store.background_catalog()['itemIds'],[h])
+        bid='background.'+original['officialRequestId'][-64:]
+        self.assertEqual(map_context(self.store,{'backgroundIds':[bid]}),{'backgrounds':[{'id':bid,'title':original['title'],'sha256':h}]})
         self.assertEqual(self.store._path('backgrounds',h+'.png').read_bytes(),raw)
         self.assertEqual(self.store.cinematic_source_result({'officialRequestId':original['officialRequestId']},background=True),original)
 
