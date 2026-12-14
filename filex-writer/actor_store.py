@@ -70,6 +70,9 @@ def check_story_references(store,aid):
     # in-flight Story journals so later recovery cannot create a dangling pin.
     from story_store import read as story_read,packet_ok as story_packet, story_path
     from story_contract import LIMIT as story_limit
+    def assert_unbound(record):
+        if record is not None and any(row['actorId']==aid for row in record['bindings']['actors']):
+            raise PinnedDeleteRejected('Actor is referenced by a published or staged Story')
     for folder,journal in [((),False),(('.pending',),True)]:
         root=story_path(store,*folder)
         if not root.exists():continue
@@ -81,11 +84,16 @@ def check_story_references(store,aid):
                 if packet is None:continue
                 need(story_packet(packet) and packet['state']['storyId']==sid)
                 record=packet['state']
+                assert_unbound(record)
             else:
-                record=story_read(store,story_path(store,*folder,sid,'metadata.json'),sid)
-                if record is None:continue
-            if any(row['actorId']==aid for row in record['bindings']['actors']):
-                raise PinnedDeleteRejected('Actor is referenced by a published or staged Story')
+                assert_unbound(story_read(store,story_path(store,sid,'metadata.json'),sid))
+                assert_unbound(story_read(store,story_path(store,sid,'overview','metadata.json'),sid))
+                for group in ('chapters','dialogues'):
+                    bucket=story_path(store,sid,group)
+                    if not bucket.exists():continue
+                    for child in bucket.iterdir():
+                        if match(child.name,OFFICIAL):
+                            assert_unbound(story_read(store,story_path(store,sid,group,child.name,'metadata.json'),child.name))
 
 def remove_actor_folder(store,command):
     try:

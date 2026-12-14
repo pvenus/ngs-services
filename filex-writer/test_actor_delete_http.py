@@ -89,8 +89,12 @@ console.log(JSON.stringify(await runDeleteFromPath({dbPath,taskId,officialReques
             self.assertEqual(worked['state'],'completed',worked)
         else:self.assertEqual(call(PATH,{'claim':final,'target':target})['targetAbsent'],True)
         self.assertFalse(published.exists())
-        self.assertEqual(json.loads((self.data/'stories'/sid/'metadata.json').read_bytes()),unbound)
+        live=json.loads((self.data/'stories'/sid/'overview'/'metadata.json').read_bytes())
+        self.assertEqual({k:live[k] for k in ('bindings','revision','officialRequestId')},
+                         {k:unbound[k] for k in ('bindings','revision','officialRequestId')})
         self.assertTrue((self.data/'actors'/'.storage-quarantine').is_dir())
         self.call(actors,'media',{'expected':None,'state':actor},status=409)
         self.call(stories,'media',{'expected':{'revision':3,'officialRequestId':OID('e')},'state':buffered},status=409)
-        self.assertEqual(json.loads((self.data/'stories'/sid/'metadata.json').read_bytes()),unbound)
+        live=json.loads((self.data/'stories'/sid/'overview'/'metadata.json').read_bytes())
+        self.assertEqual({k:live[k] for k in ('bindings','revision','officialRequestId')},
+                         {k:unbound[k] for k in ('bindings','revision','officialRequestId')})
