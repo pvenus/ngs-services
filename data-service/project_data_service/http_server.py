@@ -822,7 +822,7 @@ def serve(storage_root: Path, host: str, port: int):
                      *[(('binari','cinematics',group),'.catalog-txn.json') for group in ('maps','assemblies')],
                      (('binari','props'),'.catalog-txn.json'),
                      *[(('binari',group),'.catalog-txn.json') for group in ('bgm','effect','tts')],
-                     *[(('binari','ui',group),'.catalog-txn.json') for group in ('assets','titles')]]
+                     (('binari','ui-assets'),'.catalog-txn.json'),*[(('binari','ui',group),'.catalog-txn.json') for group in ('assets','titles')]]
         if npc_folder_delete=='1':
             checkpoints.append((('binari','npcs'),'.owned-tx.json'))
         if concept_folder_delete=='1':checkpoints.append((('binari','concept'),'.concept-markdown.json'))

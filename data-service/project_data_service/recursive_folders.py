@@ -272,7 +272,7 @@ def _inventory(fd,*,hash_files,scope_parts,root_only=False,allow_cache=True,allo
     return meta,hashes
 
 
-_DIRECT_CATALOGS=('concept','npcs')
+_DIRECT_CATALOGS=('concept','npcs','ui-assets')
 _MOTION='motion-presets'
 _SCOPED_CATALOGS=(*_DIRECT_CATALOGS,_MOTION)
 _CINEMATIC='cinematics'
@@ -289,7 +289,7 @@ _PROP_ITEM=re.compile(r'prop\.assembly\.[a-f0-9]{64}')
 _LAYER_ITEM=re.compile(r'background\.layers\.[a-f0-9]{64}')
 _OFFICIAL_ITEM=re.compile(r'request\.official\.[a-f0-9]{64}')
 _ITEM=re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}')
-_OPTIONAL_CATALOGS={('stories',),('character-plans',),('prop-documents',),('motion-presets',),('cinematics',),('ui','assets'),('ui','titles'),('props',),('bgm',),('effect',),('tts',),_BACKGROUND,*((_CINEMATIC,group) for group in _CINEMATIC_ITEMS)}
+_OPTIONAL_CATALOGS={('stories',),('character-plans',),('prop-documents',),('motion-presets',),('cinematics',),('ui-assets',),('ui','assets'),('ui','titles'),('props',),('bgm',),('effect',),('tts',),_BACKGROUND,*((_CINEMATIC,group) for group in _CINEMATIC_ITEMS)}
 
 def _valid_folder(scope):
     if len(scope)<=1:return True
@@ -486,7 +486,7 @@ def sync_folders(folders,scope,*,motion_preset_scopes=False,catalog_scopes=False
             if catalog_scopes and (name in (_CINEMATIC,'ui') or catalog_scopes in (2,3) and name=='props'):
                 names.extend(_discover_new_catalogs(folders,root,project,paths,name,before.st_dev,
                                                     asset_scopes=catalog_scopes in (2,3),cinematic_item_scopes=catalog_scopes==3,actor_scopes=actor_scopes,background_layer_scopes=background_layer_scopes,prop_assembly_scopes=prop_assembly_scopes,map_start_scopes=map_start_scopes))
-            if name in _DIRECT_CATALOGS or name==_MOTION and (motion_preset_scopes or catalog_scopes):
+            if name in _DIRECT_CATALOGS and (name!='ui-assets' or catalog_scopes==3) or name==_MOTION and (motion_preset_scopes or catalog_scopes):
                 with _under(project,(name,)) as domain:
                     checkpoint=_stat(os.fstat(domain))
                     motion_catalog=_checkpoint(folders,root,paths+(name,)) if name==_MOTION else ()

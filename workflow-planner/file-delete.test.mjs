@@ -70,7 +70,7 @@ test('UI asset, title, effect and TTS delete each plan one official item directo
   officialRequestId:'request.official.'+'c'.repeat(64),requestType:'file.delete',schemaVersion,projectId,
   payload,payloadSha256:sha(canonical(payload)),status:'registered',registeredAt:1,
  });
- for(const root of ['canonical-files/binari/ui/assets','canonical-files/binari/ui/titles','canonical-files/binari/effect','canonical-files/binari/tts']){
+ for(const root of ['canonical-files/binari/ui-assets','canonical-files/binari/ui/titles','canonical-files/binari/effect','canonical-files/binari/tts']){
   const target={root,path:id,kind:'directory'};
   const payload={schemaVersion,projectId,target,expected};
   assert.deepEqual(plan(payload).tasks.map(({key,workerType,input})=>({key,workerType,input})),

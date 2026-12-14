@@ -14,6 +14,7 @@
     {"id": "stories", "folder": "stories", "credential": "media", "profile": "character-data"},
     {"id": "character-plans", "folder": "character-plans", "credential": "media", "profile": "character-data"},
     {"id": "prop-documents", "folder": "prop-documents", "credential": "media", "profile": "character-data"},
+    {"id": "ui-assets", "folder": "ui-assets", "credential": "media", "profile": "character-data"},
     {"id": "ui", "folder": "ui", "credential": "media", "profile": "ui"}
   ]
 }

@@ -178,6 +178,9 @@ def bind_scopes(registry, root, credentials, *, verify_mounts=None):
     for r in registry:
         if r.profile in ('concept','motion'):
             stores[r.id].namespace=CANONICAL_NAMESPACE+r.folder+'/'
+    if 'ui-assets' in roots:
+        _require(roots['ui-assets'].name=='ui-assets')
+        stores['ui'].assets_root=roots['ui-assets']
     out={}
     for r in registry:
         extra={};store=stores.get(r.id)

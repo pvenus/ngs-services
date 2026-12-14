@@ -99,7 +99,7 @@ class UiFolderCatalogTests(TestCase):
         self.store.migrate_layout()
         art = self.asset('b')
         self.store.ui_asset_publish(art)
-        payload={'operationId':'deletion-interrupted','target':{'root':'canonical-files/binari/ui/assets',
+        payload={'operationId':'deletion-interrupted','target':{'root':'canonical-files/binari/ui-assets',
                  'path':OID('b'),'kind':'directory'},'expected':{'sha256':sha(wire(art['manifest']))}}
         writer = self.store.write
         def fail_once(path, raw):
@@ -128,7 +128,7 @@ class UiFolderCatalogTests(TestCase):
             self.assertEqual(store.ui_asset_result({'officialRequestId':OID('b')}),art['manifest'])
             ready.set()
             self.assertTrue(proceed.wait(3))
-        payload={'operationId':'deletion-race','target':{'root':'canonical-files/binari/ui/assets',
+        payload={'operationId':'deletion-race','target':{'root':'canonical-files/binari/ui-assets',
                  'path':OID('b'),'kind':'directory'},'expected':{'sha256':sha(wire(art['manifest']))}}
         with patch('media_store.title_verify_pins',side_effect=pretend_prevalidated),ThreadPoolExecutor(1) as pool:
             publish=pool.submit(title_call,self.store,'publish',{'expected':None,'state':state})

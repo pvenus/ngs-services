@@ -12,7 +12,7 @@ export const npcPortraitGroupDeletePath=/^(?:npc|character)\.[A-Za-z0-9][A-Za-z0
 export const validNpcPortraitGroupDeletePath=path=>typeof path==='string'&&path===path.trim()&&npcPortraitGroupDeletePath.test(path);
 export const npcDeleteRoot='canonical-files/binari/npcs';
 export const motionPresetDeleteRoot='canonical-files/binari/motion-presets';
-export const uiDeleteRoot='canonical-files/binari/ui/assets';
+export const uiDeleteRoot='canonical-files/binari/ui-assets';
 export const titleDeleteRoot='canonical-files/binari/ui/titles';
 export const ttsDeleteRoot='canonical-files/binari/tts';
 export const effectDeleteRoot='canonical-files/binari/effect';

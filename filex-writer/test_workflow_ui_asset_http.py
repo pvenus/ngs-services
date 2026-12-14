@@ -75,10 +75,10 @@ s.close();
         except HTTPError as e:
             with e:self.assertEqual(e.code,status);return json.load(e)
     def verify_result(self,route):
-        ref='binari/ui/assets/'+self.oid+'/manifest.json'
+        ref='binari/ui-assets/'+self.oid+'/manifest.json'
         receipt=self.pds_call(route+'/result',{'officialRequestId':self.oid})
         self.assertEqual(receipt['resultRef'],ref)
-        package=self.data/'ui/assets'/self.oid
+        package=self.data/'ui-assets'/self.oid
         self.assertEqual((package/'asset.png').read_bytes(),self.raw)
         m=receipt['manifest']
         self.assertEqual((m['width'],m['height'],m['sha256']), (8,3,sha(self.raw)))
@@ -107,8 +107,8 @@ store.close();
            'kind':'button','title':'fixture','sha256':sha(self.raw),'bytes':len(self.raw),'width':8,'height':3,
            'origin':'manual','designSha256':None}
         self.call('/v1/scopes/ui/workflow/ui/assets','media',{'manifest':m,'base64':blob(self.raw)['base64']},status=400)
-        self.assertFalse((self.data/'ui/assets'/oid).exists())
-        past=self.data/'ui/assets'/oid;past.mkdir(parents=True)
+        self.assertFalse((self.data/'ui-assets'/oid).exists())
+        past=self.data/'ui-assets'/oid;past.mkdir(parents=True)
         (past/'asset.png').write_bytes(self.raw)
         (past/'manifest.json').write_text(json.dumps(m))
         result=self.call('/v1/scopes/ui/workflow/ui/assets/result','media',{'officialRequestId':oid})

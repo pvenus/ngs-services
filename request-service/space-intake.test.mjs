@@ -266,7 +266,7 @@ test('owner-refetched Space map and assembly tickets use exact Local contracts a
   ['file.delete',deletion('canonical-files/binari/cinematics/background-layer-sets','background.layers.'+'d'.repeat(64))],
   ['file.delete',deletion('canonical-files/binari/cinematics','sequences/'+assemblyId,{sourceSha256:'a'.repeat(64)})],
   ['file.delete',deletion('canonical-files/binari/motion-presets','sword-attack-flat-2d',{presetSha256:'a'.repeat(64)})],
-  ['file.delete',deletion('canonical-files/binari/ui/assets',mapId,{sha256:'a'.repeat(64)})],
+  ['file.delete',deletion('canonical-files/binari/ui-assets',mapId,{sha256:'a'.repeat(64)})],
   ['file.delete',deletion('canonical-files/binari/ui/titles',assemblyId,{sha256:'b'.repeat(64)})],
   ['file.delete',deletion('canonical-files/binari/npcs/animation-items','character.fixture/'+mapId,{officialRequestId:mapId,sha256:'a'.repeat(64)})],
   ['file.delete',deletion('canonical-files/binari/npcs/portrait-groups','character.fixture/standard-idle',{sourceSha256:'a'.repeat(64)})],

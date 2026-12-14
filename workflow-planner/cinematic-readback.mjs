@@ -109,7 +109,7 @@ export function verifyExtraCinematicReadback(candidate,value){
  if(uiAssetTypes.includes(candidate.family)||candidate.family===uiAssetImportType){
   const m=value.manifest,manual=candidate.family===uiAssetImportType,h=v=>typeof v==='string'&&/^[a-f0-9]{64}$/u.test(v);
   return keys==='manifest,ok,resultRef'&&m&&Object.keys(m).sort().join(',')==='bytes,designSha256,height,kind,officialRequestId,origin,projectId,schemaVersion,sha256,title,width'&&
-   candidate.resultRef===`binari/ui/assets/${candidate.officialRequestId}/manifest.json`&&m.schemaVersion==='ngs.ui-asset-result.v1'&&m.projectId==='binari'&&
+   candidate.resultRef===`binari/ui-assets/${candidate.officialRequestId}/manifest.json`&&m.schemaVersion==='ngs.ui-asset-result.v1'&&m.projectId==='binari'&&
    m.officialRequestId===candidate.officialRequestId&&m.kind===candidate.kind&&m.title===candidate.title&&h(m.sha256)&&
    Number.isInteger(m.bytes)&&m.bytes>0&&m.bytes<=8*1024*1024&&[m.width,m.height].every(n=>Number.isInteger(n)&&n>=1&&n<=4096)&&
    (manual?m.origin==='manual'&&m.designSha256===null&&m.sha256===candidate.sha256:m.origin==='imagegen'&&h(m.designSha256));

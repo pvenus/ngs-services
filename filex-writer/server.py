@@ -298,7 +298,7 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                         from portrait_assets import remove_portrait_group
                         try:return self.reply(200,remove_portrait_group(store,command))
                         except PinnedDeleteRejected:return self.reply(409,{'error':'PINNED_DELETE_REJECTED_BEFORE_MOVE'})
-                    if ui and type(target) is dict and target.get('root') in ('canonical-files/binari/ui/assets','canonical-files/binari/ui/titles'):
+                    if ui and type(target) is dict and target.get('root') in ('canonical-files/binari/ui-assets','canonical-files/binari/ui/titles'):
                         try:return self.reply(200,store.remove_ui_folder(command))
                         except PinnedDeleteRejected:return self.reply(409,{'error':'PINNED_DELETE_REJECTED_BEFORE_MOVE'})
                     if audio and type(target) is dict and target.get('root') in ('canonical-files/binari/audio','canonical-files/binari/effect','canonical-files/binari/tts'):

@@ -80,7 +80,7 @@ class WorkflowUiAsset(WorkflowCinematic):
         return r,t,inp
     def result(self,p):
         need(keys(p,('officialRequestId',)) and match(p['officialRequestId'],OFFICIAL))
-        oid=p['officialRequestId'];ref=f'binari/ui/assets/{oid}/manifest.json'
+        oid=p['officialRequestId'];ref=f'binari/ui-assets/{oid}/manifest.json'
         with self.planner.snapshot() as db:
             _,t,inp=self.graph(db,oid)
             need(t['status']=='completed' and t['result_ref']==ref)
@@ -101,7 +101,7 @@ class WorkflowUiAsset(WorkflowCinematic):
             width,height=dimensions(raw)
             m={'schemaVersion':'ngs.ui-asset-result.v1','projectId':'binari','officialRequestId':oid,'kind':inp['kind'],'title':inp['title'],
                'sha256':sha,'bytes':len(raw),'width':width,'height':height,'origin':'imagegen','designSha256':design['sha256']}
-            ref=f'binari/ui/assets/{oid}/manifest.json'
+            ref=f'binari/ui-assets/{oid}/manifest.json'
             with save_handoff(self.planner,p['claim'],require_reservation=True) as reservation:
                 with self.writer_factory() as tx:
                     need(tx.call('POST',WRITER,{'manifest':m,'base64':base64.b64encode(raw).decode()})==m)

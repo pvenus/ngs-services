@@ -1663,6 +1663,15 @@ UI_FIELDS={'schemaVersion','projectId','officialRequestId','kind','title','sha25
 
 
 class UiAssetStore(MediaStore):
+ def internal(self,*parts):
+  if parts and parts[0]=='assets' and getattr(self,'assets_root',None) is not None:
+   return title_safe(self.assets_root,*parts[1:])
+  return super().internal(*parts)
+
+ def _canonical_group_root(self,group):
+  self._item_meta(group)
+  return 'canonical-files/binari/ui-assets' if group=='assets' else self.namespace+group
+
  namespace='canonical-files/binari/ui/'
 
  CATALOG_SCHEMA='ngs.ui-folder-catalog.v1'
@@ -1746,7 +1755,7 @@ class UiAssetStore(MediaStore):
   require(type(deletion)is dict and set(deletion)=={'operationId','archiveVersion'} and
    type(deletion['operationId'])is str and OPERATION.fullmatch(deletion['operationId']) and
    type(deletion['archiveVersion'])is str and STAMP.fullmatch(deletion['archiveVersion']),'ui archive format')
-  operation=deletion['operationId'];stamp=deletion['archiveVersion'];root=self.namespace+group
+  operation=deletion['operationId'];stamp=deletion['archiveVersion'];root=self._canonical_group_root(group)
   mover=SingleTargetDelete(Store(self.internal(group)),root,archive='.versions',slot=stamp)
   result=mover.remove_locked({'operationId':operation,'target':{'root':root,'kind':'directory','path':oid}})
   saved=self.internal(group,'.versions',stamp,'target',self._item_meta(group))
@@ -1778,8 +1787,8 @@ class UiAssetStore(MediaStore):
   from single_target_delete import OPERATION,PinnedDeleteRejected,validate_target
   require(type(command)is dict and set(command)=={'operationId','target','expected'},'ui delete command')
   target=validate_target(command['target']);expected=command['expected'];operation=command['operationId']
-  oid=target['path'];group=target['root'].removeprefix(self.namespace)
-  require(target['root']==self.namespace+group and group in ('assets','titles') and
+  oid=target['path'];group={'canonical-files/binari/ui-assets':'assets',self.namespace+'titles':'titles'}.get(target['root'])
+  require(group in ('assets','titles') and target['root']==self._canonical_group_root(group) and
    target['kind']=='directory' and cinematic_match(oid,CINEMATIC_ID) and
    type(operation)is str and OPERATION.fullmatch(operation) and type(expected)is dict and
    set(expected)=={'sha256'} and cinematic_match(expected['sha256'],CINEMATIC_DIGEST),'ui delete binding')
@@ -1944,7 +1953,7 @@ class UiAssetStore(MediaStore):
     return m
    assets.mkdir(exist_ok=True)
    # Move a complete directory as one publication; no visible incomplete item.
-   with tempfile.TemporaryDirectory(prefix='.ui-stage-',dir=self.root) as tmp:
+   with tempfile.TemporaryDirectory(prefix='.ui-stage-',dir=assets) as tmp:
     from pathlib import Path
     stage=Path(tmp)/'publish'
     self.write(stage/'asset.png',data)

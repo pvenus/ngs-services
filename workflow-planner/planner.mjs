@@ -1029,7 +1029,7 @@ export class PlannerStore{
      const storyDirectionParts=/^binari\/stories\/(?:request[.]official[.][a-f0-9]{64}\/)?directions\/(request[.]official[.][a-f0-9]{64})\/metadata[.]json$/u.exec(resultRef);
      const storyDirection=row.request_type===cinematicSourceType&&plan.tasks[0].input.references?.story&&
       storyDirectionParts?.[1]===row.official_request_id;
-     if(uiAssetTypes.includes(row.request_type)&&resultRef!==`binari/ui/assets/${row.official_request_id}/manifest.json`||
+     if(uiAssetTypes.includes(row.request_type)&&resultRef!==`binari/ui-assets/${row.official_request_id}/manifest.json`||
         [cinematicSourceType,'cinematic.source.crop'].includes(row.request_type)&&!storyDirection&&!/^binari\/cinematics\/sources\/[a-f0-9]{64}\.json$/u.test(resultRef)||
         [backgroundPixelType,backgroundVisionType].includes(row.request_type)&&!/^binari\/cinematics\/backgrounds\/[a-f0-9]{64}\.json$/u.test(resultRef)||
         row.request_type===cinematicArchiveType&&resultRef!=='binari/cinematics/sequence-archive.json'||

@@ -213,7 +213,7 @@ class Tests(unittest.TestCase):
                     'cinematics/backgrounds/sequences/animation/frame.png','cinematics/maps/map1/metadata.json',
                     'cinematics/actors/actor1/metadata.json','cinematics/.actor-receipts/actor1/hidden.json',
                     'stories/story1/metadata.json','stories/.receipts/story1/hidden.json',
-                    'ui/assets/asset1/metadata.json','ui/assets/meta/content.json',
+                    'ui-assets/asset1/metadata.json','ui-assets/meta/content.json',
                     'ui/titles/title1/metadata.json'):
             path=project/rel;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(b'fixture')
         roots=self.value('npc_project_sync_folders',scope='binari')['folders']
@@ -229,7 +229,7 @@ class Tests(unittest.TestCase):
                          {'scope':'binari','catalogScopes':3,'actorScopes':True})
         self.assertEqual(set(negotiated['folders']),set(active)|{'cinematics/actors'})
         self.assertEqual(set(active),set(roots+['cinematics/@root','cinematics/backgrounds','cinematics/maps',
-            'cinematics/meta','cinematics/scenes/scene1','ui/assets','ui/assets/asset1','ui/assets/meta','ui/titles']))
+            'cinematics/meta','cinematics/scenes/scene1','ui-assets','ui-assets/asset1','ui-assets/meta','ui/titles']))
         source=configured(project.parent,'127.0.0.1')
         source.read_checkpoints=((('binari','cinematics'),'.scene-tx.json'),(('binari','ui','assets'),'.catalog-txn.json'))
         root_old={'path':'cinematics/sequence-archive.json','sha256':'a'*64}
@@ -237,13 +237,13 @@ class Tests(unittest.TestCase):
         self.assertEqual(recursive_folders.compare(source,removed)['deleted'],[root_old])
         old=project/root_old['path'];old.write_bytes(b'old')
         self.assertEqual(recursive_folders.compare(source,removed)['groups'][0]['folder'],'cinematics/@root')
-        for target in ('cinematics/scenes/scene1','cinematics/actors','stories','cinematics/backgrounds','ui/assets/asset1','ui/titles'):
+        for target in ('cinematics/scenes/scene1','cinematics/actors','stories','cinematics/backgrounds','ui-assets/asset1','ui/titles'):
             data=recursive_folders.compare(source,{'scope':'binari','folder':target,'files':[]})
             self.assertTrue(all(row['path'].startswith(target+'/') for row in data['groups'][0]['files']))
         journal=project/'cinematics'/'.scene-tx.json';journal.write_bytes(b'{}')
         with self.assertRaisesRegex(recursive_folders.FolderError,'FOLDER_DOMAIN_COMMIT_IN_PROGRESS'):
             recursive_folders.compare(source,removed)
-        self.assertTrue(recursive_folders.compare(source,{'scope':'binari','folder':'ui/assets/asset1','files':[]})['groups'])
+        self.assertTrue(recursive_folders.compare(source,{'scope':'binari','folder':'ui-assets/asset1','files':[]})['groups'])
         with self.assertRaisesRegex(recursive_folders.FolderError,'FOLDER_COMPARE_INVALID'):
             recursive_folders.compare(source,{**removed,'folder':'cinematics/scenes/scene1/extra'})
 

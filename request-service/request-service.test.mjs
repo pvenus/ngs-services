@@ -1111,7 +1111,7 @@ test('motion preset deletion is independently advertised and pinned to one publi
 test('UI asset, title, effect and TTS deletion each require their dedicated PDS readiness',async t=>{
  const {directory,path}=folder(t);
  const {fileDeleteReady}=await import('./file-delete-readiness.mjs');
- const ui='canonical-files/binari/ui/assets',title='canonical-files/binari/ui/titles',effect='canonical-files/binari/effect',tts='canonical-files/binari/tts';
+ const ui='canonical-files/binari/ui-assets',title='canonical-files/binari/ui/titles',effect='canonical-files/binari/effect',tts='canonical-files/binari/tts';
  const active=new Set(),calls=[];
  const service=createRequestService({directory,fileDeleteReadiness:root=>fileDeleteReady(root,async(url)=>{
   if(![ui,title,effect,tts].includes(root))return Response.json({enabled:false});
