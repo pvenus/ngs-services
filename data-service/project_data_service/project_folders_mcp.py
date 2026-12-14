@@ -6,7 +6,7 @@ from . import recursive_folders as files
 
 VERSION='2025-06-18'
 _FILE='npc_folder_file_chunk'
-_STORIES='npc_stories_sync_snapshot'
+_STORIES='npc_story_sync_v1_snapshot'
 _COMPARE='npc_folders_compare'
 _LIST='npc_project_folders_list'
 _SYNC_FOLDERS='npc_project_sync_folders'
