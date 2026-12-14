@@ -1,4 +1,4 @@
-"""In-memory source inventory for the stories category, independent of Filex."""
+"""In-memory source inventory shared by document categories, independent of Filex."""
 from dataclasses import dataclass, field
 import hashlib
 import json
@@ -14,6 +14,8 @@ from . import recursive_folders as files
 LOG = logging.getLogger(__name__)
 INTERVAL = 30
 LEASE_SECONDS = 180
+CATEGORIES = ('stories', 'concept')
+LEGACY = 'CATEGORY_SNAPSHOT_LEGACY_LAYOUT'
 
 
 def digest(value):
@@ -36,30 +38,33 @@ class Snapshot:
 class Slot:
     current: Snapshot | None = None
     sync_epoch: int = 0
+    legacy: bool = False
     leases: dict = field(default_factory=dict)
 
 
-def scan(folders, scope):
-    path = (scope, 'stories')
-    with files._SCOPED_COMPARE.hold('stories_snapshot', '/'.join(path)), folders._root() as root:
+def scan(folders, scope, category='stories'):
+    path = (scope, category)
+    with files._SCOPED_COMPARE.hold('category_snapshot', '/'.join(path)), folders._root() as root:
         with folders._project(root, scope) as project:
             files._verify_project_device(root, project)
             checkpoint = files._checkpoint(folders, root, path)
             parent = files._stat(os.fstat(project))
             opened = False
             try:
-                with files._under(project, ('stories',)) as directory:
+                with files._under(project, (category,)) as directory:
                     opened = True
+                    if category == 'concept' and files._catalog_marker(directory) is not None:
+                        files._bad(409,LEGACY)
                     before, hashes = files._inventory(directory, hash_files=True, scope_parts=path, allow_cache=False)
-                with files._under(project, ('stories',)) as directory:
+                with files._under(project, (category,)) as directory:
                     after, _ = files._inventory(directory, hash_files=False, scope_parts=path)
                 if before != after:
                     files._bad()
             except FileNotFoundError:
-                if opened:
+                if opened or category == 'concept':
                     files._bad()
                 try:
-                    os.stat('stories', dir_fd=project, follow_symlinks=False)
+                    os.stat(category, dir_fd=project, follow_symlinks=False)
                 except FileNotFoundError:
                     before, hashes = {}, {}
                 else:
@@ -67,10 +72,13 @@ def scan(folders, scope):
             if files._stat(os.fstat(project)) != parent or checkpoint != files._checkpoint(folders, root, path):
                 files._bad()
             files._verify_root(folders, root)
+    if category == 'concept' and any(len(parts)!=2 or parts[0]=='meta' or parts[1] not in ('metadata.json','content.md')
+                                     for parts in hashes):
+        files._bad(409,'CATEGORY_SNAPSHOT_UNSUPPORTED_LAYOUT')
     grouped = {}  # A document-store replica cannot represent empty directories.
     for path, (sha, size) in sorted(hashes.items(), key=lambda entry: '/'.join(entry[0])):
         group = path[0] if len(path) > 1 else ''
-        grouped.setdefault(group, []).append(('stories/' + '/'.join(path), sha, size))
+        grouped.setdefault(group, []).append((category+'/'+'/'.join(path), sha, size))
     index = {name:Folder(digest([(path, sha) for path, sha, _ in rows]), tuple(rows)) for name, rows in sorted(grouped.items())}
     return Snapshot(digest([(name, folder.sha256) for name, folder in index.items()]), MappingProxyType(index))
 
@@ -89,19 +97,25 @@ class StorySnapshots:
             if expires <= now:
                 del slot.leases[key]
 
-    def refresh(self, scope):
+    def refresh(self, scope, category='stories'):
         with self.scan_lock:
             with self.lock:
-                slot = self.slots.setdefault(scope, Slot())
+                slot = self.slots.setdefault((scope,category), Slot())
                 self._expire(slot)
                 if slot.leases:
                     return False
                 epoch = slot.sync_epoch
-            new = scan(self.folders, scope)
+            try:
+                new = scan(self.folders, scope, category)
+                legacy = False
+            except FolderError as exc:
+                if category!='concept' or str(exc)!=LEGACY:
+                    raise
+                new,legacy=None,True
             with self.lock:
                 if slot.leases or slot.sync_epoch != epoch:
                     return False
-                slot.current = new
+                slot.current,slot.legacy = new,legacy
                 return True
 
     def run(self, stop, interval=INTERVAL):
@@ -111,26 +125,32 @@ class StorySnapshots:
                 for scope in projects:
                     if stop.is_set():
                         return
-                    try:
-                        self.refresh(scope)
-                    except (OSError, FolderError):
-                        LOG.warning('stories snapshot not published for project %s', scope)
+                    for category in CATEGORIES:
+                        try:
+                            self.refresh(scope,category)
+                        except (OSError, FolderError):
+                            LOG.warning('snapshot not published for %s/%s', scope,category)
                 with self.lock:
-                    for scope in self.slots.keys() - set(projects):
-                        if not self.slots[scope].leases:
-                            del self.slots[scope]
+                    for key in list(self.slots):
+                        if key[0] not in projects and not self.slots[key].leases:
+                            del self.slots[key]
             except (OSError, FolderError):
                 LOG.warning('stories snapshot source unavailable')
             stop.wait(interval)
 
     def request(self, args):
         scope, action = args['scope'], args['action']
-        if not isinstance(scope, str) or not PROJECT.fullmatch(scope):
+        category=args.get('category','stories')
+        if category not in CATEGORIES or not isinstance(scope, str) or not PROJECT.fullmatch(scope):
             files._bad(400, 'STORIES_SNAPSHOT_INVALID')
-        optional = set(args) - {'scope', 'action'}
+        optional = set(args) - {'scope', 'action', 'category'}
         lease = args.get('lease')
         known = args.get('sha256')
         folder = args.get('folder')
+        if action=='ready' and not optional:
+            with self.lock:
+                slot=self.slots.get((scope,category))
+                return {'state':'legacy' if slot and slot.legacy else 'ready' if slot and slot.current else 'not-ready'}
         if (action == 'begin' and optional <= {'sha256'} and ('sha256' not in args or isinstance(known, str) and files.SHA.fullmatch(known))):
             pass
         elif (action in ('files','renew','end') and isinstance(lease, str) and files.SHA.fullmatch(lease)
@@ -140,7 +160,7 @@ class StorySnapshots:
         else:
             files._bad(400, 'STORIES_SNAPSHOT_INVALID')
         with self.lock:
-            slot = self.slots.get(scope)
+            slot = self.slots.get((scope,category))
             if slot is None:
                 files._bad(503, 'STORIES_SNAPSHOT_NOT_READY')
             self._expire(slot)

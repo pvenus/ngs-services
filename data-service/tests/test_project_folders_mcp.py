@@ -54,22 +54,22 @@ class Tests(unittest.TestCase):
     def test_story_snapshot_cold_then_held_over_real_mcp(self):
         from project_data_service.story_sync_snapshot import StorySnapshots
         self.folders.story_snapshots=StorySnapshots(self.folders)
-        name='npc_story_sync_v1_snapshot'
-        response=self.tool(name,scope='binari',action='begin')
+        name='npc_category_sync_v1_snapshot'
+        response=self.tool(name,scope='binari',category='stories',action='begin')
         self.assertTrue(response['isError'])
         self.assertEqual(json.loads(response['content'][0]['text'])['error'],'STORIES_SNAPSHOT_NOT_READY')
         path=self.folders.root/'binari'/'stories'/'A'
         path.mkdir(parents=True)
         (path/'story.md').write_bytes(b'old')
         self.folders.story_snapshots.refresh('binari')
-        active=self.value(name,scope='binari',action='begin')
+        active=self.value(name,scope='binari',category='stories',action='begin')
         (path/'story.md').write_bytes(b'new')
         self.assertFalse(self.folders.story_snapshots.refresh('binari'))
-        pinned=self.value(name,scope='binari',action='files',lease=active['lease'],folder='A')
+        pinned=self.value(name,scope='binari',category='stories',action='files',lease=active['lease'],folder='A')
         self.assertEqual(pinned['files'][0]['sha256'],hashlib.sha256(b'old').hexdigest())
-        self.value(name,scope='binari',action='end',lease=active['lease'])
+        self.value(name,scope='binari',category='stories',action='end',lease=active['lease'])
         self.assertTrue(self.folders.story_snapshots.refresh('binari'))
-        follow=self.value(name,scope='binari',action='begin',sha256=active['sha256'])
+        follow=self.value(name,scope='binari',category='stories',action='begin',sha256=active['sha256'])
         self.assertNotEqual(active['sha256'],follow['sha256'])
 
     def test_live_delete_confirmation_is_narrowed_to_one_story_folder(self):
@@ -91,8 +91,8 @@ class Tests(unittest.TestCase):
         self.assertEqual(self.http({'jsonrpc':'2.0','method':'notifications/initialized'})[:2],(202,None))
         self.assertEqual(self.rpc('ping')['result'],{})
         tools=self.rpc('tools/list')['result']['tools']
-        self.assertEqual({t['name']for t in tools},{'npc_project_folders_list','npc_project_sync_folders','npc_folders_compare','npc_folder_file_chunk','npc_story_sync_v1_snapshot'})
-        self.assertTrue(all(t['annotations']['readOnlyHint'] and t['outputSchema']['type']=='object' for t in tools if t['name']!='npc_story_sync_v1_snapshot'))
+        self.assertEqual({t['name']for t in tools},{'npc_project_folders_list','npc_project_sync_folders','npc_folders_compare','npc_folder_file_chunk','npc_category_sync_v1_snapshot'})
+        self.assertTrue(all(t['annotations']['readOnlyHint'] and t['outputSchema']['type']=='object' for t in tools if t['name']!='npc_category_sync_v1_snapshot'))
         self.assertEqual(self.value('npc_project_folders_list'),{'projects':['binari']})
 
     def test_sync_discovery_only_lists_direct_visible_directories(self):

@@ -6,7 +6,7 @@ from . import recursive_folders as files
 
 VERSION='2025-06-18'
 _FILE='npc_folder_file_chunk'
-_STORIES='npc_story_sync_v1_snapshot'
+_STORIES='npc_category_sync_v1_snapshot'
 _COMPARE='npc_folders_compare'
 _LIST='npc_project_folders_list'
 _SYNC_FOLDERS='npc_project_sync_folders'
@@ -42,10 +42,10 @@ _COMPARE_ARGS['properties']['includeDeleted']={'type':'boolean','const':True}
 _COMPARE_OUT=object_(scope=_PATH,groups=array(object_(folder=_PATH,files=array(object_(path=_PATH,sha256=_HASH,size=integer(files.MAX_TRANSFER_INTEGER))))))
 _COMPARE_OUT['properties']['deleted']=array(object_(path=_PATH,sha256=_HASH),files.MAX_ENTRIES)
 _FILE_ARGS=object_(scope=_PATH,path=_PATH,sha256=_HASH,offset=integer(files.MAX_TRANSFER_INTEGER))
-_STORIES_ARGS=object_(scope=_PATH,action={'enum':['begin','files','renew','end']})
+_STORIES_ARGS=object_(scope=_PATH,category={'enum':['stories','concept']},action={'enum':['ready','begin','files','renew','end']})
 _STORIES_ARGS['properties'].update(lease=_HASH,sha256=_HASH,folder=_PATH)
 TOOLS=[
-    {'name':_STORIES,'description':'Read or hold an in-memory stories snapshot until source-to-Space synchronization ends. An uninitialized snapshot is unavailable.',
+    {'name':_STORIES,'description':'Read or hold an in-memory category snapshot until source-to-Space synchronization ends. An uninitialized snapshot is unavailable.',
      'inputSchema':_STORIES_ARGS},
     {'name':_LIST,'description':'List active canonical project folders. Read only.',
      'inputSchema':_LIST_ARGS,'outputSchema':object_(projects=array(_TEXT)),'annotations':_ANNOTATIONS},

@@ -333,7 +333,7 @@ def _checkpoint(folders,root,paths):
                     try:os.stat(item,dir_fd=domain,follow_symlinks=False)
                     except FileNotFoundError:pass
                     else:_bad(409,'FOLDER_DOMAIN_COMMIT_IN_PROGRESS')
-                if scope[1:] in _OPTIONAL_CATALOGS:
+                if scope[1:] in _OPTIONAL_CATALOGS or scope[1:]==('concept',):
                     out.append((_stat(os.fstat(domain)),_catalog_marker(domain)))
                     continue
                 if scope[-1] in _DIRECT_CATALOGS:

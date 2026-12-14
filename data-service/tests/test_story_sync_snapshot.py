@@ -27,6 +27,30 @@ class SnapshotTest(unittest.TestCase):
         p.write_bytes(value)
         return p
 
+    def test_flat_concept_uses_same_snapshot_and_does_not_treat_legacy_as_empty(self):
+        concept=self.stories.parent/'concept'
+        old=concept/'meta/content.json'
+        old.parent.mkdir(parents=True)
+        old.write_bytes(b'{}')
+        args={'scope':'binari','category':'concept'}
+        self.assertEqual(self.manager.request({**args,'action':'ready'}),{'state':'not-ready'})
+        self.assertTrue(self.manager.refresh('binari','concept'))
+        self.assertEqual(self.manager.request({**args,'action':'ready'}),{'state':'legacy'})
+        old.unlink()
+        parent=concept/'world'
+        parent.mkdir()
+        (parent/'content.md').write_bytes(b'document without metadata yet')
+        self.manager.folders.read_checkpoints=((('binari','concept'),'.concept-markdown.json'),)
+        self.assertTrue(self.manager.refresh('binari','concept'))
+        self.assertEqual(self.manager.request({**args,'action':'ready'}),{'state':'ready'})
+        current=self.manager.request({**args,'action':'begin'})
+        self.assertEqual(self.manager.request({**args,'action':'files','lease':current['lease'],'folder':'world'})['files'][0]['path'],
+            'concept/world/content.md')
+        self.assertFalse(self.manager.refresh('binari','concept'))
+        self.manager.request({**args,'action':'end','lease':current['lease']})
+        self.assertTrue(self.manager.refresh('binari','stories'))
+        self.assertEqual(self.get('begin')['folders'],[])
+
     def test_cold_start_and_swap_after_skipping_entire_sync(self):
         with self.assertRaisesRegex(FolderError, 'NOT_READY'):
             self.get('begin')
