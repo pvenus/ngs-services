@@ -237,7 +237,14 @@ class Tests(unittest.TestCase):
         newer=body+'\n나중.'
         write=dict(claim=next_,artifact=dict(schemaVersion='workflow.concept-category-markdown.v1',
                  categoryId=cid,title='New independent section',content=newer,expectedSourceSha256=first['sha256']))
-        self.assertEqual(self.request(write),(200,{'ok':True}))
+        code,artifact=self.request(write)
+        self.assertEqual(code,200)
+        self.assertEqual(json.loads(p.read_bytes())['revision'],1)
+        pub={**next_,'taskId':task(next_['officialRequestId'],'markdown_publish'),'claimStamp':3}
+        with sqlite3.connect(self.db) as db:
+            db.execute("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE task_id=?",(artifact['resultRef'],next_['taskId']))
+            db.execute("UPDATE workflow_tasks SET status='running',updated_at=3 WHERE task_id=?",(pub['taskId'],))
+        self.assertEqual(self.request({'claim':pub}),(200,{'ok':True}))
         self.assertEqual(meta.read_bytes(),old)
         self.assertEqual(json.loads(p.read_bytes())['revision'],2)
         expected=p.read_bytes()
