@@ -2,6 +2,7 @@ import base64
 import json
 import errno
 import os
+import struct
 import tempfile
 import unittest
 from pathlib import Path
@@ -100,6 +101,13 @@ class CinematicFolderCatalog(unittest.TestCase):
             return rename(src,dst)
         with patch.object(store_module.os,'rename',side_effect=mounted_rename):
             self.sequence(oid('d'))
+            def box(kind,data):return struct.pack('>I4s',len(data)+8,kind)+data
+            movie=box(b'ftyp',b'isom0000')+box(b'mdat',b'A')+box(b'moov',b'B')
+            clip={'schemaVersion':'ngs.cinematic-result.v1','projectId':'binari',
+                'officialRequestId':oid('e'),'sourceSha256':self.source,'sha256':sha(movie),'bytes':len(movie),
+                'mimeType':'video/mp4','width':128,'height':128,'fps':24,'frameCount':45}
+            self.assertEqual(self.store.cinematic_publish({'manifest':clip,'base64':base64.b64encode(movie).decode()}),clip)
+            self.assertEqual(self.store.cinematic_result({'officialRequestId':oid('e')}),clip)
             self.assertTrue((after/self.source/'sequences'/oid('d')/'manifest.json').is_file())
             command={'operationId':'workflow.task.'+'a'*64,
                      'target':{'root':ROOT,'path':'scenes/'+self.source+'/sequences/'+oid('d'),'kind':'directory'},
