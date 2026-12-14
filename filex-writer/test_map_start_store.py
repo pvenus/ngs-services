@@ -267,7 +267,7 @@ class MapStartWorkflow(UnifiedFixture):
             app.shutdown();app.server_close();thread.join()
         self.addCleanup(stop)
         payload = {'schemaVersion':'ngs.file-update.v1','projectId':'binari',
-                   'target':{'root':'canonical-files/binari/cinematics/map-start','path':'placement','kind':'metadata'},
+                   'target':{'root':'canonical-files/binari/maps/start-map-workspace/map-start','path':'placement','kind':'metadata'},
                    'expected':{'revision':0,'officialRequestId':None},'content':self.content}
         if spatial:
             from media_store import cinematic_item_migrate

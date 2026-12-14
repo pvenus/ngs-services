@@ -8,7 +8,7 @@ import {mapFields, mapCanonical, officialId, validMapGraph} from './map-contract
 export const fileUpdateType='file.update',fileUpdateSchema='ngs.file-update.v1';
 export const fileUpdateTaskKey='file_update',fileUpdatePds='/v1/storage/workflow-file-update';
 export const assemblyUpdateRoot='canonical-files/binari/cinematics/assemblies';
-export const mapUpdateRoot='canonical-files/binari/cinematics/maps';
+export const mapUpdateRoot='canonical-files/binari/maps';
 export const spriteUpdateRoot='canonical-files/binari/npcs';
 export const spriteTargetPattern='^(?:npc|character)\\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}/spritesheets/request\\.official\\.[a-f0-9]{64}/(?:n|ne|e|se|s|sw|w|nw)/(?:quarter|pixel|source)/frames/(?:raw|pixel)-(?:[0-9]|1[0-5])\\.png$';
 export const spriteBatchTargetId=v=>typeof v==='string'&&new RegExp(spriteTargetPattern.slice(0,spriteTargetPattern.indexOf('/frames/'))+'/frames$','u').test(v);
@@ -58,21 +58,22 @@ export const backgroundPlacementRef=(id,revision)=>'binari/background-layer/'+id
 
 // Adapters own content validation. Never accept arbitrary filesystem paths or partial patches.
 const targets=Object.freeze({
- [mapStartRoot]:{id:id=>id===mapStartTarget||id===mapPortalTarget||id===ritualAssemblyTarget||id===mapPresentationTarget||isSpatialPuzzleTarget(id),content:(v,id)=>isSpatialPuzzleTarget(id)?validSpatialPuzzles(v,id):id===mapPresentationTarget?validMapPresentation(v):id===mapPortalTarget?validMapPortalContent(v):id===ritualAssemblyTarget?Boolean(v?.production&&validRitualAssembly(v)):validMapStartContent(v),ref:id=>isSpatialPuzzleTarget(id)?spatialPuzzleRef(id):id===mapPresentationTarget?mapPresentationRef:id===mapPortalTarget?mapPortalRef:id===ritualAssemblyTarget?ritualAssemblyRef:mapStartRef},
+ [mapStartRoot]:{id:id=>[mapStartTarget,mapPortalTarget,mapPresentationTarget].includes(id),content:(v,id)=>id===mapPresentationTarget?validMapPresentation(v):id===mapPortalTarget?validMapPortalContent(v):validMapStartContent(v),ref:id=>id===mapPresentationTarget?mapPresentationRef:id===mapPortalTarget?mapPortalRef:mapStartRef},
+ ['canonical-files/binari/cinematics/map-start']:{id:id=>id===ritualAssemblyTarget||isSpatialPuzzleTarget(id),content:(v,id)=>isSpatialPuzzleTarget(id)?validSpatialPuzzles(v,id):Boolean(v?.production&&validRitualAssembly(v)),ref:id=>isSpatialPuzzleTarget(id)?spatialPuzzleRef(id):ritualAssemblyRef},
  [backgroundPlacementRoot]:{id:placementBundle,content:validBackgroundPlacement,ref:backgroundPlacementRef},
  [spriteUpdateRoot]:{id:spriteTargetId,content:(c,path)=>spriteBatchTargetId(path)?spriteBatchContent(c):spriteUpdateContent(c),ref:id=>'binari/npcs/'+id},
  [titleUpdateRoot]:{id:officialId,content:validTitleMeta,ref:titleRef},
  [assemblyUpdateRoot]:{id:officialId,content:validAssemblyContent,ref:assemblyRef},
  [mapUpdateRoot]:{
   id:officialId, content:validMapGraph,
-  ref:(id,revision)=>'binari/cinematics/maps/'+id+'/'+revision+'.json',
+  ref:(id,revision)=>'binari/maps/'+id+'/'+revision+'.json',
  },
 });
 export function validFileUpdate(p){
  const t=p?.target,a=Object.hasOwn(targets,t?.root)?targets[t.root]:null;
  return mapFields(p,['schemaVersion','projectId','target','expected','content'])&&
   p.schemaVersion===fileUpdateSchema&&p.projectId==='binari'&&
-  mapFields(t,['root','path','kind'])&&t.kind===(t.root===spriteUpdateRoot?'spritesheet':'metadata')&&a?.id(t.path)===true&&(t.root===mapStartRoot?mapStartExpected(p.expected):pin(p.expected))&&(![assemblyUpdateRoot,titleUpdateRoot].includes(t.root)||p.expected.revision<=Number.MAX_SAFE_INTEGER-2)&&a.content(p.content,t.path)&&
+  mapFields(t,['root','path','kind'])&&t.kind===(t.root===spriteUpdateRoot?'spritesheet':'metadata')&&a?.id(t.path)===true&&([mapStartRoot,'canonical-files/binari/cinematics/map-start'].includes(t.root)?mapStartExpected(p.expected):pin(p.expected))&&(![assemblyUpdateRoot,titleUpdateRoot].includes(t.root)||p.expected.revision<=Number.MAX_SAFE_INTEGER-2)&&a.content(p.content,t.path)&&
   new TextEncoder().encode(mapCanonical(p)).length<=60*1024;
 }
 export function validateFileUpdate(p){

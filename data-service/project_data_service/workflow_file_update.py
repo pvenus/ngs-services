@@ -18,7 +18,7 @@ ROUTES=(PATH,PATH+'/result',PATH+'/asset',PATH+'/read')
 TYPE='file.update'
 SCHEMA='ngs.file-update.v1'
 KEY='file_update'
-MAP_ROOT='canonical-files/binari/cinematics/maps'
+MAP_ROOT='canonical-files/binari/maps'
 ASSEMBLY_ROOT='canonical-files/binari/cinematics/assemblies'
 TITLE_ROOT='canonical-files/binari/ui/titles'
 SPRITE_ROOT='canonical-files/binari/npcs'
@@ -320,7 +320,8 @@ class BackgroundPlacement:
                 result.get('projectId')=='binari' and result.get('bundleId')==bid and result.get('revision')==rev and
                 result.get('officialRequestId')==oid and result.get('content')==content)
 
-MAP_START_ROOT='canonical-files/binari/cinematics/map-start'
+MAP_START_ROOT='canonical-files/binari/maps/start-map-workspace/map-start'
+_RUNTIME_MAP_ROOT='canonical-files/binari/cinematics/map-start'
 
 # Typed puzzle assembly format. Keep in the existing reviewed deploy module closure.
 
@@ -681,7 +682,9 @@ def valid_spatial_puzzles(v,path):
     return True
 
 class MapStartMetadata:
-    def accepts_id(self,path): return path in ('placement','portals',RITUAL_TARGET,MAP_PRESENTATION_TARGET) or spatial_puzzle_target(path)
+    def __init__(self, *, runtime=False):self.runtime=runtime
+    def accepts_id(self,path):
+        return (path==RITUAL_TARGET or spatial_puzzle_target(path)) if self.runtime else path in ('placement','portals',MAP_PRESENTATION_TARGET)
     def validate(self,v,path='placement'):
         if spatial_puzzle_target(path):
             need(valid_spatial_puzzles(v,path))
@@ -705,7 +708,9 @@ class MapStartMetadata:
         start=v['start']
         need(start is None if not ids else keys(start,('bundleId','x','y')) and type(start['bundleId']) is str and
              start['bundleId'] in ids and all(type(start[k]) is int and 0<=start[k]<=1000 for k in ('x','y')))
-    def result_ref(self,path,rev):return f'binari/cinematics/map-start/{path}.json'
+    def result_ref(self,path,rev):
+        root='maps/start-map-workspace/map-start' if path in ('placement','portals',MAP_PRESENTATION_TARGET) else 'cinematics/map-start'
+        return f'binari/{root}/{path}.json'
     def read(self,provider,path,rev):
         route=MAP_START_WRITER+'/revision'
         with background_placement_writer(route):
@@ -739,7 +744,7 @@ class MapStartMetadata:
     def matches(self,result,oid,path,rev,content,*,provider=None):
         return type(result) is dict and result.get('schemaVersion')==(SPATIAL_PUZZLE_SCHEMA if spatial_puzzle_target(path) else MAP_PRESENTATION_SCHEMA if path==MAP_PRESENTATION_TARGET else RITUAL_SCHEMA if path==RITUAL_TARGET else 'ngs.map-point-portals' if path=='portals' else 'ngs.map-start-placement') and result.get('projectId')=='binari' and result.get('revision')==rev and result.get('officialRequestId')==oid and result.get('content')==content
 
-ADAPTERS={MAP_START_ROOT:MapStartMetadata(),MAP_ROOT:MapMetadata(),ASSEMBLY_ROOT:AssemblyMetadata(),TITLE_ROOT:TitleMetadata(),SPRITE_ROOT:SpriteSheet(),PLACEMENT_ROOT:BackgroundPlacement()}
+ADAPTERS={MAP_START_ROOT:MapStartMetadata(),_RUNTIME_MAP_ROOT:MapStartMetadata(runtime=True),MAP_ROOT:MapMetadata(),ASSEMBLY_ROOT:AssemblyMetadata(),TITLE_ROOT:TitleMetadata(),SPRITE_ROOT:SpriteSheet(),PLACEMENT_ROOT:BackgroundPlacement()}
 
 def planned(db,oid,taskid=None):
     need(match(oid,OFFICIAL))
@@ -753,7 +758,7 @@ def planned(db,oid,taskid=None):
     target=p['target']
     need(keys(target,('root','path','kind')) and type(target['root']) is str and target['root'] in ADAPTERS and
          target['kind']==('spritesheet' if target['root']==SPRITE_ROOT else 'metadata') and target['path']!=oid and (valid_pin(p['expected']) or
-         target['root']==MAP_START_ROOT and keys(p['expected'],('revision','officialRequestId')) and
+         target['root'] in (MAP_START_ROOT,_RUNTIME_MAP_ROOT) and keys(p['expected'],('revision','officialRequestId')) and
          type(p['expected']['revision']) is int and p['expected']['revision']==0 and p['expected']['officialRequestId'] is None))
     adapter=ADAPTERS[target['root']]
     is_title=target['root']==TITLE_ROOT

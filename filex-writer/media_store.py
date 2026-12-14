@@ -122,6 +122,8 @@ class CinematicStore(Store):
    yield
  def layout_path(self,relative):
   parts=relative.split('/')
+  if hasattr(self,'maps_root') and parts[0]=='map-start' and len(parts)>1 and parts[1] in ('placement.json','portals.json','map-presentation.json','images'):
+   parts=['maps','start-map-workspace',*parts]
   # Keep immutable legacy receipts and journals valid after the physical move.
   if parts[0]=='backgrounds' and (self.root/'background-archive').exists():
    require(not (self.root/'backgrounds').exists(),'ambiguous standalone background archive')
@@ -133,6 +135,9 @@ class CinematicStore(Store):
   elif parts[0]=='background-layer':
    root=getattr(self,'background_layer_root',self.root.parent/'background-layer')
    require(not root.is_symlink(),'cinematic layout path link')
+   parts=parts[1:]
+  elif parts[0]=='maps' and hasattr(self,'maps_root'):
+   root=self.maps_root
    parts=parts[1:]
   for part in parts:
    require(part not in ('','.','..'),'cinematic layout relative path')
@@ -2259,7 +2264,7 @@ _CINE_ITEM_OID=re.compile(r'request\.official\.[a-f0-9]{64}\Z')
 _CINE_ITEM_SHA=re.compile(r'[a-f0-9]{64}\Z')
 _CINE_ITEM_LIMIT=1024*1024
 _CINE_ITEM_MAX_REV=2**53-1
-_CINE_ITEM_MAP_REVISION_FILE=re.compile(r'([1-9][0-9]{0,15})(?:\.(?:start|portals|collisions|decorations))?\.json')
+_CINE_ITEM_MAP_REVISION_FILE=re.compile(r'([1-9][0-9]{0,15})(?:\.(?:start|portals|collisions|decorations|layout))?\.json')
 _CINE_ITEM_ASSEMBLY_REVISION_FILE=re.compile(r'([1-9][0-9]{0,15})\.json')
 _CINE_ITEM_LATEST_POLICY=b'active-original-only.v1\n'
 
@@ -2336,7 +2341,12 @@ def cinematic_item_older_files(store,group,oid,revision):
     folder=store.layout_path(group+'/'+oid)
     matcher=_CINE_ITEM_MAP_REVISION_FILE if group=='maps' else _CINE_ITEM_ASSEMBLY_REVISION_FILE
     out=[]
-    for leaf in sorted(folder.iterdir()):
+    children=list(folder.iterdir())
+    parts=folder/'map-start'
+    if group=='maps' and parts.exists():
+        cinematic_item_need(parts.is_dir() and not parts.is_symlink())
+        children.extend(parts.iterdir())
+    for leaf in sorted(children):
         match=matcher.fullmatch(leaf.name)
         if match is None or int(match[1])==revision:continue
         cinematic_item_need(leaf.is_file() and not leaf.is_symlink() and leaf.stat().st_nlink==1)
@@ -2347,7 +2357,7 @@ def cinematic_item_older_files(store,group,oid,revision):
 def cinematic_item_trim_item(store,group,oid,revision):
     paths=cinematic_item_older_files(store,group,oid,revision)
     for leaf in paths:leaf.unlink()
-    if paths:seq_sync_dir(paths[0].parent)
+    for parent in {p.parent for p in paths}:seq_sync_dir(parent)
     return len(paths)
 
 

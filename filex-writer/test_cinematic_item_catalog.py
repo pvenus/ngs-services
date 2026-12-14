@@ -58,7 +58,7 @@ class CatalogFixture(unittest.TestCase):
         self.assertEqual(self.create_map(3,MAP3)['revision'],3)
         advanced=self.create_assembly(3,ASM3,metadata=True)
         self.assertEqual(self.create_assembly(3,ASM3,metadata=True),advanced)
-        self.assertFalse((maps/'2.json').exists());self.assertFalse((maps/'2.portals.json').exists())
+        self.assertFalse((maps/'2.json').exists());self.assertFalse((maps/'map-start'/'2.portals.json').exists())
         self.assertFalse((assemblies/'2.json').exists())
         self.assertEqual(get_catalog(self.store,'maps')['entries'][MAP]['revision'],3)
         self.assertEqual(get_catalog(self.store,'assemblies')['entries'][ASSEMBLY]['revision'],3)

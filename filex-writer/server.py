@@ -324,7 +324,7 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                         from assembly_prop_store import remove_assembly_prop_folder
                         try:return self.reply(200,remove_assembly_prop_folder(store,command))
                         except PinnedDeleteRejected:return self.reply(409,{'error':'PINNED_DELETE_REJECTED_BEFORE_MOVE'})
-                    if cinematic and type(target) is dict and target.get('root')=='canonical-files/binari/cinematics/maps':
+                    if cinematic and type(target) is dict and target.get('root')=='canonical-files/binari/maps':
                         from map_store import remove_map_folder
                         try:return self.reply(200,remove_map_folder(store,command))
                         except PinnedDeleteRejected:return self.reply(409,{'error':'PINNED_DELETE_REJECTED_BEFORE_MOVE'})

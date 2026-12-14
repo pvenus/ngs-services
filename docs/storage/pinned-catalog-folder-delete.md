@@ -98,7 +98,7 @@ common writer quarantine for each exact target.
 ## Map folders
 
 The existing `file.delete` request handles exactly one map folder using
-`target.root="canonical-files/binari/cinematics/maps"`, `target.path=<mapId>`,
+`target.root="canonical-files/binari/maps"`, `target.path=<mapId>`,
 `target.kind="directory"`, and `expected:{revision,officialRequestId}` from the
 latest published map row selected by the user. The map identifier and latest
 publisher are distinct after the first edit. No source background is deleted.

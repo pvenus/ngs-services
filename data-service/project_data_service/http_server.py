@@ -818,7 +818,8 @@ def serve(storage_root: Path, host: str, port: int):
                      (('binari','cinematics'),'.scene-tx.json'),
                                           (('binari','background-layer'),None),
                      (('binari','cinematics','assembly-props'),None),
-                     *[(('binari','cinematics',group),'.catalog-txn.json') for group in ('maps','assemblies')],
+                     (('binari','maps'),'.catalog-txn.json'),
+                     (('binari','cinematics','assemblies'),'.catalog-txn.json'),
                      (('binari','props'),'.catalog-txn.json'),
                      *[(('binari',group),'.catalog-txn.json') for group in ('bgm','effect','tts')],
                      (('binari','ui-assets'),'.catalog-txn.json'),*[(('binari','ui',group),'.catalog-txn.json') for group in ('assets','titles')]]

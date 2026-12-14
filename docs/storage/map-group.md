@@ -1,7 +1,7 @@
 # Map group publication
 
 Filex stores each new revision under
-`canonical-files/binari/cinematics/maps/<mapId>/`. The existing
+`canonical-files/binari/maps/<mapId>/`. The existing
 `<revision>.json` name now holds the immutable commit manifest. Its exact
 fields are `schemaVersion: "ngs.map-group.v1"`, `projectId`, `mapId`,
 `revision`, `updatedAt`, `officialRequestId`, `title`, `regions`, and
@@ -64,3 +64,26 @@ release; `scale` still controls on-map display size independently. A missing
 selection continues to use the original placement assets. Saving a new or
 changed selection checks the required visibility lanes and original bytes
 against that release.
+
+## Project-level root cutover
+
+Active destinations are `maps/<mapId>/<revision>.json` and
+`maps/<mapId>/map-start/<revision>.<part>.json`. Official map IDs and
+revisions do not change. Layer-workspace publications created after cutover use
+`ngs.map-layout-group.v1` with a commit marker and SHA-256-bound layout part.
+Already published merged graphs remain readable.
+
+The older project-wide map-start editor has no official map publication ID
+and is not the same data as any published map. The adapter assigns its fixed
+system ID `start-map-workspace`. Placement, portals, presentation and their
+image snapshots move to that map's `map-start/`; unrelated ritual and spatial
+puzzle files remain in place. The request target for the three map settings
+is `canonical-files/binari/maps/start-map-workspace/map-start`; prior receipt
+refs remain historical. Authentication and existing map HTTP routes are unchanged.
+
+Prepare with `filex-writer/migrate_map_storage.py <old-cinematics-root> <fresh-staging-dir>`.
+Dry-run is the default. With writers and sync sender paused, pass `--apply` to
+copy, hash-check and stage a new tree without mutating the originals, then
+mount it as the project-level `maps` scope. Resume only on verified writer and
+reader/sync releases. Preserve the old source until the new root and workspace
+are validated; never leave two active writer paths.

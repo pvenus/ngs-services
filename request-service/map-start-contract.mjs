@@ -1,6 +1,6 @@
 // One project start map list and one point on one member.
-export const mapStartRoot='canonical-files/binari/cinematics/map-start';
-export const mapStartRef='binari/cinematics/map-start/placement.json';
+export const mapStartRoot='canonical-files/binari/maps/start-map-workspace/map-start';
+export const mapStartRef='binari/maps/start-map-workspace/map-start/placement.json';
 export const mapStartPath='/api/map-start';
 export const mapStartSchema='ngs.map-start-placement';
 export const mapStartTarget='placement';
@@ -19,7 +19,7 @@ export function validMapStartContent(v){
 }
 
 export const mapPortalTarget='portals';
-export const mapPortalRef='binari/cinematics/map-start/portals.json';
+export const mapPortalRef='binari/maps/start-map-workspace/map-start/portals.json';
 export const mapPortalSchema='ngs.map-point-portals';
 export const mapPortalLimit=96;
 export const mapPortalPoint=v=>keys(v,['x','y'])&&coord(v.x)&&coord(v.y);
@@ -43,7 +43,7 @@ export function mapPortalsMatchStart(content,startMap){
 }
 
 export const mapPresentationTarget='map-presentation';
-export const mapPresentationRef='binari/cinematics/map-start/map-presentation.json';
+export const mapPresentationRef='binari/maps/start-map-workspace/map-start/map-presentation.json';
 export const mapPresentationSchema='ngs.map-presentation';
 export function validMapPresentation(v){
  if(!keys(v,['mode','maps'])||!['2d','3d'].includes(v.mode)||!Array.isArray(v.maps)||v.maps.length>24)return false;

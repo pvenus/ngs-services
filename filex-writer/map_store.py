@@ -6,13 +6,14 @@ from assembly_contract import pin as prop_pin,image_scale
 from media_store import cinematic_item_get_catalog as get_catalog,cinematic_item_latest_only as latest_only,cinematic_item_updating as updating
 
 MAP_ROUTE='/v1/workflow/maps'
-MAP_DELETE_ROOT='canonical-files/binari/cinematics/maps'
+MAP_DELETE_ROOT='canonical-files/binari/maps'
 TASK=re.compile(r'workflow\.task\.[a-f0-9]{64}\Z')
 REVISION=re.compile(r'[1-9][0-9]{0,15}\.json\Z')
 OID=re.compile(r'request\.official\.[a-f0-9]{64}\Z')
 HASH=re.compile(r'[a-f0-9]{64}\Z')
 MAP_SCHEMA='ngs.map-metadata.v1'
 GROUP_SCHEMA='ngs.map-group.v1'
+LAYOUT_SCHEMA='ngs.map-layout-group.v1'
 METADATA={'schemaVersion','projectId','mapId','revision','updatedAt','officialRequestId'}
 PARTS={'start':'startRegionId','portals':'connections','collisions':'colliders'}
 KEY=re.compile(r'[a-z][a-z0-9-]{0,31}\Z')
@@ -22,11 +23,11 @@ def need(ok):
     if not ok:raise ValueError('map storage packet invalid')
 def map_base(store,mid):
     need(match(mid,OID))
-    root=store.root/'maps'; target=root/mid
+    root=store.layout_path('maps'); target=root/mid
     need(not root.is_symlink() and not target.is_symlink())
     return target
 def deletion_marker(store,mid):
-    root=store.root/'.map-deleted'
+    root=(store.layout_path('maps')/'.map-deleted' if hasattr(store,'maps_root') else store.root/'.map-deleted')
     marker=root/(mid+'.json')
     need(not root.is_symlink() and not marker.is_symlink())
     return marker
@@ -87,7 +88,9 @@ def encode(value):
     return (json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':'))+'\n').encode()
 
 def part_path(base,n,part):
-    path=base/f'{n}.{part}.json'
+    folder=base/'map-start'
+    need(not folder.is_symlink())
+    path=folder/f'{n}.{part}.json'
     need(not path.is_symlink())
     return path
 
@@ -212,14 +215,27 @@ def write_layout(store,p,base,expected):
             _,source=_placement_published(store,bid)
             if not head or head.get('source')!=source or head.get('revision')!=pin['placementRevision'] or head.get('officialRequestId')!=pin['placementOfficialRequestId']:
                 raise Conflict('MAP_LAYOUT_PLACEMENT_STALE')
-        with updating(store,'maps',p['mapId']):store.write(target,encode(p))
+        with updating(store,'maps',p['mapId']):
+            store_layout(store,base,p)
         return read_revision(store,base,1)
+
+def store_layout(store,base,state):
+    raw=encode(state['graph'])
+    store.write(part_path(base,state['revision'],'layout'),raw)
+    manifest={k:state[k] for k in METADATA}
+    manifest.update(schemaVersion=LAYOUT_SCHEMA,layoutSha256=sha256(raw).hexdigest())
+    store.write(base/f"{state['revision']}.json",encode(manifest))
 
 def read_revision(store,base,n):
     p=base/(str(n)+'.json')
     need(not p.is_symlink())
     state=json.loads(store._read(p,65536))
     need(type(state)is dict and state.get('revision')==n and state.get('mapId')==base.name)
+    if state.get('schemaVersion')==LAYOUT_SCHEMA:
+        need(set(state)==METADATA|{'layoutSha256'})
+        raw=store._read(part_path(base,n,'layout'),65536)
+        need(sha256(raw).hexdigest()==state.pop('layoutSha256'))
+        state.update(schemaVersion=MAP_SCHEMA,graph=json.loads(raw))
     if state.get('schemaVersion')==GROUP_SCHEMA:state=read_group(store,base,n,state)
     if type(state.get('graph')) is dict and 'layers' in state['graph']:
         validate_layout(state['graph']);return state

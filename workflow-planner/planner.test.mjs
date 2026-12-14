@@ -206,7 +206,7 @@ test('3D map creation plans one deterministic publication task',t=>{
  const id='workflow.task.'+sha(canonical([row.officialRequestId,'map_metadata']));
  assert.deepEqual(tasks(s).map(x=>[x.task_key,x.task_id,x.depends_on_task_id,x.worker_type]),[['map_metadata',id,null,'document']]);
  s.close();s=f.open();assert.equal(s.stage(row),false);
- const ref='binari/cinematics/maps/'+row.officialRequestId+'/1.json';
+ const ref='binari/maps/'+row.officialRequestId+'/1.json';
  s.db.prepare("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE task_id=?").run(ref,id);
  assert.equal(s.terminalReady()[0].publication.resultRef,ref);
 });

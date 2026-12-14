@@ -24,7 +24,7 @@ from test_prop_package_http import make,artifact_store
 
 class MapWorkflowFixture(UnifiedFixture):
     def test_map_roundtrip_via_real_pds_and_scoped_writer(self):
-        store=CinematicProjectStore(self.data/'cinematics')
+        store=CinematicProjectStore(self.data/'cinematics');store.maps_root=self.data/'maps'
         regions=[]
         for i in range(1,6):
             raw=png(i,1536,1024)
@@ -87,8 +87,8 @@ s.close();"""
         call('',{'claim':claim,'graph':mutated},403)
         call('',{'claim':claim,'graph':{**posted,'startPoint':{'x':1,'y':1}}},403)
         result=call('',{'claim':claim,'graph':posted})
-        self.assertEqual(result,{'ok':True,'resultRef':f'binari/cinematics/maps/{oid}/1.json'})
-        f=self.data/'cinematics'/'maps'/oid/'1.json'
+        self.assertEqual(result,{'ok':True,'resultRef':f'binari/maps/{oid}/1.json'})
+        f=self.data/'maps'/oid/'1.json'
         manifest=json.loads(f.read_text())
         self.assertEqual(manifest['schemaVersion'],'ngs.map-group.v1')
         self.assertEqual(set(manifest),{'schemaVersion','projectId','mapId','revision','updatedAt','officialRequestId','title','regions','parts'})
@@ -120,7 +120,7 @@ s.close();"""
         call('',{'claim':update_claim,'graph':posted},403)
         call('',{'claim':update_claim,'graph':{**changed,'colliders':[box,box]}},403)
         update_result=call('',{'claim':update_claim,'graph':changed})
-        self.assertEqual(update_result,{'ok':True,'resultRef':f'binari/cinematics/maps/{oid}/2.json'})
+        self.assertEqual(update_result,{'ok':True,'resultRef':f'binari/maps/{oid}/2.json'})
         self.assertEqual(f.read_bytes(),original)
         self.assertEqual(get_catalog(store,'maps')['entries'][oid],{'revision':2,'sha256':sha(f.with_name('2.json').read_bytes())})
         self.assertEqual(map_revision(store,{'mapId':oid,'revision':2})['graph'],changed)
@@ -165,8 +165,8 @@ s.close();"""
         call('',{'claim':claim_at(c),'graph':{**posted,**start,'startPoint':{'x':4,'y':4},'colliders':[]}},403)
         valid={**posted,**start,'colliders':[]}
         expected_split=call('',{'claim':claim_at(c),'graph':valid})
-        self.assertEqual(expected_split,{'ok':True,'resultRef':f'binari/cinematics/maps/{split_id}/1.json'})
-        v2start=self.data/'cinematics'/'maps'/split_id/'1.start.json'
+        self.assertEqual(expected_split,{'ok':True,'resultRef':f'binari/maps/{split_id}/1.json'})
+        v2start=self.data/'maps'/split_id/'map-start'/'1.start.json'
         self.assertEqual(v2start.read_bytes(),encode(start))
         with sqlite3.connect(db) as conn:
             conn.execute("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE task_id=?",
@@ -245,7 +245,7 @@ s.close();"""
         none_id,empty_claim=init_decor('0','none')
         call('',{'claim':empty_claim,'graph':valid},403)
         call('',{'claim':empty_claim,'graph':{**valid,'decorations':[]}})
-        self.assertEqual(json.loads((store.root/'maps'/none_id/'1.decorations.json').read_text()),{'decorations':[]})
+        self.assertEqual(json.loads((store.maps_root/none_id/'map-start'/'1.decorations.json').read_text()),{'decorations':[]})
         decor_id,decor_claim=init_decor('1','suggest')
         self.assertEqual(call('/read',{'claim':decor_claim})['backgrounds'],call('/read',{'claim':empty_claim})['backgrounds'])
         decoration={'id':'lantern','regionId':'zone-2','prop':prop,'anchor':{'x':200,'y':800},'scale':100,'visibility':'pixel'}
@@ -256,8 +256,8 @@ s.close();"""
             conn.execute("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE task_id=?",
                 (result3['resultRef'],decor_claim['taskId']))
         self.assertEqual(call('/result',{'officialRequestId':decor_id}),result3)
-        base_dir=store.root/'maps'/decor_id
-        side=base_dir/'1.decorations.json'
+        base_dir=store.maps_root/decor_id
+        side=base_dir/'map-start'/'1.decorations.json'
         self.assertEqual(sha(side.read_bytes()),json.loads((base_dir/'1.json').read_text())['parts']['decorations'])
         self.assertEqual(map_revision(store,{'mapId':decor_id,'revision':1})['graph'],final_graph)
 
@@ -305,7 +305,7 @@ s.close();"""
         edit=stage('request.official.'+'7'*64,command,'file.update')
         call(packet={'claim':edit,'content':posted},status=403,prefix=UPDATE)
         new_output=call(packet={'claim':edit},prefix=UPDATE)
-        self.assertEqual(new_output,{'ok':True,'resultRef':f'binari/cinematics/maps/{survivor}/2.json'})
+        self.assertEqual(new_output,{'ok':True,'resultRef':f'binari/maps/{survivor}/2.json'})
         self.assertEqual(call(packet={'claim':edit},prefix=UPDATE),new_output)
         self.assertEqual(map_revision(store,{'mapId':survivor,'revision':2})['graph'],patch)
         with sqlite3.connect(db) as conn:
@@ -338,6 +338,6 @@ s.close();"""
         self.assertTrue(f.parent.with_name(survivor).joinpath('1.json').exists())
         quarantined=f.parent.parent/'.storage-quarantine'/proof['recoveryId']/'target'
         self.assertEqual((quarantined/'1.json').read_bytes(),original)
-        self.assertEqual(json.loads((quarantined/'2.collisions.json').read_text())['colliders'],changed['colliders'])
+        self.assertEqual(json.loads((quarantined/'map-start'/'2.collisions.json').read_text())['colliders'],changed['colliders'])
         with self.assertRaises(Conflict):map_revision(store,state,True)
         with self.assertRaises(Conflict):map_revision(store,{**state,'graph':changed,'revision':3},True)

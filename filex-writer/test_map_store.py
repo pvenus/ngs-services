@@ -28,13 +28,13 @@ class MapGroupStoreTest(TestCase):
         self.assertEqual(map_revision(self.store,first),first)
         next=self.state(2)
         self.assertEqual(map_revision(self.store,next,True),next)
-        self.assertEqual((self.base/'2.collisions.json').read_bytes(),b'{}\n')
-        files={f.name:f.read_bytes() for f in self.base.iterdir()}
+        self.assertEqual((self.base/'map-start'/'2.collisions.json').read_bytes(),b'{}\n')
+        files={f.name:f.read_bytes() for f in self.base.rglob('*.json')}
         self.assertEqual(map_revision(self.store,{**next,'updatedAt':99},True),next)
-        self.assertEqual({f.name:f.read_bytes() for f in self.base.iterdir()},files)
-        (self.base/'2.start.json').write_bytes(b'{"startRegionId": "yard"}\n')
+        self.assertEqual({f.name:f.read_bytes() for f in self.base.rglob('*.json')},files)
+        (self.base/'map-start'/'2.start.json').write_bytes(b'{"startRegionId": "yard"}\n')
         with self.assertRaises(ValueError):map_revision(self.store,next)
-        (self.base/'2.start.json').unlink()
+        (self.base/'map-start'/'2.start.json').unlink()
         with self.assertRaises(ValueError):map_revision(self.store,next)
 
     def test_orphaned_parts_are_invisible_and_later_write_can_replace_them(self):
@@ -45,14 +45,14 @@ class MapGroupStoreTest(TestCase):
             write(path,raw)
         with patch.object(self.store,'write',side_effect=interrupt):
             with self.assertRaises(OSError):map_revision(self.store,first,True)
-        self.assertTrue((self.base/'1.start.json').exists())
+        self.assertTrue((self.base/'map-start'/'1.start.json').exists())
         self.assertFalse((self.base/'1.json').exists())
         with self.assertRaises(FileNotFoundError):map_revision(self.store,first)
         with self.assertRaises(Conflict):map_revision(self.store,self.state(2),True)
         replacement=self.state(1,graph={**self.graph,'regions':[{'id':'gate'}],'startRegionId':'gate','colliders':[]})
         self.assertEqual(map_revision(self.store,replacement,True),replacement)
-        self.assertEqual((self.base/'1.start.json').read_bytes(),b'{"startRegionId":"gate"}\n')
-        self.assertEqual((self.base/'1.collisions.json').read_bytes(),b'{"colliders":[]}\n')
+        self.assertEqual((self.base/'map-start'/'1.start.json').read_bytes(),b'{"startRegionId":"gate"}\n')
+        self.assertEqual((self.base/'map-start'/'1.collisions.json').read_bytes(),b'{"colliders":[]}\n')
 
     def test_same_revision_race_commits_exactly_one_group(self):
         states=[self.state(1,graph={**self.graph,'title':str(i)}) for i in range(2)]

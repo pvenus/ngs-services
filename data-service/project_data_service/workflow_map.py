@@ -150,7 +150,7 @@ def graph_matches(basis,value,prior):
     (layout_valid if basis['schemaVersion']=='ngs.map-generate' else graph_valid)(value)
     need(basis['graph']==value)
 def identity(oid,p):return p.get('mapId',oid),p.get('expectedRevision',0)+1
-def ref(mid,rev):return f'binari/cinematics/maps/{mid}/{rev}.json'
+def ref(mid,rev):return f'binari/maps/{mid}/{rev}.json'
 
 def changed_decoration_pins(previous,current):
     def binding(row):return {k:row[k] for k in ('prop','visibility','imageScalePercent') if k in row}

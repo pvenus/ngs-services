@@ -5,7 +5,7 @@ export const mapSchemas=['ngs.map-generate','ngs.map-update.v1'];
 export const mapGenerateStages=['map_start','map_portals','map_collisions'];
 export const mapDecorationStage='map_decorations';
 export const mapStagesFor=()=>[mapStage];
-export const mapStage='map_metadata',mapRoot='cinematics/maps';
+export const mapStage='map_metadata',mapRoot='maps';
 export const mapPds='/v1/maps/ownership/workflow-map',mapCapability='workflow.map-metadata.v1';
 export const officialId=v=>typeof v==='string'&&/^request\.official\.[a-f0-9]{64}$/.test(v);
 export const backgroundId=v=>typeof v==='string'&&/^background\.[a-f0-9]{64}$/.test(v);

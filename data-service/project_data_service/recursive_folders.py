@@ -289,7 +289,7 @@ _PROP_ITEM=re.compile(r'prop\.assembly\.[a-f0-9]{64}')
 _LAYER_ITEM=re.compile(r'background\.layers\.[a-f0-9]{64}')
 _OFFICIAL_ITEM=re.compile(r'request\.official\.[a-f0-9]{64}')
 _ITEM=re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}')
-_OPTIONAL_CATALOGS={('scenes',),('stories',),('character-plans',),('prop-documents',),('motion-presets',),('cinematics',),('ui-assets',),('ui','assets'),('ui','titles'),('props',),('bgm',),('effect',),('tts',),_BACKGROUND,(_LAYERS,),*((_CINEMATIC,group) for group in _CINEMATIC_ITEMS)}
+_OPTIONAL_CATALOGS={('maps',),('scenes',),('stories',),('character-plans',),('prop-documents',),('motion-presets',),('cinematics',),('ui-assets',),('ui','assets'),('ui','titles'),('props',),('bgm',),('effect',),('tts',),_BACKGROUND,(_LAYERS,),*((_CINEMATIC,group) for group in _CINEMATIC_ITEMS)}
 
 def _valid_folder(scope):
     if len(scope)<=1:return True
@@ -299,6 +299,8 @@ def _valid_folder(scope):
         return scope[2]=='meta' or ({_ASSEMBLY_PROPS:_PROP_ITEM}.get(scope[1],_OFFICIAL_ITEM)).fullmatch(scope[2]) is not None
     if scope[0]=='scenes':return len(scope)==2 and SHA.fullmatch(scope[1]) is not None
     if scope[0]==_LAYERS:return len(scope)==2 and (scope[1]=='meta' or _LAYER_ITEM.fullmatch(scope[1]) is not None)
+    if scope[0]=='maps':
+        return len(scope)==2 and (scope[1] in ('meta','start-map-workspace') or _OFFICIAL_ITEM.fullmatch(scope[1]) is not None)
     if len(scope)==2:
         return (scope[0]=='stories' or scope[0] in ('character-plans','prop-documents') and _OFFICIAL_ITEM.fullmatch(scope[1]) is not None or scope[0] in (*_SCOPED_CATALOGS,'props') and _ITEM.fullmatch(scope[1]) is not None or
                 scope[0]==_CINEMATIC and scope[1] in _CINEMATIC_GROUPS or
@@ -488,6 +490,15 @@ def sync_folders(folders,scope,*,motion_preset_scopes=False,catalog_scopes=False
             if catalog_scopes and (name in (_CINEMATIC,'ui') or catalog_scopes in (2,3) and name=='props'):
                 names.extend(_discover_new_catalogs(folders,root,project,paths,name,before.st_dev,
                                                     asset_scopes=catalog_scopes in (2,3),cinematic_item_scopes=catalog_scopes==3,actor_scopes=actor_scopes,background_layer_scopes=background_layer_scopes,prop_assembly_scopes=prop_assembly_scopes,map_start_scopes=map_start_scopes))
+            if name=='maps' and catalog_scopes==3:
+                path=paths+('maps',)
+                check=_checkpoint(folders,root,path)
+                with _under(project,('maps',)) as domain:
+                    ids=_cinematic_item_ids(domain,'maps')
+                    if ids is not None:names.extend('maps/'+item for item in (*ids,'meta'))
+                    if _child_dirs(domain,before.st_dev,('start-map-workspace',)):
+                        names.append('maps/start-map-workspace')
+                if check!=_checkpoint(folders,root,path):_bad()
             if name=='scenes' and catalog_scopes:
                 cinema_path=paths+('cinematics',)
                 check=_checkpoint(folders,root,cinema_path)
