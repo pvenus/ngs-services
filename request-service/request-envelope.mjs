@@ -39,6 +39,10 @@ import {cinematicType,cinematicSchema,validateCinematic,cinematicSequenceType,ci
 const fields=['sourceId','requestType','idempotencyKey','payload'];
 export const retiredNpcPlanningTypes=Object.freeze(['npc.workflow','npc.planning.add','npc.planning.update']);
 export const retiredNpcPlanningReason='NPC_PLANNING_WORKFLOW_RETIRED';
+export const retiredStandaloneBackgroundTypes=Object.freeze([
+ 'background.vision.workflow','background.pixel.workflow','background.animation.workflow','background.animation.upscale',
+]);
+export const retiredStandaloneBackgroundReason='NGS_STANDALONE_BACKGROUND_RETIRED';
 const workflowFamilies=new Map([
  [adaptiveLayerType,{schemas:[adaptiveLayerSchema],validate:p=>canonical(validateAdaptiveRequest(p))}],
  ...layerTypes.map(type=>[type,{schemas:[layerSchemas[type]],validate:(p,project)=>canonical(validateLayer(type,p,project))}]),
@@ -116,6 +120,7 @@ function validateSubmit(value,sourceId,allowedType){
 export const validateOfficialSubmit=value=>{
  if(value?.requestType==='npc.portrait.add')throw Error('NPC_DESIGN_REFERENCE_REQUIRED');
  if(retiredNpcPlanningTypes.includes(value?.requestType))throw Error(retiredNpcPlanningReason);
+ if(retiredStandaloneBackgroundTypes.includes(value?.requestType))throw Error(retiredStandaloneBackgroundReason);
  if(value?.requestType==='motion-preset.convert-2d')throw Error('NGS_MOTION_PRESET_CONVERT_2D_RETIRED');
  if(value?.requestType===directionRepairType)throw Error('NGS_NPC_PORTRAIT_DIRECTION_REPAIR_RETIRED');
  if(value?.requestType===eightType&&value.payload?.schemaVersion!==sixRawSchema)throw Error('NGS_NPC_PORTRAIT_SIX_WAY_REQUIRED');
@@ -127,6 +132,7 @@ export const validatePlannerLayerSubmit=value=>validateSubmit(value,'local',type
 export const validateVerifiedSpaceSubmit=value=>{
  if(value?.requestType==='npc.portrait.add')throw Error('NPC_DESIGN_REFERENCE_REQUIRED');
  if(retiredNpcPlanningTypes.includes(value?.requestType))throw Error(retiredNpcPlanningReason);
+ if(retiredStandaloneBackgroundTypes.includes(value?.requestType))throw Error(retiredStandaloneBackgroundReason);
  if(value?.requestType==='motion-preset.convert-2d')throw Error('NGS_MOTION_PRESET_CONVERT_2D_RETIRED');
  const p=value?.payload,type=value?.requestType;
  if(type===directionRepairType)throw Error('NGS_NPC_PORTRAIT_DIRECTION_REPAIR_RETIRED');

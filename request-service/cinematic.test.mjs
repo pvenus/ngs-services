@@ -145,3 +145,15 @@ test('standalone background is not a new request in Local or verified Space',asy
  assert.throws(()=>validateVerifiedSpaceSubmit({sourceId:'space',requestType:type,idempotencyKey:'retired-background',payload:{schemaVersion:schema,projectId:'binari'}}),/REQUEST_SUBMIT_INVALID/);
  assert.ok(workflowScopeSql.includes(type),'historical rows remain queryable');
 });
+
+test('legacy standalone derivatives reject new Local and Space requests while keeping history',async()=>{
+ const {retiredStandaloneBackgroundTypes,retiredStandaloneBackgroundReason,validateOfficialSubmit,validateVerifiedSpaceSubmit,workflowScopeSql}=await import('./request-envelope.mjs');
+ assert.equal(retiredStandaloneBackgroundTypes.length,4);
+ for(const type of retiredStandaloneBackgroundTypes){
+  for(const [sourceId,submit] of [['local',validateOfficialSubmit],['space',validateVerifiedSpaceSubmit]]){
+   assert.throws(()=>submit({sourceId,requestType:type,idempotencyKey:'retired-background',payload:{}}),{message:retiredStandaloneBackgroundReason});
+  }
+  assert.ok(workflowScopeSql.includes(type));
+ }
+ assert.ok(!retiredStandaloneBackgroundTypes.some(type=>type.startsWith('background.layer.')));
+});

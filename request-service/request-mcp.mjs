@@ -1,4 +1,4 @@
-import {retiredNpcPlanningTypes,retiredNpcPlanningReason} from './request-envelope.mjs';
+import {retiredNpcPlanningTypes,retiredNpcPlanningReason,retiredStandaloneBackgroundTypes,retiredStandaloneBackgroundReason} from './request-envelope.mjs';
 import {designType,designPayloadSchema} from './npc-design-contract.mjs';
 import {puzzleRecipeTarget} from './puzzle-production-contract.mjs';
 import {ritualAssemblyTarget,ritualAssemblyType} from './ritual-assembly-contract.mjs';
@@ -43,7 +43,7 @@ const version='2025-06-18';
 const maxBody=96*1024,maxAttachmentBody=maxFbxBytes*4/3+8192;
 const known={
  [cinematicInvalid]:400,[cinematicUnavailable]:503,[cinematicSourceMissing]:404,[cinematicLegacyRetired]:422,[cinematicPlaybackStale]:409,
- [retiredNpcPlanningReason]:410,NGS_NPC_PORTRAIT_DIRECTION_REPAIR_RETIRED:410,NPC_DESIGN_REFERENCE_REQUIRED:410,NGS_NPC_DESIGN_INVALID:400,[propGenerateInvalid]:400,[propGenerateUnavailable]:503,[propGenerateMotionUnavailable]:503,[propMutationUnavailable]:503,[propRegenerateRetired]:422,
+ [retiredNpcPlanningReason]:410,[retiredStandaloneBackgroundReason]:410,NGS_NPC_PORTRAIT_DIRECTION_REPAIR_RETIRED:410,NPC_DESIGN_REFERENCE_REQUIRED:410,NGS_NPC_DESIGN_INVALID:400,[propGenerateInvalid]:400,[propGenerateUnavailable]:503,[propGenerateMotionUnavailable]:503,[propMutationUnavailable]:503,[propRegenerateRetired]:422,
  NGS_FILE_UPDATE_PAYLOAD_INVALID:400,NGS_FILE_DELETE_PAYLOAD_INVALID:400,NGS_FILE_DELETE_UNAVAILABLE:503,NGS_MAP_PAYLOAD_INVALID:400,NGS_ASSEMBLY_PAYLOAD_INVALID:400,NGS_ACTOR_PAYLOAD_INVALID:400,NGS_STORY_PAYLOAD_INVALID:400,NGS_TITLE_PAYLOAD_INVALID:400,
  [propImageInvalid]:400,[propImageUnavailable]:503,
  [layerInvalid]:400,[layerUnavailable]:503,[layerChildUnauthorized]:409,
@@ -485,7 +485,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
   if(await sequenceReady())submit=addPropFamily(submit,cinematicSequenceType,cinematicSequencePayloadSchema);
   if(await playbackReady())submit=addPropFamily(submit,cinematicPlaybackType,cinematicPlaybackRequestPayloadSchema);
   if(typeof cinematicOperationReadiness==='function'){
-   const results=await Promise.all(extraCinematicTypes.filter(type=>type!==backgroundPixelType&&(cinematicEnabled===true||uiAssetTypes.includes(type))).map(async type=>[type,await cinematicOperationReadiness(type)===true]));
+   const results=await Promise.all(extraCinematicTypes.filter(type=>!retiredStandaloneBackgroundTypes.includes(type)&&(cinematicEnabled===true||uiAssetTypes.includes(type))).map(async type=>[type,await cinematicOperationReadiness(type)===true]));
    for(const [type,ready] of results)if(ready)submit=addPropFamily(submit,type,currentBackgroundRequestSchema(type));
   }
   if(await packageReady()){
@@ -517,6 +517,7 @@ export async function requestMcp(req,res,inbox,{readSpaceRequest,propImageEnable
   if((site||params.name===submitTool)&&args?.requestType===npcI2vType&&await npcI2vReadiness?.()!==true)throw Error('NGS_NPC_I2V_UNAVAILABLE');
   if((site||params.name===submitTool)&&(args?.requestType===ttsVoiceType&&!await voiceReady()||args?.requestType===ttsDialogueType&&!await dialogueReady()))throw Error('NGS_AUDIO_TTS_UNAVAILABLE');
   if((site||params.name===submitTool)&&retiredNpcPlanningTypes.includes(args?.requestType))throw Error(retiredNpcPlanningReason);
+  if((site||params.name===submitTool)&&retiredStandaloneBackgroundTypes.includes(args?.requestType))throw Error(retiredStandaloneBackgroundReason);
   if((site||params.name===submitTool)&&args?.requestType===propRegenerateType)throw Error(propRegenerateRetired);
   if(npcScaleTypes.includes(args?.requestType))throw Error('NGS_NPC_ANIMATION_SCALE_RETIRED');
   if(!site&&params.name===submitTool&&args?.requestType===eightType&&args.payload?.schemaVersion!==sixRawSchema)
