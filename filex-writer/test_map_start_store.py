@@ -128,10 +128,16 @@ class StartMapTests(unittest.TestCase):
                 'resources':{k:{'on':asset if k==role else None,'off':None} for k in roles}} for role in roles]}
 
 
+    def saved_recipe_fixture(self,content):
+        catalog={'schemaVersion':'ngs.puzzle-production-catalog','projectId':'binari',
+                 'revision':1,'officialRequestId':oid('7'),'content':content}
+        dump(self.store,'map-start/puzzle-recipes.json',catalog)
+        return catalog
+
     def ritual_fixture(self):
         start=StartMapTests.save(self)
         catalog_content=StartMapTests.recipe_fixture(self)
-        catalog=call(self.store,'metadata-update',{'target':'puzzle-recipes','expected':{'revision':0,'officialRequestId':None},'officialRequestId':oid('7'),'content':catalog_content})
+        catalog=StartMapTests.saved_recipe_fixture(self,catalog_content)
         published_by_role={r['design']['id'].removeprefix('binari.resonance-'):r for r in catalog_content['recipes']}
         portal=call(self.store,'metadata-update',{'target':'portals','expected':{'revision':0,'officialRequestId':None},
                     'officialRequestId':oid('8'),'content':{'startMap':{k:start[k] for k in ('revision','officialRequestId')},'portals':[]}})
@@ -216,6 +222,14 @@ class StartMapTests(unittest.TestCase):
             call(self.store,'metadata-update',following)
         self.assertEqual(load(self.store,PORTALS),state)
 
+    def test_production_catalog_still_reads_but_cannot_be_rewritten(self):
+        content=StartMapTests.recipe_fixture(self)
+        catalog=StartMapTests.saved_recipe_fixture(self,content)
+        with self.assertRaisesRegex(ValueError,'PUZZLE_PRODUCTION_RETIRED'):
+            call(self.store,'metadata-update',{'target':'puzzle-recipes','expected':{'revision':1,'officialRequestId':oid('7')},
+                 'officialRequestId':oid('6'),'content':content})
+        self.assertEqual(call(self.store,'revision',{'target':'puzzle-recipes','revision':1}),catalog)
+
 class MapStartWorkflow(UnifiedFixture):
     def test_real_official_inbox_planner_worker_pds_and_canonical_readback(self):
         self.run_chain(False)
@@ -226,13 +240,10 @@ class MapStartWorkflow(UnifiedFixture):
     def test_ritual_assembly_uses_the_same_official_save_pipeline(self):
         self.run_chain(False,ritual=True)
 
-    def test_production_catalog_uses_the_same_official_pipeline_without_a_map(self):
-        self.run_chain(False,recipes=True)
-
     def test_spatial_puzzles_use_the_same_official_pipeline_and_independent_metadata(self):
         self.run_chain(False,spatial=True)
 
-    def run_chain(self,portals,ritual=False,recipes=False,spatial=False):
+    def run_chain(self,portals,ritual=False,spatial=False):
         StartMapTests.seed(self, CinematicProjectStore(self.data/'cinematics'))
         repo = Path(__file__).resolve().parents[1]
         worker = Path(os.environ.get('MAP_START_TEST_WORKERS', repo.parent/'workers'))
@@ -262,8 +273,7 @@ class MapStartWorkflow(UnifiedFixture):
             from media_store import cinematic_item_migrate
             from map_store import updating,map_base
             catalog=StartMapTests.recipe_fixture(self)
-            call(self.store,'metadata-update',{'target':'puzzle-recipes','expected':payload['expected'],
-                 'officialRequestId':oid('7'),'content':catalog})
+            StartMapTests.saved_recipe_fixture(self,catalog)
             cinematic_item_migrate(self.store,'maps')
             for mid,mode in ((oid('9'),'3d'),(oid('8'),'2d')):
                 with updating(self.store,'maps',mid):
@@ -284,9 +294,6 @@ class MapStartWorkflow(UnifiedFixture):
             forged['pieces'][0]['recipeId']='missing-recipe'
             with self.assertRaisesRegex(Conflict,'SPATIAL_PUZZLE_RECIPE_CHANGED'):
                 call(self.store,'metadata-update',{'target':payload['target']['path'],'expected':payload['expected'],'officialRequestId':oid('6'),'content':forged})
-        if recipes:
-            payload['target']['path']='puzzle-recipes'
-            payload['content']=StartMapTests.recipe_fixture(self)
         if ritual:
             payload['target']['path']='ritual-assembly'
             payload['content']=StartMapTests.ritual_fixture(self)

@@ -1589,22 +1589,8 @@ def puzzle_recipe_call(store,op,packet):
             if not head or head['revision']!=packet['revision']:
                 raise FileNotFoundError('PUZZLE_RECIPE_REVISION_NOT_FOUND')
             return head
-        map_start_need(op=='metadata-update' and exact(packet,('target','expected','officialRequestId','content'))
-                       and map_start_valid_expected(packet['expected']) and oid(packet['officialRequestId'])
-                       and _puzzle_catalogue(packet['content']))
-        expected,official,content=packet['expected'],packet['officialRequestId'],packet['content']
-        revision=expected['revision']+1
-        if head and head['officialRequestId']==official:
-            if head['revision']==revision and head['content']==content:
-                return head
-            raise Conflict('FILE_UPDATE_REVISION_CONFLICT')
-        current={k:head[k] for k in ('revision','officialRequestId')} if head else {'revision':0,'officialRequestId':None}
-        if current!=expected:
-            raise Conflict('FILE_UPDATE_REVISION_CONFLICT')
-        state={'schemaVersion':_puzzle_SCHEMA,'projectId':'binari','revision':revision,'officialRequestId':official,'content':content}
-        map_start_need(len(wire(state))<=64*1024)
-        dump(store,path,state)
-        return state
+        raise ValueError('PUZZLE_PRODUCTION_RETIRED')
+
 
 def ritual_assembly_call(store, op, packet):
     path = 'map-start/'+_ritual_TARGET+'.json'

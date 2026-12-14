@@ -324,7 +324,6 @@ MAP_START_ROOT='canonical-files/binari/cinematics/map-start'
 
 # Typed puzzle assembly format. Keep in the existing reviewed deploy module closure.
 
-_puzzle_TARGET = 'puzzle-recipes'
 _puzzle_SCHEMA = 'ngs.puzzle-production-catalog'
 _puzzle_DESIGN = {'id':'binari.resonance-prologue','revision':1}
 _puzzle_ROLES = ('bell','candle','relay','blocker','goal')
@@ -610,7 +609,6 @@ def _ritual__valid(v, start, portals):
             dependencies[src['puzzle']].add(e['targetPuzzle'])
     return _ritual_acyclic(dependencies) and _puzzle_graphics_match(v)
 
-RECIPE_TARGET,RECIPE_SCHEMA,valid_recipes=_puzzle_TARGET,_puzzle_SCHEMA,_puzzle_catalogue
 RITUAL_TARGET,RITUAL_SCHEMA,valid_ritual=_ritual_TARGET,_ritual_SCHEMA,_ritual_valid
 
 def valid_map_portals(value):
@@ -683,16 +681,13 @@ def valid_spatial_puzzles(v,path):
     return True
 
 class MapStartMetadata:
-    def accepts_id(self,path): return path in ('placement','portals',RITUAL_TARGET,RECIPE_TARGET,MAP_PRESENTATION_TARGET) or spatial_puzzle_target(path)
+    def accepts_id(self,path): return path in ('placement','portals',RITUAL_TARGET,MAP_PRESENTATION_TARGET) or spatial_puzzle_target(path)
     def validate(self,v,path='placement'):
         if spatial_puzzle_target(path):
             need(valid_spatial_puzzles(v,path))
             return
         if path==MAP_PRESENTATION_TARGET:
             need(valid_map_presentation(v))
-            return
-        if path==RECIPE_TARGET:
-            need(valid_recipes(v))
             return
         if path==RITUAL_TARGET:
             need(valid_ritual(v) and 'production' in v)
@@ -726,17 +721,6 @@ class MapStartMetadata:
             unique=list(pins.values())
             for i in range(0,len(unique),128):
                 provider.verify_prop_pins(unique[i:i+128],unavailable='SPATIAL_PUZZLE_RESOURCE_UNAVAILABLE',art=True)
-        if p['target']['path']==RECIPE_TARGET:
-            pins={}
-            for recipe in p['content']['recipes']:
-                for row in recipe['resources'].values():
-                    for slot in ('on','off'):
-                        art=row[slot]
-                        if art:
-                            pins[(art['propId'],art['revision'],art['sha256'])]=art
-            unique=list(pins.values())
-            for i in range(0,len(unique),128):
-                provider.verify_prop_pins([{'prop':a} for a in unique[i:i+128]],unavailable='PUZZLE_RECIPE_GRAPHIC_UNAVAILABLE',art=True)
         if p['target']['path']==RITUAL_TARGET:
             pins={}
             for puzzle in p['content']['puzzles']:
@@ -753,7 +737,7 @@ class MapStartMetadata:
             return provider.storage(route,{'expected':p['expected'],'officialRequestId':oid,'content':p['content'],
                                            **({'target':p['target']['path']} if p['target']['path']!='placement' else {})})
     def matches(self,result,oid,path,rev,content,*,provider=None):
-        return type(result) is dict and result.get('schemaVersion')==(SPATIAL_PUZZLE_SCHEMA if spatial_puzzle_target(path) else MAP_PRESENTATION_SCHEMA if path==MAP_PRESENTATION_TARGET else RITUAL_SCHEMA if path==RITUAL_TARGET else RECIPE_SCHEMA if path==RECIPE_TARGET else 'ngs.map-point-portals' if path=='portals' else 'ngs.map-start-placement') and result.get('projectId')=='binari' and result.get('revision')==rev and result.get('officialRequestId')==oid and result.get('content')==content
+        return type(result) is dict and result.get('schemaVersion')==(SPATIAL_PUZZLE_SCHEMA if spatial_puzzle_target(path) else MAP_PRESENTATION_SCHEMA if path==MAP_PRESENTATION_TARGET else RITUAL_SCHEMA if path==RITUAL_TARGET else 'ngs.map-point-portals' if path=='portals' else 'ngs.map-start-placement') and result.get('projectId')=='binari' and result.get('revision')==rev and result.get('officialRequestId')==oid and result.get('content')==content
 
 ADAPTERS={MAP_START_ROOT:MapStartMetadata(),MAP_ROOT:MapMetadata(),ASSEMBLY_ROOT:AssemblyMetadata(),TITLE_ROOT:TitleMetadata(),SPRITE_ROOT:SpriteSheet(),PLACEMENT_ROOT:BackgroundPlacement()}
 
