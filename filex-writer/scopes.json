@@ -12,6 +12,7 @@
     {"id": "props", "folder": "props", "credential": "concept", "profile": "props"},
     {"id": "background-layer", "folder": "background-layer", "credential": "media", "profile": "character-data"},
     {"id": "cinematics", "folder": "cinematics", "credential": "media", "profile": "cinematics"},
+    {"id": "scenes", "folder": "scenes", "credential": "media", "profile": "character-data"},
     {"id": "stories", "folder": "stories", "credential": "media", "profile": "character-data"},
     {"id": "character-plans", "folder": "character-plans", "credential": "media", "profile": "character-data"},
     {"id": "prop-documents", "folder": "prop-documents", "credential": "media", "profile": "character-data"},

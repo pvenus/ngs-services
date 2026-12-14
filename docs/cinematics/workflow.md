@@ -129,10 +129,13 @@ their logical IDs; they do not point consumers directly at a filesystem mount.
 For existing data, stop scene writers and PDS/replica sync, and run
 `python filex-writer/scene_root_migration.py <project>/cinematics` to report the
 cutover without modifying files. The cinematic folder catalog must be active.
-Use `--apply-offline` after reviewing the report: it atomically renames the
-whole source directory on the existing filesystem, leaving archived data,
-catalog entries and receipts intact. Do not start with competing root trees:
-the migration rejects that case. Restart compatible Local, Space, Viewer and
+Run the command from the host filesystem, not from a separately bind-mounted
+writer container. Use `--apply-offline` after reviewing the report. The
+destination must be an owned directory for the scoped writer bind; it may be
+precreated empty. The migration moves each scene directory atomically while sync
+is stopped, and publishes a hidden activation marker only after all moves.
+Interrupted disjoint moves can resume; overlapping IDs are rejected. Existing
+archived data, catalog entries and receipts remain intact. Restart compatible Local, Space, Viewer and
 PDS/sender together; sync copies scene items before retiring their old paths.
 
 An editable actor deletes an individual scene via the existing `file.delete`

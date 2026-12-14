@@ -1,5 +1,7 @@
 import base64
 import json
+import errno
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -80,19 +82,29 @@ class CinematicFolderCatalog(unittest.TestCase):
         self.store.migrate_layout()
         before=cinema/'scenes'
         after=cinema.parent/'scenes'
+        # OPS provisions the host source before it may bind-mount the scope.
+        after.mkdir()
+        self.assertEqual(self.store.scene_root(),before)
         plan=migrate(self.store)
         self.assertEqual(plan['scenes'],1)
-        self.assertTrue(before.is_dir());self.assertFalse(after.exists())
+        self.assertTrue(before.is_dir());self.assertEqual(list(after.iterdir()),[])
         self.assertEqual(migrate(self.store,apply=True),plan)
         self.assertFalse(before.exists())
         self.assertTrue((after/self.source/'source.png').is_file())
         self.assertEqual(migrate(self.store,apply=True)['alreadyMoved'],True)
         self.assertEqual(self.store.cinematic_sequence_result({'officialRequestId':oid('c')}),original)
-        self.sequence(oid('d'))
-        self.assertTrue((after/self.source/'sequences'/oid('d')/'manifest.json').is_file())
-        command={'operationId':'workflow.task.'+'a'*64,
-                 'target':{'root':ROOT,'path':'scenes/'+self.source+'/sequences/'+oid('d'),'kind':'directory'},
-                 'expected':{'sourceSha256':self.source,'sequenceId':oid('d')}}
-        receipt=CinematicTargetDelete(self.store).remove(command)
-        self.assertEqual(CinematicTargetDelete(self.store).remove(command),receipt)
-        self.assertFalse((after/self.source/'sequences'/oid('d')).exists())
+        rename=os.rename
+        def mounted_rename(src,dst):
+            if Path(src).is_relative_to(after)!=Path(dst).is_relative_to(after):
+                raise OSError(errno.EXDEV,'separately scoped Docker binds')
+            return rename(src,dst)
+        with patch.object(store_module.os,'rename',side_effect=mounted_rename):
+            self.sequence(oid('d'))
+            self.assertTrue((after/self.source/'sequences'/oid('d')/'manifest.json').is_file())
+            command={'operationId':'workflow.task.'+'a'*64,
+                     'target':{'root':ROOT,'path':'scenes/'+self.source+'/sequences/'+oid('d'),'kind':'directory'},
+                     'expected':{'sourceSha256':self.source,'sequenceId':oid('d')}}
+            receipt=CinematicTargetDelete(self.store).remove(command)
+            self.assertEqual(CinematicTargetDelete(self.store).remove(command),receipt)
+            self.assertFalse((after/self.source/'sequences'/oid('d')).exists())
+            self.assertEqual(len(list((after/'.versions').glob('*/target/frames/*.png'))),45)

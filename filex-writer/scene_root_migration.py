@@ -10,34 +10,43 @@ from media_store import CinematicProjectStore, CINEMATIC_DIGEST, cinematic_match
 def migrate(store, *, apply=False):
     require(store.root.name == 'cinematics', 'expected a project cinematics directory')
     before, after = store.root / 'scenes', store.root.parent / 'scenes'
+    marker=after/store.SCENE_ROOT_MARKER
+
+    def tree(root):
+        require(not root.is_symlink() and (not root.exists() or root.is_dir()), 'invalid scene directory')
+        if not root.exists():return {}
+        items = {}
+        for item in root.iterdir():
+            if root==after and item.name in (store.SCENE_ROOT_MARKER,'.versions','.result-stage','.sequence-stage'):
+                continue
+            require(item.is_dir() and not item.is_symlink() and cinematic_match(item.name,CINEMATIC_DIGEST),
+                    'unexpected entry under scene root')
+            items[item.name]=item
+        return items
 
     def plan():
-        require(not before.is_symlink() and not after.is_symlink(), 'scene root cannot be a symlink')
-        require(not (before.exists() and after.exists()), 'both scene roots exist; refusing to merge')
         catalog = store.folder_catalog()
         require(catalog is not None, 'cinematic folder catalog must be active')
-        root = after if after.exists() else before
-        require(not root.exists() or root.is_dir(), 'scene root is not a directory')
-        items = sorted(root.iterdir()) if root.exists() else []
-        require(all(item.is_dir() and not item.is_symlink() and cinematic_match(item.name, CINEMATIC_DIGEST)
-                    for item in items), 'unexpected entry under scene root')
-        names = {item.name for item in items}
-        referenced = set(catalog['resultLocations'].values()) | {row['sourceSha256'] for row in catalog['sequenceLocations'].values() if row['kind']=='scene'}
-        require(referenced <= names, 'catalog points to missing scene directories')
-        return {'from': 'cinematics/scenes', 'to': 'scenes',
-                'scenes': len(items), 'alreadyMoved': after.exists()}
+        old,new=tree(before),tree(after)
+        active=store.scene_root_active()
+        require(not (old and active) and not (old.keys()&new.keys()),'scene roots overlap; refusing to merge')
+        referenced=set(catalog['resultLocations'].values()) | {row['sourceSha256'] for row in catalog['sequenceLocations'].values() if row['kind']=='scene'}
+        require(referenced<=old.keys()|new.keys(), 'catalog points to missing scene directories')
+        return {'from':'cinematics/scenes','to':'scenes','scenes':len(old)+len(new),'alreadyMoved':active},old
 
     if not apply:
-        return plan()
+        return plan()[0]
     with store.lock():
-        report = plan()
+        report,old=plan()
         if not report['alreadyMoved']:
-            if before.exists():
-                os.rename(before, after)
-            else:
-                after.mkdir(mode=0o700)
+            after.mkdir(mode=0o700,exist_ok=True)
+            for name,path in sorted(old.items()):
+                os.rename(path,after/name)
+                seq_sync_dir(before);seq_sync_dir(after)
+            if before.exists():before.rmdir()
             seq_sync_dir(store.root)
             seq_sync_dir(store.root.parent)
+            store.write(marker,b'v1\n')
         return report
 
 

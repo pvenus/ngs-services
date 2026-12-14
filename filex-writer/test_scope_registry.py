@@ -33,6 +33,13 @@ class UnifiedFixture(unittest.TestCase):
             with urlopen(q,timeout=5) as r:self.assertEqual(r.status,status);return r.read()
         except HTTPError as e:
             with e:self.assertEqual(e.code,status);return e.read()
+    def test_scenes_scope_is_a_separate_mount_without_workflow_endpoints(self):
+        self.assertIn('scenes',{scope.folder for scope in self.scope})
+        namespace=json.loads(self.call('/v1/scopes/scenes/capabilities','media'))
+        self.assertEqual(namespace,{'namespace':'canonical-files/binari/scenes/'})
+        self.call('/v1/scopes/scenes/workflow/cinematics-source','media',{},status=404)
+        self.call('/v1/scopes/scenes/storage/delete-target','media',{},status=404)
+
     def test_one_listener_all_runtime_roles_and_no_legacy_or_cross_scope_fallback(self):
         roles={'npc':('npc','npcs'),'concept':('concept','concept'),'motion':('motion','motion-presets'),
           'media':('media','media-artifacts'),'audio':('concept','audio'),'props':('concept','props'),'cinematics':('media','cinematics'),'ui':('media','ui')}

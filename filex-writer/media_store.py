@@ -112,6 +112,7 @@ class CinematicStore(Store):
  namespace='canonical-files/binari/cinematics/'
  FOLDER_INDEX='meta/content.json'
  SCENE_JOURNAL='.scene-tx.json'
+ SCENE_ROOT_MARKER='.scene-root-v1'
  @contextmanager
  def lock(self):
   with super().lock():
@@ -162,13 +163,25 @@ class CinematicStore(Store):
   return value
  def publish_catalog(self,catalog):
   self.write(self.layout_path(self.FOLDER_INDEX),wire(validate_folder_catalog(catalog)))
+ def scene_root_active(self):
+  primary=self.root.parent/'scenes'
+  marker=primary/self.SCENE_ROOT_MARKER
+  require(not primary.is_symlink() and not marker.is_symlink(),'cinematic scene root link')
+  if not marker.exists():return False
+  require(self._read(marker,64)==b'v1\n','cinematic scene root marker')
+  return True
  def scene_root(self):
-  # Presence of the top-level directory is the explicit offline cutover.
   primary=self.root.parent/'scenes'
   legacy=self.root/'scenes'
-  require(not primary.is_symlink() and not legacy.is_symlink(),'cinematic scene root link')
-  require(not primary.exists() or primary.is_dir(),'cinematic scene root type')
-  return primary if primary.exists() else legacy
+  require(not legacy.is_symlink(),'cinematic scene root link')
+  return primary if self.scene_root_active() else legacy
+ def scene_local(self,relative):
+  return 'scenes/'+relative if self.scene_root_active() else relative
+ def archive_relative(self,slot):
+  old='.versions/'+slot
+  # Existing receipts retain their original archive on the cinematic mount.
+  if self.layout_path(old).exists():return old
+  return self.scene_local(old)
  def layout_relative(self,path):
   scenes=self.scene_root()
   if path.is_relative_to(scenes):
@@ -186,7 +199,6 @@ class CinematicStore(Store):
   parent=after.parent
   while parent not in (self.root,self.root.parent):
    changed_dirs.add(parent);parent=parent.parent
-  if parent==self.root.parent:changed_dirs.add(parent)
   changed_dirs.add(self.root)
   for folder in sorted(changed_dirs,key=lambda p:len(p.parts),reverse=True):seq_sync_dir(folder)
  def recover_scene_transaction(self):
@@ -213,7 +225,7 @@ class CinematicStore(Store):
   ms=time.time_ns()//1_000_000
   for tick in range(ms,ms+10000):
    name=datetime.fromtimestamp(tick//1000,timezone.utc).strftime('%Y%m%dT%H%M%S')+f'.{tick%1000:03d}Z'
-   if name not in used and not self.layout_path('.versions/'+name).exists():return name
+   if name not in used and not self.layout_path(self.archive_relative(name)).exists():return name
   raise Conflict('cinematic archive slot exhausted')
  BACKGROUND_INDEX='backgrounds/meta/content.json'
  BACKGROUND_JOURNAL='.background-tx.json'
@@ -398,7 +410,7 @@ class CinematicStore(Store):
     if previous is not None:
      if previous!=source or self._result(oid)!=m:raise Conflict('cinematic immutable receipt conflict')
      return m
-    stage=self.layout_path('.result-stage/'+oid)
+    stage=self.layout_path(self.scene_local('.result-stage/'+oid))
     files=(('mp4',raw),('json',wire(m)))
     moves=[]
     for ext,data in files:
@@ -406,7 +418,7 @@ class CinematicStore(Store):
      if pth.exists() and self._read(pth,CINEMATIC_MAX)!=data:raise Conflict('cinematic staged result changed')
      if not pth.exists():self.write(pth,data)
      dest=self._scene_child(scene,'results',oid+'.'+ext)
-     moves.append((pth.relative_to(self.root).as_posix(),self.layout_relative(dest)))
+     moves.append((self.layout_relative(pth),self.layout_relative(dest)))
     catalog['resultLocations'][oid]=source
     self.commit_scene_transaction(catalog,moves)
     if stage.is_dir():stage.rmdir()
@@ -693,10 +705,31 @@ class CinematicSequenceStore(CinematicStore):
    if catalog is not None:
     entry=self.sequence_location(manifest)
     final=self.located_sequence(oid,entry)
+    landing=stage
     if entry['kind']=='scene':
      require(self._scene_dir(manifest['sourceSha256']).is_dir(),'cinematic sequence source folder')
+     if self.scene_root_active():
+      # Frame intake has no scene/background destination yet. Build a verified
+      # hidden landing directory on the target bind mount before journaling an
+      # atomic same-mount rename. Partial copies are retryable and invisible.
+      landing=self.layout_path(self.scene_local('.sequence-stage/'+stage.name))
+      for frame in manifest['frames']:
+       name=f'{frame["index"]:04}.png'
+       content=self._read(self._seq_frames(stage)/name,SEQUENCE_QHD_FRAME)
+       target=self._seq_frames(landing)/name
+       if target.exists() or target.is_symlink():
+        if self._read(target,SEQUENCE_QHD_FRAME)!=content:raise Conflict('cinematic landing frame changed')
+       else:self.write(target,content)
+      self._seq_verify_frames(landing,manifest)
+      self.write(landing/'manifest.json',raw)
+      if 'generation' in manifest:self.write(landing/'generation.json',self._read(stage/'generation.json',8192))
+      else:require(not (landing/'generation.json').exists() and not (landing/'generation.json').is_symlink(),'cinematic landing settings changed')
     catalog['sequenceLocations'][oid]=entry
-    self.commit_scene_transaction(catalog,[(stage.relative_to(self.root).as_posix(),self.layout_relative(final))])
+    self.commit_scene_transaction(catalog,[(self.layout_relative(landing),self.layout_relative(final))])
+    if landing!=stage:
+     from shutil import rmtree
+     # Publication is committed. Any abandoned pre-publish stage is hidden.
+     rmtree(stage,ignore_errors=True)
     return self._seq_result(oid)
    # The rename is the single visibility boundary. Its source and destination
    # are siblings in the same controlled mount. Folders are committed once.
@@ -1426,8 +1459,9 @@ class CinematicProjectStore(CinematicPlaybackStore):
       require(entry is not None and entry['kind']=='scene','cinematic archive scene only')
       source=self.layout_relative(self.located_sequence(oid,entry))
       stamp=self.archive_slot(used);used.append(stamp)
-      moves.append((source,'.versions/'+stamp+'/target'))
-      records['.versions/'+stamp+'/archive.json']={'sequenceId':oid,'sourceSha256':entry['sourceSha256'],'officialRequestId':p['officialRequestId']}
+      archive=self.archive_relative(stamp)
+      moves.append((source,archive+'/target'))
+      records[archive+'/archive.json']={'sequenceId':oid,'sourceSha256':entry['sourceSha256'],'officialRequestId':p['officialRequestId']}
      catalog['archiveSequenceIds']=sorted(new)
      self.commit_scene_transaction(catalog,moves,records)
    return self._archive_result(p)
@@ -1553,7 +1587,7 @@ class CinematicTargetDelete:
             saved=json.loads(store._read(p,8192))
             if saved.get('command')!=command or folder.exists():
                 raise PinnedDeleteRejected('cinematic delete receipt superseded')
-            backup=store.layout_path('.versions/'+saved['version']+'/target')
+            backup=store.layout_path(store.archive_relative(saved['version'])+'/target')
             leaf=backup/('manifest.json' if oid is not None else 'source.json')
             if sha(store._read(leaf,65536))!=saved['pinnedSha256']:
                 raise Conflict('cinematic delete archive changed')
@@ -1586,8 +1620,9 @@ class CinematicTargetDelete:
         catalog['archiveSequenceIds']=sorted(set(catalog['archiveSequenceIds'])|archive)
         slot=store.archive_slot()
         records[receipt_rel]={'command':command,'version':slot,'pinnedSha256':sha(raw)}
-        records['.versions/'+slot+'/archive.json']={'sourceSha256':source,'sequenceId':oid,'operationId':rid,'target':target}
-        store.commit_scene_transaction(catalog,[(path,'.versions/'+slot+'/target')],records)
+        archive_root=store.archive_relative(slot)
+        records[archive_root+'/archive.json']={'sourceSha256':source,'sequenceId':oid,'operationId':rid,'target':target}
+        store.commit_scene_transaction(catalog,[(path,archive_root+'/target')],records)
         return result
 
     def _remove_sequence(self,command,target,source,oid):
@@ -2121,7 +2156,7 @@ def title_verify_pins(store,content):
         else:
             title_need(title_keys(entry,('sourceSha256',)) and title_match(entry['sourceSha256'],title_SHA))
             root=title_safe(project,'scenes')
-            if not root.is_dir():root=title_safe(cinema,'scenes')
+            if not title_safe(root,CinematicStore.SCENE_ROOT_MARKER).is_file():root=title_safe(cinema,'scenes')
             path=title_safe(root,entry['sourceSha256'],'sequences',oid,'manifest.json')
         manifest=json.loads(title_pinned_bytes(store,path,p,65536))
         title_need(type(manifest)is dict and manifest.get('schemaVersion')=='ngs.cinematic-sequence-result.v1' and
