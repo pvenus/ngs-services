@@ -1012,7 +1012,7 @@ test('assembly official request families advertise exact schemas and accept remo
 
 test('typed assembly file.update validates bowl portal conditions with the existing request family',async t=>{
  const {directory}=folder(t),api=await listener(t,directory);
- const oid=h=>'request.official.'+h.repeat(64),root='canonical-files/binari/cinematics/assemblies';
+ const oid=h=>'request.official.'+h.repeat(64),root='canonical-files/binari/assemblies';
  const binding=(propId,h)=>({propId,revision:1,sha256:h.repeat(64)});
  const condition={portalId:'front-portal',propRole:'bowl',requiredState:'carried-filled'};
  const puzzle={id:'puzzle-one',type:'binari.ritual-well-water-demo',
@@ -1059,7 +1059,7 @@ test('formal portable title generation and exact title-metadata replacement are 
  const bad={...p,content:{...p.content,background:{...p.content.background,framePercent:-1}}};
  assert.equal((await api.submit({sourceId:'local',requestType:'title.generate',idempotencyKey:'bad-title-fixture',payload:bad})).result.structuredContent.error,'NGS_TITLE_PAYLOAD_INVALID');
  const u={schemaVersion:'ngs.file-update.v1',projectId:'binari',
-  target:{root:'canonical-files/binari/ui/titles',path:officialRequestId,kind:'metadata'},
+  target:{root:'canonical-files/binari/titles',path:officialRequestId,kind:'metadata'},
   expected:{revision:1,officialRequestId},content:{...p.content,displayName:'새 타이틀'}};
  const edit=await api.submit({sourceId:'local',requestType:'file.update',idempotencyKey:'title-edit-fixture',payload:u});
  assert.equal(edit.result.structuredContent.status,'registered');
@@ -1111,7 +1111,7 @@ test('motion preset deletion is independently advertised and pinned to one publi
 test('UI asset, title, effect and TTS deletion each require their dedicated PDS readiness',async t=>{
  const {directory,path}=folder(t);
  const {fileDeleteReady}=await import('./file-delete-readiness.mjs');
- const ui='canonical-files/binari/ui-assets',title='canonical-files/binari/ui/titles',effect='canonical-files/binari/effect',tts='canonical-files/binari/tts';
+ const ui='canonical-files/binari/ui-assets',title='canonical-files/binari/titles',effect='canonical-files/binari/effect',tts='canonical-files/binari/tts';
  const active=new Set(),calls=[];
  const service=createRequestService({directory,fileDeleteReadiness:root=>fileDeleteReady(root,async(url)=>{
   if(![ui,title,effect,tts].includes(root))return Response.json({enabled:false});

@@ -5,7 +5,7 @@ export const actorDirections=Object.freeze(['nw','n','ne','w','e','sw','s','se']
 export const actorVariants=Object.freeze(['pixel','quarter']);
 export const actorTask='actor_metadata';
 export const actorPds='/v1/actors/ownership/workflow-actor';
-export const actorRef=id=>'binari/cinematics/actors/'+id+'/metadata.json';
+export const actorRef=id=>'binari/actors/'+id+'/metadata.json';
 const safeIdPattern='^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,159}$';
 const officialPattern='^request\\.official\\.[a-f0-9]{64}$';
 const motionKeyPattern='^[a-zA-Z][a-zA-Z0-9_-]{0,63}$';

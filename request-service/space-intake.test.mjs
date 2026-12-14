@@ -241,7 +241,7 @@ test('formal Local and verified Space separation require a completed BGM and nev
 
 test('owner-refetched Space map and assembly tickets use exact Local contracts and protected delete readiness',async t=>{
  const mapId='request.official.'+'a'.repeat(64),assemblyId='request.official.'+'b'.repeat(64);
- const mapRoot='canonical-files/binari/maps',assemblyRoot='canonical-files/binari/cinematics/assemblies';
+ const mapRoot='canonical-files/binari/maps',assemblyRoot='canonical-files/binari/assemblies';
  const pins={revision:2,officialRequestId:'request.official.'+'c'.repeat(64)};
  const region=(id,h)=>({id,name:id,description:'Fixture region',backgroundId:'background.'+h.repeat(64),imageSha256:h.repeat(64)});
  const graph={title:'굿터',startRegionId:'yard',regions:[region('yard','a'),region('gate','b')],
@@ -267,7 +267,7 @@ test('owner-refetched Space map and assembly tickets use exact Local contracts a
   ['file.delete',deletion('canonical-files/binari/cinematics','sequences/'+assemblyId,{sourceSha256:'a'.repeat(64)})],
   ['file.delete',deletion('canonical-files/binari/motion-presets','sword-attack-flat-2d',{presetSha256:'a'.repeat(64)})],
   ['file.delete',deletion('canonical-files/binari/ui-assets',mapId,{sha256:'a'.repeat(64)})],
-  ['file.delete',deletion('canonical-files/binari/ui/titles',assemblyId,{sha256:'b'.repeat(64)})],
+  ['file.delete',deletion('canonical-files/binari/titles',assemblyId,{sha256:'b'.repeat(64)})],
   ['file.delete',deletion('canonical-files/binari/npcs/animation-items','character.fixture/'+mapId,{officialRequestId:mapId,sha256:'a'.repeat(64)})],
   ['file.delete',deletion('canonical-files/binari/npcs/portrait-groups','character.fixture/standard-idle',{sourceSha256:'a'.repeat(64)})],
   ['file.delete',deletion('canonical-files/binari/effect',mapId,{sha256:'a'.repeat(64)})],

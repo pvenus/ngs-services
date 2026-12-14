@@ -59,7 +59,7 @@ def finish_pending(store,path,pending,packet,aid):
     finally:os.close(fd)
     return v
 
-ACTOR_DELETE_ROOT='canonical-files/binari/cinematics/actors'
+ACTOR_DELETE_ROOT='canonical-files/binari/actors'
 
 def retirement(store,aid):
     need(match(aid,OFFICIAL))

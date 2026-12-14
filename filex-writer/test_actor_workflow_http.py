@@ -86,11 +86,11 @@ console.log(JSON.stringify(result));"""
             published={'ok':True,'resultRef':worked['resultRef']}
         else:
             published=call(PATH,{'claim':first,'content':notes})
-        ref=f'binari/cinematics/actors/{OID("a")}/metadata.json'
+        ref=f'binari/actors/{OID("a")}/metadata.json'
         self.assertEqual(published,{'ok':True,'resultRef':ref})
         self.assertEqual(call(PATH+'/result',{'officialRequestId':OID('a')}),published)
         self.call('/v1/scopes/ui/workflow/actors','media',{},status=404)
-        f=self.data/'cinematics'/'actors'/OID('a')/'metadata.json'
+        f=self.data/'actors'/OID('a')/'metadata.json'
         record=json.loads(f.read_bytes())
         self.assertEqual(record,{'schemaVersion':'ngs.actor-metadata.v1','projectId':'binari','actorId':OID('a'),
                          'officialRequestId':OID('a'),'revision':1,'settings':settings,'intent':create['intent'],**notes})
@@ -131,7 +131,8 @@ s.close();"""
         from media_store import CinematicProjectStore
         from server import Conflict
         root=self.data/'cinematics';s=CinematicProjectStore(root)
-        aid=OID('a');head=root/'actors'/aid/'metadata.json';pending=root/'.actor-pending'/(aid+'.json')
+        s.production_roots={'actors':self.data/'actors'}
+        aid=OID('a');head=self.data/'actors'/aid/'metadata.json';pending=root/'.actor-pending'/(aid+'.json')
         initial={'schemaVersion':'ngs.actor-metadata.v1','projectId':'binari','actorId':aid,'officialRequestId':aid,
                  'revision':1,'settings':{'name':'서진','npcId':'npc.seojin','tts':None,'motions':[]},
                  'intent':'Actor 설정','characterNotes':'먼저 받은 설명'}

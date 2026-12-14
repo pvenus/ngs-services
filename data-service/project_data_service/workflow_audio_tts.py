@@ -210,7 +210,7 @@ class AudioTtsDialogue:
         direct=p.get('mode')=='direct'
         try:
             with self.source_reader() as src:
-                actor=json.loads(src.get('canonical-files/binari/cinematics/actors/'+aid+'/metadata.json',65536))
+                actor=json.loads(src.get('canonical-files/binari/actors/'+aid+'/metadata.json',65536))
                 voice=json.loads(src.get('canonical-files/binari/tts/'+vid+'/metadata.json',65536))
                 need(valid_actor(actor) and actor['actorId']==aid and actor['settings']['npcId']==p['npcId']
                      and actor['settings']['tts']==p['voice'])

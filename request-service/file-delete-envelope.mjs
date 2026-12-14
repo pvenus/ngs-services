@@ -13,7 +13,7 @@ export const validNpcPortraitGroupDeletePath=path=>typeof path==='string'&&path=
 export const npcDeleteRoot='canonical-files/binari/npcs';
 export const motionPresetDeleteRoot='canonical-files/binari/motion-presets';
 export const uiDeleteRoot='canonical-files/binari/ui-assets';
-export const titleDeleteRoot='canonical-files/binari/ui/titles';
+export const titleDeleteRoot='canonical-files/binari/titles';
 export const ttsDeleteRoot='canonical-files/binari/tts';
 export const effectDeleteRoot='canonical-files/binari/effect';
 export const propDocumentDeleteRoot='canonical-files/binari/prop-documents';
@@ -22,8 +22,8 @@ export const storyDirectionDeletePath=/^request[.]official[.][a-f0-9]{64}\/direc
 export const validStoryDirectionDeletePath=path=>typeof path==='string'&&path===path.trim()&&storyDirectionDeletePath.test(path)&&path.split('/')[0]!==path.split('/')[2];
 export const characterPlanDeleteRoot='canonical-files/binari/character-plans';
 export const characterPlanDeletePath=path=>typeof path==='string'&&/^request[.]official[.][a-f0-9]{64}\/plans\/request[.]official[.][a-f0-9]{64}$/u.test(path)&&path.split('/')[0]!==path.split('/')[2];
-export const actorDeleteRoot='canonical-files/binari/cinematics/actors';
-export const assemblyDeleteRoot='canonical-files/binari/cinematics/assemblies';
+export const actorDeleteRoot='canonical-files/binari/actors';
+export const assemblyDeleteRoot='canonical-files/binari/assemblies';
 export const assemblyPropDeleteRoot='canonical-files/binari/cinematics/assembly-props';
 export const backgroundLayerDeleteRoot='canonical-files/binari/background-layer';
 export const mapDeleteRoot='canonical-files/binari/maps';

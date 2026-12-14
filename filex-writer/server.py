@@ -298,7 +298,7 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                         from portrait_assets import remove_portrait_group
                         try:return self.reply(200,remove_portrait_group(store,command))
                         except PinnedDeleteRejected:return self.reply(409,{'error':'PINNED_DELETE_REJECTED_BEFORE_MOVE'})
-                    if ui and type(target) is dict and target.get('root') in ('canonical-files/binari/ui-assets','canonical-files/binari/ui/titles'):
+                    if ui and type(target) is dict and target.get('root') in ('canonical-files/binari/ui-assets','canonical-files/binari/titles'):
                         try:return self.reply(200,store.remove_ui_folder(command))
                         except PinnedDeleteRejected:return self.reply(409,{'error':'PINNED_DELETE_REJECTED_BEFORE_MOVE'})
                     if audio and type(target) is dict and target.get('root') in ('canonical-files/binari/audio','canonical-files/binari/effect','canonical-files/binari/tts'):
@@ -341,11 +341,11 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                         remove=remove_story_direction if isinstance(target.get('path'),str) and len(target['path'].split('/'))==3 else remove_story_folder
                         try:return self.reply(200,remove(store,command))
                         except PinnedDeleteRejected:return self.reply(409,{'error':'PINNED_DELETE_REJECTED_BEFORE_MOVE'})
-                    if cinematic and type(target) is dict and target.get('root')=='canonical-files/binari/cinematics/actors':
+                    if cinematic and type(target) is dict and target.get('root')=='canonical-files/binari/actors':
                         from actor_store import remove_actor_folder
                         try:return self.reply(200,remove_actor_folder(store,command))
                         except PinnedDeleteRejected:return self.reply(409,{'error':'PINNED_DELETE_REJECTED_BEFORE_MOVE'})
-                    if cinematic and type(target) is dict and target.get('root')=='canonical-files/binari/cinematics/assemblies':
+                    if cinematic and type(target) is dict and target.get('root')=='canonical-files/binari/assemblies':
                         from assembly_store import remove_assembly_folder
                         try:return self.reply(200,remove_assembly_folder(store,command))
                         except PinnedDeleteRejected:return self.reply(409,{'error':'PINNED_DELETE_REJECTED_BEFORE_MOVE'})

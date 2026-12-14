@@ -7,7 +7,7 @@ import {mapFields, mapCanonical, officialId, validMapGraph} from './map-contract
 
 export const fileUpdateType='file.update',fileUpdateSchema='ngs.file-update.v1';
 export const fileUpdateTaskKey='file_update',fileUpdatePds='/v1/storage/workflow-file-update';
-export const assemblyUpdateRoot='canonical-files/binari/cinematics/assemblies';
+export const assemblyUpdateRoot='canonical-files/binari/assemblies';
 export const mapUpdateRoot='canonical-files/binari/maps';
 export const spriteUpdateRoot='canonical-files/binari/npcs';
 export const spriteTargetPattern='^(?:npc|character)\\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}/spritesheets/request\\.official\\.[a-f0-9]{64}/(?:n|ne|e|se|s|sw|w|nw)/(?:quarter|pixel|source)/frames/(?:raw|pixel)-(?:[0-9]|1[0-5])\\.png$';

@@ -18,6 +18,9 @@
     {"id": "character-plans", "folder": "character-plans", "credential": "media", "profile": "character-data"},
     {"id": "prop-documents", "folder": "prop-documents", "credential": "media", "profile": "character-data"},
     {"id": "ui-assets", "folder": "ui-assets", "credential": "media", "profile": "character-data"},
+    {"id": "titles", "folder": "titles", "credential": "media", "profile": "character-data"},
+    {"id": "actors", "folder": "actors", "credential": "media", "profile": "character-data"},
+    {"id": "assemblies", "folder": "assemblies", "credential": "media", "profile": "character-data"},
     {"id": "ui", "folder": "ui", "credential": "media", "profile": "ui"}
   ]
 }

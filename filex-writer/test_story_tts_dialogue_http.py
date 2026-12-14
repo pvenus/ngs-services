@@ -87,7 +87,7 @@ class DialogueFixture(UnifiedFixture):
         story_path='canonical-files/binari/stories/'+story_id+'/metadata.json'
         published=lambda v:canonical(v)+b'\n'
         files={
-            'canonical-files/binari/cinematics/actors/'+actor_id+'/metadata.json':published(actor),
+            'canonical-files/binari/actors/'+actor_id+'/metadata.json':published(actor),
             story_path:published(story),
             'canonical-files/binari/tts/'+voice_id+'/metadata.json':voice_raw,
             'canonical-files/binari/tts/'+voice_id+'/audio.wav':source_wav,

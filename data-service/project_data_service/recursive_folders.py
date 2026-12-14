@@ -272,7 +272,8 @@ def _inventory(fd,*,hash_files,scope_parts,root_only=False,allow_cache=True,allo
     return meta,hashes
 
 
-_DIRECT_CATALOGS=('concept','npcs','ui-assets')
+_PRODUCTION_ROOTS=('titles','actors','assemblies')
+_DIRECT_CATALOGS=('concept','npcs','ui-assets',*_PRODUCTION_ROOTS)
 _MOTION='motion-presets'
 _SCOPED_CATALOGS=(*_DIRECT_CATALOGS,_MOTION)
 _CINEMATIC='cinematics'
@@ -280,16 +281,16 @@ _CINEMATIC_DIRECT=(_CINEMATIC,'@root')
 _BACKGROUND=(_CINEMATIC,'background-archive')
 _BACKGROUND_DIRECT=(*_BACKGROUND,'@root')
 _DIRECT_ALIASES=(_CINEMATIC_DIRECT,_BACKGROUND_DIRECT)
-_CINEMATIC_GROUPS=('map-start','actors','character-designs','assemblies','assembly-props','background-archive','maps','meta','scene-index','sources','results','sequences')
-_UI_GROUPS=('assets','titles')
+_CINEMATIC_GROUPS=('map-start','character-designs','assembly-props','background-archive','maps','meta','scene-index','sources','results','sequences')
+_UI_GROUPS=()
 _LAYERS='background-layer'
 _ASSEMBLY_PROPS='assembly-props'
-_CINEMATIC_ITEMS={'maps':'map','assemblies':'assembly',_LAYERS:'background-layer',_ASSEMBLY_PROPS:'assembly-prop'}
+_CINEMATIC_ITEMS={'maps':'map',_LAYERS:'background-layer',_ASSEMBLY_PROPS:'assembly-prop'}
 _PROP_ITEM=re.compile(r'prop\.assembly\.[a-f0-9]{64}')
 _LAYER_ITEM=re.compile(r'background\.layers\.[a-f0-9]{64}')
 _OFFICIAL_ITEM=re.compile(r'request\.official\.[a-f0-9]{64}')
 _ITEM=re.compile(r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}')
-_OPTIONAL_CATALOGS={('maps',),('scenes',),('stories',),('character-plans',),('prop-documents',),('motion-presets',),('cinematics',),('ui-assets',),('ui','assets'),('ui','titles'),('props',),('bgm',),('effect',),('tts',),_BACKGROUND,(_LAYERS,),*((_CINEMATIC,group) for group in _CINEMATIC_ITEMS)}
+_OPTIONAL_CATALOGS={('maps',),('scenes',),('stories',),('character-plans',),('prop-documents',),('motion-presets',),('cinematics',),('ui-assets',),*((group,) for group in _PRODUCTION_ROOTS),('props',),('bgm',),('effect',),('tts',),_BACKGROUND,(_LAYERS,),*((_CINEMATIC,group) for group in _CINEMATIC_ITEMS)}
 
 def _valid_folder(scope):
     if len(scope)<=1:return True

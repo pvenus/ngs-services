@@ -67,7 +67,7 @@ console.log(JSON.stringify({officialRequestId,projectId:'binari',taskId:task.tas
                 with e:self.assertEqual(e.code,expect);return json.load(e)
         self.assertEqual(call(ACTOR_CAPABILITY),{'enabled':True,'schemaVersion':SCHEMA,'roots':[ACTOR_ROOT]})
         self.assertEqual(call(PATH,{'claim':first,'target':target},409),{'error':'STORAGE_DELETE_STALE_TARGET'})
-        root=self.data/'cinematics';published=root/'actors'/oid/'metadata.json'
+        root=self.data/'cinematics';published=self.data/'actors'/oid/'metadata.json'
         self.assertTrue(published.is_file());self.assertFalse((root/'.actor-deleted').exists())
         unbound={**story,'officialRequestId':OID('e'),'revision':3}
         self.call(stories,'media',{'expected':{'revision':2,'officialRequestId':OID('c')},'state':unbound})
@@ -90,7 +90,7 @@ console.log(JSON.stringify(await runDeleteFromPath({dbPath,taskId,officialReques
         else:self.assertEqual(call(PATH,{'claim':final,'target':target})['targetAbsent'],True)
         self.assertFalse(published.exists())
         self.assertEqual(json.loads((self.data/'stories'/sid/'metadata.json').read_bytes()),unbound)
-        self.assertTrue((root/'actors'/'.storage-quarantine').is_dir())
+        self.assertTrue((self.data/'actors'/'.storage-quarantine').is_dir())
         self.call(actors,'media',{'expected':None,'state':actor},status=409)
         self.call(stories,'media',{'expected':{'revision':3,'officialRequestId':OID('e')},'state':buffered},status=409)
         self.assertEqual(json.loads((self.data/'stories'/sid/'metadata.json').read_bytes()),unbound)

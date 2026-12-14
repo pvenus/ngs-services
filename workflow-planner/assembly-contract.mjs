@@ -4,7 +4,7 @@ export const assemblySchemas=['ngs.assembly-generate.v1','ngs.assembly-update.v1
 export const spiritAssemblyKind='binari.ritual-spirit-manifestation';
 export const assemblyKind='binari.ritual-well-water-demo',assemblyStage='assembly_metadata';
 export const assemblyPds='/v1/assemblies/ownership/workflow-assembly';
-export const assemblyRef=(id,rev)=>'binari/cinematics/assemblies/'+id+'/'+rev+'.json';
+export const assemblyRef=(id,rev)=>'binari/assemblies/'+id+'/'+rev+'.json';
 const int=(v,lo,hi)=>Number.isSafeInteger(v)&&lo<=v&&v<=hi;
 const ident=v=>typeof v==='string'&&/^[a-z0-9]+(?:[-._][a-z0-9]+)*$/u.test(v)&&v.length>=2&&v.length<=80;
 const region=v=>typeof v==='string'&&/^[a-z][a-z0-9-]{0,31}$/u.test(v);

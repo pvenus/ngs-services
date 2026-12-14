@@ -27,7 +27,7 @@ def graph(db,oid):
     return r,t,p
 
 def identity(oid,p):return p.get('assemblyId',oid),p.get('expectedRevision',0)+1
-def ref(aid,rev):return f'binari/cinematics/assemblies/{aid}/{rev}.json'
+def ref(aid,rev):return f'binari/assemblies/{aid}/{rev}.json'
 
 def default_puzzle(graph,bindings,puzzle):
     reach=graph_reaches(graph,graph['startRegionId'])

@@ -105,12 +105,12 @@ console.log(JSON.stringify({officialRequestId,projectId:'binari',taskId:s.db.pre
             return call(pds_route,{'claim':claim,**({} if update else {'content':c})})
         first=run_agent(generated);aid=generated['officialRequestId']
         self.assertEqual(call(PATH+'/result',{'officialRequestId':aid}),first)
-        root=self.data/'ui'/'titles'/aid
+        root=self.data/'titles'/aid
         self.assertEqual(json.loads((root/'metadata.json').read_text()),
                          {'id':aid,'revision':1,'officialRequestId':aid,'content':c})
         self.call('/v1/scopes/cinematics/workflow/ui/titles','media',{},status=404)
         update={'schemaVersion':'ngs.file-update.v1','projectId':'binari',
-                'target':{'root':'canonical-files/binari/ui/titles','path':aid,'kind':'metadata'},
+                'target':{'root':'canonical-files/binari/titles','path':aid,'kind':'metadata'},
                 'expected':{'revision':1,'officialRequestId':aid},'content':{**c,'background':{**c['background'],'framePercent':30}}}
         self.assertEqual(call(EFFECT),{'enabled':True,'schemaVersion':EFFECT_CAP})
         request={'schemaVersion':'ngs.audio-effect-generate.v1','projectId':'binari','title':'작은 방울',
@@ -176,7 +176,7 @@ console.log(JSON.stringify(await runEffectTrim({dbPath,officialRequestId,taskId,
         dirty={**p,'content':{**c,'background':{**c['background'],'sequence':{**c['background']['sequence'],'sha256':'0'*64}}}}
         bad=stage('8',dirty,'title.generate')
         self.assertEqual(call(PATH,{'claim':bad,'content':dirty['content']},409),{'error':'TITLE_REVISION_OR_PIN_CONFLICT'})
-        self.assertFalse((self.data/'ui'/'titles'/bad['officialRequestId']).exists())
+        self.assertFalse((self.data/'titles'/bad['officialRequestId']).exists())
         with sqlite3.connect(db) as sql:
             rows=sql.execute('SELECT status,save_started_at FROM workflow_tasks ORDER BY official_request_id').fetchall()
         self.assertEqual(rows,[('failed',None),('failed',None),('completed',None),('completed',None),('completed',None),('completed',None)])

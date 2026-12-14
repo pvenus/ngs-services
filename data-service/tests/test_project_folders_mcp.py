@@ -211,25 +211,25 @@ class Tests(unittest.TestCase):
         project=self.file.parent
         for rel in ('cinematics/meta/content.json','cinematics/scenes/scene1/source.png',
                     'cinematics/background-archive/sequences/animation/frame.png','cinematics/maps/map1/metadata.json',
-                    'cinematics/actors/actor1/metadata.json','cinematics/.actor-receipts/actor1/hidden.json',
+                    'actors/actor1/metadata.json','cinematics/.actor-receipts/actor1/hidden.json',
                     'stories/story1/metadata.json','stories/.receipts/story1/hidden.json',
                     'ui-assets/asset1/metadata.json','ui-assets/meta/content.json',
-                    'ui/titles/title1/metadata.json'):
+                    'titles/title1/metadata.json'):
             path=project/rel;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(b'fixture')
         roots=self.value('npc_project_sync_folders',scope='binari')['folders']
-        self.assertEqual(roots,['cinematics','stories','ui','ui-assets'])
+        self.assertEqual(roots,['actors','actors/actor1','cinematics','stories','titles','titles/title1','ui-assets'])
         active=self.value('npc_project_sync_folders',scope='binari',catalogScopes=True)['folders']
-        self.assertNotIn('cinematics/actors',active)
+        self.assertIn('actors/actor1',active)
         self.assertIn('stories',active)
         legacy=self.value('npc_project_sync_folders',scope='binari',catalogScopes=3)
         self.assertEqual(set(legacy),{'scope','folders'})
-        self.assertNotIn('cinematics/actors',legacy['folders'])
+        self.assertIn('actors/actor1',legacy['folders'])
         negotiated=self.value('npc_project_sync_folders',scope='binari',catalogScopes=3,actorScopes=True)
         self.assertEqual({key:value for key,value in negotiated.items() if key!='folders'},
                          {'scope':'binari','catalogScopes':3,'actorScopes':True})
-        self.assertEqual(set(negotiated['folders']),set(active)|{'cinematics/actors','ui-assets/asset1','ui-assets/meta'})
+        self.assertEqual(set(negotiated['folders']),set(active)|{'ui-assets/asset1','ui-assets/meta'})
         self.assertEqual(set(active),set(roots+['cinematics/@root','cinematics/background-archive','cinematics/maps',
-            'cinematics/meta','cinematics/scenes/scene1','ui/titles']))
+            'cinematics/meta','cinematics/scenes/scene1']))
         source=configured(project.parent,'127.0.0.1')
         source.read_checkpoints=((('binari','cinematics'),'.scene-tx.json'),(('binari','ui','assets'),'.catalog-txn.json'))
         root_old={'path':'cinematics/sequence-archive.json','sha256':'a'*64}
@@ -237,7 +237,7 @@ class Tests(unittest.TestCase):
         self.assertEqual(recursive_folders.compare(source,removed)['deleted'],[root_old])
         old=project/root_old['path'];old.write_bytes(b'old')
         self.assertEqual(recursive_folders.compare(source,removed)['groups'][0]['folder'],'cinematics/@root')
-        for target in ('cinematics/scenes/scene1','cinematics/actors','stories','cinematics/background-archive','ui-assets/asset1','ui/titles'):
+        for target in ('cinematics/scenes/scene1','actors/actor1','stories','cinematics/background-archive','ui-assets/asset1','titles/title1'):
             data=recursive_folders.compare(source,{'scope':'binari','folder':target,'files':[]})
             self.assertTrue(all(row['path'].startswith(target+'/') for row in data['groups'][0]['files']))
         journal=project/'cinematics'/'.scene-tx.json';journal.write_bytes(b'{}')
@@ -701,11 +701,11 @@ class Tests(unittest.TestCase):
         write('cinematics/meta/content.json',b'{}')
         write(f'maps/{map_id}/16.json',b'map revision')
         write(f'maps/{orphan}/5.part.json',b'not committed')
-        write(f'cinematics/assemblies/{assembly_id}/7.json',b'assembly revision')
-        write('cinematics/assemblies/.hidden/secret.txt',b'internal')
+        write(f'assemblies/{assembly_id}/7.json',b'assembly revision')
+        write('assemblies/.hidden/secret.txt',b'internal')
         for kind,group,oid,revision,raw in (
             ('map','maps',map_id,16,b'map revision'),('assembly','assemblies',assembly_id,7,b'assembly revision')):
-            write(('maps' if group=='maps' else f'cinematics/{group}')+'/meta/content.json',json.dumps({
+            write(group+'/meta/content.json',json.dumps({
                 'schemaVersion':f'ngs.{kind}-folder-catalog.v1','itemIds':[oid],
                 'entries':{oid:{'revision':revision,'sha256':hashlib.sha256(raw).hexdigest()}}
             }).encode())
@@ -713,17 +713,17 @@ class Tests(unittest.TestCase):
         with patch.object(recursive_folders,'_read',wraps=recursive_folders._read) as read:
             self.assertEqual(roots(3)-roots(2),{
                 f'maps/{map_id}','maps/meta',
-                f'cinematics/assemblies/{assembly_id}','cinematics/assemblies/meta'})
-            self.assertEqual([x.args[1] for x in read.call_args_list],['content.json','content.json'])
+                })
+            self.assertEqual([x.args[1] for x in read.call_args_list],['content.json'])
         source=configured(project.parent,'127.0.0.1',validate_mount=False)
         source.read_checkpoints=((('binari','cinematics'),'.scene-tx.json'),
-            (('binari','maps'),'.catalog-txn.json'),(('binari','cinematics','assemblies'),'.catalog-txn.json'))
+            (('binari','maps'),'.catalog-txn.json'),(('binari','assemblies'),'.catalog-txn.json'))
         args={'scope':'binari','folder':f'maps/{map_id}','includeDeleted':True,'files':[]}
         with patch.object(recursive_folders,'_read',wraps=recursive_folders._read) as read:
             answer=recursive_folders.compare(source,args)
             self.assertEqual([x.args[1] for x in read.call_args_list],['16.json'])
             self.assertEqual(len(answer['groups'][0]['files']),1)
-        write('cinematics/assemblies/.catalog-txn.json',b'{}')
+        write('assemblies/.catalog-txn.json',b'{}')
         self.assertEqual(recursive_folders.compare(source,args),answer)
         write('maps/.catalog-txn.json',b'{}')
         with self.assertRaisesRegex(recursive_folders.FolderError,'FOLDER_DOMAIN_COMMIT_IN_PROGRESS'):

@@ -5,7 +5,7 @@ The one file task executes without Codex. PDS verifies the durable workflow clai
 
 
 The assembly adapter targets one existing assembly ID under
-`canonical-files/binari/cinematics/assemblies` with `kind: "metadata"`.
+`canonical-files/binari/assemblies` with `kind: "metadata"`.
 Its complete editable document is `{title,mapId,puzzles}`. The title and
 map ID are immutable; the original map revision and publisher remain stored
 as provenance. The current map controls placement and portal validation.

@@ -819,10 +819,11 @@ def serve(storage_root: Path, host: str, port: int):
                                           (('binari','background-layer'),None),
                      (('binari','cinematics','assembly-props'),None),
                      (('binari','maps'),'.catalog-txn.json'),
-                     (('binari','cinematics','assemblies'),'.catalog-txn.json'),
+                     (('binari','assemblies'),'.catalog-txn.json'),
                      (('binari','props'),'.catalog-txn.json'),
                      *[(('binari',group),'.catalog-txn.json') for group in ('bgm','effect','tts')],
-                     (('binari','ui-assets'),'.catalog-txn.json'),*[(('binari','ui',group),'.catalog-txn.json') for group in ('assets','titles')]]
+                     (('binari','ui-assets'),'.catalog-txn.json'),
+                     (('binari','titles'),'.catalog-txn.json')]
         if npc_folder_delete=='1':
             checkpoints.append((('binari','npcs'),'.owned-tx.json'))
         if concept_folder_delete=='1':checkpoints.append((('binari','concept'),'.concept-markdown.json'))

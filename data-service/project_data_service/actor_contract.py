@@ -87,4 +87,4 @@ def state(v):
          revision(v['revision']) and (v['revision']!=1 or v['actorId']==v['officialRequestId']) and settings(v['settings']) and
          text(v['intent'],4000) and text(v['characterNotes'],4000) and len(wire(v))<LIMIT-1)
 
-def result_ref(aid):return f'binari/cinematics/actors/{aid}/metadata.json'
+def result_ref(aid):return f'binari/actors/{aid}/metadata.json'

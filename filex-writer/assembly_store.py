@@ -6,13 +6,13 @@ from server import Conflict
 from media_store import cinematic_item_get_catalog as get_catalog,cinematic_item_latest_only as latest_only,cinematic_item_updating as updating
 
 ASSEMBLY='/v1/workflow/assemblies'
-ASSEMBLY_DELETE_ROOT='canonical-files/binari/cinematics/assemblies'
+ASSEMBLY_DELETE_ROOT='canonical-files/binari/assemblies'
 
 def need(ok):
     if not ok:raise ValueError('ASSEMBLY_STORAGE_INVALID')
 def base(store,aid):
     need(match(aid,OID))
-    root=store.root/'assemblies';p=root/aid
+    root=store.layout_path('assemblies');p=root/aid
     need(not root.is_symlink() and not p.is_symlink())
     return p
 def retirement(store,aid):
@@ -105,7 +105,7 @@ def call(store,operation,body):
         if operation=='map':return map_state(store,body)
         if operation=='list':
             need(not body)
-            root=store.root/'assemblies';need(not root.is_symlink())
+            root=store.layout_path('assemblies');need(not root.is_symlink())
             rows=[]
             if root.is_dir():
                 for p in root.iterdir():

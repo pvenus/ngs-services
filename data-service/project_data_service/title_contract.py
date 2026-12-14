@@ -70,4 +70,4 @@ def state(v):
             integer(v['revision'],1,MAX_REV) and match(v['officialRequestId'],OFFICIAL) and
             (v['id']==v['officialRequestId'])==(v['revision']==1) and title_meta(v['content']))
 def wire(v):return json.dumps(v,ensure_ascii=False,sort_keys=True,separators=(',',':'),allow_nan=False).encode()
-def result_ref(aid,rev):return f'binari/ui/titles/{aid}/.revisions/{rev}.json'
+def result_ref(aid,rev):return f'binari/titles/{aid}/.revisions/{rev}.json'

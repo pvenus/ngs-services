@@ -89,7 +89,7 @@ class AudioSplit(UnifiedFixture):
         self.assertEqual(request(EFFECT_CAPABILITY)['roots'],[EFFECT_ROOT])
         delete=formal('d',sha(metadata))
         self.assertEqual(request(PATH,delete,409)['error'],'STORAGE_DELETE_STALE_TARGET')
-        remove_title={'operationId':'delete-title','target':{'root':'canonical-files/binari/ui/titles','path':OID('a'),'kind':'directory'},
+        remove_title={'operationId':'delete-title','target':{'root':'canonical-files/binari/titles','path':OID('a'),'kind':'directory'},
                       'expected':{'sha256':title._metadata_hash('titles',OID('a'))}}
         title.remove_ui_folder(remove_title)
         self.assertEqual(request(PATH,formal('e','f'*64),409)['error'],'STORAGE_DELETE_STALE_TARGET')

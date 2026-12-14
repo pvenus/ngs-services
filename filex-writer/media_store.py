@@ -139,6 +139,9 @@ class CinematicStore(Store):
   elif parts[0]=='maps' and hasattr(self,'maps_root'):
    root=self.maps_root
    parts=parts[1:]
+  elif parts[0] in getattr(self,'production_roots',{}):
+   root=self.production_roots[parts[0]]
+   parts=parts[1:]
   for part in parts:
    require(part not in ('','.','..'),'cinematic layout relative path')
    root=root/part
@@ -147,7 +150,7 @@ class CinematicStore(Store):
  def ensure_no_live_title_pins(self,sequence_ids):
   ids=set(sequence_ids)
   if not ids:return
-  titles=self.root.parent/'ui'/'titles'
+  titles=getattr(self,'production_roots',{}).get('titles',self.root.parent/'ui'/'titles')
   require(not titles.is_symlink() and not titles.parent.is_symlink(),'cinematic title scope link')
   if not titles.exists():return
   for title in titles.iterdir():
@@ -1730,13 +1733,15 @@ UI_FIELDS={'schemaVersion','projectId','officialRequestId','kind','title','sha25
 
 class UiAssetStore(MediaStore):
  def internal(self,*parts):
+  if parts and parts[0]=='titles' and getattr(self,'titles_root',None) is not None:
+   return title_safe(self.titles_root,*parts[1:])
   if parts and parts[0]=='assets' and getattr(self,'assets_root',None) is not None:
    return title_safe(self.assets_root,*parts[1:])
   return super().internal(*parts)
 
  def _canonical_group_root(self,group):
   self._item_meta(group)
-  return 'canonical-files/binari/ui-assets' if group=='assets' else self.namespace+group
+  return 'canonical-files/binari/'+{'assets':'ui-assets','titles':'titles'}[group]
 
  namespace='canonical-files/binari/ui/'
 
@@ -1853,7 +1858,7 @@ class UiAssetStore(MediaStore):
   from single_target_delete import OPERATION,PinnedDeleteRejected,validate_target
   require(type(command)is dict and set(command)=={'operationId','target','expected'},'ui delete command')
   target=validate_target(command['target']);expected=command['expected'];operation=command['operationId']
-  oid=target['path'];group={'canonical-files/binari/ui-assets':'assets',self.namespace+'titles':'titles'}.get(target['root'])
+  oid=target['path'];group={'canonical-files/binari/ui-assets':'assets','canonical-files/binari/titles':'titles'}.get(target['root'])
   require(group in ('assets','titles') and target['root']==self._canonical_group_root(group) and
    target['kind']=='directory' and cinematic_match(oid,CINEMATIC_ID) and
    type(operation)is str and OPERATION.fullmatch(operation) and type(expected)is dict and
@@ -2114,7 +2119,7 @@ def title_read(store,path,limit=title_LIMIT):
     return json.loads(CinematicStore._read(store,path,limit))
 
 def title_dir(store,identity):
-    title_need(title_match(identity,title_OFFICIAL));return title_safe(store.root,'titles',identity)
+    title_need(title_match(identity,title_OFFICIAL));return store.internal('titles',identity)
 
 def title_published(store,base,revision=None):
     path=title_safe(base,'metadata.json') if revision is None else title_safe(base,'.revisions',str(revision)+'.json')

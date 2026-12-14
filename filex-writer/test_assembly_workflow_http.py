@@ -30,6 +30,7 @@ class AssemblyFixture(UnifiedFixture):
         self.call('/v1/scopes/cinematics/workflow/props/assembly-bindings','media',{},status=404)
         map_id='request.official.'+'9'*64
         c=CinematicProjectStore(self.data/'cinematics')
+        c.production_roots={'assemblies':self.data/'assemblies'}
         graph={'title':'맵','regions':[{'id':f'zone-{n}'} for n in range(1,6)],'startRegionId':'zone-1',
                'connections':[{'id':f'edge-{n}','from':f'zone-{n}','to':f'zone-{n+1}'} for n in range(1,5)]}
         map_revision(c,{'schemaVersion':'ngs.map-metadata.v1','projectId':'binari','mapId':map_id,'officialRequestId':map_id,
@@ -98,8 +99,8 @@ s.close();"""
         self.assertEqual(call('/list',{}),{'assemblies':[]})
         self.assertEqual(migrate(c,'assemblies'),{'items':0})
         first=call('',{'claim':gen,'state':st1})
-        self.assertEqual(first['resultRef'],f'binari/cinematics/assemblies/{aid}/1.json')
-        root=self.data/'cinematics'/'assemblies'/aid
+        self.assertEqual(first['resultRef'],f'binari/assemblies/{aid}/1.json')
+        root=self.data/'assemblies'/aid
         initial=(root/'1.json').read_bytes()
         self.assertEqual(get_catalog(c,'assemblies')['entries'][aid],{'revision':1,'sha256':sha(initial)})
         self.assertEqual(json.loads((root/'revision.json').read_text()),{'revision':1,'officialRequestId':aid})
@@ -172,7 +173,7 @@ s.close();"""
         self.assertEqual(call(packet={'claim':change},base=UPDATE),receipt)
         complete(change,receipt)
         self.assertEqual(call('/result',{'officialRequestId':change['officialRequestId']},base=UPDATE),receipt)
-        path=self.data/'cinematics'/'assemblies'/batch_id
+        path=self.data/'assemblies'/batch_id
         batch=json.loads((path/'2.json').read_text())
         self.assertEqual(batch['puzzles'],rows)
         self.assertEqual(batch['map'],batch_ref)
@@ -337,4 +338,4 @@ s.close();"""
         moved={**row,'attachments':{**row['attachments'],'lid':{'x':3,'y':-9}}}
         ok_edit=edit_v4('b4',[moved])
         call(packet={'claim':ok_edit},base=UPDATE)
-        self.assertEqual(json.loads((self.data/'cinematics'/'assemblies'/made['assemblyId']/'2.json').read_text())['puzzles'],[moved])
+        self.assertEqual(json.loads((self.data/'assemblies'/made['assemblyId']/'2.json').read_text())['puzzles'],[moved])

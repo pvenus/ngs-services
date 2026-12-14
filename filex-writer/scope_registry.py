@@ -173,6 +173,11 @@ def bind_scopes(registry, root, credentials, *, verify_mounts=None):
     constructors={'concept':ConceptStore,'npc':ScopedNPCStore,'motion':ScopedMotionStore,
                   'media':MediaStore,'props':PropPackageStore,'audio-data':Store,'character-data':Store,'cinematics':CinematicProjectStore,'ui':UiAssetStore}
     stores={r.id:constructors[r.profile](roots[r.id]) for r in registry if r.profile!='audio'}
+    production_roots={k:roots[k] for k in ('titles','actors','assemblies') if k in roots}
+    if production_roots:
+        _require(set(production_roots)=={'titles','actors','assemblies'} and all(p.name==k for k,p in production_roots.items()))
+        stores['cinematics'].production_roots=production_roots
+        stores['ui'].titles_root=production_roots['titles']
     for r in registry:
         if r.profile=='cinematics':
             if 'background-layer' in roots:

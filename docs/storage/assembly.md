@@ -26,7 +26,7 @@ client displays each prop at 100%. Generation does not author scale and
 metadata changes never resample the prop files.
 
 The canonical location is
-`binari/cinematics/assemblies/<assemblyId>/<revision>.json` with
+`binari/assemblies/<assemblyId>/<revision>.json` with
 `revision.json` pointing at the published head. Files are sorted, compact
 UTF-8 JSON terminated by a LF. Filex writes the head last under the existing
 cinematic store lock. Prior revisions are immutable; a competing update
@@ -42,7 +42,7 @@ Map revisions in older or new assembly metadata record publication provenance. E
 
 An assembly's whole folder can be retired through the existing single-target
 `file.delete` workflow. The target root is
-`canonical-files/binari/cinematics/assemblies`, the target path is one
+`canonical-files/binari/assemblies`, the target path is one
 assembly ID, and the expected pin is the currently published
 `{revision,officialRequestId}`. Filex checks the pin under the same lock as
 publication before quarantining that one folder. A durable retirement marker

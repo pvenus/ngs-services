@@ -2,7 +2,7 @@
 export const titleType='title.generate';
 export const titleGenerateSchema='ngs.title-generate.v1';
 export const titleSchema='ngs.title-meta.v1';
-export const titleGroup='ui/titles';
+export const titleGroup='titles';
 export const titleUpdateRoot='canonical-files/binari/'+titleGroup;
 export const officialTitleId=v=>typeof v==='string'&&v.length===81&&/^request\.official\.[a-f0-9]{64}$/u.test(v);
 const audioId=v=>officialTitleId(v)||typeof v==='string'&&v.length===77&&/^audio\.import\.[a-f0-9]{64}$/u.test(v);
@@ -59,7 +59,7 @@ export function validTitlePublication(v,id){
 export const titleTask='title_metadata';
 export const titlePds='/v1/titles/ownership/workflow-title';
 export const titleCapability='workflow.title.v1';
-export const titleRef=(id,revision)=>'binari/ui/titles/'+id+'/.revisions/'+revision+'.json';
+export const titleRef=(id,revision)=>'binari/titles/'+id+'/.revisions/'+revision+'.json';
 const canonical=v=>JSON.stringify(v,(_k,x)=>x&&typeof x==='object'&&!Array.isArray(x)?Object.fromEntries(Object.keys(x).sort().map(k=>[k,x[k]])):x);
 export function validateTitleGenerate(v){
  if(!validTitleGenerate(v))throw Error('NGS_TITLE_PAYLOAD_INVALID');
