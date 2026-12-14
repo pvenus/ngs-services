@@ -297,7 +297,7 @@ def _valid_folder(scope):
     if len(scope)==3 and scope[0]==_CINEMATIC and scope[1] in _CINEMATIC_ITEMS:
         return scope[2]=='meta' or ({_LAYERS:_LAYER_ITEM,_ASSEMBLY_PROPS:_PROP_ITEM}.get(scope[1],_OFFICIAL_ITEM)).fullmatch(scope[2]) is not None
     if len(scope)==2:
-        return (scope[0] in (*_SCOPED_CATALOGS,'props') and _ITEM.fullmatch(scope[1]) is not None or
+        return (scope[0]=='stories' or scope[0] in (*_SCOPED_CATALOGS,'props') and _ITEM.fullmatch(scope[1]) is not None or
                 scope[0]==_CINEMATIC and scope[1] in _CINEMATIC_GROUPS or
                 scope[0]=='ui' and scope[1] in _UI_GROUPS)
     return (len(scope)==3 and (scope[:2]==(_CINEMATIC,'scenes') or

@@ -5,7 +5,6 @@ import json
 import logging
 import os
 import secrets
-import stat
 import threading
 import time
 from types import MappingProxyType
@@ -68,7 +67,7 @@ def scan(folders, scope):
             if files._stat(os.fstat(project)) != parent or checkpoint != files._checkpoint(folders, root, path):
                 files._bad()
             files._verify_root(folders, root)
-    grouped = {p[0]:[] for p, info in before.items() if len(p) == 1 and stat.S_ISDIR(info[2])}
+    grouped = {}  # A document-store replica cannot represent empty directories.
     for path, (sha, size) in sorted(hashes.items(), key=lambda entry: '/'.join(entry[0])):
         group = path[0] if len(path) > 1 else ''
         grouped.setdefault(group, []).append(('stories/' + '/'.join(path), sha, size))
