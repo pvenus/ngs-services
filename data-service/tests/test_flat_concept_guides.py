@@ -40,12 +40,16 @@ class FlatGuideTests(unittest.TestCase):
         body = b'# A guide\n'
         docs = {body_path:body for body_path in (STORY_GUIDE_BODY,TTS_GUIDE_BODY)}
         docs.update({CONCEPT_GUIDES_META[cid]:json.dumps({
-            'id':cid,'title':'Renewed title','updatedAt':43,
+            'id':cid,'title':'Renewed title','updatedAt':43,'intent':'guidance','revision':1,
+            'officialRequestId':'request.official.'+'a'*64,'markdownSha256':hashlib.sha256(body).hexdigest(),
         }).encode() for cid in (STORY_GUIDE_ID,TTS_GUIDE_ID)})
         for resolve in self.guides(docs):
             result = resolve()
             self.assertEqual(result['sha256'], hashlib.sha256(body).hexdigest())
             self.assertEqual(result['markdown'].strip(), '# A guide')
+        docs[STORY_GUIDE_BODY]=b'# Wrong revision'
+        with self.assertRaises(CinematicConflict):
+            self.guides(docs)[0]()
 
     def test_wrong_item_identity_and_broken_old_catalog_fail_closed(self):
         for docs in (

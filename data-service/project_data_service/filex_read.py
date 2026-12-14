@@ -24,13 +24,19 @@ def concept_guide_marker(reader,index,cid):
 def read_flat_concept_guide(reader,cid,body_path):
     """Resolve a known guide by stable ID without a shared Concept catalog."""
     row=json.loads(reader.get(CONCEPT_GUIDES_META[cid],64*1024))
-    require(type(row) is dict and set(row)=={'id','title','updatedAt'} and row['id']==cid and
-            isinstance(row['title'],str) and bool(row['title'].strip()) and type(row['updatedAt']) is int and row['updatedAt']>=0,
+    require(type(row) is dict and set(row)=={'id','title','updatedAt','intent','officialRequestId','revision','markdownSha256'} and
+            row['id']==cid and isinstance(row['title'],str) and bool(row['title'].strip()) and
+            isinstance(row['intent'],str) and bool(row['intent'].strip()) and
+            type(row['updatedAt']) is int and 0<=row['updatedAt']<2**53 and
+            type(row['revision']) is int and 1<=row['revision']<2**53 and
+            isinstance(row['officialRequestId'],str) and re.fullmatch(r'request[.]official[.][a-f0-9]{64}',row['officialRequestId']) and
+            isinstance(row['markdownSha256'],str) and re.fullmatch(r'[a-f0-9]{64}',row['markdownSha256']),
             'FILEX_CONCEPT_ITEM_METADATA')
     raw=reader.get(body_path,12000)
+    actual=hashlib.sha256(raw).hexdigest()
     text=raw.decode('utf-8')
-    require(bool(text.strip()),'FILEX_CONCEPT_GUIDE_EMPTY')
-    return {'sha256':hashlib.sha256(raw).hexdigest(),'markdown':text}
+    require(bool(text.strip()) and actual==row['markdownSha256'],'FILEX_CONCEPT_GUIDE_HASH_OR_BODY')
+    return {'sha256':actual,'markdown':text}
 STORY_NPC_ROOT='canonical-files/binari/npcs/'
 STORY_NPC_INDEX=STORY_NPC_ROOT+'meta/content.json'
 STORY_NPC_READ=re.compile(re.escape(STORY_NPC_ROOT)+r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}/(?:metadata\.json|planning/[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}(?:\.json|/content\.md))')
