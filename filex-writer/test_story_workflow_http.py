@@ -23,10 +23,17 @@ const [path,officialRequestId,body,requestType,claim]=process.argv.slice(1),payl
 const {schemaVersion,payloadSha256}=validateOfficialSubmit({sourceId:'local',idempotencyKey:officialRequestId,payload,requestType});
 s.stage({officialRequestId,requestType,projectId:'binari',schemaVersion,payload,payloadSha256,registeredAt:1,status:'registered'});
 s.acknowledge(officialRequestId);
-const task=s.db.prepare('SELECT * FROM workflow_tasks WHERE official_request_id=?').get(officialRequestId);
-if(task.task_key!=='story_script'||task.worker_type!=='document'||task.task_type!==requestType)throw Error('bad task binding');
+const task=s.db.prepare("SELECT * FROM workflow_tasks WHERE official_request_id=? AND worker_type='document'").get(officialRequestId);
+if(!['story_script','markdown_revise'].includes(task.task_key)||task.worker_type!=='document'||task.task_type!==requestType)throw Error('bad task binding');
 if(claim==='1')s.db.prepare("UPDATE workflow_tasks SET status='running',updated_at=11 WHERE task_id=?").run(task.task_id);
 console.log(JSON.stringify({officialRequestId,projectId:'binari',taskId:task.task_id,payloadSha256,claimStamp:11}));s.close();"""
+
+def claim_publish(db,doc):
+    with sqlite3.connect(db) as conn:
+        key,=conn.execute("SELECT task_id FROM workflow_tasks WHERE official_request_id=? AND task_key='markdown_publish'",
+                          (doc['officialRequestId'],)).fetchone()
+        conn.execute("UPDATE workflow_tasks SET status='running',updated_at=11 WHERE task_id=?",(key,))
+    return {**doc,'taskId':key,'claimStamp':11}
 
 class StoryWorkflowFixture(UnifiedFixture):
     def test_create_stale_update_and_independent_readback(self):
@@ -70,7 +77,7 @@ class StoryWorkflowFixture(UnifiedFixture):
                     STORY_NPC_ROOT+'npc.seojin/metadata.json':{'id':'npc.seojin','name':'서진','voice':'필요한 말만 한다.',
                        'planningCategoryOrder':['overview-fixture']},
                     STORY_NPC_ROOT+'npc.seojin/planning/overview-fixture.json':{'id':'overview-fixture','planningRole':'overview','content':'위험 앞에서도 딸을 먼저 생각한다.'}}[key])
-        app.workflow_story=WorkflowStory(planner,writer_factory=bind,audio_factory=audio_bind,source_reader=NPCReader)
+        app.workflow_story=WorkflowStory(planner,writer_factory=bind,audio_factory=audio_bind,source_reader=NPCReader,stage_path=self.root/'markdown.sqlite')
         thread=Thread(target=app.serve_forever,daemon=True);thread.start()
         def stop():app.shutdown();app.server_close();thread.join()
         self.addCleanup(stop)
@@ -226,7 +233,8 @@ s.close();"""
         self.assertEqual(ctx['npcs'][0]['profile']['voice'],'필요한 말만 한다.')
         self.assertIn('딸을 먼저',ctx['npcs'][0]['overview'])
         # Bound playable content cannot be silently changed into a planning document.
-        call(PATH,{'claim':claim,'content':{'markdown':'# 교체\n'}},403)
+        call(PATH,{'claim':claim,'content':{'markdown':'# 교체\n'}})
+        call(PATH,{'claim':claim_publish(db,claim)},403)
         self.assertEqual(load_main(),current)
         self.assertEqual(set(f.parent.iterdir()),{f,f.with_name('story.md')})
         mk={'schemaVersion':'ngs.character-design','projectId':'binari','action':'generate','title':'서진',
@@ -267,6 +275,8 @@ s.close();"""
         regen={**mk,'action':'regenerate','source':first_pin,'intent':'말투만 더 구체화.'}
         rp=stage('char-revision',regen,'character.design')
         call(PATH,{'claim':rp,'content':{'markdown':subj}})
+        self.assertEqual(head_path.read_bytes(),original_bytes)
+        call(PATH,{'claim':claim_publish(db,rp)})
         head=char_dir/overview_id/'overview'/'metadata.json'
         self.assertEqual({x.name for x in head.parent.iterdir()},{'metadata.json','overview.md'})
         self.assertEqual(json.loads(head.read_bytes())['revision'],2)
@@ -344,6 +354,8 @@ s.close();"""
         else:
             self.assertEqual(call(PATH+'/context',{'claim':revised})['priorCharacter']['markdown'],subj)
             call(PATH,{'claim':revised,'content':{'markdown':next_plan}})
+        self.assertEqual((plan_dir/'plan.md').read_text(),subj)
+        call(PATH,{'claim':claim_publish(db,revised)})
         newest=json.loads((plan_dir/'metadata.json').read_bytes())
         self.assertEqual(newest['character'],before['character'])
         self.assertEqual(newest['storyId'],plan_id)
@@ -462,7 +474,7 @@ s.close();"""
         def writer():
             return FilexCASTransport({'schemaVersion':'pds-filex-cas.v1','projectId':'binari','enabled':True,'endpoint':self.origin,
                 'tokenFile':str(self.secret/'media'/'writer_token'),'writerScope':'cinematics'})
-        service=WorkflowStory(planner,writer_factory=writer)
+        service=WorkflowStory(planner,writer_factory=writer,stage_path=self.root/'markdown.sqlite')
         raw='# 초안\n\n## 등장인물\n명선\n'
         head=self.data/'stories'/OID('a')/'overview'/'metadata.json'
         source=head.with_name('story.md')
@@ -478,6 +490,8 @@ s.close();"""
         self.assertNotIn('priorScript',ctx)
         updated=raw.replace('초안','개정')
         service.operate('publish',{'claim':claim,'content':{'markdown':updated}})
+        self.assertEqual(source.read_bytes(),raw.encode())
+        service.operate('publish',{'claim':claim_publish(db,claim)})
         published=json.loads(head.read_text())
         self.assertEqual(published['title'],'입력한 제목')
         self.assertEqual(published['storyId'],OID('a'))
@@ -486,8 +500,9 @@ s.close();"""
         self.assertEqual(set(p.name for p in head.parent.iterdir()),{'story.md','metadata.json'})
         stat=source.stat()
         stale=stage('0',{**base,'schemaVersion':'ngs.story-revise.v1','title':'덮어쓰지 말 것','instructions':'낡은 요청','cast':[]},'story.revise')
+        service.operate('publish',{'claim':stale,'content':{'markdown':raw}})
         with self.assertRaisesRegex(ValueError,'STORY_REVISION_OR_PIN_CONFLICT'):
-            service.operate('publish',{'claim':stale,'content':{'markdown':raw}})
+            service.operate('publish',{'claim':claim_publish(db,stale)})
         self.assertEqual(json.loads(head.read_text())['title'],'입력한 제목')
         claim=stage('c',{**base,'expectedRevision':2,'expectedOfficialRequestId':OID('b'),'schemaVersion':'ngs.story-update.v1',
                          'characterReferences':[]},'story.update')

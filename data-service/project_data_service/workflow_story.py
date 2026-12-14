@@ -6,29 +6,53 @@ from .filex_writer_binding import writer as connect
 from .workflow_cinematic import WorkflowCinematic,CinematicConflict,need,serve as serve_workflow
 from .workflow_cinematic_sequence import exact_claim,strict_json
 from .workflow_save_reservation import save_handoff
+from .workflow_markdown_stage import markdown_stage
 
 ROUTES=PATH,PATH+'/result',PATH+'/guide',PATH+'/context'
 
-def planned(db,oid,*,historical=False):
+def is_revision(p):
+    return (p['schemaVersion']==MAP['story.revise'] or
+            p['schemaVersion']==MAP['character.design'] and p.get('action') in ('regenerate','regenerate-plan') or
+            p['schemaVersion']==MAP['prop.document'] and p.get('action')=='regenerate')
+
+def planned(db,oid,*,historical=False,publishing=False):
     need(match(oid,OFFICIAL))
     r=db.execute('SELECT * FROM workflow_runs WHERE official_request_id=?',(oid,)).fetchone()
     need(r is not None and r['request_type'] in REQUEST and r['schema_version']==MAP[r['request_type']] and r['project_id']=='binari' and
          r['state']=='planned' and r['reason'] in (None,'RS_COMPLETED'))
     raw=r['payload'].encode();p=strict_json(raw)
     need(hashlib.sha256(raw).hexdigest()==r['payload_sha256'])
-    rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 2',(oid,)).fetchall()
-    need(len(rows)==1);t=rows[0]
-    need(request(p,r['request_type'],historical=historical and t['status']=='completed'))
-    need(t['task_id']=='workflow.task.'+digest([oid,TASK]) and t['task_key']==TASK and t['task_type']==r['request_type'] and
-         t['worker_type']=='document' and all(t[col] is None for col in t.keys() if col.startswith('depends_on_task_id')) and
-         t['task_input']==r['payload'])
+    need(request(p,r['request_type'],historical=historical))
+    revise=is_revision(p)
+    rows=db.execute('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT 3',(oid,)).fetchall()
+    bykey={row['task_key']:row for row in rows}
+    old=historical and revise and len(rows)==1 and TASK in bykey and bykey[TASK]['status']=='completed'
+    staged=revise and not old
+    need(len(rows)==(2 if staged else 1) and (not publishing or staged))
+    key='markdown_revise' if staged else TASK
+    doc=bykey.get(key)
+    need(doc and doc['task_id']=='workflow.task.'+digest([oid,key]) and doc['task_type']==r['request_type'] and
+         doc['worker_type']=='document' and all(doc[col] is None for col in doc.keys() if col.startswith('depends_on_task_id')) and
+         doc['task_input']==r['payload'])
+    t=doc
+    if staged:
+        output=bykey.get('markdown_publish')
+        need(output and output['task_id']=='workflow.task.'+digest([oid,'markdown_publish']) and
+             output['task_type']=='markdown.revise.publish' and output['worker_type']=='file' and output['task_input']==r['payload'] and
+             output['depends_on_task_id']==doc['task_id'] and
+             all(output[col] is None for col in output.keys() if col.startswith('depends_on_task_id_')))
+        if publishing or historical:
+            need(doc['status']=='completed' and match(doc['result_ref'],r'markdown[.]transient[.][a-f0-9]{64}'))
+            t=output
+        else:need(output['status']=='pending')
     return r,t,p
 
 class WorkflowStory(WorkflowCinematic):
-    def __init__(self,planner,*,writer_factory=None,audio_factory=None,source_reader=FilexRead):
+    def __init__(self,planner,*,writer_factory=None,audio_factory=None,source_reader=FilexRead,stage_path=None):
         super().__init__(planner,writer_factory=writer_factory or (lambda:connect('cinematics')))
         self.audio_factory=audio_factory or (lambda:connect('audio'))
         self.source_reader=source_reader
+        self.stage_path=stage_path
 
     def authoring_guide(self):
         with self.source_reader() as source:
@@ -270,10 +294,37 @@ class WorkflowStory(WorkflowCinematic):
                      published['revision']==revision+1 and match(published['sha256'],r'[a-f0-9]{64}'))
             else:self.verify(p,oid,published)
         else:
-            need(op=='publish' and exact(packet,('claim','content')) and type(packet['content'])is dict)
-            with exact_claim(self.planner,packet['claim'],planned) as (oid,p), save_handoff(self.planner,packet['claim'],require_reservation=True) as reserved:
+            publishing=op=='publish' and exact(packet,('claim',))
+            need((publishing and exact(packet,('claim',))) or
+                 (op=='publish' and exact(packet,('claim','content')) and type(packet['content'])is dict))
+            claim=packet['claim']
+            graph=(lambda db,oid:planned(db,oid,publishing=True)) if publishing else planned
+            if not publishing:
+                with exact_claim(self.planner,claim,planned) as (_,p):
+                    if is_revision(p):
+                        content=packet['content']
+                        need(exact(content,('markdown',)) and markdown(content['markdown']))
+                        with save_handoff(self.planner,claim,require_reservation=True) as reserved:
+                            ref=markdown_stage(self.stage_path,claim['taskId'],artifact=content)
+                            reserved.complete(ref)
+                        return {'ok':True,'resultRef':ref}
+            with exact_claim(self.planner,claim,graph) as (oid,p), save_handoff(self.planner,claim,require_reservation=True) as reserved:
+                if publishing:
+                    with self.planner.snapshot() as db:
+                        t=db.execute('SELECT task_id,result_ref FROM workflow_tasks WHERE official_request_id=? AND task_key=?',
+                                     (oid,'markdown_revise')).fetchone()
+                    packet={**packet,'content':markdown_stage(self.stage_path,t['task_id'],ref=t['result_ref'])}
                 is_character,sid,revision=request_identity(p,oid)
                 is_prop=p['schemaVersion']==MAP['prop.document']
+                if publishing:
+                    prior_receipt=self.storage('result',{'storyId':sid,'officialRequestId':oid,'revision':revision+1,'current':True,
+                                              **({'character':True} if is_character else {'propDocument':True} if is_prop else {})},missing=True)
+                    if prior_receipt is not None:
+                        self.verify(p,oid,prior_receipt)
+                        need(prior_receipt.get('markdown')==packet['content']['markdown'])
+                        ref=result_ref(sid,is_character,character_parent(p),p.get('design'),is_prop)
+                        reserved.complete(ref)
+                        return {'ok':True,'resultRef':ref}
                 expect=None;intent=p.get('intent');title=p.get('title');bindings=empty_bindings();previous_title=None
                 md=None;authored=None;cast=None
                 main=p['schemaVersion'] in (MAP['story.generate'],MAP['story.revise'])

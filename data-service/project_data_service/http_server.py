@@ -577,7 +577,7 @@ def serve(storage_root: Path, host: str, port: int):
     if concept_workflow=='1':
         from .workflow_concept_category import CategoryWorkflow
         if not hasattr(server,'workflow_delete'):raise ValueError('CONCEPT_WORKFLOW_PLANNER_PIN_REQUIRED')
-        server.workflow_concept_category=CategoryWorkflow(app.concept,planner,storage_root / "concept-workflow-stage.sqlite3")
+        server.workflow_concept_category=CategoryWorkflow(app.concept,planner,storage_root / "markdown-workflow-stage.sqlite3")
     from .workflow_motion_fbx import configured as configure_motion_fbx
     server.workflow_motion_fbx=configure_motion_fbx(planner if hasattr(server,'workflow_delete') else None,host)
     bgm=os.environ.get('PDS_WORKFLOW_BGM','0')
@@ -858,7 +858,7 @@ def serve(storage_root: Path, host: str, port: int):
         from .workflow_file_update import WorkflowFileUpdate
         server.workflow_file_update=WorkflowFileUpdate(planner)
         from .workflow_story import WorkflowStory
-        server.workflow_story=WorkflowStory(planner)
+        server.workflow_story=WorkflowStory(planner,stage_path=storage_root / "markdown-workflow-stage.sqlite3")
         from .workflow_actor import WorkflowActor
         server.workflow_actor=WorkflowActor(planner)
         from .workflow_title import WorkflowTitle

@@ -1,15 +1,13 @@
 """Exact Planner-owned, Filex-published Master Concept category workflows."""
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from contextvars import ContextVar
 import copy
 import hashlib
 import json
-import os
-import stat
 import re
-import sqlite3
 
 from .workflow_save_reservation import optionally_save
+from .workflow_markdown_stage import markdown_stage
 from .concept import ROOT,validate
 from .concept_filex import FilexConcept,join,split
 from .database import utc_now
@@ -79,28 +77,8 @@ class CategoryWorkflow:
         require(isinstance(source,FilexConcept) and isinstance(verifier,PrivatePlannerClaim),'CONCEPT_WORKFLOW_AUTHORITY')
         self.source,self.verifier,self.stage_path=source,verifier,stage_path
     def stage(self, upstream, artifact=None, ref=None):
-        require(self.stage_path is not None,'CONCEPT_WORKFLOW_STAGE_UNAVAILABLE')
-        fd=os.open(self.stage_path,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
-        try:
-            st=os.fstat(fd)
-            require(stat.S_ISREG(st.st_mode) and st.st_uid==os.getuid() and st.st_nlink==1 and
-                    stat.S_IMODE(st.st_mode)==0o600,'CONCEPT_WORKFLOW_STAGE_UNAVAILABLE')
-        finally:
-            os.close(fd)
-        with closing(sqlite3.connect(self.stage_path)) as store,store:
-            store.execute('CREATE TABLE IF NOT EXISTS staged (task TEXT PRIMARY KEY, result TEXT NOT NULL, artifact BLOB NOT NULL)')
-            if artifact is not None:
-                raw=canonical(artifact)
-                ref='concept.transient.'+digest(artifact)
-                store.execute('INSERT OR IGNORE INTO staged VALUES (?,?,?)',(upstream,ref,raw))
-                require(store.execute('SELECT result,artifact FROM staged WHERE task=?',(upstream,)).fetchone()==(ref,raw),
-                        'CONCEPT_WORKFLOW_STAGE_CONFLICT')
-                return ref
-            row=store.execute('SELECT artifact FROM staged WHERE task=? AND result=?',(upstream,ref)).fetchone()
-            require(row is not None,'CONCEPT_WORKFLOW_STAGE_MISSING')
-            value=json.loads(row[0])
-            require(ref=='concept.transient.'+digest(value),'CONCEPT_WORKFLOW_STAGE_INVALID')
-            return value
+        try:return markdown_stage(self.stage_path,upstream,artifact,ref)
+        except ValueError as e:raise Rejected(str(e)) from e
     def capability(self):
         with self.verifier.snapshot():pass
         with self.source.factory() as t:
@@ -113,7 +91,7 @@ class CategoryWorkflow:
                 and match(c['payloadSha256'],r'[a-f0-9]{64}') and match(c['categoryId'],CID) and c['projectId']=='binari'
                 and type(c['claimStamp'])is int and 0<c['claimStamp']<2**53,'CONCEPT_WORKFLOW_CLAIM_DENIED')
         oid=c['officialRequestId'];tid=c['taskId'];cid=c['categoryId']
-        stages={'category_delete':('concept.category-delete','file'),'category_generate':('concept.category-generate','document'),'category_publish':('concept.category-publish','file')}
+        stages={'category_delete':('concept.category-delete','file'),'category_generate':('concept.category-generate','document'),'markdown_revise':('concept.category-generate','document'),'markdown_publish':('markdown.revise.publish','file')}
         key=next((k for k in stages if task(oid,k)==tid),None)
         require(key is not None,'CONCEPT_WORKFLOW_CLAIM_DENIED')
         lane=stages[key]
@@ -127,21 +105,21 @@ class CategoryWorkflow:
         p=payload(json.loads(r['payload']))
         require(p['categoryId']==cid and r['payload']==canonical(p).decode() and r['payload_sha256']==c['payloadSha256']==digest(p)
                 and ((key=='category_delete' and p['operation'] in ('remove','replace')) or
-                     (key=='category_generate' and p['operation'] in ('add','migrate','replace','update')) or
-                     (key=='category_publish' and p['operation']=='update')),'CONCEPT_WORKFLOW_CLAIM_DENIED')
+                     (key=='category_generate' and p['operation'] in ('add','migrate','replace')) or
+                     (key in ('markdown_revise','markdown_publish') and p['operation']=='update')),'CONCEPT_WORKFLOW_CLAIM_DENIED')
         prev=task(oid,'category_delete') if key=='category_generate' and p['operation']=='replace' else None
-        if key=='category_generate' and p['operation']=='update':
-            require(db.execute("""SELECT 1 FROM workflow_tasks WHERE task_id=? AND official_request_id=? AND task_key='category_publish'
-                AND task_type='concept.category-publish' AND worker_type='file' AND status='pending'
-                AND depends_on_task_id=? AND task_input=?""",(task(oid,'category_publish'),oid,tid,r['task_input'])).fetchone(),
+        if key=='markdown_revise':
+            require(db.execute("""SELECT 1 FROM workflow_tasks WHERE task_id=? AND official_request_id=? AND task_key='markdown_publish'
+                AND task_type='markdown.revise.publish' AND worker_type='file' AND status='pending'
+                AND depends_on_task_id=? AND task_input=?""",(task(oid,'markdown_publish'),oid,tid,r['task_input'])).fetchone(),
                 'CONCEPT_WORKFLOW_PUBLISH_STAGE_REQUIRED')
-        if key=='category_publish':prev=task(oid,'category_generate')
+        if key=='markdown_publish':prev=task(oid,'markdown_revise')
         require(r['depends_on_task_id']==prev,'CONCEPT_WORKFLOW_CLAIM_DENIED')
-        if key=='category_publish':
-            parent=db.execute("""SELECT result_ref FROM workflow_tasks WHERE task_id=? AND official_request_id=? AND task_key='category_generate'
+        if key=='markdown_publish':
+            parent=db.execute("""SELECT result_ref FROM workflow_tasks WHERE task_id=? AND official_request_id=? AND task_key='markdown_revise'
                 AND task_type='concept.category-generate' AND worker_type='document' AND status='completed'
                 AND depends_on_task_id IS NULL AND task_input=?""",(prev,oid,r['task_input'])).fetchone()
-            require(parent and match(parent['result_ref'],r'concept[.]transient[.][a-f0-9]{64}'),'CONCEPT_WORKFLOW_CLAIM_DENIED')
+            require(parent and match(parent['result_ref'],r'markdown[.]transient[.][a-f0-9]{64}'),'CONCEPT_WORKFLOW_CLAIM_DENIED')
             prev=(prev,parent['result_ref'])
         elif prev:
             require(db.execute("""SELECT 1 FROM workflow_tasks WHERE task_id=? AND official_request_id=? AND task_key='category_delete'
@@ -228,9 +206,9 @@ class CategoryWorkflow:
         # Exact read-only Planner claim and role binding for the entire short PDS publish.
         with self.verifier.snapshot() as db:
             key,p,prev=self.auth(db,c);op=p['operation'];cid=p['categoryId']
-        with optionally_save(self.verifier,c,not reading and storage_target is None and (key!='category_generate' or op!='update')):
+        with optionally_save(self.verifier,c,not reading and storage_target is None and key!='markdown_revise'):
             if reading:
-                require(key=='category_generate' and op in ('migrate','replace','update'),'CONCEPT_WORKFLOW_READ_DENIED')
+                require(key in ('category_generate','markdown_revise') and op in ('migrate','replace','update'),'CONCEPT_WORKFLOW_READ_DENIED')
                 if op=='update':
                     snap=self.source.snapshot();_,s=self.selected(snap,p)
                     require(s is not None,'CONCEPT_WORKFLOW_TARGET_MISSING')
@@ -245,7 +223,7 @@ class CategoryWorkflow:
             delete=key=='category_delete'
             builtins=required_categories()
             require(not(delete and cid in builtins),'CONCEPT_REQUIRED_CATEGORY_REMOVAL_DENIED')
-            if key=='category_publish':
+            if key=='markdown_publish':
                 require(set(envelope)=={'claim'},'CONCEPT_WORKFLOW_ARTIFACT')
                 a=self.stage(prev[0],ref=prev[1])
             artifact_keys={'schemaVersion','categoryId','title','content'}|({'expectedSourceSha256'} if op=='update' else set())
@@ -255,7 +233,7 @@ class CategoryWorkflow:
                     and text(a['content'],1024*1024 if op in ('migrate','update') else 12000)
                     and (op!='update' or match(a['expectedSourceSha256'],r'[a-f0-9]{64}'))
                     and '\0' not in a['content']),'CONCEPT_WORKFLOW_ARTIFACT')
-            if key=='category_generate' and op=='update':
+            if key=='markdown_revise':
                 snap=self.source.snapshot()
                 _,section=self.selected(snap,p)
                 require(section is not None,'CONCEPT_WORKFLOW_TARGET_MISSING')

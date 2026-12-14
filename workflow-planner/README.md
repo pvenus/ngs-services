@@ -173,12 +173,23 @@ Portrait-generated sheets and explicit single-direction upscale are unchanged.
 
 `actor.generate` and `actor.update` each queue one `actor_metadata` document task. Creation sends the user settings and generation intent to Codex for character notes only. Metadata updates preserve the original intent and compare the exact published revision and request ID; no model or media generation is performed. The document worker publishes through loopback PDS `/v1/actors/ownership/workflow-actor`; scoped Filex owns the canonical `cinematics/actors/<actorId>/metadata.json` and a private replay receipt. Planner marks official completion only after exact publication readback. Project sync clients may opt in to discovering `cinematics/actors` at the existing `npc_project_sync_folders` tool with `catalogScopes` and `actorScopes:true`.
 
-Master Concept `update` now plans `category_generate` (document) followed
-by `category_publish` (file/post-publication). The document task stages
-Markdown privately in PDS and completes with its digest-pinned receipt;
-the file task is claimable only after that receipt. It verifies the
-source revision through the existing Filex commit and publishes metadata
-and Markdown together. The current canonical schema and other concept
-operations are unchanged. An old unfinished single-task update must be
-reconciled/replanned before execution; it will not silently publish under
-the retired graph.
+### Shared Markdown revision
+
+Master Concept update, Story outline revise, Character overview/plan
+regeneration, and Prop document regeneration all plan one
+`markdown_revise` document task followed by one `markdown_publish`
+file task. Kind-specific prompt builders read the exact source and
+produce Markdown; no revision task can directly change canonical files.
+PDS stages the result in a private SQLite store and hands the file task
+only the digest-pinned predecessor identity. The file task uses the
+existing kind-scoped Filex CAS and receipt, preserving IDs, permissions,
+request attribution, and the published layout. Retry of a confirmed
+publication uses the receipt rather than changing the revision again.
+Creation, Story resource linking, and the older typed chapter/dialogue
+authoring flows are not part of this outline revision feature.
+
+Before deploying this Planner/PDS/worker set, drain the previous active
+revision graph, or explicitly replan unfinished revisions under the same
+official request IDs. The retired execution graphs are not accepted by
+PDS and completed history is not rewritten. Do not remove the private
+staging database while any file task depends on it.

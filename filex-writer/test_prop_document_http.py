@@ -1,5 +1,6 @@
 """Typed NGS request -> Planner -> document worker -> claimed PDS -> scoped Filex."""
 import hashlib
+import sqlite3
 import json
 import os
 from pathlib import Path
@@ -51,7 +52,7 @@ class PropDocumentFixture(UnifiedFixture):
         bind=lambda:FilexCASTransport({'schemaVersion':'pds-filex-cas.v1','projectId':'binari','enabled':True,'endpoint':self.origin,
                 'tokenFile':str(self.secret/'media'/'writer_token'),'writerScope':'cinematics'})
         app=ThreadingHTTPServer(('127.0.0.1',0),Handler)
-        app.workflow_story=WorkflowStory(planner,writer_factory=bind)
+        app.workflow_story=WorkflowStory(planner,writer_factory=bind,stage_path=self.root/'markdown.sqlite')
         thread=Thread(target=app.serve_forever,daemon=True);thread.start()
         def stop():app.shutdown();app.server_close();thread.join()
         self.addCleanup(stop)
@@ -90,7 +91,29 @@ class PropDocumentFixture(UnifiedFixture):
         self.assertEqual(md_time,md.stat().st_mtime_ns)
         self.assertEqual(json.loads(meta.read_text())['propDocument'],{'imagePropIds':['taehangari']})
         regen=stage('doc regenerate',{**base,'intent':'깨짐 상태 조건 추가','action':'regenerate','source':pin(doc_id,2,oid('doc link'))})
-        complete(regen,ref,output=updated,prior=markdown)
+        file_script="""const [dbPath,officialRequestId,taskId,url]=process.argv.slice(1);
+const {runDeleteFromPath}=await import('./workflow-production/file/worker.mjs');
+const pds={deleteTargets:async()=>{},publishMarkdown:async(command,claim)=>{
+ if(command.kind!=='story')throw Error('wrong writer');
+ const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({claim})});
+ if(!r.ok)throw Error(await r.text());
+ return r.json();
+}};
+console.log(JSON.stringify(await runDeleteFromPath({dbPath,officialRequestId,taskId,pds,operation:'markdown.revise.publish'})));"""
+        with sqlite3.connect(db) as conn:
+            target=conn.execute("SELECT task_id FROM workflow_tasks WHERE official_request_id=? AND task_key='markdown_publish'",(regen['officialRequestId'],)).fetchone()[0]
+        publish_args=['node','--input-type=module','-e',file_script,str(db),regen['officialRequestId'],target,url]
+        publish=lambda:json.loads(subprocess.check_output(publish_args,cwd=worker))
+        self.assertEqual(publish()['state'],'not_claimable')
+        staged=run(regen,output=updated,prior=markdown)
+        self.assertEqual(staged['state'],'completed')
+        self.assertRegex(staged['resultRef'],r'^markdown[.]transient[.][a-f0-9]{64}$')
+        self.assertEqual(md.read_bytes(),markdown.encode())
+        self.assertEqual(json.loads(meta.read_text())['revision'],2)
+        self.assertEqual(publish(),{'state':'completed','taskId':target,'resultRef':ref})
+        with sqlite3.connect(db) as conn:
+            conn.execute("UPDATE workflow_tasks SET status='failed',result_ref=NULL,updated_at=1 WHERE task_id=?",(target,))
+        self.assertEqual(publish(),{'state':'completed','taskId':target,'resultRef':ref})
         self.assertEqual(md.read_bytes(),updated.encode())
         self.assertEqual(json.loads(meta.read_text())['propDocument'],{'imagePropIds':['taehangari']})
         self.assertEqual(json.loads(meta.read_text())['revision'],3)

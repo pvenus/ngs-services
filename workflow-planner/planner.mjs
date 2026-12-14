@@ -156,6 +156,14 @@ const retiredSixParams=[directionRepairType,eightType,sixRawSchema];
 const directNpcPortrait=kind=>kind==='portrait'||kind==='representative';
 const npcDesignPostprocess=(oid,raw)=>({id:'workflow.task.'+sha(canonical([oid,designAlphaTask])),
  key:designAlphaTask,type:designAlphaType,workerType:'postprocess',dependsOn:raw.id,input:raw.input});
+const markdownPublish='markdown.revise.publish';
+const storyRevision=(type,p)=>type==='story.revise'||(type==='character.design'&&['regenerate','regenerate-plan'].includes(p.action))||
+ (type==='prop.document'&&p.action==='regenerate');
+function markdownTasks(oid,type,input){
+ const id=key=>'workflow.task.'+sha(canonical([oid,key]));
+ return [{id:id('markdown_revise'),key:'markdown_revise',type,workerType:'document',dependsOn:null,input},
+  {id:id('markdown_publish'),key:'markdown_publish',type:markdownPublish,workerType:'file',dependsOn:id('markdown_revise'),input}];
+}
 export function buildPlan(row,{pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true,legacyBackgroundBatch=false,historicalV2vGraph=false,historicalPropAtlas=false,historicalRegenerationOriginal=false,historical=false}={}){
  if(!historical&&retiredSix(row.requestType,row.schemaVersion))throw Error(retiredSixReason);
  if(!historical&&row.requestType===namedPortraitType)throw Error(retiredNamedReason);
@@ -240,6 +248,8 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
   })):[];
   return {payload,tasks:namedPortraitIsDirect(row.schemaVersion)?[{...img,dependsOn:null}]:[doc,img,...extra]};
  }
+ const markdownRevise=storyRevision(row.requestType,row.payload);
+ if(markdownRevise)return {payload,tasks:markdownTasks(row.officialRequestId,row.requestType,row.payload)};
  if(storyTypes.includes(row.requestType))return {payload,tasks:[{
   id:'workflow.task.'+sha(canonical([row.officialRequestId,storyTask])),key:storyTask,type:row.requestType,
   workerType:'document',dependsOn:null,input:row.payload,
@@ -403,13 +413,13 @@ function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false
  }
  if(row.requestType===conceptCategoryRequestType){
   const {categoryId,operation}=row.payload;
+  if(operation==='update')return {payload,tasks:markdownTasks(row.officialRequestId,'concept.category-generate',{categoryId})};
   const id=key=>'workflow.task.'+sha(canonical([row.officialRequestId,key]));
   const tasks=[];
   if(operation==='replace'||operation==='remove')tasks.push({id:id('category_delete'),key:'category_delete',
    type:'concept.category-delete',workerType:'file',dependsOn:null,input:{categoryId}});
   if(operation!=='remove')tasks.push({id:id('category_generate'),key:'category_generate',
    type:'concept.category-generate',workerType:'document',dependsOn:operation==='replace'?id('category_delete'):null,input:{categoryId}});
-  if(operation==='update')tasks.push({id:id('category_publish'),key:'category_publish',type:'concept.category-publish',workerType:'file',dependsOn:id('category_generate'),input:{categoryId}});
   return {payload,tasks};
  }
  // Legacy combat envelopes requested an unsupported dedicated portrait workflow.
@@ -908,11 +918,15 @@ export class PlannerStore{
      continue;
     }
     if(storyTypes.includes(row.request_type)){
-     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,2);
-     if(!plan||rows.length!==1||!exactStoredTask(rows[0],plan.tasks[0]))continue;
+     const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,3);
+     if(!plan)continue;
+     const revised=plan.tasks.length===2,byId=new Map(rows.map(t=>[t.task_id,t]));
+     const oldDoc=rows.length===1&&revised&&exactStoredTask(rows[0],{...plan.tasks[0],key:storyTask,id:'workflow.task.'+sha(canonical([row.official_request_id,storyTask]))});
+     if(!oldDoc&&(rows.length!==plan.tasks.length||!plan.tasks.every(t=>exactStoredTask(byId.get(t.id),t))||
+        revised&&!/^markdown[.]transient[.][a-f0-9]{64}$/.test(byId.get(plan.tasks[0].id).result_ref)))continue;
      const input=plan.tasks[0].input,isCharacter=row.request_type==='character.design',id=storyRequestId(input,row.official_request_id);
      const expectedRef=storyRef(id,isCharacter,storyCharacterParent(input),input.design,row.request_type==='prop.document');
-     const resultRef=rows[0].result_ref;
+     const resultRef=(oldDoc?rows[0]:byId.get(plan.tasks.at(-1).id)).result_ref;
      if(resultRef===expectedRef||isCharacter&&resultRef==='binari/cinematics/character-designs/'+id+'/metadata.json'||!isCharacter&&row.request_type!=='prop.document'&&[`binari/stories/${id}/metadata.json`,`binari/cinematics/stories/${id}/metadata.json`].includes(resultRef))result.push({official_request_id:row.official_request_id,
       publication:{family:row.request_type,officialRequestId:row.official_request_id,resultRef}});
      continue;

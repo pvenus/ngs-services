@@ -60,15 +60,16 @@ class Tests(unittest.TestCase):
         p=dict(schemaVersion=SCHEMA,projectId='binari',operation=op,categoryId=cid,groupId=group,title=title,
                outline='새 마스터 본문' if op in ('add','replace') else '',requirements='기존 내용을 유지하고 Markdown 표현만 정리' if op=='update' else '')
         if headings is not None:p['requiredSections']=headings
+        if op=='update' and key=='category_generate':key='markdown_revise'
         tid=task(oid,key);lane='file' if key=='category_delete' else 'document'
         with sqlite3.connect(self.db) as db:
             db.execute('INSERT OR IGNORE INTO workflow_runs VALUES(?,?,?,?,?,?,1,\'planned\',1,NULL)',
                        (oid,'binari','concept.category.workflow',SCHEMA,encoded(p).decode(),digest(p)))
             db.execute("INSERT INTO workflow_tasks(task_id,official_request_id,task_key,task_type,worker_type,task_input,result_ref,updated_at,depends_on_task_id,status) VALUES(?,?,?,?,?,?,NULL,2,?,'running')",
                        (tid,oid,key,'concept.category-delete' if lane=='file' else 'concept.category-generate',lane,encoded({'categoryId':cid}).decode(),parent))
-            if op=='update' and key=='category_generate':
+            if op=='update' and key=='markdown_revise':
                 db.execute("INSERT INTO workflow_tasks VALUES(?,?,?,?,?,?,NULL,1,?,'pending')",
-                    (task(oid,'category_publish'),oid,'category_publish','concept.category-publish','file',
+                    (task(oid,'markdown_publish'),oid,'markdown_publish','markdown.revise.publish','file',
                      encoded({'categoryId':cid}).decode(),tid))
         return dict(officialRequestId=oid,taskId=tid,projectId='binari',categoryId=cid,payloadSha256=digest(p),claimStamp=2)
     def complete(self,c):
@@ -336,7 +337,7 @@ class Tests(unittest.TestCase):
             self.assertEqual(staged_metadata['document'],previous)
             self.assertEqual(path.read_bytes(),old)
             self.assertEqual(writes,[])
-            pub={**upd,'taskId':task(upd['officialRequestId'],'category_publish'),'claimStamp':3}
+            pub={**upd,'taskId':task(upd['officialRequestId'],'markdown_publish'),'claimStamp':3}
             self.assertEqual(self.request({'claim':pub})[0],403)
             with sqlite3.connect(self.db) as con:
                 con.execute("UPDATE workflow_tasks SET status='completed',result_ref=? WHERE task_id=?",(staged['resultRef'],upd['taskId']))
