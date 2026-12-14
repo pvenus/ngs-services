@@ -10,7 +10,7 @@ import sqlite3
 import unicodedata
 
 from .filex_cas_transport import AudioPrewriteRejected
-from .filex_read import TTS_GUIDE_BODY,TTS_GUIDE_ID,TTS_GUIDE_INDEX,canonical,digest,concept_guide_marker
+from .filex_read import TTS_GUIDE_BODY,TTS_GUIDE_ID,TTS_GUIDE_INDEX,canonical,digest,concept_guide_marker,read_flat_concept_guide
 from .filex_writer_binding import AUDIO_NAMESPACE
 from .workflow_audio import OFFICIAL,SHA,match,need,Rejected
 from .workflow_delete_claim import ClaimDenied
@@ -255,7 +255,11 @@ class AudioTtsDialogue:
     def acting_guide(self):
         try:
             with self.source_reader() as src:
-                index=json.loads(src.get(TTS_GUIDE_INDEX,256*1024))
+                try:
+                    index=json.loads(src.get(TTS_GUIDE_INDEX,256*1024))
+                except FileNotFoundError:
+                    result=read_flat_concept_guide(src,TTS_GUIDE_ID,TTS_GUIDE_BODY)
+                    return {**result,'markdown':result['markdown'].strip()}
                 summary=concept_guide_marker(src,index,TTS_GUIDE_ID)
                 hierarchy=index['document']['hierarchy']
                 need(TTS_GUIDE_ID in index['sectionIds'] and TTS_GUIDE_ID not in hierarchy['archivedCategoryIds']

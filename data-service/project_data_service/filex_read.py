@@ -21,6 +21,16 @@ def concept_guide_marker(reader,index,cid):
  require(type(row)is dict and set(row)=={'id','title','mode','sha256','revision','savedAt','lastRequestId'} and row['id']==cid,
          'FILEX_CONCEPT_GUIDE_METADATA')
  return row
+def read_flat_concept_guide(reader,cid,body_path):
+    """Resolve a known guide by stable ID without a shared Concept catalog."""
+    row=json.loads(reader.get(CONCEPT_GUIDES_META[cid],64*1024))
+    require(type(row) is dict and set(row)=={'id','title','updatedAt'} and row['id']==cid and
+            isinstance(row['title'],str) and bool(row['title'].strip()) and type(row['updatedAt']) is int and row['updatedAt']>=0,
+            'FILEX_CONCEPT_ITEM_METADATA')
+    raw=reader.get(body_path,12000)
+    text=raw.decode('utf-8')
+    require(bool(text.strip()),'FILEX_CONCEPT_GUIDE_EMPTY')
+    return {'sha256':hashlib.sha256(raw).hexdigest(),'markdown':text}
 STORY_NPC_ROOT='canonical-files/binari/npcs/'
 STORY_NPC_INDEX=STORY_NPC_ROOT+'meta/content.json'
 STORY_NPC_READ=re.compile(re.escape(STORY_NPC_ROOT)+r'[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}/(?:metadata\.json|planning/[a-zA-Z0-9][a-zA-Z0-9._-]{0,127}(?:\.json|/content\.md))')

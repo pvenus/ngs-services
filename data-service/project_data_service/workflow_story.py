@@ -1,7 +1,7 @@
 """PDS-owned Story publication, tied to the exact planned document claim."""
 import hashlib
 from .story_contract import PATH,CAP,WRITER,TASK,REQUEST,MAP,STATE,OFFICIAL,LIMIT,NPC,exact,match,request,state,script,markdown,legacy_main_markdown,legacy_character_markdown,link_references,empty_bindings,result_ref,request_identity,character_parent,wire
-from .filex_read import FilexRead, STORY_GUIDE_BODY, STORY_GUIDE_ID, TTS_GUIDE_INDEX, STORY_NPC_ROOT, STORY_NPC_INDEX, concept_guide_marker, digest
+from .filex_read import FilexRead, STORY_GUIDE_BODY, STORY_GUIDE_ID, TTS_GUIDE_INDEX, STORY_NPC_ROOT, STORY_NPC_INDEX, concept_guide_marker, read_flat_concept_guide, digest
 from .filex_writer_binding import writer as connect
 from .workflow_cinematic import WorkflowCinematic,CinematicConflict,need,serve as serve_workflow
 from .workflow_cinematic_sequence import exact_claim,strict_json
@@ -32,8 +32,11 @@ class WorkflowStory(WorkflowCinematic):
 
     def authoring_guide(self):
         with self.source_reader() as source:
-            index=strict_json(source.get(TTS_GUIDE_INDEX,256*1024))
             try:
+                try:
+                    index=strict_json(source.get(TTS_GUIDE_INDEX,256*1024))
+                except FileNotFoundError:
+                    return read_flat_concept_guide(source,STORY_GUIDE_ID,STORY_GUIDE_BODY)
                 summary=concept_guide_marker(source,index,STORY_GUIDE_ID)
                 hierarchy=index['document']['hierarchy']
                 need(STORY_GUIDE_ID in index['sectionIds'] and STORY_GUIDE_ID not in hierarchy['archivedCategoryIds'] and
@@ -42,7 +45,7 @@ class WorkflowStory(WorkflowCinematic):
                 sha=hashlib.sha256(raw).hexdigest()
                 markdown=raw.decode('utf-8')
                 need(summary['sha256']==sha and bool(markdown.strip()))
-            except (KeyError,TypeError,ValueError,AttributeError) as exc:
+            except (OSError,KeyError,TypeError,ValueError,AttributeError) as exc:
                 raise CinematicConflict('STORY_AUTHORING_GUIDE_UNAVAILABLE') from exc
         return {'sha256':sha,'markdown':markdown}
 
