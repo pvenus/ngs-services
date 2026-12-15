@@ -412,6 +412,13 @@ s.close();"""
         self.assertEqual((plan_dir/'plan.md').read_text(),next_plan)
 
 
+    def test_dialogue_markdown_format_requires_speaker_and_emotion(self):
+        from project_data_service.story_contract import dialogue_markdown
+        self.assertTrue(dialogue_markdown('- **명선** [감정: 망설임]: 잠깐 여기 있으마.'))
+        for bad in ('- **명선**: 어서 가자.', '- **명선** [감정:  ]: 어서 가자.',
+                    '- ** ** [감정: 침착]: 어서 가자.', '# 대사\n- **명선** [감정: 침착]: 어서 가자.'):
+            self.assertFalse(dialogue_markdown(bad))
+
     def test_recovers_exact_staged_script_before_accepting_a_regenerated_retry(self):
         from unittest.mock import patch
         from story_store import call as storage
