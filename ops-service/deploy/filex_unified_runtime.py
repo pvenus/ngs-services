@@ -199,7 +199,41 @@ def prove_backend_predecessor(home, control, selector, applied):
          and matches(DIGEST,applied.get('pdsSha256'))
          and digest(read_proof(pds,65536))==applied['pdsSha256'],code)
     paired=validate_and_rewrite(selector,old_release,target,base)
-    need(digest(paired)==expected and validate_and_rewrite(paired,new_release,target,base)==selector,code)
+    need(validate_and_rewrite(paired,new_release,target,base)==selector,code)
+    if digest(paired)==expected:
+        return
+    # An OPS-managed stack deliberately disables per-service auto-start and
+    # may refresh the device number for the same Planner DB inode after reboot.
+    # Reconstruct the immutable paired selector from its captured inputs before
+    # recognizing either change; all other post-deploy changes still fail.
+    folder=control/'targets'/'filex-writer'
+    before=read_proof(folder/('unified-backend-predecessor-'+old+'.plist'),65536)
+    scope_bytes=read_proof(control/'filex-writer-prepared'/(old+'.scopes.json'),65536)
+    need(matches(DIGEST,applied.get('registrySha256')) and digest(scope_bytes)==applied['registrySha256'],code)
+    pds_raw=read_proof(pds,65536)
+    historical=plistlib.loads(backend_selector(before,old_release,home,pds,pds_raw,scope_bytes))
+    historical['EnvironmentVariables'].update(PDS_WORKFLOW_PROP_STATIC='1',
+        PDS_WORKFLOW_PROP_STAGE_ROOT=str(base/'PDS/data/.filex-prop-stage'))
+    need(digest(plistlib.dumps(historical))==expected,code)
+    observed=plistlib.loads(paired)
+    for key in ('RunAtLoad','KeepAlive'):
+        if observed.get(key)!=historical.get(key):
+            lifecycle=read_proof(control/'ops-stack-desired.json',4096)
+            need(json_load(lifecycle)=={'state':'running'} and observed.get(key) is False and historical.get(key) is True,code)
+            observed[key]=True
+    old_env=historical['EnvironmentVariables']
+    env=observed['EnvironmentVariables']
+    device='PDS_WORKFLOW_DELETE_PLANNER_DEV'
+    if env.get(device)!=old_env.get(device):
+        db='PDS_WORKFLOW_DELETE_PLANNER_DB'
+        inode='PDS_WORKFLOW_DELETE_PLANNER_INODE'
+        location=Path(env.get(db,''))
+        need(location.is_absolute() and location==location.resolve() and env.get(db)==old_env.get(db)
+             and env.get(inode)==old_env.get(inode),code)
+        info=location.stat()
+        need(stat.S_ISREG(info.st_mode) and env.get(device)==str(info.st_dev) and env.get(inode)==str(info.st_ino),code)
+        env[device]=old_env[device]
+    need(digest(plistlib.dumps(observed))==expected,code)
 
 
 def loaded_backend_selector(report, original, path):
