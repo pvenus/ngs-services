@@ -187,14 +187,18 @@ def request(v,kind,*,historical=False):
                 character_links(refs) and all(r['id']!=v['storyId'] for r in refs))
     if type(v)is dict and 'references' in v:
         refs=v['references']
-        return kind!='story.update' and (not isinstance(v.get('design'),dict) or v['design'].get('kind')!='chapter') and (references(refs) or kind=='story.revise' and refs==[]) and all(r['id']!=v.get('storyId') and (historical or kind not in ('story.generate','story.revise') or r['kind'] not in ('chapter','dialogue')) for r in refs) and len(wire(v))<=44*1024 and request({k:x for k,x in v.items() if k!='references'},kind,historical=historical)
+        return kind!='story.update' and (historical or not isinstance(v.get('design'),dict)) and (references(refs) or kind=='story.revise' and refs==[]) and all(r['id']!=v.get('storyId') and (historical or kind not in ('story.generate','story.revise') or r['kind'] not in ('chapter','dialogue')) for r in refs) and len(wire(v))<=44*1024 and request({k:x for k,x in v.items() if k!='references'},kind,historical=historical)
     if kind=='story.derive':
         if type(v)is dict and type(v.get('design'))is dict and v['design'].get('kind')=='chapter' and (not historical or 'cast' not in v):
             editing='storyId' in v
             return (exact(v,('schemaVersion','projectId','title','intent','design')+(('storyId','expectedRevision','expectedOfficialRequestId') if editing else ())) and
                     v['schemaVersion']==MAP[kind] and v['projectId']=='binari' and text(v['title'],100) and text(v['intent'],4000) and design(v['design']) and
                     (not editing or match(v['storyId'],OFFICIAL) and v['storyId']!=v['design']['story']['id'] and revision(v['expectedRevision'],SAFE_INT-1) and match(v['expectedOfficialRequestId'],OFFICIAL)) and len(wire(v))<=44*1024)
-        return exact(v,('schemaVersion','projectId','title','intent','design','cast')) and v['schemaVersion']==MAP[kind] and v['projectId']=='binari' and text(v['title'],100) and text(v['intent'],4000) and design(v['design']) and cast(v['cast']) and (
+        if type(v)is dict and type(v.get('design'))is dict and v['design'].get('kind')=='dialogue' and (not historical or 'cast' not in v):
+            return (exact(v,('schemaVersion','projectId','title','intent','design')) and
+                    v['schemaVersion']==MAP[kind] and v['projectId']=='binari' and text(v['title'],100) and
+                    text(v['intent'],4000) and design(v['design']) and len(wire(v))<=44*1024)
+        return historical and exact(v,('schemaVersion','projectId','title','intent','design','cast')) and v['schemaVersion']==MAP[kind] and v['projectId']=='binari' and text(v['title'],100) and text(v['intent'],4000) and design(v['design']) and cast(v['cast']) and (
             (v['design']['kind']=='chapter' or bool(v['cast'])) and len({r['npcId'] for r in v['cast'] if r['npcId'] is not None})==sum(r['npcId'] is not None for r in v['cast'])) and len(wire(v))<=44*1024
     if type(v)is not dict or kind not in REQUEST:return False
     base=('schemaVersion','projectId')
@@ -211,6 +215,10 @@ def request(v,kind,*,historical=False):
 def markdown(v):
     return type(v)is str and bool(v.strip()) and not re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]',v) and len(v.encode('utf-8'))<=MARKDOWN_LIMIT
 
+def dialogue_markdown(v):
+    return markdown(v) and all(re.fullmatch(r'- \*\*(?=\S)[^*|\[\]<>\r\n]{1,60}\*\* \[감정: (?=\S)[^*|\[\]<>\r\n]{1,80}\]: \S[^\r\n]*',line)
+                               for line in v.strip().splitlines() if line.strip())
+
 def markdown_state(v,*,stored=False):
     field='markdownSha256' if stored else 'markdown'
     keys=('schemaVersion','projectId','storyId','officialRequestId','revision','title','intent',field)
@@ -225,8 +233,8 @@ def markdown_state(v,*,stored=False):
              not any(k in v for k in ('character','design','references','propReferences','backgroundReferences','propDocumentReferences'))) and
             ('propDocumentReferences' not in v or not any(k in v for k in ('character','design','propDocument')) and prop_document_ids(v['propDocumentReferences'])) and
             ('character' not in v or character(v['character'])) and
-            ('design' not in v or design(v['design']) and v['design']['kind']=='chapter' and v['design']['story']['id']!=v['storyId'] and 'character' not in v and 'references' not in v) and
-            (match(v[field],HASH) if stored else markdown(v[field])) and len(wire(v))<LIMIT-1)
+            ('design' not in v or design(v['design']) and v['design']['story']['id']!=v['storyId'] and 'character' not in v and 'references' not in v) and
+            (match(v[field],HASH) if stored else (dialogue_markdown(v[field]) if v.get('design',{}).get('kind')=='dialogue' else markdown(v[field]))) and len(wire(v))<LIMIT-1)
 
 def legacy_main_markdown(v):
     lines=['# '+v['title']]

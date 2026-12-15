@@ -1,6 +1,6 @@
 """PDS-owned Story publication, tied to the exact planned document claim."""
 import hashlib
-from .story_contract import PATH,CAP,WRITER,TASK,REQUEST,MAP,STATE,OFFICIAL,LIMIT,NPC,exact,match,request,state,script,markdown,legacy_main_markdown,legacy_character_markdown,link_references,empty_bindings,result_ref,request_identity,character_parent,wire
+from .story_contract import PATH,CAP,WRITER,TASK,REQUEST,MAP,STATE,OFFICIAL,LIMIT,NPC,exact,match,request,state,script,markdown,dialogue_markdown,legacy_main_markdown,legacy_character_markdown,link_references,empty_bindings,result_ref,request_identity,character_parent,wire
 from .filex_read import FilexRead, STORY_GUIDE_BODY, STORY_GUIDE_ID, TTS_GUIDE_INDEX, STORY_NPC_ROOT, STORY_NPC_INDEX, concept_guide_marker, read_flat_concept_guide, digest
 from .filex_writer_binding import writer as connect
 from .workflow_cinematic import WorkflowCinematic,CinematicConflict,need,serve as serve_workflow
@@ -174,10 +174,8 @@ class WorkflowStory(WorkflowCinematic):
             _,prior=self.current_base(p)
             need(prior.get('design',{}).get('kind')=='chapter' and prior['design']['story']['id']==p['design']['story']['id'] and prior['title']==p['title'])
             return {'mainStory':context['mainStory'],'priorMarkdown':prior['markdown'] if 'markdown' in prior else legacy_main_markdown(prior)}
-        if context['chapter'] and 'script' in context['chapter']:
-            roles={r['id']:r for r in context['chapter']['script']['roles']}
-            need(all(r['id'] in roles or r['npcId'] is not None for r in p['cast']))
-        return {**context,'npcs':self.npc_context(p['cast'])}
+        need(context['chapter'] is not None and 'markdown' in context['chapter'])
+        return context
 
     def require_image_npcs(self, npc_ids):
         if not npc_ids:return
@@ -331,13 +329,14 @@ class WorkflowStory(WorkflowCinematic):
                 md=None;authored=None;cast=None
                 main=p['schemaVersion'] in (MAP['story.generate'],MAP['story.revise'])
                 chapter_md=p.get('design',{}).get('kind')=='chapter'
+                dialogue_md=p.get('design',{}).get('kind')=='dialogue'
                 resource_edit=any(k in p for k in ('propReferences','backgroundReferences','propDocumentReferences'))
                 reference_edit=resource_edit or 'characterReferences' in p or 'storyReferences' in p
                 content=packet['content']
                 link_edit=(is_character and p['action']=='link-npc') or (is_prop and p['action']=='link-images')
                 if link_edit:need(exact(content,()))
-                elif main or is_character or is_prop or chapter_md:
-                    need(exact(content,('markdown',)) and markdown(content['markdown']))
+                elif main or is_character or is_prop or chapter_md or dialogue_md:
+                    need(exact(content,('markdown',)) and (dialogue_markdown(content['markdown']) if dialogue_md else markdown(content['markdown'])))
                     md=content['markdown']
                 elif reference_edit:need(exact(content,()))
                 else:
@@ -422,13 +421,7 @@ class WorkflowStory(WorkflowCinematic):
                 if p['schemaVersion']==MAP['story.derive']:
                     self.derived_context(p)
                     proposed['design']=p['design']
-                    if chapter_md:
-                        need(md is not None and authored is None and cast is None)
-                    else:
-                        ids={r['id'] for r in cast}
-                        need({r['id'] for r in authored['roles']}==ids and
-                             any(b['kind']=='dialogue' for b in authored['beats']) and
-                             all(b['kind']!='cinematic' for b in authored['beats']))
+                    need(md is not None and authored is None and cast is None)
                 need(state(proposed))
                 if 'script' in proposed:self.verify_dialogues(proposed)
                 # The verified request is the title authority; the document worker submits Markdown only.

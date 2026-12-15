@@ -127,26 +127,30 @@ console.log(JSON.stringify(result));"""
         chapter_result=call(PATH,{'claim':chap,'content':{'markdown':chapter_md}})
         self.assertEqual(call(PATH+'/result',{'officialRequestId':unique('chapter-one')}),chapter_result)
         chapter_pin={'id':unique('chapter-one'),'revision':1,'officialRequestId':unique('chapter-one')}
-        ordered=[{**chapter_pin,'kind':'chapter'},{**main_pin,'kind':'story'}]
-        dialogue_payload={**chapter_payload,'cast':[role],'title':'대사 하나','design':{'kind':'dialogue','story':main_pin,'chapter':chapter_pin},'references':ordered}
-        dialogue_script={'roles':script['roles'],'beats':[script['beats'][0]]}
+        dialogue_payload={**chapter_payload,'title':'대사 하나','design':{'kind':'dialogue','story':main_pin,'chapter':chapter_pin}}
+        dialogue_md='- **서진** [감정: 경계]: 불부터 내려놓고 와요.'
         dclaim=stage('dialogue-one',dialogue_payload,'story.derive',claim=not worker_root)
         if worker_root:
             derived_worker=worker.replace("readStoryGuide:claim=>call('/guide',{claim})","readStoryGuide:claim=>call('/guide',{claim}),readStoryContext:claim=>call('/context',{claim})").replace('render:async()=>JSON.parse(notes)',"""render:async input=>{
-                if(input.designMode!=='dialogue'||input.continuity.map(r=>r.kind).join()!=='chapter,story'||
-                     input.npcs[0].overview!=='위험 앞에서도 딸을 먼저 생각한다.')throw Error('wrong prompt');
+                if(input.designMode!=='dialogue'||!input.mainStory.markdown.includes('##')||
+                     !input.chapter.markdown.includes('서진이 마을을 바라본다.')||input.cast||input.npcs||input.continuity||input.authoringGuide)throw Error('wrong prompt');
                 return JSON.parse(notes);
             }""")
             derived=json.loads(subprocess.check_output(['node','--input-type=module','-e',derived_worker,str(db),unique('dialogue-one'),
-                dclaim['taskId'],origin+PATH,'story.derive',json.dumps({'script':dialogue_script})],cwd=worker_root))
+                dclaim['taskId'],origin+PATH,'story.derive',json.dumps({'markdown':dialogue_md})],cwd=worker_root))
             self.assertEqual(derived['state'],'completed',derived)
         else:
             ctx=call(PATH+'/context',{'claim':dclaim})
-            self.assertEqual([x['kind'] for x in ctx['continuity']],['chapter','story'])
-            self.assertEqual(ctx['npcs'][0]['overview'],'위험 앞에서도 딸을 먼저 생각한다.')
-            call(PATH,{'claim':dclaim,'content':{'script':dialogue_script}})
+            self.assertEqual(set(ctx),{'mainStory','chapter'})
+            self.assertEqual(ctx['chapter']['markdown'],chapter_md)
+            call(PATH,{'claim':dclaim,'content':{'script':script}},403)
+            call(PATH,{'claim':dclaim,'content':{'markdown':dialogue_md}})
         child=f.parent.parent/'dialogues'/unique('dialogue-one')/'metadata.json'
-        self.assertEqual(json.loads(child.read_bytes())['references'],ordered)
+        meta=json.loads(child.read_bytes())
+        self.assertEqual(meta['design'],dialogue_payload['design'])
+        for runtime in ('script','bindings','cast','markdown','references'):
+            self.assertNotIn(runtime,meta)
+        self.assertEqual(child.with_name('dialogue.md').read_text(),dialogue_md)
         revised={**script,'beats':[dict(script['beats'][0],text='이 길을 따라오세요.'),script['beats'][1]]}
         from base64 import b64encode
         from hashlib import sha256
@@ -296,8 +300,8 @@ s.close();"""
         package=ctx['continuity'][0]
         self.assertIn('##',package['markdown'])
         self.assertEqual([(c['id'],c['markdown']) for c in package['chapters']],[(unique('chapter-one'),chapter_md)])
-        self.assertEqual([(d['id'],d['chapterId'],d['script']) for d in package['dialogues']],
-                         [(unique('dialogue-one'),unique('chapter-one'),dialogue_script)])
+        self.assertEqual([(d['id'],d['chapterId'],d['markdown']) for d in package['dialogues']],
+                         [(unique('dialogue-one'),unique('chapter-one'),dialogue_md)])
         call(PATH,{'claim':result_story,'content':{'markdown':text}})
         parent_id=unique('story-with-continuity')
         links=[{'kind':r['kind'],'id':r['id']} for r in [fresh,*plan_refs]]

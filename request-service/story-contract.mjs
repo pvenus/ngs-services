@@ -110,7 +110,7 @@ export function validateStory(v,type){
  }
  if(v&&Object.hasOwn(v,'references')){
   const {references,...rest}=v;
-  if(type===storyTypes[1]||!(validStoryReferences(references)||type===storyTypes[2]&&Array.isArray(references)&&!references.length)||references.some(r=>r.id===rest.storyId||[storyTypes[0],storyTypes[2]].includes(type)&&['chapter','dialogue'].includes(r.kind)||rest.design?.kind==='chapter')||
+  if(type===storyTypes[1]||!(validStoryReferences(references)||type===storyTypes[2]&&Array.isArray(references)&&!references.length)||references.some(r=>r.id===rest.storyId||[storyTypes[0],storyTypes[2]].includes(type)&&['chapter','dialogue'].includes(r.kind)||rest.design)||
      size(canonical(v))>44*1024)throw Error('NGS_STORY_PAYLOAD_INVALID');
   validateStory(rest,type);return canonical(v);
  }
@@ -155,7 +155,7 @@ const baseStoryPayloadSchemas=[{oneOf:[envelope(0,primary),envelope(0,{...primar
  envelope(1,{...pin,script:storyScriptSchema,bindings:bindingSchema}),
  {oneOf:[envelope(2,{...pin,instructions:str(1,4000),cast:castSchema}),
   envelope(2,{...pin,instructions:str(1,4000),cast:castSchema,title:primary.title})]},
- {oneOf:[envelope(3,{...primary,design:chapterDesign}),envelope(3,{...primary,...pin,design:chapterDesign}),envelope(3,{...primary,design:dialogueDesign,cast:castSchema})]}];
+ {oneOf:[envelope(3,{...primary,design:chapterDesign}),envelope(3,{...primary,...pin,design:chapterDesign}),envelope(3,{...primary,design:dialogueDesign})]}];
 
 const designId=(id=>ident(id,official));
 const designPin=p=>exact(p,['id','revision','officialRequestId'])&&designId(p.id)&&designId(p.officialRequestId)&&Number.isSafeInteger(p.revision)&&p.revision>=1;
@@ -167,9 +167,8 @@ const derivedStory=v=>v?.design?.kind==='chapter'?
  exact(v,['schemaVersion','projectId','title','intent','design',...(Object.hasOwn(v,'storyId')?['storyId','expectedRevision','expectedOfficialRequestId']:[])])&&
  v.schemaVersion===storySchemas[3]&&v.projectId==='binari'&&txt(v.title,100)&&txt(v.intent,4000)&&validStoryDesign(v.design)&&
  (!Object.hasOwn(v,'storyId')||v.storyId!==v.design.story.id&&designPin({id:v.storyId,revision:v.expectedRevision,officialRequestId:v.expectedOfficialRequestId})&&v.expectedRevision<Number.MAX_SAFE_INTEGER):
- exact(v,['schemaVersion','projectId','title','intent','design','cast'])&&v.schemaVersion===storySchemas[3]&&
- v.projectId==='binari'&&txt(v.title,100)&&txt(v.intent,4000)&&validStoryDesign(v.design)&&validStoryCast(v.cast)&&
- v.cast.length>0&&new Set(v.cast.map(x=>x.npcId).filter(Boolean)).size===v.cast.filter(x=>x.npcId!==null).length;
+ exact(v,['schemaVersion','projectId','title','intent','design'])&&v.schemaVersion===storySchemas[3]&&
+ v.projectId==='binari'&&txt(v.title,100)&&txt(v.intent,4000)&&validStoryDesign(v.design);
 
 export const validStoryReferences=refs=>Array.isArray(refs)&&refs.length>=1&&refs.length<=16&&
  new Set(refs.map(r=>r?.id)).size===refs.length&&refs.every(r=>exact(r,['id','revision','officialRequestId','kind'])&&
@@ -182,7 +181,7 @@ const reviseReferencesSchema=array(obj({...designPinSchema.properties,kind:story
 const withReferences=(v,refs)=>v.oneOf?{oneOf:v.oneOf.map(row=>withReferences(row,refs))}:{...v,properties:{...v.properties,references:refs}};
 export const storyPayloadSchemas=[
  ...baseStoryPayloadSchemas.map((v,i)=>{
-  if(i===3)return {oneOf:[...v.oneOf.slice(0,2),withReferences(v.oneOf[2],referencesSchema)]};
+  if(i===3)return v;
   if(i!==1)return withReferences(v,i===0?initialReferencesSchema:i===2?reviseReferencesSchema:referencesSchema);
   const {script,bindings,...base}=v.properties;
   return {oneOf:[v,obj({...base,characterReferences:array(obj({id,kind:{enum:['character-overview','character-plan']}}),0,16)}),
