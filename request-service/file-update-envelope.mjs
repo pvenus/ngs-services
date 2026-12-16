@@ -77,14 +77,21 @@ const coordinate=v=>Number.isSafeInteger(v)&&v>=0&&v<=12000;
 export function validSceneAssemblyGraph(v){
  if(!mapFields(v,['title','initialStateId','states','transitions','references'])||!mapText(v.title,100)||!v.title.isWellFormed()||
     !Array.isArray(v.states)||v.states.length>80||!Array.isArray(v.transitions)||v.transitions.length>240||
-    !v.states.every(s=>mapFields(s,['id','title','x','y'])&&stateId(s.id)&&mapText(s.title,80)&&s.title.isWellFormed()&&coordinate(s.x)&&coordinate(s.y)))return false;
- const ids=new Set(v.states.map(s=>s.id)),edges=new Set();
+    !v.states.every(s=>mapFields(s,['id','title','x','y',...(Object.hasOwn(s??{},'parentId')?['parentId']:[]),
+      ...['entryStateId','exitStateId'].filter(k=>Object.hasOwn(s??{},k))])&&stateId(s.id)&&mapText(s.title,80)&&s.title.isWellFormed()&&coordinate(s.x)&&coordinate(s.y)))return false;
+ const byId=new Map(v.states.map(s=>[s.id,s])),ids=new Set(byId.keys()),edges=new Set();
+ for(const s of v.states){
+  const endpointKeys=['entryStateId','exitStateId'].filter(k=>Object.hasOwn(s,k));
+  if(Object.hasOwn(s,'parentId')){
+   if(!stateId(s.parentId)||!ids.has(s.parentId)||Object.hasOwn(byId.get(s.parentId),'parentId')||endpointKeys.length)return false;
+  }else if(endpointKeys.some(k=>!stateId(s[k])||byId.get(s[k])?.parentId!==s.id))return false;
+ }
  if(!Array.isArray(v.references)||v.references.length>240||!v.references.every(r=>
     mapFields(r,['stateId','kind','id'])&&ids.has(r.stateId)&&['scene','prop','cinematic','map','warp'].includes(r.kind)&&
     typeof r.id==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,239}$/u.test(r.id)))return false;
  if(new Set(v.references.map(r=>[r.stateId,r.kind,r.id].join('|'))).size!==v.references.length)return false;
- return ids.size===v.states.length&&(ids.size?ids.has(v.initialStateId):v.initialStateId===null)&&v.transitions.every(e=>{
-  if(!mapFields(e,['from','to'])||!ids.has(e.from)||!ids.has(e.to)||e.from===e.to)return false;
+ return ids.size===v.states.length&&(ids.size?ids.has(v.initialStateId)&&!byId.get(v.initialStateId).parentId:v.initialStateId===null)&&v.transitions.every(e=>{
+  if(!mapFields(e,['from','to'])||!ids.has(e.from)||!ids.has(e.to)||e.from===e.to||byId.get(e.from).parentId!==byId.get(e.to).parentId)return false;
   const key=e.from+':'+e.to;
   if(edges.has(key))return false;
   edges.add(key);return true;

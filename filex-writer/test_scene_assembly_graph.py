@@ -25,6 +25,8 @@ console.log(s.db.prepare('SELECT task_id FROM workflow_tasks WHERE official_requ
 s.close();"""
         state='state-4765e24e-be60-400e-b5de-0cacc89f7342'
         dest='state-4c5c3b4e-d728-40c8-8dd1-ea305cb9d83d'
+        one='state-11111111-1111-4111-8111-111111111111'
+        two='state-22222222-2222-4222-8222-222222222222'
         identity='assembly.scene.'+'a'*64
         def staged(letter,current=None):
             oid='request.official.'+letter*64
@@ -34,6 +36,12 @@ s.close();"""
                     'states':[{'id':state,'title':'시작','x':24,'y':30},{'id':dest,'title':'완료','x':300,'y':30}],
                     'transitions':[{'from':state,'to':dest}],
                     'references':[{'stateId':dest,'kind':'prop','id':'missing.prop'}]}}
+            if current:
+                c=p['content']
+                c['states'][0].update(entryStateId=one,exitStateId=two)
+                c['states'] += [{'id':one,'title':'내부 시작','x':0,'y':0,'parentId':state},
+                                {'id':two,'title':'내부 종료','x':230,'y':0,'parentId':state}]
+                c['transitions'].append({'from':one,'to':two})
             return oid,subprocess.check_output(['node','--input-type=module','-e',stage_script,str(db),oid,json.dumps(p)],cwd=repo,text=True).strip()
         oid,tid=staged('a')
         db.chmod(0o600);stat=db.stat()
@@ -74,6 +82,10 @@ const result=await runManifestMutationFromPath({dbPath,officialRequestId,taskId,
         self.assertEqual(run(oid2,tid2)['state'],'completed')
         self.assertEqual(json.loads((folder/'metadata.json').read_bytes())['revision'],2)
         self.assertTrue((folder/'data'/'1'/'scene-states.json').is_file())
+        nested=json.loads((folder/'data'/'2'/'scene-states.json').read_text())
+        self.assertEqual(nested['states'][0]['exitStateId'],two)
+        self.assertEqual(nested['states'][3]['parentId'],state)
+        self.assertEqual(nested['transitions'][-1],{'from':one,'to':two})
         mirror_source=self.root/'canonical-files'; domain=mirror_source/'binari'/'assemblies'
         (domain/'meta').mkdir(parents=True)
         (domain/'meta'/'content.json').write_text(json.dumps({'schemaVersion':'ngs.assembly-folder-catalog.v1','itemIds':[],'entries':{}}))

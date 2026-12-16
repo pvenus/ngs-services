@@ -753,11 +753,20 @@ def scene_graph_valid(v):
     if not (keys(v,('title','initialStateId','states','transitions','references')) and text(v['title'],100) and
             type(v['states']) is list and len(v['states'])<=80 and type(v['transitions']) is list and len(v['transitions'])<=240):
         return False
-    if not all(keys(s,('id','title','x','y')) and match(s['id'],_SCENE_STATE_ID) and text(s['title'],80) and
+    if not all(type(s) is dict and keys(s,('id','title','x','y')+tuple(k for k in ('parentId','entryStateId','exitStateId') if k in s)) and match(s['id'],_SCENE_STATE_ID) and text(s['title'],80) and
                type(s['x']) is int and type(s['y']) is int and 0<=s['x']<=12000 and 0<=s['y']<=12000 for s in v['states']):
         return False
-    ids={s['id'] for s in v['states']}
-    if len(ids)!=len(v['states']) or (not ids and v['initialStateId'] is not None) or (ids and (type(v['initialStateId']) is not str or v['initialStateId'] not in ids)):
+    by_id={s['id']:s for s in v['states']}
+    ids=set(by_id)
+    for s in v['states']:
+        endpoint_keys=[k for k in ('entryStateId','exitStateId') if k in s]
+        if 'parentId' in s:
+            parent=s['parentId']
+            if not match(parent,_SCENE_STATE_ID) or parent not in by_id or 'parentId' in by_id[parent] or endpoint_keys:
+                return False
+        elif any(not match(s[k],_SCENE_STATE_ID) or by_id.get(s[k],{}).get('parentId')!=s['id'] for k in endpoint_keys):
+            return False
+    if len(ids)!=len(v['states']) or (not ids and v['initialStateId'] is not None) or (ids and (type(v['initialStateId']) is not str or v['initialStateId'] not in ids or 'parentId' in by_id[v['initialStateId']])):
         return False
     refs=v['references']
     if type(refs) is not list or len(refs)>240 or not all(keys(r,('stateId','kind','id')) and type(r['stateId']) is str and
@@ -767,7 +776,7 @@ def scene_graph_valid(v):
     if len({(r['stateId'],r['kind'],r['id']) for r in refs})!=len(refs):return False
     edges=set()
     for e in v['transitions']:
-        if not keys(e,('from','to')) or not all(type(e[k]) is str and e[k] in ids for k in ('from','to')) or e['from']==e['to'] or (e['from'],e['to']) in edges:
+        if not keys(e,('from','to')) or not all(type(e[k]) is str and e[k] in ids for k in ('from','to')) or e['from']==e['to'] or by_id[e['from']].get('parentId')!=by_id[e['to']].get('parentId') or (e['from'],e['to']) in edges:
             return False
         edges.add((e['from'],e['to']))
     return True
