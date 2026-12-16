@@ -536,7 +536,7 @@ def scene_graph_call(store,operation,body):
                         q={k:image[k] for k in ('propId','revision','sha256')}
                         with media._item_lock(q['propId']):
                             manifest=media.release_locked(q,media.head_locked(q['propId']))
-                            need(q['propId'] not in roots and any((manifest.get(key) or {}).get('propId') in roots for key in ('sourceProp','familyProp')))
+                            need(q['propId'] in roots or any((manifest.get(key) or {}).get('propId') in roots for key in ('sourceProp','familyProp')))
                             detail=manifest['media']['detail']
                             need(detail['sha256']==image['imageSha256'] and detail['mediaType']=='image/png')
                             media.asset_locked(q['propId'],manifest,detail['assetId'])

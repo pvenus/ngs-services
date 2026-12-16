@@ -56,16 +56,16 @@ s.close();"""
         import base64
         prop_images={}
         for index,slot in enumerate(('detail','start','complete')):
-            name=f'jar-variant-{index}'
+            name=base_prop if slot=='start' else f'jar-variant-{index}'
             fixture=make('1',prop_id=name);m=fixture['manifest'];raws=fixture['media']
             m['media']={'detail':m['media']['detail']}
-            m['sourceProp']={'propId':base_prop,'revision':1,'sha256':'d'*64}
+            if name!=base_prop:m['sourceProp']={'propId':base_prop,'revision':1,'sha256':'d'*64}
             release=prop_manifest(m);head_sha=prop_sha(release);detail=m['media']['detail']
             folder=self.data/'props'/name
             (folder/'releases'/'1').mkdir(parents=True)
             (folder/'releases'/'1'/'manifest.json').write_bytes(release)
             (folder/'metadata.json').write_bytes(prop_wire({'schemaVersion':'ngs.prop-pointer.v1','projectId':'binari',
-              'propId':name,'title':m['title'],'revision':1,'sha256':head_sha,'sourceProp':m['sourceProp']}))
+              'propId':name,'title':m['title'],'revision':1,'sha256':head_sha,**({'sourceProp':m['sourceProp']} if name!=base_prop else {})}))
             (folder/'assets').mkdir()
             (folder/'assets'/detail['assetId']).write_bytes(base64.b64decode(raws[detail['assetId']]))
             prop_images[slot]={'propId':name,'revision':1,'sha256':head_sha,'imageSha256':detail['sha256']}
