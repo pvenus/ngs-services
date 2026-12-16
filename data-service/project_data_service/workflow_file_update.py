@@ -782,7 +782,8 @@ def scene_graph_layout_valid(v):
     return True
 
 def scene_graph_valid(v):
-    if not (keys(v,('title','initialMainStateId','mainStates','mainTransitions','references','dialogueBindings')) and
+    if not (keys(v,('title','initialMainStateId','mainStates','mainTransitions','references','dialogueBindings','storyId')) and
+            match(v['storyId'],r'request\.official\.[a-f0-9]{64}') and
             type(v['mainStates']) is list and len(v['mainStates'])<=80 and
             type(v['mainTransitions']) is list and len(v['mainTransitions'])<=240):
         return False

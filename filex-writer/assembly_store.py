@@ -231,7 +231,8 @@ def scene_graph_layout_valid(v):
     return True
 
 def scene_graph_valid(v):
-    if not (keys(v,('title','initialMainStateId','mainStates','mainTransitions','references','dialogueBindings')) and
+    if not (keys(v,('title','initialMainStateId','mainStates','mainTransitions','references','dialogueBindings','storyId')) and
+            match(v['storyId'],r'request\.official\.[a-f0-9]{64}') and
             type(v['mainStates']) is list and len(v['mainStates'])<=80 and
             type(v['mainTransitions']) is list and len(v['mainTransitions'])<=240):
         return False
@@ -313,7 +314,7 @@ def scene_graph_call(store,operation,body):
         import hashlib
         files={'scene-states.json':{k:content[k] for k in ('initialMainStateId','mainStates','mainTransitions')},
                'references.json':{'references':content['references']},
-               'dialogue-bindings.json':{'dialogueBindings':content['dialogueBindings']}}
+               'dialogue-bindings.json':{'storyId':content['storyId'],'dialogueBindings':content['dialogueBindings']}}
         meta['files']={}
         for name,data in files.items():
             raw=wire(data)+b'\n'

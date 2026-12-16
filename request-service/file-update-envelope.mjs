@@ -113,7 +113,7 @@ function validSceneDialogueBindings(bindings,states){
  });
 }
 export function flattenSceneAssemblyGraph(v){
- if(!mapFields(v,['title','initialMainStateId','mainStates','mainTransitions','references',...(Object.hasOwn(v??{},'dialogueBindings')?['dialogueBindings']:[])])||
+ if(!mapFields(v,['title','initialMainStateId','mainStates','mainTransitions','references',...(Object.hasOwn(v??{},'dialogueBindings')?['dialogueBindings']:[]),...(Object.hasOwn(v??{},'storyId')?['storyId']:[])])||
     !Array.isArray(v.mainStates)||v.mainStates.length>80||
     !Array.isArray(v.mainTransitions)||v.mainTransitions.length>240)return null;
  const states=[],transitions=v.mainTransitions.slice(),mainIds=new Set(v.mainStates.map(s=>s?.id));
@@ -132,6 +132,7 @@ export function flattenSceneAssemblyGraph(v){
   for(const s of subStates)states.push({...s,parentId:main.id});
   for(const e of subTransitions)transitions.push(e);
  }
+ if(Object.hasOwn(v,'storyId')&&!officialId(v.storyId))return null;
  if(Object.hasOwn(v,'dialogueBindings')&&!validSceneDialogueBindings(v.dialogueBindings,states))return null;
  return {title:v.title,initialStateId:v.initialMainStateId,states,transitions,references:v.references};
 }
@@ -145,7 +146,7 @@ function validSceneAssemblyUpdate(p){
  const t=p.target,e=p.expected;
  return mapFields(p,['schemaVersion','projectId','target','expected','content'])&&p.schemaVersion===fileUpdateSchema&&p.projectId==='binari'&&
   mapFields(t,['root','path','kind'])&&(t.path==='new'?mapFields(e,['revision','officialRequestId'])&&e.revision===0&&e.officialRequestId===null:sceneAssemblyId(t.path)&&pin(e))&&
-  Object.hasOwn(p.content??{},'dialogueBindings')&&validSceneAssemblyGraph(p.content)&&new TextEncoder().encode(mapCanonical(p)).length<=60*1024;
+  officialId(p.content?.storyId)&&Object.hasOwn(p.content??{},'dialogueBindings')&&validSceneAssemblyGraph(p.content)&&new TextEncoder().encode(mapCanonical(p)).length<=60*1024;
 }
 
 export function validFileUpdate(p){

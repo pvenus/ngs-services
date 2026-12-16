@@ -29,6 +29,7 @@ s.close();"""
         two='state-22222222-2222-4222-8222-222222222222'
         identity='assembly.scene.'+'a'*64
         doc='request.official.'+'c'*64
+        story='request.official.'+'d'*64
         bindings=[{'id':'dialogue-'+one,'stateId':one,'trigger':'onEnter','presentation':'portrait',
                    'lines':[{'dialogueId':doc,'officialRequestId':doc,'revision':1,'lineId':line} for line in ('line-1','line-2')]}]
         def staged(letter,current=None):
@@ -38,7 +39,7 @@ s.close();"""
                'content':{'title':'새 조립' if not current else '수정한 조립','initialMainStateId':state,
                     'mainStates':[{'id':sid,'title':title,'x':x,'y':30,'entryStateId':None,'exitStateId':None,
                                    'subStates':[],'subTransitions':[]} for sid,title,x in ((state,'시작',24),(dest,'완료',300))],
-                    'mainTransitions':[{'from':state,'to':dest}],'dialogueBindings':[],
+                    'mainTransitions':[{'from':state,'to':dest}],'storyId':story,'dialogueBindings':[],
                     'references':[{'stateId':dest,'kind':'prop','id':'missing.prop'}]}}
             if current:
                 p['content']['dialogueBindings']=bindings
@@ -93,7 +94,7 @@ const result=await runManifestMutationFromPath({dbPath,officialRequestId,taskId,
         self.assertEqual(nested['mainStates'][0]['subStates'][1]['id'],two)
         self.assertNotIn('parentId',nested['mainStates'][0]['subStates'][1])
         self.assertEqual(nested['mainStates'][0]['subTransitions'][0],{'from':one,'to':two})
-        self.assertEqual(json.loads((folder/'data'/'2'/'dialogue-bindings.json').read_text()),{'dialogueBindings':bindings})
+        self.assertEqual(json.loads((folder/'data'/'2'/'dialogue-bindings.json').read_text()),{'storyId':story,'dialogueBindings':bindings})
         mirror_source=self.root/'canonical-files'; domain=mirror_source/'binari'/'assemblies'
         (domain/'meta').mkdir(parents=True)
         (domain/'meta'/'content.json').write_text(json.dumps({'schemaVersion':'ngs.assembly-folder-catalog.v1','itemIds':[],'entries':{}}))
