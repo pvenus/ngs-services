@@ -141,8 +141,22 @@ function validSceneMapBindings(rows,states){
   seen.add(row.stateId);return true;
  });
 }
+const mapArrivalKinds=['start','travel'];
+const mapArrivalDirections=['n','ne','e','se','s','sw','w','nw'];
+function validSceneMapArrivals(rows,states){
+ if(!Array.isArray(rows)||rows.length>80)return false;
+ const slots=new Set(),ids=new Set(states.map(s=>s.id));
+ return rows.every(row=>{
+  if(!mapFields(row,['stateId','backgroundId','kind','x','y','facing'])||!ids.has(row.stateId)||
+     typeof row.backgroundId!=='string'||!/^background[.]layers[.][a-f0-9]{64}$/u.test(row.backgroundId)||!mapArrivalKinds.includes(row.kind)||
+     !mapArrivalDirections.includes(row.facing)||!['x','y'].every(k=>Number.isInteger(row[k])&&row[k]>=0&&row[k]<=1000))return false;
+  const slot=row.stateId+'|'+row.kind;
+  if(slots.has(slot))return false;
+  slots.add(slot);return true;
+ })&&rows.filter(p=>p.kind==='start').length<=1;
+}
 export function flattenSceneAssemblyGraph(v){
- if(!mapFields(v,['title','initialMainStateId','mainStates','mainTransitions','references',...(Object.hasOwn(v??{},'dialogueBindings')?['dialogueBindings']:[]),...(Object.hasOwn(v??{},'storyId')?['storyId']:[]),...(Object.hasOwn(v??{},'actorBindings')?['actorBindings']:[]),...(Object.hasOwn(v??{},'mapBindings')?['mapBindings']:[])])||
+ if(!mapFields(v,['title','initialMainStateId','mainStates','mainTransitions','references',...(Object.hasOwn(v??{},'dialogueBindings')?['dialogueBindings']:[]),...(Object.hasOwn(v??{},'storyId')?['storyId']:[]),...(Object.hasOwn(v??{},'actorBindings')?['actorBindings']:[]),...(Object.hasOwn(v??{},'mapBindings')?['mapBindings']:[]),...(Object.hasOwn(v??{},'mapArrivals')?['mapArrivals']:[])])||
     !Array.isArray(v.mainStates)||v.mainStates.length>80||
     !Array.isArray(v.mainTransitions)||v.mainTransitions.length>240)return null;
  const states=[],transitions=v.mainTransitions.slice(),mainIds=new Set(v.mainStates.map(s=>s?.id));
@@ -161,6 +175,7 @@ export function flattenSceneAssemblyGraph(v){
   for(const s of subStates)states.push({...s,parentId:main.id});
   for(const e of subTransitions)transitions.push(e);
  }
+ if(Object.hasOwn(v,'mapArrivals')&&!validSceneMapArrivals(v.mapArrivals,states))return null;
  if(Object.hasOwn(v,'mapBindings')&&!validSceneMapBindings(v.mapBindings,states))return null;
  if(Object.hasOwn(v,'actorBindings')&&!validSceneActorBindings(v.actorBindings))return null;
  if(Object.hasOwn(v,'storyId')&&!officialId(v.storyId))return null;

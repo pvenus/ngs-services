@@ -1,5 +1,5 @@
 """The actual planner claim and File Worker save through PDS and scoped Filex."""
-import hashlib,json,shutil,subprocess
+import hashlib,json,os,shutil,subprocess
 from http.server import ThreadingHTTPServer
 from threading import Thread
 from pathlib import Path
@@ -14,7 +14,7 @@ from test_scope_registry import UnifiedFixture
 class SceneAssemblyGraph(UnifiedFixture):
     def test_scene_graph_publish_edit_and_missing_reference(self):
         repo=Path(__file__).resolve().parents[1]
-        worker=repo.parent/'ngs-workers'/'workflow-production'/'file'/'cinematic-playback-worker.mjs'
+        worker=Path(os.environ.get('NGS_WORKERS_SOURCE',repo.parent/'ngs-workers'))/'workflow-production'/'file'/'cinematic-playback-worker.mjs'
         db=self.root/'planner.sqlite'
         stage_script="""import {PlannerStore} from './workflow-planner/planner.mjs';
 import {canonical,sha} from './workflow-planner/envelope.mjs';
@@ -32,6 +32,8 @@ s.close();"""
         story='request.official.'+'d'*64
         map_bindings=[{'stateId':one,'backgroundId':'background.layers.'+'a'*64,'bundleId':'background.layers.'+'b'*64,
                        'sourceSha256':'c'*64,'placementRevision':3,'placementOfficialRequestId':story}]
+        map_arrivals=[{'stateId':one,'backgroundId':map_bindings[0]['backgroundId'],'kind':'start','x':450,'y':800,'facing':'ne'},
+                      {'stateId':two,'backgroundId':map_bindings[0]['backgroundId'],'kind':'travel','x':530,'y':920,'facing':'s'}]
         actor_bindings=[{'speaker':'명선','characterId':story,'portraits':[
             {'emotion':'차분함','npcId':'npc-myeongseon','media':'named-portrait/calm','sha256':'1'*64}]}]
         bindings=[{'id':'dialogue-'+one,'stateId':one,'trigger':'onEnter','presentation':'portrait',
@@ -49,6 +51,7 @@ s.close();"""
                 p['content']['dialogueBindings']=bindings
                 p['content']['actorBindings']=actor_bindings
                 p['content']['mapBindings']=map_bindings
+                p['content']['mapArrivals']=map_arrivals
                 parent=p['content']['mainStates'][0]
                 parent.update(entryStateId=one,exitStateId=two,
                               subStates=[{'id':one,'title':'내부 시작','x':0,'y':0},
@@ -102,7 +105,7 @@ const result=await runManifestMutationFromPath({dbPath,officialRequestId,taskId,
         self.assertEqual(nested['mainStates'][0]['subTransitions'][0],{'from':one,'to':two})
         self.assertEqual(json.loads((folder/'data'/'2'/'dialogue-bindings.json').read_text()),{'storyId':story,'dialogueBindings':bindings})
         self.assertEqual(json.loads((folder/'data'/'2'/'actor-bindings.json').read_text()),{'actorBindings':actor_bindings})
-        self.assertEqual(json.loads((folder/'data'/'2'/'map-bindings.json').read_text()),{'mapBindings':map_bindings})
+        self.assertEqual(json.loads((folder/'data'/'2'/'map-bindings.json').read_text()),{'mapBindings':map_bindings,'mapArrivals':map_arrivals})
         mirror_source=self.root/'canonical-files'; domain=mirror_source/'binari'/'assemblies'
         (domain/'meta').mkdir(parents=True)
         (domain/'meta'/'content.json').write_text(json.dumps({'schemaVersion':'ngs.assembly-folder-catalog.v1','itemIds':[],'entries':{}}))

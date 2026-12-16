@@ -254,7 +254,8 @@ def scene_actor_bindings_valid(rows):
     return True
 
 def scene_graph_valid(v):
-    if not (keys(v,('title','initialMainStateId','mainStates','mainTransitions','references','dialogueBindings','storyId','actorBindings','mapBindings')) and
+    fields=('title','initialMainStateId','mainStates','mainTransitions','references','dialogueBindings','storyId','actorBindings','mapBindings')
+    if not (type(v) is dict and (keys(v,fields) or keys(v,fields+('mapArrivals',))) and
             scene_actor_bindings_valid(v['actorBindings']) and
             match(v['storyId'],r'request\.official\.[a-f0-9]{64}') and
             type(v['mainStates']) is list and len(v['mainStates'])<=80 and
@@ -285,14 +286,25 @@ def scene_graph_valid(v):
     maps=v['mapBindings']
     if type(maps) is not list or len(maps)>80:return False
     ids={s['id'] for s in states};mapped=set()
-    for row in maps:
-        if not (keys(row,('stateId','backgroundId','bundleId','sourceSha256','placementRevision','placementOfficialRequestId')) and
-                type(row['stateId']) is str and row['stateId'] in ids and row['stateId'] not in mapped and
+    base=('stateId','backgroundId','bundleId','sourceSha256','placementRevision','placementOfficialRequestId')
+    def valid_pin(row):
+        return (type(row['stateId']) is str and row['stateId'] in ids and
                 all(match(row[k],r'background\.layers\.[a-f0-9]{64}') for k in ('backgroundId','bundleId')) and row['backgroundId']!=row['bundleId'] and
                 match(row['sourceSha256'],r'[a-f0-9]{64}') and type(row['placementRevision']) is int and
-                1<=row['placementRevision']<9007199254740991 and match(row['placementOfficialRequestId'],r'request\.official\.[a-f0-9]{64}')):
-            return False
+                1<=row['placementRevision']<9007199254740991 and match(row['placementOfficialRequestId'],r'request\.official\.[a-f0-9]{64}'))
+    for row in maps:
+        if not (keys(row,base) and valid_pin(row) and row['stateId'] not in mapped):return False
         mapped.add(row['stateId'])
+    slots=set();has_start=False;arrivals=v.get('mapArrivals',[])
+    if type(arrivals) is not list or len(arrivals)>80:return False
+    for row in arrivals:
+        if not (keys(row,('stateId','backgroundId','kind','x','y','facing')) and type(row['stateId']) is str and row['stateId'] in ids and
+                match(row['backgroundId'],r'background[.]layers[.][a-f0-9]{64}') and row['kind'] in ('start','travel') and
+                row['facing'] in ('n','ne','e','se','s','sw','w','nw') and
+                all(type(row[k]) is int and 0<=row[k]<=1000 for k in ('x','y'))):return False
+        slot=(row['stateId'],row['kind'])
+        if slot in slots or row['kind']=='start' and has_start:return False
+        slots.add(slot);has_start=has_start or row['kind']=='start'
     bindings=v['dialogueBindings']
     if type(bindings) is not list or len(bindings)>80:return False
     state_ids={s['id'] for s in states};seen=set();total=0
@@ -358,7 +370,7 @@ def scene_graph_call(store,operation,body):
                'references.json':{'references':content['references']},
                'dialogue-bindings.json':{'storyId':content['storyId'],'dialogueBindings':content['dialogueBindings']},
                'actor-bindings.json':{'actorBindings':content['actorBindings']},
-               'map-bindings.json':{'mapBindings':content['mapBindings']}}
+               'map-bindings.json':{k:content[k] for k in ('mapBindings','mapArrivals') if k in content}}
         meta['files']={}
         for name,data in files.items():
             raw=wire(data)+b'\n'
