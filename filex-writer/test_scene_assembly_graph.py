@@ -44,7 +44,8 @@ s.close();"""
         prop_instance='prop-'+'1'*32
         zone_instance='zone-'+'2'*32
         map_objects={'props':[{'id':prop_instance,'propDocumentId':prop_id,'backgroundId':map_bindings[0]['backgroundId'],
-                               'title':'온이의 태항아리','x':450,'y':700,'behavior':'inspect'}],
+                               'title':'온이의 태항아리','x':450,'y':700,'behavior':'inspect',
+                               'activationStateId':one,'deactivationStateId':two}],
                      'zones':[{'id':zone_instance,'backgroundId':map_bindings[0]['backgroundId'],
                                'title':'굿 시작 지점','x':440,'y':690,'width':120,'height':70}],
                      'events':[{'sourceId':zone_instance,'from':one,'to':two,'when':'enter'},

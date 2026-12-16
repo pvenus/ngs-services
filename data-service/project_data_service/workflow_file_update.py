@@ -863,7 +863,10 @@ def scene_graph_valid(v):
         def general(r):return match(r['backgroundId'],r'background[.]layers[.][a-f0-9]{64}') and type(r['title']) is str and 0<len(r['title'])<=80 and r['title']==r['title'].strip() and xy(r['x']) and xy(r['y'])
         sources={}
         for r in obj['props']:
-            if not (keys(r,('id','propDocumentId','backgroundId','title','x','y','behavior')) and general(r) and match(r['id'],r'prop-[a-f0-9]{32}') and r['id'] not in sources and
+            boundaries=tuple(k for k in ('activationStateId','deactivationStateId') if type(r) is dict and k in r)
+            if not (keys(r,('id','propDocumentId','backgroundId','title','x','y','behavior')+boundaries) and
+                    all(match(r[k],r'state-[a-f0-9-]{36}') for k in boundaries) and
+                    ('activationStateId' not in r or r['activationStateId']!=r.get('deactivationStateId')) and general(r) and match(r['id'],r'prop-[a-f0-9]{32}') and r['id'] not in sources and
                     match(r['propDocumentId'],r'request[.]official[.][a-f0-9]{64}') and type(r['behavior']) is str and r['behavior'] in kinds):return False
             sources[r['id']]=kinds[r['behavior']]
         for r in obj['zones']:

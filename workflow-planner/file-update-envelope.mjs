@@ -175,7 +175,9 @@ function validSceneMapObjects(value,edges){
  if(!mapFields(value,['props','zones','events'])||!['props','zones','events'].every(k=>Array.isArray(value[k])&&value[k].length<=64))return false;
  const sources=new Map(),keys=new Set();
  for(const row of value.props){
-  if(!mapFields(row,['id','propDocumentId','backgroundId','title','x','y','behavior'])||!id(row.id,'prop-')||
+  const boundaries=['activationStateId','deactivationStateId'].filter(k=>Object.hasOwn(row??{},k));
+  if(!mapFields(row,['id','propDocumentId','backgroundId','title','x','y','behavior',...boundaries])||
+     !boundaries.every(k=>stateId(row[k]))||row.activationStateId&&row.activationStateId===row.deactivationStateId||!id(row.id,'prop-')||
      !officialId(row.propDocumentId)||!bg(row.backgroundId)||!name(row.title)||!xy(row.x)||!xy(row.y)||!Object.hasOwn(kinds,row.behavior)||sources.has(row.id))return false;
   sources.set(row.id,kinds[row.behavior]);
  }
