@@ -129,8 +129,20 @@ function validSceneActorBindings(rows){
   });
  });
 }
+function validSceneMapBindings(rows,states){
+ if(!Array.isArray(rows)||rows.length>80)return false;
+ const ids=new Set(states.map(s=>s.id)),seen=new Set();
+ const layer=v=>typeof v==='string'&&/^background\.layers\.[a-f0-9]{64}$/u.test(v);
+ return rows.every(row=>{
+  if(!mapFields(row,['stateId','backgroundId','bundleId','sourceSha256','placementRevision','placementOfficialRequestId'])||
+     !ids.has(row.stateId)||seen.has(row.stateId)||!layer(row.backgroundId)||!layer(row.bundleId)||row.backgroundId===row.bundleId||
+     typeof row.sourceSha256!=='string'||!(/^[a-f0-9]{64}$/u.test(row.sourceSha256))||
+     !pin({revision:row.placementRevision,officialRequestId:row.placementOfficialRequestId}))return false;
+  seen.add(row.stateId);return true;
+ });
+}
 export function flattenSceneAssemblyGraph(v){
- if(!mapFields(v,['title','initialMainStateId','mainStates','mainTransitions','references',...(Object.hasOwn(v??{},'dialogueBindings')?['dialogueBindings']:[]),...(Object.hasOwn(v??{},'storyId')?['storyId']:[]),...(Object.hasOwn(v??{},'actorBindings')?['actorBindings']:[])])||
+ if(!mapFields(v,['title','initialMainStateId','mainStates','mainTransitions','references',...(Object.hasOwn(v??{},'dialogueBindings')?['dialogueBindings']:[]),...(Object.hasOwn(v??{},'storyId')?['storyId']:[]),...(Object.hasOwn(v??{},'actorBindings')?['actorBindings']:[]),...(Object.hasOwn(v??{},'mapBindings')?['mapBindings']:[])])||
     !Array.isArray(v.mainStates)||v.mainStates.length>80||
     !Array.isArray(v.mainTransitions)||v.mainTransitions.length>240)return null;
  const states=[],transitions=v.mainTransitions.slice(),mainIds=new Set(v.mainStates.map(s=>s?.id));
@@ -149,6 +161,7 @@ export function flattenSceneAssemblyGraph(v){
   for(const s of subStates)states.push({...s,parentId:main.id});
   for(const e of subTransitions)transitions.push(e);
  }
+ if(Object.hasOwn(v,'mapBindings')&&!validSceneMapBindings(v.mapBindings,states))return null;
  if(Object.hasOwn(v,'actorBindings')&&!validSceneActorBindings(v.actorBindings))return null;
  if(Object.hasOwn(v,'storyId')&&!officialId(v.storyId))return null;
  if(Object.hasOwn(v,'dialogueBindings')&&!validSceneDialogueBindings(v.dialogueBindings,states))return null;
@@ -173,7 +186,7 @@ function validSceneAssemblyUpdate(p){
  const t=p.target,e=p.expected;
  return mapFields(p,['schemaVersion','projectId','target','expected','content'])&&p.schemaVersion===fileUpdateSchema&&p.projectId==='binari'&&
   mapFields(t,['root','path','kind'])&&(t.path==='new'?mapFields(e,['revision','officialRequestId'])&&e.revision===0&&e.officialRequestId===null:sceneAssemblyId(t.path)&&pin(e))&&
-  officialId(p.content?.storyId)&&Object.hasOwn(p.content??{},'dialogueBindings')&&Object.hasOwn(p.content??{},'actorBindings')&&validSceneAssemblyGraph(p.content)&&validSceneWriteRanges(p.content.dialogueBindings)&&new TextEncoder().encode(mapCanonical(p)).length<=60*1024;
+  officialId(p.content?.storyId)&&Object.hasOwn(p.content??{},'dialogueBindings')&&Object.hasOwn(p.content??{},'actorBindings')&&Object.hasOwn(p.content??{},'mapBindings')&&validSceneAssemblyGraph(p.content)&&validSceneWriteRanges(p.content.dialogueBindings)&&new TextEncoder().encode(mapCanonical(p)).length<=60*1024;
 }
 
 export function validFileUpdate(p){

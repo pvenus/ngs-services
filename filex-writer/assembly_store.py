@@ -254,7 +254,7 @@ def scene_actor_bindings_valid(rows):
     return True
 
 def scene_graph_valid(v):
-    if not (keys(v,('title','initialMainStateId','mainStates','mainTransitions','references','dialogueBindings','storyId','actorBindings')) and
+    if not (keys(v,('title','initialMainStateId','mainStates','mainTransitions','references','dialogueBindings','storyId','actorBindings','mapBindings')) and
             scene_actor_bindings_valid(v['actorBindings']) and
             match(v['storyId'],r'request\.official\.[a-f0-9]{64}') and
             type(v['mainStates']) is list and len(v['mainStates'])<=80 and
@@ -282,6 +282,17 @@ def scene_graph_valid(v):
                 p[k]=val
         if not scoped(links,ids):return False
         states.append(p);states.extend(dict(s,parentId=p['id']) for s in subs);edges.extend(links)
+    maps=v['mapBindings']
+    if type(maps) is not list or len(maps)>80:return False
+    ids={s['id'] for s in states};mapped=set()
+    for row in maps:
+        if not (keys(row,('stateId','backgroundId','bundleId','sourceSha256','placementRevision','placementOfficialRequestId')) and
+                type(row['stateId']) is str and row['stateId'] in ids and row['stateId'] not in mapped and
+                all(match(row[k],r'background\.layers\.[a-f0-9]{64}') for k in ('backgroundId','bundleId')) and row['backgroundId']!=row['bundleId'] and
+                match(row['sourceSha256'],r'[a-f0-9]{64}') and type(row['placementRevision']) is int and
+                1<=row['placementRevision']<9007199254740991 and match(row['placementOfficialRequestId'],r'request\.official\.[a-f0-9]{64}')):
+            return False
+        mapped.add(row['stateId'])
     bindings=v['dialogueBindings']
     if type(bindings) is not list or len(bindings)>80:return False
     state_ids={s['id'] for s in states};seen=set();total=0
@@ -346,7 +357,8 @@ def scene_graph_call(store,operation,body):
         files={'scene-states.json':{k:content[k] for k in ('initialMainStateId','mainStates','mainTransitions')},
                'references.json':{'references':content['references']},
                'dialogue-bindings.json':{'storyId':content['storyId'],'dialogueBindings':content['dialogueBindings']},
-               'actor-bindings.json':{'actorBindings':content['actorBindings']}}
+               'actor-bindings.json':{'actorBindings':content['actorBindings']},
+               'map-bindings.json':{'mapBindings':content['mapBindings']}}
         meta['files']={}
         for name,data in files.items():
             raw=wire(data)+b'\n'

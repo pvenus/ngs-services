@@ -30,6 +30,8 @@ s.close();"""
         identity='assembly.scene.'+'a'*64
         doc='request.official.'+'c'*64
         story='request.official.'+'d'*64
+        map_bindings=[{'stateId':one,'backgroundId':'background.layers.'+'a'*64,'bundleId':'background.layers.'+'b'*64,
+                       'sourceSha256':'c'*64,'placementRevision':3,'placementOfficialRequestId':story}]
         actor_bindings=[{'speaker':'명선','characterId':story,'portraits':[
             {'emotion':'차분함','npcId':'npc-myeongseon','media':'named-portrait/calm','sha256':'1'*64}]}]
         bindings=[{'id':'dialogue-'+one,'stateId':one,'trigger':'onEnter','presentation':'portrait',
@@ -41,11 +43,12 @@ s.close();"""
                'content':{'title':'새 조립' if not current else '수정한 조립','initialMainStateId':state,
                     'mainStates':[{'id':sid,'title':title,'x':x,'y':30,'entryStateId':None,'exitStateId':None,
                                    'subStates':[],'subTransitions':[]} for sid,title,x in ((state,'시작',24),(dest,'완료',300))],
-                    'mainTransitions':[{'from':state,'to':dest}],'storyId':story,'dialogueBindings':[],'actorBindings':[],
+                    'mainTransitions':[{'from':state,'to':dest}],'storyId':story,'dialogueBindings':[],'actorBindings':[],'mapBindings':[],
                     'references':[{'stateId':dest,'kind':'prop','id':'missing.prop'}]}}
             if current:
                 p['content']['dialogueBindings']=bindings
                 p['content']['actorBindings']=actor_bindings
+                p['content']['mapBindings']=map_bindings
                 parent=p['content']['mainStates'][0]
                 parent.update(entryStateId=one,exitStateId=two,
                               subStates=[{'id':one,'title':'내부 시작','x':0,'y':0},
@@ -99,6 +102,7 @@ const result=await runManifestMutationFromPath({dbPath,officialRequestId,taskId,
         self.assertEqual(nested['mainStates'][0]['subTransitions'][0],{'from':one,'to':two})
         self.assertEqual(json.loads((folder/'data'/'2'/'dialogue-bindings.json').read_text()),{'storyId':story,'dialogueBindings':bindings})
         self.assertEqual(json.loads((folder/'data'/'2'/'actor-bindings.json').read_text()),{'actorBindings':actor_bindings})
+        self.assertEqual(json.loads((folder/'data'/'2'/'map-bindings.json').read_text()),{'mapBindings':map_bindings})
         mirror_source=self.root/'canonical-files'; domain=mirror_source/'binari'/'assemblies'
         (domain/'meta').mkdir(parents=True)
         (domain/'meta'/'content.json').write_text(json.dumps({'schemaVersion':'ngs.assembly-folder-catalog.v1','itemIds':[],'entries':{}}))
@@ -109,4 +113,5 @@ const result=await runManifestMutationFromPath({dbPath,officialRequestId,taskId,
         self.assertIn('assemblies/'+identity+'/data/2/references.json',paths)
         self.assertIn('assemblies/'+identity+'/data/2/dialogue-bindings.json',paths)
         self.assertIn('assemblies/'+identity+'/data/2/actor-bindings.json',paths)
+        self.assertIn('assemblies/'+identity+'/data/2/map-bindings.json',paths)
         self.assertFalse(any('.receipt.json' in name for name in paths))
