@@ -280,9 +280,64 @@ def scene_actor_bindings_valid(rows):
             moods.add(p['emotion'])
     return True
 
+def scene_cinematic_bindings_valid(bindings, ids):
+    import re
+    if type(bindings) is not list or len(bindings)>32:return False
+    seen=set()
+    def number(v, lo, hi):return type(v) is int and lo<=v<=hi
+    def sha(v):return match(v,r'[a-f0-9]{64}')
+    def official(v):return match(v,r'request\.official\.[a-f0-9]{64}')
+    for row in bindings:
+        if type(row) is not dict:return False
+        optional=tuple(k for k in ('bgm','effect') if k in row)
+        if not (keys(row,('stateId','fadeInMs','fadeOutMs','crossfadeMs','cuts','subtitles')+optional) and
+                type(row['stateId']) is str and row['stateId'] in ids and row['stateId'] not in seen and
+                all(number(row[k],0,30000) for k in ('fadeInMs','fadeOutMs','crossfadeMs')) and
+                type(row['cuts']) is list and 1<=len(row['cuts'])<=12 and
+                type(row['subtitles']) is list and len(row['subtitles'])<=32):
+            return False
+        seen.add(row['stateId']);cut_ids=set();total=0
+        for cut in row['cuts']:
+            if not (keys(cut,('directionId','sha256','durationMs','framing','pushPercent')) and
+                    official(cut['directionId']) and cut['directionId'] not in cut_ids and sha(cut['sha256']) and
+                    number(cut['durationMs'],650,30000) and cut['framing'] in ('fit','cover-to-fit','push-in') and
+                    number(cut['pushPercent'],0,24)):
+                return False
+            cut_ids.add(cut['directionId']);total+=cut['durationMs']
+        cuts=row['cuts']
+        if (row['fadeInMs']>cuts[0]['durationMs'] or row['fadeOutMs']>cuts[-1]['durationMs'] or
+                row['fadeInMs']+row['fadeOutMs']>total or
+                len(cuts)>1 and row['crossfadeMs']>min(c['durationMs'] for c in cuts)):
+            return False
+        previous_end=0
+        for cue in row['subtitles']:
+            if not (keys(cue,('startMs','endMs','text')) and number(cue['startMs'],previous_end,total) and
+                    number(cue['endMs'],cue['startMs']+1,total) and type(cue['text']) is str and
+                    cue['text']==cue['text'].strip() and 0<len(cue['text'].encode('utf-16-le',errors='surrogatepass'))//2<=240 and
+                    not re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]',cue['text'])):
+                return False
+            previous_end=cue['endMs']
+        if 'bgm' in row:
+            b=row['bgm']
+            if not (keys(b,('id','sha256','gainPercent','afterGainPercent','fadeInMs','fadeOutMs','loop','loopEndMs','loopBlendMs')) and
+                    (official(b['id']) or match(b['id'],r'audio\.import\.[a-f0-9]{64}')) and sha(b['sha256']) and
+                    number(b['gainPercent'],1,100) and number(b['afterGainPercent'],0,b['gainPercent']) and
+                    all(number(b[k],0,10000) for k in ('fadeInMs','fadeOutMs')) and type(b['loop']) is bool and
+                    (number(b['loopEndMs'],0,0) and number(b['loopBlendMs'],0,0) or b['loop'] and
+                     number(b['loopBlendMs'],50,3000) and number(b['loopEndMs'],4*b['loopBlendMs']+1,9007199254740991))):
+                return False
+        if 'effect' in row:
+            e=row['effect']
+            if not (keys(e,('id','sha256','minGainPercent','maxGainPercent','cycleMs')) and official(e['id']) and
+                    sha(e['sha256']) and number(e['minGainPercent'],0,100) and
+                    number(e['maxGainPercent'],e['minGainPercent'],100) and number(e['cycleMs'],250,15000)):
+                return False
+    return True
+
+
 def scene_graph_valid(v):
     fields=('title','initialMainStateId','mainStates','mainTransitions','references','dialogueBindings','storyId','actorBindings','mapBindings')
-    if not (type(v) is dict and keys(v,fields+tuple(k for k in ('mapArrivals','mapWarps','mapObjects') if k in v)) and
+    if not (type(v) is dict and keys(v,fields+tuple(k for k in ('mapArrivals','mapWarps','mapObjects','cinematicBindings') if k in v)) and
             scene_actor_bindings_valid(v['actorBindings']) and
             match(v['storyId'],r'request\.official\.[a-f0-9]{64}') and
             type(v['mainStates']) is list and len(v['mainStates'])<=80 and
@@ -313,6 +368,7 @@ def scene_graph_valid(v):
     maps=v['mapBindings']
     if type(maps) is not list or len(maps)>80:return False
     ids={s['id'] for s in states};mapped=set()
+    if 'cinematicBindings' in v and not scene_cinematic_bindings_valid(v['cinematicBindings'],ids):return False
     base=('stateId','backgroundId','bundleId','sourceSha256','placementRevision','placementOfficialRequestId')
     def valid_pin(row):
         return (type(row['stateId']) is str and row['stateId'] in ids and
@@ -444,6 +500,31 @@ def scene_graph_call(store,operation,body):
                 except FileNotFoundError:raise Conflict('SCENE_STORY_PROP_SCOPE_CHANGED')
                 if story.get('storyId')!=content['storyId'] or not added <= set(story.get('propDocumentReferences',[])):
                     raise Conflict('SCENE_STORY_PROP_SCOPE_CHANGED')
+        if content.get('cinematicBindings'):
+            from story_store import story_path
+            from media_store import source_entry,source_image,CINEMATIC_MAX
+            previous=(current and scene_graph_revision(store,history,current['revision'])['content']) or {}
+            def cinematic_pins(graph):
+                return {(row['stateId'],cut['directionId'],cut['sha256'])
+                        for row in graph.get('cinematicBindings',[]) for cut in row['cuts']}
+            added=cinematic_pins(content)
+            if previous.get('storyId')==content['storyId']:added-=cinematic_pins(previous)
+            owner=content['storyId']
+            try:
+                for direction,digest in sorted({(direction,digest) for _,direction,digest in added}):
+                    path=story_path(store,owner,'directions',direction,'metadata.json')
+                    try:raw=store._read(path,8192)
+                    except FileNotFoundError:
+                        path=story_path(store,'directions',direction,'metadata.json')
+                        raw=store._read(path,8192)
+                    manifest=source_entry(json.loads(raw))
+                    need(manifest.get('storyOwnerId')==owner and 'storyDirection' in manifest and
+                         manifest['officialRequestId']==direction and manifest['sha256']==digest)
+                    image=path.with_name('source.png')
+                    need(not image.is_symlink())
+                    source_image(store._read(image,CINEMATIC_MAX),manifest)
+            except (OSError,ValueError,TypeError,KeyError,Conflict) as exc:
+                raise Conflict('SCENE_STORY_CINEMATIC_PIN_UNAVAILABLE') from exc
         import time
         value={'schemaVersion':'ngs.scene-assembly','projectId':'binari','id':body['id'],'revision':n,
                'officialRequestId':oid,'updatedAt':int(time.time()*1000),'content':content}
@@ -458,6 +539,7 @@ def scene_graph_call(store,operation,body):
                'actor-bindings.json':{'actorBindings':content['actorBindings']},
                'map-bindings.json':{k:content[k] for k in ('mapBindings','mapArrivals','mapWarps') if k in content}}
         if 'mapObjects' in content:files['map-objects.json']={'mapObjects':content['mapObjects']}
+        if 'cinematicBindings' in content:files['cinematic-bindings.json']={'cinematicBindings':content['cinematicBindings']}
         meta['files']={}
         for name,data in files.items():
             raw=wire(data)+b'\n'

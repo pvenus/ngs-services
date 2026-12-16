@@ -41,6 +41,28 @@ s.close();"""
         story_head.parent.mkdir(parents=True,exist_ok=True)
         from assembly_contract import wire
         story_head.write_bytes(wire({'storyId':story,'propDocumentReferences':[prop_id]})+b'\n')
+        from test_workflow_native_media_http import image
+        raw_image=image(24,24,12)
+        digest=hashlib.sha256(raw_image).hexdigest()
+        direction_ids=['request.official.'+letter*64 for letter in ('e','f')]
+        for index,direction_id in enumerate(direction_ids):
+            segments=(story,'directions') if index==0 else ('directions',)
+            folder=self.data.joinpath('stories',*segments,direction_id)
+            folder.mkdir(parents=True)
+            (folder/'metadata.json').write_bytes(wire({
+                'schemaVersion':'ngs.cinematic-source-result.v1','projectId':'binari','officialRequestId':direction_id,
+                'title':'굿 시작','sha256':digest,'bytes':len(raw_image),'width':24,'height':24,'storyOwnerId':story,
+                'storyDirection':{'storyId':doc,'revision':1,'beatIds':['opening']}}))
+            (folder/'source.png').write_bytes(raw_image)
+        cinema=[{'stateId':one,'fadeInMs':1000,'fadeOutMs':500,'crossfadeMs':200,
+                 'cuts':[{'directionId':direction_id,'sha256':digest,'durationMs':duration,
+                          'framing':framing,'pushPercent':8}
+                         for direction_id,duration,framing in zip(direction_ids,[1200,3500],['cover-to-fit','push-in'])],
+                 'subtitles':[{'startMs':1000,'endMs':2300,'text':'온이가 태어나던 날'},
+                              {'startMs':2300,'endMs':4700,'text':'달이 유난히 밝았다.'}],
+                 'bgm':{'id':'audio.import.'+'a'*64,'sha256':'f'*64,'gainPercent':80,'afterGainPercent':60,
+                        'fadeInMs':1000,'fadeOutMs':1200,'loop':True,'loopEndMs':16000,'loopBlendMs':500},
+                 'effect':{'id':doc,'sha256':'f'*64,'minGainPercent':12,'maxGainPercent':21,'cycleMs':250}}]
         prop_instance='prop-'+'1'*32
         zone_instance='zone-'+'2'*32
         map_objects={'props':[{'id':prop_instance,'propDocumentId':prop_id,'backgroundId':map_bindings[0]['backgroundId'],
@@ -73,6 +95,7 @@ s.close();"""
                 p['content']['mapArrivals']=map_arrivals
                 p['content']['mapWarps']=map_warps
                 p['content']['mapObjects']=map_objects
+                p['content']['cinematicBindings']=cinema
                 parent=p['content']['mainStates'][0]
                 parent.update(entryStateId=one,exitStateId=two,
                               subStates=[{'id':one,'title':'내부 시작','x':0,'y':0},
@@ -130,6 +153,10 @@ const result=await runManifestMutationFromPath({dbPath,officialRequestId,taskId,
         self.assertEqual(json.loads((folder/'data'/'2'/'actor-bindings.json').read_text()),{'actorBindings':actor_bindings})
         self.assertEqual(json.loads((folder/'data'/'2'/'map-bindings.json').read_text()),{'mapBindings':map_bindings,'mapArrivals':map_arrivals,'mapWarps':map_warps})
         self.assertEqual(json.loads((folder/'data'/'2'/'map-objects.json').read_text()),{'mapObjects':map_objects})
+        cine_file=folder/'data'/'2'/'cinematic-bindings.json'
+        self.assertEqual(json.loads(cine_file.read_text()),{'cinematicBindings':cinema})
+        self.assertEqual(json.loads((folder/'metadata.json').read_bytes())['files'][cine_file.name],
+                         hashlib.sha256(cine_file.read_bytes()).hexdigest())
         mirror_source=self.root/'canonical-files'; domain=mirror_source/'binari'/'assemblies'
         (domain/'meta').mkdir(parents=True)
         (domain/'meta'/'content.json').write_text(json.dumps({'schemaVersion':'ngs.assembly-folder-catalog.v1','itemIds':[],'entries':{}}))
@@ -142,4 +169,51 @@ const result=await runManifestMutationFromPath({dbPath,officialRequestId,taskId,
         self.assertIn('assemblies/'+identity+'/data/2/actor-bindings.json',paths)
         self.assertIn('assemblies/'+identity+'/data/2/map-bindings.json',paths)
         self.assertIn('assemblies/'+identity+'/data/2/map-objects.json',paths)
+        self.assertIn('assemblies/'+identity+'/data/2/cinematic-bindings.json',paths)
         self.assertFalse(any('.receipt.json' in name for name in paths))
+
+        from copy import deepcopy
+        from assembly_store import scene_graph_valid as filex_valid
+        from project_data_service.workflow_file_update import scene_graph_valid as pds_valid
+        content=json.loads((folder/'data'/'2'/'.receipt.json').read_bytes())['content']
+        for validate in (pds_valid,filex_valid):
+            self.assertTrue(validate(content))
+            for invalid in (
+                lambda bindings:bindings.append(deepcopy(bindings[0])),
+                lambda bindings:bindings[0]['cuts'][1].update(directionId=direction_ids[0]),
+                lambda bindings:bindings[0].update(fadeInMs=1201),
+                lambda bindings:bindings[0].update(crossfadeMs=1201),
+                lambda bindings:bindings[0]['subtitles'][1].update(startMs=2299),
+                lambda bindings:bindings[0]['subtitles'][1].update(endMs=4701),
+                lambda bindings:bindings[0]['bgm'].update(loop=False),
+                lambda bindings:bindings[0]['effect'].update(minGainPercent=22),
+            ):
+                bad=deepcopy(content)
+                invalid(bad['cinematicBindings'])
+                self.assertFalse(validate(bad))
+        from assembly_store import scene_graph_call
+        from media_store import CinematicProjectStore
+        from server import Conflict
+        store=CinematicProjectStore(self.data/'cinematics')
+        store.production_roots={key:self.data/key for key in ("titles","actors","assemblies")}
+        request={'id':identity,'expected':{'revision':2,'officialRequestId':oid2},
+                 'officialRequestId':'request.official.'+'7'*64,'content':deepcopy(content)}
+        # A changed digest may not claim a file belonging to another story or tampered pixels.
+        scope_path=self.data/'stories'/'directions'/direction_ids[1]/'metadata.json'
+        meta=json.loads(scope_path.read_bytes())
+        meta['storyOwnerId']='request.official.'+'8'*64
+        scope_path.write_bytes(wire(meta))
+        request['content']['cinematicBindings'][0]['stateId']=two
+        with self.assertRaisesRegex(Conflict,'SCENE_STORY_CINEMATIC_PIN_UNAVAILABLE'):
+            scene_graph_call(store,'publish',request)
+        meta['storyOwnerId']=story
+        scope_path.write_bytes(wire(meta))
+        (scope_path.parent/'source.png').write_bytes(image(24,24,33))
+        with self.assertRaisesRegex(Conflict,'SCENE_STORY_CINEMATIC_PIN_UNAVAILABLE'):
+            scene_graph_call(store,'publish',request)
+        # Existing broken pins can still be displayed and unrelated edits saved.
+        request['content']=deepcopy(content)
+        request['content']['title']='기존 참조를 보존한 수정'
+        saved=scene_graph_call(store,'publish',request)
+        self.assertEqual(saved['revision'],3)
+        self.assertEqual(saved['content']['cinematicBindings'],cinema)

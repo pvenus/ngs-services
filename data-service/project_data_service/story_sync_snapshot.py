@@ -29,7 +29,7 @@ def document_path(category, parts, directory=False):
         if not directory and tuple(rest)==('metadata.json',):return True
         if directory and (not rest or rest==('data',) or list(rest)==['data']):return True
         return bool(len(rest) in (2,3) and rest[0]=='data' and rest[1].isascii() and rest[1].isdigit() and
-                    (directory and len(rest)==2 or not directory and len(rest)==3 and rest[2] in ('scene-states.json','references.json','dialogue-bindings.json','actor-bindings.json','map-bindings.json','map-objects.json')))
+                    (directory and len(rest)==2 or not directory and len(rest)==3 and rest[2] in ('scene-states.json','references.json','dialogue-bindings.json','actor-bindings.json','map-bindings.json','map-objects.json','cinematic-bindings.json')))
     if category in ASSET_CATEGORIES:
         if category=='cinematics' and parts[0] not in ('map-start','character-designs','assembly-props','background-archive','meta','scene-index','sources','results','sequences','stories'):
             return False

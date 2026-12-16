@@ -223,8 +223,58 @@ function validSceneMapObjects(value,edges){
  }
  return true;
 }
+export function validSceneCinematicBindings(bindings,states){
+ if(!Array.isArray(bindings)||bindings.length>32)return false;
+ const ids=new Set(states.map(s=>s.id)),seen=new Set();
+ const number=(v,lo,hi)=>Number.isInteger(v)&&v>=lo&&v<=hi;
+ const sha=v=>typeof v==='string'&&/^[a-f0-9]{64}$/.test(v);
+ for(const row of bindings){
+  const optional=['bgm','effect'].filter(k=>Object.hasOwn(row??{},k));
+  if(!mapFields(row,['stateId','fadeInMs','fadeOutMs','crossfadeMs','cuts','subtitles',...optional])||
+     !ids.has(row.stateId)||seen.has(row.stateId)||
+     !['fadeInMs','fadeOutMs','crossfadeMs'].every(k=>number(row[k],0,30000))||
+     !Array.isArray(row.cuts)||row.cuts.length<1||row.cuts.length>12||
+     !Array.isArray(row.subtitles)||row.subtitles.length>32)return false;
+  seen.add(row.stateId);
+  const cutIds=new Set();
+  let total=0;
+  for(const cut of row.cuts){
+   if(!mapFields(cut,['directionId','sha256','durationMs','framing','pushPercent'])||
+      !officialId(cut.directionId)||cutIds.has(cut.directionId)||!sha(cut.sha256)||
+      !number(cut.durationMs,650,30000)||!['fit','cover-to-fit','push-in'].includes(cut.framing)||
+      !number(cut.pushPercent,0,24))return false;
+   cutIds.add(cut.directionId);total+=cut.durationMs;
+  }
+  if(row.fadeInMs>row.cuts[0].durationMs||row.fadeOutMs>row.cuts.at(-1).durationMs||
+     row.fadeInMs+row.fadeOutMs>total||
+     (row.cuts.length>1&&row.crossfadeMs>Math.min(...row.cuts.map(c=>c.durationMs))))return false;
+  let previousEnd=0;
+  for(const cue of row.subtitles){
+   if(!mapFields(cue,['startMs','endMs','text'])||!number(cue.startMs,previousEnd,total)||
+      !number(cue.endMs,cue.startMs+1,total)||typeof cue.text!=='string'||cue.text!==cue.text.trim()||
+      !cue.text.length||cue.text.length>240||/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/.test(cue.text))return false;
+   previousEnd=cue.endMs;
+  }
+  if(optional.includes('bgm')){
+   const b=row.bgm;
+   if(!mapFields(b,['id','sha256','gainPercent','afterGainPercent','fadeInMs','fadeOutMs','loop','loopEndMs','loopBlendMs'])||
+      !(officialId(b.id)||typeof b.id==='string'&&/^audio\.import\.[a-f0-9]{64}$/.test(b.id))||!sha(b.sha256)||
+      !number(b.gainPercent,1,100)||!number(b.afterGainPercent,0,b.gainPercent)||
+      !number(b.fadeInMs,0,10000)||!number(b.fadeOutMs,0,10000)||typeof b.loop!=='boolean'||
+      !(b.loopEndMs===0&&b.loopBlendMs===0||b.loop&&Number.isSafeInteger(b.loopEndMs)&&
+        number(b.loopBlendMs,50,3000)&&b.loopEndMs>4*b.loopBlendMs))return false;
+  }
+  if(optional.includes('effect')){
+   const e=row.effect;
+   if(!mapFields(e,['id','sha256','minGainPercent','maxGainPercent','cycleMs'])||!officialId(e.id)||!sha(e.sha256)||
+      !number(e.minGainPercent,0,100)||!number(e.maxGainPercent,e.minGainPercent,100)||
+      !number(e.cycleMs,250,15000))return false;
+  }
+ }
+ return true;
+}
 export function flattenSceneAssemblyGraph(v){
- if(!mapFields(v,['title','initialMainStateId','mainStates','mainTransitions','references',...(Object.hasOwn(v??{},'dialogueBindings')?['dialogueBindings']:[]),...(Object.hasOwn(v??{},'storyId')?['storyId']:[]),...(Object.hasOwn(v??{},'actorBindings')?['actorBindings']:[]),...(Object.hasOwn(v??{},'mapBindings')?['mapBindings']:[]),...(Object.hasOwn(v??{},'mapArrivals')?['mapArrivals']:[]),...(Object.hasOwn(v??{},'mapWarps')?['mapWarps']:[]),...(Object.hasOwn(v??{},'mapObjects')?['mapObjects']:[])])||
+ if(!mapFields(v,['title','initialMainStateId','mainStates','mainTransitions','references',...(Object.hasOwn(v??{},'dialogueBindings')?['dialogueBindings']:[]),...(Object.hasOwn(v??{},'storyId')?['storyId']:[]),...(Object.hasOwn(v??{},'actorBindings')?['actorBindings']:[]),...(Object.hasOwn(v??{},'mapBindings')?['mapBindings']:[]),...(Object.hasOwn(v??{},'mapArrivals')?['mapArrivals']:[]),...(Object.hasOwn(v??{},'mapWarps')?['mapWarps']:[]),...(Object.hasOwn(v??{},'mapObjects')?['mapObjects']:[]),...(Object.hasOwn(v??{},'cinematicBindings')?['cinematicBindings']:[])])||
     !Array.isArray(v.mainStates)||v.mainStates.length>80||
     !Array.isArray(v.mainTransitions)||v.mainTransitions.length>240)return null;
  const states=[],transitions=v.mainTransitions.slice(),mainIds=new Set(v.mainStates.map(s=>s?.id));
@@ -244,6 +294,7 @@ export function flattenSceneAssemblyGraph(v){
   for(const e of subTransitions)transitions.push(e);
  }
  if(Object.hasOwn(v,'mapObjects')&&!validSceneMapObjects(v.mapObjects,transitions))return null;
+ if(Object.hasOwn(v,'cinematicBindings')&&!validSceneCinematicBindings(v.cinematicBindings,states))return null;
  if(Object.hasOwn(v,'mapWarps')&&!validSceneMapWarps(v.mapWarps))return null;
  if(Object.hasOwn(v,'mapArrivals')&&!validSceneMapArrivals(v.mapArrivals,states))return null;
  if(Object.hasOwn(v,'mapBindings')&&!validSceneMapBindings(v.mapBindings,states))return null;
