@@ -888,8 +888,9 @@ def scene_cinematic_bindings_valid(bindings, ids):
 
 def scene_graph_valid(v):
     fields=('title','initialMainStateId','mainStates','mainTransitions','references','dialogueBindings','storyId','actorBindings','mapBindings')
-    if not (type(v) is dict and keys(v,fields+tuple(k for k in ('mapArrivals','mapWarps','mapObjects','cinematicBindings') if k in v)) and
+    if not (type(v) is dict and keys(v,fields+tuple(k for k in ('mapArrivals','mapWarps','mapObjects','cinematicBindings','playerActorId') if k in v)) and
             scene_actor_bindings_valid(v['actorBindings']) and
+            ('playerActorId' not in v or match(v['playerActorId'],r'request[.]official[.][a-f0-9]{64}')) and
             match(v['storyId'],r'request\.official\.[a-f0-9]{64}') and
             type(v['mainStates']) is list and len(v['mainStates'])<=80 and
             type(v['mainTransitions']) is list and len(v['mainTransitions'])<=240):

@@ -274,7 +274,7 @@ export function validSceneCinematicBindings(bindings,states){
  return true;
 }
 export function flattenSceneAssemblyGraph(v){
- if(!mapFields(v,['title','initialMainStateId','mainStates','mainTransitions','references',...(Object.hasOwn(v??{},'dialogueBindings')?['dialogueBindings']:[]),...(Object.hasOwn(v??{},'storyId')?['storyId']:[]),...(Object.hasOwn(v??{},'actorBindings')?['actorBindings']:[]),...(Object.hasOwn(v??{},'mapBindings')?['mapBindings']:[]),...(Object.hasOwn(v??{},'mapArrivals')?['mapArrivals']:[]),...(Object.hasOwn(v??{},'mapWarps')?['mapWarps']:[]),...(Object.hasOwn(v??{},'mapObjects')?['mapObjects']:[]),...(Object.hasOwn(v??{},'cinematicBindings')?['cinematicBindings']:[])])||
+ if(!mapFields(v,['title','initialMainStateId','mainStates','mainTransitions','references',...(Object.hasOwn(v??{},'dialogueBindings')?['dialogueBindings']:[]),...(Object.hasOwn(v??{},'storyId')?['storyId']:[]),...(Object.hasOwn(v??{},'actorBindings')?['actorBindings']:[]),...(Object.hasOwn(v??{},'mapBindings')?['mapBindings']:[]),...(Object.hasOwn(v??{},'mapArrivals')?['mapArrivals']:[]),...(Object.hasOwn(v??{},'mapWarps')?['mapWarps']:[]),...(Object.hasOwn(v??{},'mapObjects')?['mapObjects']:[]),...(Object.hasOwn(v??{},'cinematicBindings')?['cinematicBindings']:[]),...(Object.hasOwn(v??{},'playerActorId')?['playerActorId']:[])])||
     !Array.isArray(v.mainStates)||v.mainStates.length>80||
     !Array.isArray(v.mainTransitions)||v.mainTransitions.length>240)return null;
  const states=[],transitions=v.mainTransitions.slice(),mainIds=new Set(v.mainStates.map(s=>s?.id));
@@ -298,6 +298,7 @@ export function flattenSceneAssemblyGraph(v){
  if(Object.hasOwn(v,'mapWarps')&&!validSceneMapWarps(v.mapWarps))return null;
  if(Object.hasOwn(v,'mapArrivals')&&!validSceneMapArrivals(v.mapArrivals,states))return null;
  if(Object.hasOwn(v,'mapBindings')&&!validSceneMapBindings(v.mapBindings,states))return null;
+ if(Object.hasOwn(v,'playerActorId')&&!officialId(v.playerActorId))return null;
  if(Object.hasOwn(v,'actorBindings')&&!validSceneActorBindings(v.actorBindings))return null;
  if(Object.hasOwn(v,'storyId')&&!officialId(v.storyId))return null;
  if(Object.hasOwn(v,'dialogueBindings')&&!validSceneDialogueBindings(v.dialogueBindings,states))return null;

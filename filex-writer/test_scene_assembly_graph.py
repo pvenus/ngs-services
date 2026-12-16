@@ -41,6 +41,12 @@ s.close();"""
         story_head.parent.mkdir(parents=True,exist_ok=True)
         from assembly_contract import wire
         story_head.write_bytes(wire({'storyId':story,'propDocumentReferences':[prop_id]})+b'\n')
+        player='request.official.'+'9'*64
+        actor_head=self.data/'actors'/player/'metadata.json'
+        actor_head.parent.mkdir(parents=True)
+        actor_head.write_bytes(wire({'schemaVersion':'ngs.actor-metadata.v1','projectId':'binari','actorId':player,
+            'officialRequestId':player,'revision':1,'settings':{'name':'명선 플레이','npcId':'npc-myeongseon','tts':None,'motions':[]},
+            'intent':'플레이 액터','characterNotes':'테스트 액터'})+b'\n')
         from test_workflow_native_media_http import image
         raw_image=image(24,24,12)
         digest=hashlib.sha256(raw_image).hexdigest()
@@ -91,6 +97,7 @@ s.close();"""
             if current:
                 p['content']['dialogueBindings']=bindings
                 p['content']['actorBindings']=actor_bindings
+                p['content']['playerActorId']=player
                 p['content']['mapBindings']=map_bindings
                 p['content']['mapArrivals']=map_arrivals
                 p['content']['mapWarps']=map_warps
@@ -150,7 +157,7 @@ const result=await runManifestMutationFromPath({dbPath,officialRequestId,taskId,
         self.assertNotIn('parentId',nested['mainStates'][0]['subStates'][1])
         self.assertEqual(nested['mainStates'][0]['subTransitions'][0],{'from':one,'to':two})
         self.assertEqual(json.loads((folder/'data'/'2'/'dialogue-bindings.json').read_text()),{'storyId':story,'dialogueBindings':bindings})
-        self.assertEqual(json.loads((folder/'data'/'2'/'actor-bindings.json').read_text()),{'actorBindings':actor_bindings})
+        self.assertEqual(json.loads((folder/'data'/'2'/'actor-bindings.json').read_text()),{'actorBindings':actor_bindings,'playerActorId':player})
         self.assertEqual(json.loads((folder/'data'/'2'/'map-bindings.json').read_text()),{'mapBindings':map_bindings,'mapArrivals':map_arrivals,'mapWarps':map_warps})
         self.assertEqual(json.loads((folder/'data'/'2'/'map-objects.json').read_text()),{'mapObjects':map_objects})
         cine_file=folder/'data'/'2'/'cinematic-bindings.json'
@@ -178,6 +185,7 @@ const result=await runManifestMutationFromPath({dbPath,officialRequestId,taskId,
         content=json.loads((folder/'data'/'2'/'.receipt.json').read_bytes())['content']
         for validate in (pds_valid,filex_valid):
             self.assertTrue(validate(content))
+            self.assertFalse(validate({**content,'playerActorId':'npc-myeongseon'}))
             for invalid in (
                 lambda bindings:bindings.append(deepcopy(bindings[0])),
                 lambda bindings:bindings[0]['cuts'][1].update(directionId=direction_ids[0]),

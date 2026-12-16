@@ -337,8 +337,9 @@ def scene_cinematic_bindings_valid(bindings, ids):
 
 def scene_graph_valid(v):
     fields=('title','initialMainStateId','mainStates','mainTransitions','references','dialogueBindings','storyId','actorBindings','mapBindings')
-    if not (type(v) is dict and keys(v,fields+tuple(k for k in ('mapArrivals','mapWarps','mapObjects','cinematicBindings') if k in v)) and
+    if not (type(v) is dict and keys(v,fields+tuple(k for k in ('mapArrivals','mapWarps','mapObjects','cinematicBindings','playerActorId') if k in v)) and
             scene_actor_bindings_valid(v['actorBindings']) and
+            ('playerActorId' not in v or match(v['playerActorId'],r'request[.]official[.][a-f0-9]{64}')) and
             match(v['storyId'],r'request\.official\.[a-f0-9]{64}') and
             type(v['mainStates']) is list and len(v['mainStates'])<=80 and
             type(v['mainTransitions']) is list and len(v['mainTransitions'])<=240):
@@ -490,6 +491,16 @@ def scene_graph_call(store,operation,body):
         if (current is None and expected['revision']!=0 or current is not None and
             {k:current[k] for k in ('revision','officialRequestId')}!=expected):
             raise Conflict('scene graph revision changed')
+        if content.get('playerActorId'):
+            from actor_store import read as actor_read
+            aid=content['playerActorId']
+            prior=current and scene_graph_revision(store,history,current['revision']) or {}
+            if prior.get('content',{}).get('playerActorId')!=aid:
+                try:
+                    if actor_read(store,store.layout_path(f'actors/{aid}/metadata.json'),aid) is None:
+                        raise FileNotFoundError
+                except (OSError,ValueError,TypeError,KeyError) as exc:
+                    raise Conflict('SCENE_PLAYER_ACTOR_UNAVAILABLE') from exc
         if content.get('mapObjects',{}).get('props'):
             from story_store import story_path
             old=current and scene_graph_revision(store,history,current['revision']) or {}
@@ -536,7 +547,7 @@ def scene_graph_call(store,operation,body):
         files={'scene-states.json':{k:content[k] for k in ('initialMainStateId','mainStates','mainTransitions')},
                'references.json':{'references':content['references']},
                'dialogue-bindings.json':{'storyId':content['storyId'],'dialogueBindings':content['dialogueBindings']},
-               'actor-bindings.json':{'actorBindings':content['actorBindings']},
+               'actor-bindings.json':{'actorBindings':content['actorBindings'], **({'playerActorId':content['playerActorId']} if 'playerActorId' in content else {})},
                'map-bindings.json':{k:content[k] for k in ('mapBindings','mapArrivals','mapWarps') if k in content}}
         if 'mapObjects' in content:files['map-objects.json']={'mapObjects':content['mapObjects']}
         if 'cinematicBindings' in content:files['cinematic-bindings.json']={'cinematicBindings':content['cinematicBindings']}
