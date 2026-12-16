@@ -408,10 +408,18 @@ def scene_graph_valid(v):
         for r in obj['props']:
             boundaries=tuple(k for k in ('activationStateId','deactivationStateId') if type(r) is dict and k in r)
             ends=('endSceneOn',) if type(r) is dict and 'endSceneOn' in r else ()
-            if not (keys(r,('id','propDocumentId','backgroundId','title','x','y','behavior')+boundaries+ends) and
+            images=('images',) if type(r) is dict and 'images' in r else ()
+            if not (keys(r,('id','propDocumentId','backgroundId','title','x','y','behavior')+boundaries+ends+images) and
                     all(match(r[k],r'state-[a-f0-9-]{36}') for k in boundaries) and
                     ('activationStateId' not in r or r['activationStateId']!=r.get('deactivationStateId')) and general(r) and match(r['id'],r'prop-[a-f0-9]{32}') and r['id'] not in sources and
                     match(r['propDocumentId'],r'request[.]official[.][a-f0-9]{64}') and type(r['behavior']) is str and r['behavior'] in kinds):return False
+            if images:
+                slots=r['images']
+                if not (type(slots) is dict and slots and set(slots)<= {'detail','start','complete'} and
+                        all(keys(p,('propId','revision','sha256','imageSha256')) and
+                            type(p['propId']) is str and 2<=len(p['propId'])<=80 and match(p['propId'],r'[a-z0-9]+(?:[-._][a-z0-9]+)*') and
+                            type(p['revision']) is int and 1<=p['revision']<9007199254740991 and
+                            all(match(p[k],r'[a-f0-9]{64}') for k in ('sha256','imageSha256')) for p in slots.values())):return False
             if ends:
                 trigger=r['endSceneOn']
                 if not (keys(trigger,('stateId','when')) and match(trigger['stateId'],_SCENE_STATE_ID) and
@@ -511,6 +519,29 @@ def scene_graph_call(store,operation,body):
                 except FileNotFoundError:raise Conflict('SCENE_STORY_PROP_SCOPE_CHANGED')
                 if story.get('storyId')!=content['storyId'] or not added <= set(story.get('propDocumentReferences',[])):
                     raise Conflict('SCENE_STORY_PROP_SCOPE_CHANGED')
+            old_props={p['id']:p for p in old.get('content',{}).get('mapObjects',{}).get('props',[])}
+            try:
+                for prop in content['mapObjects']['props']:
+                    prev=old_props.get(prop['id'],{})
+                    new_pins=[image for slot,image in prop.get('images',{}).items() if
+                              prev.get('propDocumentId')!=prop['propDocumentId'] or prev.get('images',{}).get(slot)!=image]
+                    if not new_pins:continue
+                    from prop_package_store import PropPackageStore
+                    from story_store import prop_document_path
+                    media=PropPackageStore(store.root.parent/'props')
+                    doc=read(store,prop_document_path(store,prop['propDocumentId'],'overview','metadata.json'))
+                    need(doc.get('storyId')==prop['propDocumentId'])
+                    roots=set(doc.get('propDocument',{}).get('imagePropIds',[]))
+                    for image in new_pins:
+                        q={k:image[k] for k in ('propId','revision','sha256')}
+                        with media._item_lock(q['propId']):
+                            manifest=media.release_locked(q,media.head_locked(q['propId']))
+                            need(q['propId'] not in roots and any((manifest.get(key) or {}).get('propId') in roots for key in ('sourceProp','familyProp')))
+                            detail=manifest['media']['detail']
+                            need(detail['sha256']==image['imageSha256'] and detail['mediaType']=='image/png')
+                            media.asset_locked(q['propId'],manifest,detail['assetId'])
+            except (OSError,ValueError,TypeError,KeyError,Conflict) as exc:
+                raise Conflict('SCENE_PROP_DETAIL_VARIANT_UNAVAILABLE') from exc
         if content.get('cinematicBindings'):
             from story_store import story_path
             from media_store import source_entry,source_image,CINEMATIC_MAX

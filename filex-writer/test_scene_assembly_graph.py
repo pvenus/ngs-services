@@ -47,6 +47,28 @@ s.close();"""
         actor_head.write_bytes(wire({'schemaVersion':'ngs.actor-metadata.v1','projectId':'binari','actorId':player,
             'officialRequestId':player,'revision':1,'settings':{'name':'명선 플레이','npcId':'npc-myeongseon','tts':None,'motions':[]},
             'intent':'플레이 액터','characterNotes':'테스트 액터'})+b'\n')
+        base_prop='jar-base'
+        document=self.data/'prop-documents'/prop_id/'overview'/'metadata.json'
+        document.parent.mkdir(parents=True)
+        document.write_bytes(wire({'storyId':prop_id,'propDocument':{'imagePropIds':[base_prop]}})+b'\n')
+        from test_prop_package_http import make
+        from prop_package_contract import manifest as prop_manifest,wire as prop_wire,sha as prop_sha
+        import base64
+        prop_images={}
+        for index,slot in enumerate(('detail','start','complete')):
+            name=f'jar-variant-{index}'
+            fixture=make('1',prop_id=name);m=fixture['manifest'];raws=fixture['media']
+            m['media']={'detail':m['media']['detail']}
+            m['sourceProp']={'propId':base_prop,'revision':1,'sha256':'d'*64}
+            release=prop_manifest(m);head_sha=prop_sha(release);detail=m['media']['detail']
+            folder=self.data/'props'/name
+            (folder/'releases'/'1').mkdir(parents=True)
+            (folder/'releases'/'1'/'manifest.json').write_bytes(release)
+            (folder/'metadata.json').write_bytes(prop_wire({'schemaVersion':'ngs.prop-pointer.v1','projectId':'binari',
+              'propId':name,'title':m['title'],'revision':1,'sha256':head_sha,'sourceProp':m['sourceProp']}))
+            (folder/'assets').mkdir()
+            (folder/'assets'/detail['assetId']).write_bytes(base64.b64decode(raws[detail['assetId']]))
+            prop_images[slot]={'propId':name,'revision':1,'sha256':head_sha,'imageSha256':detail['sha256']}
         from test_workflow_native_media_http import image
         raw_image=image(24,24,12)
         digest=hashlib.sha256(raw_image).hexdigest()
@@ -74,7 +96,7 @@ s.close();"""
         map_objects={'props':[{'id':prop_instance,'propDocumentId':prop_id,'backgroundId':map_bindings[0]['backgroundId'],
                                'title':'온이의 태항아리','x':450,'y':700,'behavior':'inspect',
                                'activationStateId':one,'deactivationStateId':two,
-                               'endSceneOn':{'stateId':one,'when':'close'}}],
+                               'endSceneOn':{'stateId':one,'when':'close'},'images':prop_images}],
                      'zones':[{'id':zone_instance,'backgroundId':map_bindings[0]['backgroundId'],
                                'title':'굿 시작 지점','x':440,'y':690,'width':120,'height':70}],
                      'stateWarps':[{'id':'state-warp-'+'3'*32,'backgroundId':map_bindings[0]['backgroundId'],
@@ -185,6 +207,8 @@ const result=await runManifestMutationFromPath({dbPath,officialRequestId,taskId,
         content=json.loads((folder/'data'/'2'/'.receipt.json').read_bytes())['content']
         for validate in (pds_valid,filex_valid):
             self.assertTrue(validate(content))
+            wrong=deepcopy(content);wrong['mapObjects']['props'][0]['images']['detail']['imageSha256']='nope'
+            self.assertFalse(validate(wrong))
             self.assertFalse(validate({**content,'playerActorId':'npc-myeongseon'}))
             for invalid in (
                 lambda bindings:bindings.append(deepcopy(bindings[0])),
@@ -206,6 +230,10 @@ const result=await runManifestMutationFromPath({dbPath,officialRequestId,taskId,
         store.production_roots={key:self.data/key for key in ("titles","actors","assemblies")}
         request={'id':identity,'expected':{'revision':2,'officialRequestId':oid2},
                  'officialRequestId':'request.official.'+'7'*64,'content':deepcopy(content)}
+        request['content']['mapObjects']['props'][0]['images']['detail']['imageSha256']='0'*64
+        with self.assertRaisesRegex(Conflict,'SCENE_PROP_DETAIL_VARIANT_UNAVAILABLE'):
+            scene_graph_call(store,'publish',request)
+        request['content']=deepcopy(content)
         # A changed digest may not claim a file belonging to another story or tampered pixels.
         scope_path=self.data/'stories'/'directions'/direction_ids[1]/'metadata.json'
         meta=json.loads(scope_path.read_bytes())

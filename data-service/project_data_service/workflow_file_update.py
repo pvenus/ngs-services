@@ -959,10 +959,18 @@ def scene_graph_valid(v):
         for r in obj['props']:
             boundaries=tuple(k for k in ('activationStateId','deactivationStateId') if type(r) is dict and k in r)
             ends=('endSceneOn',) if type(r) is dict and 'endSceneOn' in r else ()
-            if not (keys(r,('id','propDocumentId','backgroundId','title','x','y','behavior')+boundaries+ends) and
+            images=('images',) if type(r) is dict and 'images' in r else ()
+            if not (keys(r,('id','propDocumentId','backgroundId','title','x','y','behavior')+boundaries+ends+images) and
                     all(match(r[k],r'state-[a-f0-9-]{36}') for k in boundaries) and
                     ('activationStateId' not in r or r['activationStateId']!=r.get('deactivationStateId')) and general(r) and match(r['id'],r'prop-[a-f0-9]{32}') and r['id'] not in sources and
                     match(r['propDocumentId'],r'request[.]official[.][a-f0-9]{64}') and type(r['behavior']) is str and r['behavior'] in kinds):return False
+            if images:
+                slots=r['images']
+                if not (type(slots) is dict and slots and set(slots)<= {'detail','start','complete'} and
+                        all(keys(p,('propId','revision','sha256','imageSha256')) and
+                            type(p['propId']) is str and 2<=len(p['propId'])<=80 and match(p['propId'],r'[a-z0-9]+(?:[-._][a-z0-9]+)*') and
+                            type(p['revision']) is int and 1<=p['revision']<9007199254740991 and
+                            all(match(p[k],r'[a-f0-9]{64}') for k in ('sha256','imageSha256')) for p in slots.values())):return False
             if ends:
                 trigger=r['endSceneOn']
                 if not (keys(trigger,('stateId','when')) and match(trigger['stateId'],_SCENE_STATE_ID) and
