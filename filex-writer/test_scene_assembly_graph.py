@@ -32,16 +32,17 @@ s.close();"""
             oid='request.official.'+letter*64
             p={'schemaVersion':'ngs.file-update.v1','projectId':'binari','target':{'root':'canonical-files/binari/assemblies','kind':'scene-graph','path':identity if current else 'new'},
                'expected':{'revision':1,'officialRequestId':current} if current else {'revision':0,'officialRequestId':None},
-               'content':{'title':'새 조립' if not current else '수정한 조립','initialStateId':state,
-                    'states':[{'id':state,'title':'시작','x':24,'y':30},{'id':dest,'title':'완료','x':300,'y':30}],
-                    'transitions':[{'from':state,'to':dest}],
+               'content':{'title':'새 조립' if not current else '수정한 조립','initialMainStateId':state,
+                    'mainStates':[{'id':sid,'title':title,'x':x,'y':30,'entryStateId':None,'exitStateId':None,
+                                   'subStates':[],'subTransitions':[]} for sid,title,x in ((state,'시작',24),(dest,'완료',300))],
+                    'mainTransitions':[{'from':state,'to':dest}],
                     'references':[{'stateId':dest,'kind':'prop','id':'missing.prop'}]}}
             if current:
-                c=p['content']
-                c['states'][0].update(entryStateId=one,exitStateId=two)
-                c['states'] += [{'id':one,'title':'내부 시작','x':0,'y':0,'parentId':state},
-                                {'id':two,'title':'내부 종료','x':230,'y':0,'parentId':state}]
-                c['transitions'].append({'from':one,'to':two})
+                parent=p['content']['mainStates'][0]
+                parent.update(entryStateId=one,exitStateId=two,
+                              subStates=[{'id':one,'title':'내부 시작','x':0,'y':0},
+                                         {'id':two,'title':'내부 종료','x':230,'y':0}],
+                              subTransitions=[{'from':one,'to':two}])
             return oid,subprocess.check_output(['node','--input-type=module','-e',stage_script,str(db),oid,json.dumps(p)],cwd=repo,text=True).strip()
         oid,tid=staged('a')
         db.chmod(0o600);stat=db.stat()
@@ -83,9 +84,11 @@ const result=await runManifestMutationFromPath({dbPath,officialRequestId,taskId,
         self.assertEqual(json.loads((folder/'metadata.json').read_bytes())['revision'],2)
         self.assertTrue((folder/'data'/'1'/'scene-states.json').is_file())
         nested=json.loads((folder/'data'/'2'/'scene-states.json').read_text())
-        self.assertEqual(nested['states'][0]['exitStateId'],two)
-        self.assertEqual(nested['states'][3]['parentId'],state)
-        self.assertEqual(nested['transitions'][-1],{'from':one,'to':two})
+        self.assertEqual(set(nested),{'mainStates','mainTransitions','initialMainStateId'})
+        self.assertEqual(nested['mainStates'][0]['exitStateId'],two)
+        self.assertEqual(nested['mainStates'][0]['subStates'][1]['id'],two)
+        self.assertNotIn('parentId',nested['mainStates'][0]['subStates'][1])
+        self.assertEqual(nested['mainStates'][0]['subTransitions'][0],{'from':one,'to':two})
         mirror_source=self.root/'canonical-files'; domain=mirror_source/'binari'/'assemblies'
         (domain/'meta').mkdir(parents=True)
         (domain/'meta'/'content.json').write_text(json.dumps({'schemaVersion':'ngs.assembly-folder-catalog.v1','itemIds':[],'entries':{}}))

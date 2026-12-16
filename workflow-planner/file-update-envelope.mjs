@@ -74,7 +74,7 @@ const stateId=v=>typeof v==='string'&&/^state-[a-f0-9-]{36}$/u.test(v);
 export const sceneAssemblyId=v=>typeof v==='string'&&/^assembly\.scene\.[a-f0-9]{64}$/u.test(v);
 export const sceneAssemblyFromRequest=oid=>officialId(oid)?'assembly.scene.'+oid.slice(-64):null;
 const coordinate=v=>Number.isSafeInteger(v)&&v>=0&&v<=12000;
-export function validSceneAssemblyGraph(v){
+export function validSceneAssemblyLayout(v){
  if(!mapFields(v,['title','initialStateId','states','transitions','references'])||!mapText(v.title,100)||!v.title.isWellFormed()||
     !Array.isArray(v.states)||v.states.length>80||!Array.isArray(v.transitions)||v.transitions.length>240||
     !v.states.every(s=>mapFields(s,['id','title','x','y',...(Object.hasOwn(s??{},'parentId')?['parentId']:[]),
@@ -96,6 +96,33 @@ export function validSceneAssemblyGraph(v){
   if(edges.has(key))return false;
   edges.add(key);return true;
  });
+}
+// Decode the nested wire shape to a graph for common ID/coordinate/reference checks.
+export function flattenSceneAssemblyGraph(v){
+ if(!mapFields(v,['title','initialMainStateId','mainStates','mainTransitions','references'])||
+    !Array.isArray(v.mainStates)||v.mainStates.length>80||
+    !Array.isArray(v.mainTransitions)||v.mainTransitions.length>240)return null;
+ const states=[],transitions=v.mainTransitions.slice(),mainIds=new Set(v.mainStates.map(s=>s?.id));
+ const within=(edge,ids)=>mapFields(edge,['from','to'])&&ids.has(edge.from)&&ids.has(edge.to);
+ if(!v.mainTransitions.every(e=>within(e,mainIds)))return null;
+ for(const main of v.mainStates){
+  if(!mapFields(main,['id','title','x','y','entryStateId','exitStateId','subStates','subTransitions'])||
+     !stateId(main.id)||!Array.isArray(main.subStates)||states.length+1+main.subStates.length>80||
+     !Array.isArray(main.subTransitions)||transitions.length+main.subTransitions.length>240)return null;
+  const {entryStateId,exitStateId,subStates,subTransitions,...geometry}=main;
+  if(!subStates.every(s=>mapFields(s,['id','title','x','y'])))return null;
+  const children=new Set(subStates.map(s=>s.id));
+  if([entryStateId,exitStateId].some(id=>id!==null&&!children.has(id))||
+     !subTransitions.every(e=>within(e,children)))return null;
+  states.push({...geometry,...(entryStateId===null?{}:{entryStateId}),...(exitStateId===null?{}:{exitStateId})});
+  for(const s of subStates)states.push({...s,parentId:main.id});
+  for(const e of subTransitions)transitions.push(e);
+ }
+ return {title:v.title,initialStateId:v.initialMainStateId,states,transitions,references:v.references};
+}
+export function validSceneAssemblyGraph(v){
+ const layout=flattenSceneAssemblyGraph(v);
+ return layout!==null&&validSceneAssemblyLayout(layout);
 }
 export const isSceneAssemblyUpdate=t=>t?.root===assemblyUpdateRoot&&t.kind===sceneAssemblyKind;
 export const sceneAssemblyResultId=(p,oid)=>p.target.path==='new'?sceneAssemblyFromRequest(oid):p.target.path;

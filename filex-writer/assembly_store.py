@@ -196,7 +196,7 @@ def call(store,operation,body):
 
 _SCENE_GRAPH_ID=r'assembly\.scene\.[a-f0-9]{64}'
 _SCENE_STATE_ID=r'state-[a-f0-9-]{36}'
-def scene_graph_valid(v):
+def scene_graph_layout_valid(v):
     def text(x,limit):
         return type(x) is str and 0<len(x.encode('utf-16-le',errors='surrogatepass'))//2<=limit and x==x.strip() and not __import__('re').search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]',x)
     if not (keys(v,('title','initialStateId','states','transitions','references')) and text(v['title'],100) and
@@ -229,6 +229,36 @@ def scene_graph_valid(v):
             return False
         edges.add((e['from'],e['to']))
     return True
+
+def scene_graph_valid(v):
+    if not (keys(v,('title','initialMainStateId','mainStates','mainTransitions','references')) and
+            type(v['mainStates']) is list and len(v['mainStates'])<=80 and
+            type(v['mainTransitions']) is list and len(v['mainTransitions'])<=240):
+        return False
+    mains=v['mainStates']
+    if not all(keys(s,('id','title','x','y','entryStateId','exitStateId','subStates','subTransitions')) and
+               match(s['id'],_SCENE_STATE_ID) for s in mains):
+        return False
+    def scoped(edges, ids):
+        return all(keys(e,('from','to')) and all(type(e[k]) is str and e[k] in ids for k in ('from','to')) for e in edges)
+    states=[];edges=v['mainTransitions'].copy()
+    if not scoped(edges,{s['id'] for s in mains}):return False
+    for main in mains:
+        subs,links=main['subStates'],main['subTransitions']
+        if not (type(subs) is list and len(states)+len(subs)+1<=80 and type(links) is list and len(edges)+len(links)<=240 and
+                all(keys(s,('id','title','x','y')) and match(s['id'],_SCENE_STATE_ID) for s in subs)):
+            return False
+        ids={s['id'] for s in subs}
+        p={k:main[k] for k in ('id','title','x','y')}
+        for k in ('entryStateId','exitStateId'):
+            val=main[k]
+            if val is not None:
+                if type(val) is not str or val not in ids:return False
+                p[k]=val
+        if not scoped(links,ids):return False
+        states.append(p);states.extend(dict(s,parentId=p['id']) for s in subs);edges.extend(links)
+    return scene_graph_layout_valid({'title':v['title'],'initialStateId':v['initialMainStateId'],
+                                     'states':states,'transitions':edges,'references':v['references']})
 
 def scene_graph_call(store,operation,body):
     # Keep authored graph IDs and files independent of the old published puzzle catalog.
@@ -266,7 +296,7 @@ def scene_graph_call(store,operation,body):
         meta={k:v for k,v in value.items() if k!='content'}
         meta['title']=content['title']
         import hashlib
-        files={'scene-states.json':{k:content[k] for k in ('initialStateId','states','transitions')},
+        files={'scene-states.json':{k:content[k] for k in ('initialMainStateId','mainStates','mainTransitions')},
                'references.json':{'references':content['references']}}
         meta['files']={}
         for name,data in files.items():
