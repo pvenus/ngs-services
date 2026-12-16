@@ -230,8 +230,32 @@ def scene_graph_layout_valid(v):
         edges.add((e['from'],e['to']))
     return True
 
+def scene_actor_bindings_valid(rows):
+    import re
+    def label(v,limit):
+        return (type(v) is str and v==v.strip() and 0<len(v.encode('utf-16-le',errors='surrogatepass'))//2<=limit and
+                not re.search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]',v))
+    if type(rows) is not list or len(rows)>80:return False
+    speakers=set();total=0
+    for row in rows:
+        if not (keys(row,('speaker','characterId','portraits')) and label(row['speaker'],60) and
+                row['speaker'] not in speakers and match(row['characterId'],r'request\.official\.[a-f0-9]{64}') and type(row['portraits']) is list):
+            return False
+        speakers.add(row['speaker']);total+=len(row['portraits'])
+        if total>240:return False
+        moods=set()
+        for p in row['portraits']:
+            if not (keys(p,('emotion','npcId','media','sha256')) and label(p['emotion'],80) and p['emotion'] not in moods and
+                    match(p['npcId'],r'[A-Za-z0-9][A-Za-z0-9._-]{0,127}') and
+                    match(p['media'],r'(?:(?:portrait|named-portrait|portrait-production)(?:/[A-Za-z0-9][A-Za-z0-9_-]{0,63}){1,4}|design/(?:original|variant/(?:cutout|variant)-[a-f0-9]{64}))') and
+                    match(p['sha256'],r'[a-f0-9]{64}')):
+                return False
+            moods.add(p['emotion'])
+    return True
+
 def scene_graph_valid(v):
-    if not (keys(v,('title','initialMainStateId','mainStates','mainTransitions','references','dialogueBindings','storyId')) and
+    if not (keys(v,('title','initialMainStateId','mainStates','mainTransitions','references','dialogueBindings','storyId','actorBindings')) and
+            scene_actor_bindings_valid(v['actorBindings']) and
             match(v['storyId'],r'request\.official\.[a-f0-9]{64}') and
             type(v['mainStates']) is list and len(v['mainStates'])<=80 and
             type(v['mainTransitions']) is list and len(v['mainTransitions'])<=240):
@@ -273,6 +297,13 @@ def scene_graph_valid(v):
                 1<=l['revision']<9007199254740991 and match(l['officialRequestId'],r'request\.official\.[a-f0-9]{64}') and
                 match(l['lineId'],r'(?:line-[1-9][0-9]{0,4}|beat-[a-z][a-z0-9_-]{0,63})') for l in b['lines']):
             return False
+        lines=b['lines'];first=lines[0]
+        if len({l['lineId'] for l in lines})!=len(lines):return False
+        for i,l in enumerate(lines):
+            if any(l[k]!=first[k] for k in ('dialogueId','revision','officialRequestId')):return False
+            if first['lineId'].startswith('line-'):
+                if l['lineId']!='line-'+str(int(first['lineId'][5:])+i):return False
+            elif not l['lineId'].startswith('beat-'):return False
     return scene_graph_layout_valid({'title':v['title'],'initialStateId':v['initialMainStateId'],
                                      'states':states,'transitions':edges,'references':v['references']})
 
@@ -314,7 +345,8 @@ def scene_graph_call(store,operation,body):
         import hashlib
         files={'scene-states.json':{k:content[k] for k in ('initialMainStateId','mainStates','mainTransitions')},
                'references.json':{'references':content['references']},
-               'dialogue-bindings.json':{'storyId':content['storyId'],'dialogueBindings':content['dialogueBindings']}}
+               'dialogue-bindings.json':{'storyId':content['storyId'],'dialogueBindings':content['dialogueBindings']},
+               'actor-bindings.json':{'actorBindings':content['actorBindings']}}
         meta['files']={}
         for name,data in files.items():
             raw=wire(data)+b'\n'
