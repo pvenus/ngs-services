@@ -196,13 +196,33 @@ def call(store,operation,body):
 
 _SCENE_GRAPH_ID=r'assembly\.scene\.[a-f0-9]{64}'
 _SCENE_STATE_ID=r'state-[a-f0-9-]{36}'
+def _staging_keys(s):
+    return tuple(k for k in ('movementLocked','onEnterActions') if type(s) is dict and k in s)
+
+def _valid_scene_staging(s):
+    if 'movementLocked' in s and type(s['movementLocked']) is not bool:return False
+    if 'onEnterActions' not in s:return True
+    rows=s['onEnterActions']
+    if type(rows) is not list or len(rows)>12:return False
+    for a in rows:
+        if type(a) is not dict:return False
+        kind=a.get('type')
+        if kind in ('align','dialogue'):
+            if not keys(a,('type',)):return False
+        elif kind in ('walk','fadeOut','fadeIn'):
+            if not (keys(a,('type','durationMs','direction') if kind=='walk' else ('type','durationMs')) and
+                    type(a['durationMs']) is int and 10<=a['durationMs']<=30000 and
+                    (kind!='walk' or a['direction'] in ('n','ne','e','se','s','sw','w','nw'))):return False
+        else:return False
+    return True
+
 def scene_graph_layout_valid(v):
     def text(x,limit):
         return type(x) is str and 0<len(x.encode('utf-16-le',errors='surrogatepass'))//2<=limit and x==x.strip() and not __import__('re').search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]',x)
     if not (keys(v,('title','initialStateId','states','transitions','references')) and text(v['title'],100) and
             type(v['states']) is list and len(v['states'])<=80 and type(v['transitions']) is list and len(v['transitions'])<=240):
         return False
-    if not all(type(s) is dict and keys(s,('id','title','x','y')+tuple(k for k in ('parentId','entryStateId','exitStateId') if k in s)) and match(s['id'],_SCENE_STATE_ID) and text(s['title'],80) and
+    if not all(type(s) is dict and keys(s,('id','title','x','y')+tuple(k for k in ('parentId','entryStateId','exitStateId') if k in s)+_staging_keys(s)) and _valid_scene_staging(s) and match(s['id'],_SCENE_STATE_ID) and text(s['title'],80) and
                type(s['x']) is int and type(s['y']) is int and 0<=s['x']<=12000 and 0<=s['y']<=12000 for s in v['states']):
         return False
     by_id={s['id']:s for s in v['states']}
@@ -262,7 +282,7 @@ def scene_graph_valid(v):
             type(v['mainTransitions']) is list and len(v['mainTransitions'])<=240):
         return False
     mains=v['mainStates']
-    if not all(keys(s,('id','title','x','y','entryStateId','exitStateId','subStates','subTransitions')) and
+    if not all(keys(s,('id','title','x','y','entryStateId','exitStateId','subStates','subTransitions')+_staging_keys(s)) and
                match(s['id'],_SCENE_STATE_ID) for s in mains):
         return False
     def scoped(edges, ids):
@@ -272,10 +292,10 @@ def scene_graph_valid(v):
     for main in mains:
         subs,links=main['subStates'],main['subTransitions']
         if not (type(subs) is list and len(states)+len(subs)+1<=80 and type(links) is list and len(edges)+len(links)<=240 and
-                all(keys(s,('id','title','x','y')) and match(s['id'],_SCENE_STATE_ID) for s in subs)):
+                all(keys(s,('id','title','x','y')+_staging_keys(s)) and match(s['id'],_SCENE_STATE_ID) for s in subs)):
             return False
         ids={s['id'] for s in subs}
-        p={k:main[k] for k in ('id','title','x','y')}
+        p={k:main[k] for k in ('id','title','x','y')+_staging_keys(main)}
         for k in ('entryStateId','exitStateId'):
             val=main[k]
             if val is not None:
@@ -307,9 +327,16 @@ def scene_graph_valid(v):
         slots.add(slot);has_start=has_start or row['kind']=='start'
     if 'mapObjects' in v:
         obj=v['mapObjects']; kinds={'inspect':('interact','close'),'switch':('interact',),'puzzle':('complete',)}
-        if not keys(obj,('props','zones','events')) or not all(type(obj[k]) is list and len(obj[k])<=64 for k in ('props','zones','events')):return False
+        object_fields=('props','zones','events')+(('stateWarps',) if type(obj) is dict and 'stateWarps' in obj else ())
+        if not keys(obj,object_fields) or not all(type(obj[k]) is list and len(obj[k])<=64 for k in object_fields):return False
         def xy(n):return type(n) is int and 0<=n<=1000
         def general(r):return match(r['backgroundId'],r'background[.]layers[.][a-f0-9]{64}') and type(r['title']) is str and 0<len(r['title'])<=80 and r['title']==r['title'].strip() and xy(r['x']) and xy(r['y'])
+        warp_ids=set()
+        for r in obj.get('stateWarps',[]):
+            if not (keys(r,('id','backgroundId','title','x','y','endsStateId')) and general(r) and
+                    match(r['id'],r'state-warp-[a-f0-9]{32}') and r['id'] not in warp_ids and
+                    match(r['endsStateId'],_SCENE_STATE_ID)):return False
+            warp_ids.add(r['id'])
         sources={}
         for r in obj['props']:
             boundaries=tuple(k for k in ('activationStateId','deactivationStateId') if type(r) is dict and k in r)

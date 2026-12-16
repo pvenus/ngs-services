@@ -74,11 +74,19 @@ const stateId=v=>typeof v==='string'&&/^state-[a-f0-9-]{36}$/u.test(v);
 export const sceneAssemblyId=v=>typeof v==='string'&&/^assembly\.scene\.[a-f0-9]{64}$/u.test(v);
 export const sceneAssemblyFromRequest=oid=>officialId(oid)?'assembly.scene.'+oid.slice(-64):null;
 const coordinate=v=>Number.isSafeInteger(v)&&v>=0&&v<=12000;
+const stagingKeys=s=>['movementLocked','onEnterActions'].filter(k=>Object.hasOwn(s??{},k));
+const validSceneStaging=s=>(!Object.hasOwn(s,'movementLocked')||typeof s.movementLocked==='boolean')&&
+ (!Object.hasOwn(s,'onEnterActions')||Array.isArray(s.onEnterActions)&&s.onEnterActions.length<=12&&s.onEnterActions.every(a=>{
+  if(a?.type==='align'||a?.type==='dialogue')return mapFields(a,['type']);
+  const walk=a?.type==='walk';
+  return (walk||a?.type==='fadeOut'||a?.type==='fadeIn')&&mapFields(a,walk?['type','durationMs','direction']:['type','durationMs'])&&
+   Number.isInteger(a.durationMs)&&a.durationMs>=10&&a.durationMs<=30000&&(!walk||mapArrivalDirections.includes(a.direction));
+ }));
 export function validSceneAssemblyLayout(v){
  if(!mapFields(v,['title','initialStateId','states','transitions','references'])||!mapText(v.title,100)||!v.title.isWellFormed()||
     !Array.isArray(v.states)||v.states.length>80||!Array.isArray(v.transitions)||v.transitions.length>240||
     !v.states.every(s=>mapFields(s,['id','title','x','y',...(Object.hasOwn(s??{},'parentId')?['parentId']:[]),
-      ...['entryStateId','exitStateId'].filter(k=>Object.hasOwn(s??{},k))])&&stateId(s.id)&&mapText(s.title,80)&&s.title.isWellFormed()&&coordinate(s.x)&&coordinate(s.y)))return false;
+      ...['entryStateId','exitStateId'].filter(k=>Object.hasOwn(s??{},k)),...stagingKeys(s)])&&validSceneStaging(s)&&stateId(s.id)&&mapText(s.title,80)&&s.title.isWellFormed()&&coordinate(s.x)&&coordinate(s.y)))return false;
  const byId=new Map(v.states.map(s=>[s.id,s])),ids=new Set(byId.keys()),edges=new Set();
  for(const s of v.states){
   const endpointKeys=['entryStateId','exitStateId'].filter(k=>Object.hasOwn(s,k));
@@ -172,7 +180,14 @@ function validSceneMapObjects(value,edges){
  const name=v=>typeof v==='string'&&v.trim()===v&&v.length>0&&v.length<=80;
  const id=(s,p)=>typeof s==='string'&&s.startsWith(p)&&/^[a-f0-9]{32}$/u.test(s.slice(p.length));
  const kinds={inspect:['interact','close'],switch:['interact'],puzzle:['complete']};
- if(!mapFields(value,['props','zones','events'])||!['props','zones','events'].every(k=>Array.isArray(value[k])&&value[k].length<=64))return false;
+ const fields=['props','zones','events',...(Object.hasOwn(value??{},'stateWarps')?['stateWarps']:[])];
+ if(!mapFields(value,fields)||!fields.every(k=>Array.isArray(value[k])&&value[k].length<=64))return false;
+ const warpIds=new Set();
+ for(const row of value.stateWarps??[]){
+  if(!mapFields(row,['id','backgroundId','title','x','y','endsStateId'])||!id(row.id,'state-warp-')||
+     warpIds.has(row.id)||!bg(row.backgroundId)||!name(row.title)||!xy(row.x)||!xy(row.y)||!stateId(row.endsStateId))return false;
+  warpIds.add(row.id);
+ }
  const sources=new Map(),keys=new Set();
  for(const row of value.props){
   const boundaries=['activationStateId','deactivationStateId'].filter(k=>Object.hasOwn(row??{},k));
@@ -204,11 +219,11 @@ export function flattenSceneAssemblyGraph(v){
  const within=(edge,ids)=>mapFields(edge,['from','to'])&&ids.has(edge.from)&&ids.has(edge.to);
  if(!v.mainTransitions.every(e=>within(e,mainIds)))return null;
  for(const main of v.mainStates){
-  if(!mapFields(main,['id','title','x','y','entryStateId','exitStateId','subStates','subTransitions'])||
+  if(!mapFields(main,['id','title','x','y','entryStateId','exitStateId','subStates','subTransitions',...stagingKeys(main)])||
      !stateId(main.id)||!Array.isArray(main.subStates)||states.length+1+main.subStates.length>80||
      !Array.isArray(main.subTransitions)||transitions.length+main.subTransitions.length>240)return null;
   const {entryStateId,exitStateId,subStates,subTransitions,...geometry}=main;
-  if(!subStates.every(s=>mapFields(s,['id','title','x','y'])))return null;
+  if(!subStates.every(s=>mapFields(s,['id','title','x','y',...stagingKeys(s)])))return null;
   const children=new Set(subStates.map(s=>s.id));
   if([entryStateId,exitStateId].some(id=>id!==null&&!children.has(id))||
      !subTransitions.every(e=>within(e,children)))return null;

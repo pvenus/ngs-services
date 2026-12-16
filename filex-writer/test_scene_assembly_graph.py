@@ -48,6 +48,8 @@ s.close();"""
                                'activationStateId':one,'deactivationStateId':two}],
                      'zones':[{'id':zone_instance,'backgroundId':map_bindings[0]['backgroundId'],
                                'title':'굿 시작 지점','x':440,'y':690,'width':120,'height':70}],
+                     'stateWarps':[{'id':'state-warp-'+'3'*32,'backgroundId':map_bindings[0]['backgroundId'],
+                                   'title':'굿 시작 워프','x':440,'y':690,'endsStateId':one}],
                      'events':[{'sourceId':zone_instance,'from':one,'to':two,'when':'enter'},
                                {'sourceId':prop_instance,'from':one,'to':two,'when':'close'}]}
         actor_bindings=[{'speaker':'명선','characterId':story,'portraits':[
@@ -73,7 +75,8 @@ s.close();"""
                 parent=p['content']['mainStates'][0]
                 parent.update(entryStateId=one,exitStateId=two,
                               subStates=[{'id':one,'title':'내부 시작','x':0,'y':0},
-                                         {'id':two,'title':'내부 종료','x':230,'y':0}],
+                                         {'id':two,'title':'내부 종료','x':230,'y':0,'movementLocked':True,
+                                          'onEnterActions':[{'type':'align'},{'type':'walk','durationMs':2000,'direction':'ne'}]}],
                               subTransitions=[{'from':one,'to':two}])
             return oid,subprocess.check_output(['node','--input-type=module','-e',stage_script,str(db),oid,json.dumps(p)],cwd=repo,text=True).strip()
         oid,tid=staged('a')
