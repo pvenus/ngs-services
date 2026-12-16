@@ -98,8 +98,22 @@ export function validSceneAssemblyLayout(v){
  });
 }
 // Decode the nested wire shape to a graph for common ID/coordinate/reference checks.
+function validSceneDialogueBindings(bindings,states){
+ if(!Array.isArray(bindings)||bindings.length>80)return false;
+ const ids=new Set(states.map(s=>s.id)),seen=new Set();
+ let total=0;
+ return bindings.every(b=>{
+  if(!mapFields(b,['id','stateId','trigger','presentation','lines'])||b.id!=='dialogue-'+b.stateId||!ids.has(b.stateId)||seen.has(b.stateId)||
+     b.trigger!=='onEnter'||!['portrait','billboard'].includes(b.presentation)||
+     !Array.isArray(b.lines)||!b.lines.length||(total+=b.lines.length)>240)return false;
+  seen.add(b.stateId);
+  return b.lines.every(l=>mapFields(l,['dialogueId','revision','officialRequestId','lineId'])&&
+   officialId(l.dialogueId)&&pin({revision:l.revision,officialRequestId:l.officialRequestId})&&
+   typeof l.lineId==='string'&&/^(?:line-[1-9][0-9]{0,4}|beat-[a-z][a-z0-9_-]{0,63})$/u.test(l.lineId));
+ });
+}
 export function flattenSceneAssemblyGraph(v){
- if(!mapFields(v,['title','initialMainStateId','mainStates','mainTransitions','references'])||
+ if(!mapFields(v,['title','initialMainStateId','mainStates','mainTransitions','references',...(Object.hasOwn(v??{},'dialogueBindings')?['dialogueBindings']:[])])||
     !Array.isArray(v.mainStates)||v.mainStates.length>80||
     !Array.isArray(v.mainTransitions)||v.mainTransitions.length>240)return null;
  const states=[],transitions=v.mainTransitions.slice(),mainIds=new Set(v.mainStates.map(s=>s?.id));
@@ -118,6 +132,7 @@ export function flattenSceneAssemblyGraph(v){
   for(const s of subStates)states.push({...s,parentId:main.id});
   for(const e of subTransitions)transitions.push(e);
  }
+ if(Object.hasOwn(v,'dialogueBindings')&&!validSceneDialogueBindings(v.dialogueBindings,states))return null;
  return {title:v.title,initialStateId:v.initialMainStateId,states,transitions,references:v.references};
 }
 export function validSceneAssemblyGraph(v){
@@ -130,7 +145,7 @@ function validSceneAssemblyUpdate(p){
  const t=p.target,e=p.expected;
  return mapFields(p,['schemaVersion','projectId','target','expected','content'])&&p.schemaVersion===fileUpdateSchema&&p.projectId==='binari'&&
   mapFields(t,['root','path','kind'])&&(t.path==='new'?mapFields(e,['revision','officialRequestId'])&&e.revision===0&&e.officialRequestId===null:sceneAssemblyId(t.path)&&pin(e))&&
-  validSceneAssemblyGraph(p.content)&&new TextEncoder().encode(mapCanonical(p)).length<=60*1024;
+  Object.hasOwn(p.content??{},'dialogueBindings')&&validSceneAssemblyGraph(p.content)&&new TextEncoder().encode(mapCanonical(p)).length<=60*1024;
 }
 
 export function validFileUpdate(p){

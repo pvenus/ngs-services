@@ -782,7 +782,7 @@ def scene_graph_layout_valid(v):
     return True
 
 def scene_graph_valid(v):
-    if not (keys(v,('title','initialMainStateId','mainStates','mainTransitions','references')) and
+    if not (keys(v,('title','initialMainStateId','mainStates','mainTransitions','references','dialogueBindings')) and
             type(v['mainStates']) is list and len(v['mainStates'])<=80 and
             type(v['mainTransitions']) is list and len(v['mainTransitions'])<=240):
         return False
@@ -808,6 +808,21 @@ def scene_graph_valid(v):
                 p[k]=val
         if not scoped(links,ids):return False
         states.append(p);states.extend(dict(s,parentId=p['id']) for s in subs);edges.extend(links)
+    bindings=v['dialogueBindings']
+    if type(bindings) is not list or len(bindings)>80:return False
+    state_ids={s['id'] for s in states};seen=set();total=0
+    for b in bindings:
+        if not (keys(b,('id','stateId','trigger','presentation','lines')) and type(b['stateId']) is str and
+                b['id']=='dialogue-'+b['stateId'] and
+                b['stateId'] in state_ids and b['stateId'] not in seen and b['trigger']=='onEnter' and
+                b['presentation'] in ('portrait','billboard') and type(b['lines']) is list and b['lines']):
+            return False
+        seen.add(b['stateId']);total+=len(b['lines'])
+        if total>240 or not all(keys(l,('dialogueId','revision','officialRequestId','lineId')) and
+                match(l['dialogueId'],r'request\.official\.[a-f0-9]{64}') and type(l['revision']) is int and
+                1<=l['revision']<9007199254740991 and match(l['officialRequestId'],r'request\.official\.[a-f0-9]{64}') and
+                match(l['lineId'],r'(?:line-[1-9][0-9]{0,4}|beat-[a-z][a-z0-9_-]{0,63})') for l in b['lines']):
+            return False
     return scene_graph_layout_valid({'title':v['title'],'initialStateId':v['initialMainStateId'],
                                      'states':states,'transitions':edges,'references':v['references']})
 
