@@ -193,3 +193,83 @@ def call(store,operation,body):
             store.write(target,raw)
             store.write(p/'revision.json',wire({k:body[k] for k in ('revision','officialRequestId')})+b'\n')
         return body
+
+_SCENE_GRAPH_ID=r'assembly\.scene\.[a-f0-9]{64}'
+_SCENE_STATE_ID=r'state-[a-f0-9-]{36}'
+def scene_graph_valid(v):
+    def text(x,limit):
+        return type(x) is str and 0<len(x.encode('utf-16-le',errors='surrogatepass'))//2<=limit and x==x.strip() and not __import__('re').search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]',x)
+    if not (keys(v,('title','initialStateId','states','transitions','references')) and text(v['title'],100) and
+            type(v['states']) is list and len(v['states'])<=80 and type(v['transitions']) is list and len(v['transitions'])<=240):
+        return False
+    if not all(keys(s,('id','title','x','y')) and match(s['id'],_SCENE_STATE_ID) and text(s['title'],80) and
+               type(s['x']) is int and type(s['y']) is int and 0<=s['x']<=12000 and 0<=s['y']<=12000 for s in v['states']):
+        return False
+    ids={s['id'] for s in v['states']}
+    if len(ids)!=len(v['states']) or (not ids and v['initialStateId'] is not None) or (ids and (type(v['initialStateId']) is not str or v['initialStateId'] not in ids)):
+        return False
+    refs=v['references']
+    if type(refs) is not list or len(refs)>240 or not all(keys(r,('stateId','kind','id')) and type(r['stateId']) is str and
+        r['stateId'] in ids and r['kind'] in ('scene','prop','cinematic','map','warp') and
+        match(r['id'],r'[A-Za-z0-9][A-Za-z0-9._:-]{0,239}') for r in refs):
+        return False
+    if len({(r['stateId'],r['kind'],r['id']) for r in refs})!=len(refs):return False
+    edges=set()
+    for e in v['transitions']:
+        if not keys(e,('from','to')) or not all(type(e[k]) is str and e[k] in ids for k in ('from','to')) or e['from']==e['to'] or (e['from'],e['to']) in edges:
+            return False
+        edges.add((e['from'],e['to']))
+    return True
+
+def scene_graph_call(store,operation,body):
+    # Keep authored graph IDs and files independent of the old published puzzle catalog.
+    fields=('id','revision') if operation=='revision' else ('id','expected','officialRequestId','content')
+    need(keys(body,fields) and match(body['id'],_SCENE_GRAPH_ID))
+    root=store.layout_path('assemblies');folder=root/body['id'];history=folder/'data';target=folder/'metadata.json'
+    with store.lock():
+        need(not any(p.is_symlink() for p in (root,folder,history,target)))
+        if operation=='revision':
+            n=body['revision'];need(int_range(n,1,MAX_REV))
+            head=read(store,target)
+            if head['revision']<n:raise FileNotFoundError('unpublished scene graph revision')
+            return scene_graph_revision(store,history,n)
+        expected=body['expected'];oid=body['officialRequestId'];content=body['content']
+        need(match(oid,OID) and scene_graph_valid(content) and keys(expected,('revision','officialRequestId')) and
+             (expected=={'revision':0,'officialRequestId':None} or
+              int_range(expected['revision'],1,MAX_REV-1) and match(expected['officialRequestId'],OID)))
+        if expected['revision']==0:need(body['id']=='assembly.scene.'+oid[-64:])
+        try:current=read(store,target)
+        except FileNotFoundError:current=None
+        n=expected['revision']+1
+        if current and current.get('revision',0)>=n:
+            try:saved=scene_graph_revision(store,history,n)
+            except FileNotFoundError:raise Conflict('scene graph revision changed')
+            if saved.get('officialRequestId')==oid and saved.get('content')==content:return saved
+            raise Conflict('scene graph revision changed')
+        if (current is None and expected['revision']!=0 or current is not None and
+            {k:current[k] for k in ('revision','officialRequestId')}!=expected):
+            raise Conflict('scene graph revision changed')
+        import time
+        value={'schemaVersion':'ngs.scene-assembly','projectId':'binari','id':body['id'],'revision':n,
+               'officialRequestId':oid,'updatedAt':int(time.time()*1000),'content':content}
+        need(len(wire(value))<=64*1024)
+        directory=history/str(n);need(not directory.is_symlink())
+        meta={k:v for k,v in value.items() if k!='content'}
+        meta['title']=content['title']
+        import hashlib
+        files={'scene-states.json':{k:content[k] for k in ('initialStateId','states','transitions')},
+               'references.json':{'references':content['references']}}
+        meta['files']={}
+        for name,data in files.items():
+            raw=wire(data)+b'\n'
+            meta['files'][name]=hashlib.sha256(raw).hexdigest()
+            path=directory/name;need(not path.is_symlink());store.write(path,raw)
+        receipt=directory/'.receipt.json';need(not receipt.is_symlink());store.write(receipt,wire(value)+b'\n')
+        store.write(target,wire(meta)+b'\n') # Single public commit point.
+        return value
+
+
+def scene_graph_revision(store,history,n):
+    directory=history/str(n)
+    need(not directory.is_symlink())
+    return read(store,directory/'.receipt.json')

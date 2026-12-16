@@ -227,6 +227,18 @@ const typedFileUpdatePayload=(root,content,path=metadataId)=>exactObject({
  content,
 });
 
+const sceneNodeId={type:'string',pattern:'^state-[a-f0-9-]{36}$'};
+const sceneGraphPayload=exactObject({
+ schemaVersion:{const:fileUpdateSchema},projectId:{const:'binari'},
+ target:exactObject({root:{const:assemblyUpdateRoot},kind:{const:'scene-graph'},path:{type:'string',pattern:'^(?:new|assembly[.]scene[.][a-f0-9]{64})$'}}),
+ expected:exactObject({revision:{type:'integer',minimum:0},officialRequestId:{anyOf:[metadataId,{type:'null'}]}}),
+ content:exactObject({title:{type:'string',minLength:1,maxLength:100},initialStateId:{anyOf:[sceneNodeId,{type:'null'}]},
+  states:{type:'array',maxItems:80,items:exactObject({id:sceneNodeId,title:{type:'string',minLength:1,maxLength:80},x:{type:'integer',minimum:0,maximum:12000},y:{type:'integer',minimum:0,maximum:12000}})},
+  transitions:{type:'array',maxItems:240,items:exactObject({from:sceneNodeId,to:sceneNodeId})},
+  references:{type:'array',maxItems:240,items:exactObject({stateId:sceneNodeId,kind:{enum:['scene','prop','cinematic','map','warp']},id:{type:'string',pattern:'^[A-Za-z0-9][A-Za-z0-9._:-]{0,239}$'}})},
+ }),
+});
+
 const placementHash={type:'string',pattern:'^[a-f0-9]{64}$'};
 const placementBundle={type:'string',minLength:82,maxLength:82,pattern:'^background\\.layers\\.[a-f0-9]{64}$'};
 const pixel=(minimum,maximum=16384)=>({type:'integer',minimum,maximum});
@@ -272,7 +284,7 @@ const tool={
   ...assemblyPayloadSchemas.map((payload,i)=>({properties:{requestType:{const:assemblyTypes[i===1?1:0]},payload}})),
   {properties:{requestType:{const:titleType},payload:titleGeneratePayloadSchema}},
   {properties:{requestType:{const:fileUpdateType},payload:{oneOf:[
-    typedFileUpdatePayload(mapUpdateRoot,mapPayloadSchemas[1].properties.graph),typedFileUpdatePayload(assemblyUpdateRoot,assemblyContentSchema),
+    sceneGraphPayload,typedFileUpdatePayload(mapUpdateRoot,mapPayloadSchemas[1].properties.graph),typedFileUpdatePayload(assemblyUpdateRoot,assemblyContentSchema),
     typedFileUpdatePayload(titleUpdateRoot,titleMetaPayloadSchema),
     typedFileUpdatePayload(backgroundPlacementRoot,placementContent,placementBundle),
     exactObject({schemaVersion:{const:fileUpdateSchema},projectId:{const:'binari'},

@@ -23,6 +23,13 @@ LEGACY = 'CATEGORY_SNAPSHOT_LEGACY_LAYOUT'
 def document_path(category, parts, directory=False):
     if not parts:
         return False
+    if category=='assemblies' and parts[0].startswith('assembly.scene.'):
+        if len(parts[0])!=79 or not all(c in '0123456789abcdef' for c in parts[0][15:]):return False
+        rest=parts[1:]
+        if not directory and tuple(rest)==('metadata.json',):return True
+        if directory and (not rest or rest==('data',) or list(rest)==['data']):return True
+        return bool(len(rest) in (2,3) and rest[0]=='data' and rest[1].isascii() and rest[1].isdigit() and
+                    (directory and len(rest)==2 or not directory and len(rest)==3 and rest[2] in ('scene-states.json','references.json')))
     if category in ASSET_CATEGORIES:
         if category=='cinematics' and parts[0] not in ('map-start','character-designs','assembly-props','background-archive','meta','scene-index','sources','results','sequences','stories'):
             return False
@@ -105,7 +112,7 @@ def scan(folders, scope, category='stories'):
                             allow.add('meta')
                         if category=='maps':
                             allow.add('start-map-workspace')
-                        layout['select']=lambda parts,isdir: bool(parts and parts[0] in allow and document_path(category,parts,isdir))
+                        layout['select']=lambda parts,isdir: bool(parts and (parts[0] in allow or category=='assemblies' and parts[0].startswith('assembly.scene.')) and document_path(category,parts,isdir))
                     before, hashes = files._inventory(directory, hash_files=True, scope_parts=path, allow_cache=False,**layout)
                     if legacy and not hashes:
                         files._bad(409,LEGACY)

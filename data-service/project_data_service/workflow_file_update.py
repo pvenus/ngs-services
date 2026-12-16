@@ -744,6 +744,47 @@ class MapStartMetadata:
     def matches(self,result,oid,path,rev,content,*,provider=None):
         return type(result) is dict and result.get('schemaVersion')==(SPATIAL_PUZZLE_SCHEMA if spatial_puzzle_target(path) else MAP_PRESENTATION_SCHEMA if path==MAP_PRESENTATION_TARGET else RITUAL_SCHEMA if path==RITUAL_TARGET else 'ngs.map-point-portals' if path=='portals' else 'ngs.map-start-placement') and result.get('projectId')=='binari' and result.get('revision')==rev and result.get('officialRequestId')==oid and result.get('content')==content
 
+
+_SCENE_GRAPH_ID=r'assembly\.scene\.[a-f0-9]{64}'
+_SCENE_STATE_ID=r'state-[a-f0-9-]{36}'
+def scene_graph_valid(v):
+    def text(x,limit):
+        return type(x) is str and 0<len(x.encode('utf-16-le',errors='surrogatepass'))//2<=limit and x==x.strip() and not __import__('re').search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]',x)
+    if not (keys(v,('title','initialStateId','states','transitions','references')) and text(v['title'],100) and
+            type(v['states']) is list and len(v['states'])<=80 and type(v['transitions']) is list and len(v['transitions'])<=240):
+        return False
+    if not all(keys(s,('id','title','x','y')) and match(s['id'],_SCENE_STATE_ID) and text(s['title'],80) and
+               type(s['x']) is int and type(s['y']) is int and 0<=s['x']<=12000 and 0<=s['y']<=12000 for s in v['states']):
+        return False
+    ids={s['id'] for s in v['states']}
+    if len(ids)!=len(v['states']) or (not ids and v['initialStateId'] is not None) or (ids and (type(v['initialStateId']) is not str or v['initialStateId'] not in ids)):
+        return False
+    refs=v['references']
+    if type(refs) is not list or len(refs)>240 or not all(keys(r,('stateId','kind','id')) and type(r['stateId']) is str and
+        r['stateId'] in ids and r['kind'] in ('scene','prop','cinematic','map','warp') and
+        match(r['id'],r'[A-Za-z0-9][A-Za-z0-9._:-]{0,239}') for r in refs):
+        return False
+    if len({(r['stateId'],r['kind'],r['id']) for r in refs})!=len(refs):return False
+    edges=set()
+    for e in v['transitions']:
+        if not keys(e,('from','to')) or not all(type(e[k]) is str and e[k] in ids for k in ('from','to')) or e['from']==e['to'] or (e['from'],e['to']) in edges:
+            return False
+        edges.add((e['from'],e['to']))
+    return True
+
+class SceneGraphMetadata:
+    route=ASSEMBLY_WRITER+'/scene-graph'
+    def accepts_id(self,aid):return aid=='new' or match(aid,_SCENE_GRAPH_ID)
+    def validate(self,content):need(scene_graph_valid(content))
+    def target_id(self,aid,oid):return 'assembly.scene.'+oid[-64:] if aid=='new' else aid
+    def result_ref(self,aid,rev):return 'binari/assemblies/'+aid+'/metadata.json'
+    def read(self,provider,aid,rev):return provider.storage(self.route+'/revision',{'id':aid,'revision':rev})
+    def write(self,provider,oid,p):
+        aid=self.target_id(p['target']['path'],oid)
+        return provider.storage(self.route,{'id':aid,'expected':p['expected'],'officialRequestId':oid,'content':p['content']})
+    def matches(self,result,oid,mid,rev,content,*,provider=None):
+        return type(result) is dict and result.get('schemaVersion')=='ngs.scene-assembly' and result.get('projectId')=='binari' and result.get('id')==mid and result.get('revision')==rev and result.get('officialRequestId')==oid and result.get('content')==content
+
 ADAPTERS={MAP_START_ROOT:MapStartMetadata(),_RUNTIME_MAP_ROOT:MapStartMetadata(runtime=True),MAP_ROOT:MapMetadata(),ASSEMBLY_ROOT:AssemblyMetadata(),TITLE_ROOT:TitleMetadata(),SPRITE_ROOT:SpriteSheet(),PLACEMENT_ROOT:BackgroundPlacement()}
 
 def planned(db,oid,taskid=None):
@@ -756,11 +797,13 @@ def planned(db,oid,taskid=None):
     need(len(raw)<=60*1024 and keys(p,('schemaVersion','projectId','target','expected','content')) and
          p['schemaVersion']==SCHEMA and p['projectId']=='binari' and hashlib.sha256(raw).hexdigest()==run['payload_sha256'])
     target=p['target']
+    scene=type(target) is dict and target.get('root')==ASSEMBLY_ROOT and target.get('kind')=='scene-graph'
     need(keys(target,('root','path','kind')) and type(target['root']) is str and target['root'] in ADAPTERS and
-         target['kind']==('spritesheet' if target['root']==SPRITE_ROOT else 'metadata') and target['path']!=oid and (valid_pin(p['expected']) or
-         target['root'] in (MAP_START_ROOT,_RUNTIME_MAP_ROOT) and keys(p['expected'],('revision','officialRequestId')) and
+         target['kind']==('scene-graph' if scene else 'spritesheet' if target['root']==SPRITE_ROOT else 'metadata') and target['path']!=oid and ((valid_pin(p['expected']) and not (scene and target['path']=='new')) or
+         (target['root'] in (MAP_START_ROOT,_RUNTIME_MAP_ROOT) or scene and target['path']=='new') and keys(p['expected'],('revision','officialRequestId')) and
          type(p['expected']['revision']) is int and p['expected']['revision']==0 and p['expected']['officialRequestId'] is None))
-    adapter=ADAPTERS[target['root']]
+    adapter=SceneGraphMetadata() if scene else ADAPTERS[target['root']]
+    if scene and target['path']!='new':need(valid_pin(p['expected']))
     is_title=target['root']==TITLE_ROOT
     need(is_title or canonical(p)==raw and digest(p)==run['payload_sha256'])
     need(adapter.accepts_id(target['path']) and
@@ -821,6 +864,7 @@ class WorkflowFileUpdate(WorkflowCinematic):
             with self.planner.snapshot() as db:
                 _,task,(p,adapter,stage)=planned(db,oid)
                 mid=p['target']['path'];rev=p['expected']['revision']+1
+                if isinstance(adapter,SceneGraphMetadata):mid=adapter.target_id(mid,oid)
                 result_ref=adapter.result_ref(mid,rev)
                 need(task['status']=='completed' and task['result_ref']==result_ref)
             if stage:return adapter.sequence(self,oid,p,'result')
@@ -844,6 +888,7 @@ class WorkflowFileUpdate(WorkflowCinematic):
             c=packet['claim'];need(type(c)is dict)
             with exact_claim(self.planner,c,lambda db,oid:planned(db,oid,c.get('taskId'))) as (oid,(p,adapter,stage)):
                 mid=p['target']['path'];rev=p['expected']['revision']+1
+                if isinstance(adapter,SceneGraphMetadata):mid=adapter.target_id(mid,oid)
                 result_ref=adapter.result_ref(mid,rev)
                 need(('artifact' in packet)==(stage=='position' if stage else isinstance(adapter,SpriteSheet)))
                 if stage:

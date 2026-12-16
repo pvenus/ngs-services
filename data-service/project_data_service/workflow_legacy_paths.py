@@ -202,6 +202,8 @@ LEGACY_FILEX_WORKFLOW_POSTS = frozenset((
     '/v1/workflow/assemblies/map',
     '/v1/workflow/assemblies/metadata-update',
     '/v1/workflow/assemblies/revision',
+    '/v1/workflow/assemblies/scene-graph',
+    '/v1/workflow/assemblies/scene-graph/revision',
     '/v1/workflow/audio',
     '/v1/workflow/audio-effect',
     '/v1/workflow/audio-import',

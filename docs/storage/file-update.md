@@ -16,3 +16,8 @@ conditions must target a current portal. An unchanged condition survives
 an unrelated edit even if its original portal has since been removed.
 Publication and revision CAS use the existing Filex assembly lock and do
 not change a bound map or prop.
+
+
+## Scene assembly graph
+
+The existing `file.update` planner capability routes `target.kind: scene-graph` under `canonical-files/binari/assemblies` to the existing single File worker. Target path `new` uses the empty pin; Filex derives the assembly ID from the registered request ID. Existing scene assemblies are pinned to their current revision and authoring request. The worker publishes a complete graph snapshot. Metadata is the public commit pointer and references the immutable state and reference files. Reference catalog resolution is advisory in the shared browser UI; neither PDS nor Filex require the referenced assets to exist. Legacy assemblies remain on their original reader and are not included in the new editor.

@@ -992,7 +992,7 @@ export class PlannerStore{
     if(row.request_type===fileUpdateType){
      const plan=restoreStoredPlan(row),rows=evidence.all(row.official_request_id,4);
      if(!plan||rows.length!==plan.tasks.length)continue;
-     const resultRef=fileUpdateRef(plan.tasks[0].input);
+     const resultRef=fileUpdateRef(plan.tasks[0].input,row.official_request_id);
      const stored=new Map(rows.map(r=>[r.task_id,r]));
      if(plan.tasks.every((t,i)=>exactStoredTask(stored.get(t.id),t)&&stored.get(t.id).result_ref===
         (i===plan.tasks.length-1?resultRef:spriteFrameRef(row.official_request_id,spriteFrameStages[i]))))

@@ -1,0 +1,85 @@
+"""The actual planner claim and File Worker save through PDS and scoped Filex."""
+import hashlib,json,shutil,subprocess
+from http.server import ThreadingHTTPServer
+from threading import Thread
+from pathlib import Path
+from project_data_service.filex_cas_transport import FilexCASTransport
+from project_data_service.http_server import Handler
+from project_data_service.workflow_delete_claim import PrivatePlannerClaim
+from project_data_service.workflow_file_update import WorkflowFileUpdate,PATH
+from project_data_service.project_folders import ProjectFolders
+from project_data_service.story_sync_snapshot import scan
+from test_scope_registry import UnifiedFixture
+
+class SceneAssemblyGraph(UnifiedFixture):
+    def test_scene_graph_publish_edit_and_missing_reference(self):
+        repo=Path(__file__).resolve().parents[1]
+        worker=repo.parent/'ngs-workers'/'workflow-production'/'file'/'cinematic-playback-worker.mjs'
+        db=self.root/'planner.sqlite'
+        stage_script="""import {PlannerStore} from './workflow-planner/planner.mjs';
+import {canonical,sha} from './workflow-planner/envelope.mjs';
+const [path,officialRequestId,body]=process.argv.slice(1),payload=JSON.parse(body),s=new PlannerStore(path);
+s.stage({officialRequestId,requestType:'file.update',projectId:'binari',schemaVersion:payload.schemaVersion,payload,payloadSha256:sha(canonical(payload)),registeredAt:1,status:'registered'});
+s.acknowledge(officialRequestId);
+console.log(s.db.prepare('SELECT task_id FROM workflow_tasks WHERE official_request_id=?').get(officialRequestId).task_id);
+s.close();"""
+        state='state-4765e24e-be60-400e-b5de-0cacc89f7342'
+        dest='state-4c5c3b4e-d728-40c8-8dd1-ea305cb9d83d'
+        identity='assembly.scene.'+'a'*64
+        def staged(letter,current=None):
+            oid='request.official.'+letter*64
+            p={'schemaVersion':'ngs.file-update.v1','projectId':'binari','target':{'root':'canonical-files/binari/assemblies','kind':'scene-graph','path':identity if current else 'new'},
+               'expected':{'revision':1,'officialRequestId':current} if current else {'revision':0,'officialRequestId':None},
+               'content':{'title':'새 조립' if not current else '수정한 조립','initialStateId':state,
+                    'states':[{'id':state,'title':'시작','x':24,'y':30},{'id':dest,'title':'완료','x':300,'y':30}],
+                    'transitions':[{'from':state,'to':dest}],
+                    'references':[{'stateId':dest,'kind':'prop','id':'missing.prop'}]}}
+            return oid,subprocess.check_output(['node','--input-type=module','-e',stage_script,str(db),oid,json.dumps(p)],cwd=repo,text=True).strip()
+        oid,tid=staged('a')
+        db.chmod(0o600);stat=db.stat()
+        planner=PrivatePlannerClaim(str(db),stat.st_dev,stat.st_ino)
+        def factory():
+            return FilexCASTransport({'schemaVersion':'pds-filex-cas.v1','projectId':'binari','enabled':True,
+                'endpoint':self.origin,'tokenFile':str(self.secret/'media'/'writer_token'),'writerScope':'cinematics'})
+        app=ThreadingHTTPServer(('127.0.0.1',0),Handler)
+        app.workflow_file_update=WorkflowFileUpdate(planner,writer_factory=factory)
+        thread=Thread(target=app.serve_forever,daemon=True);thread.start()
+        def stop():app.shutdown();app.server_close();thread.join()
+        self.addCleanup(stop)
+        def run(oid,tid):
+            script="""import {pathToFileURL} from 'node:url';
+const [worker,dbPath,officialRequestId,taskId,url]=process.argv.slice(1);
+const {runManifestMutationFromPath}=await import(pathToFileURL(worker));
+const result=await runManifestMutationFromPath({dbPath,officialRequestId,taskId,operation:'file.update',pds:{
+ updateExactMetadata:async claim=>{
+  const r=await fetch(url,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({claim})});
+  const data=await r.json();
+  if(!r.ok)throw Error(JSON.stringify(data));return data;
+ },
+}}); console.log(JSON.stringify(result));"""
+            return json.loads(subprocess.check_output(['node','--input-type=module','-e',script,str(worker),str(db),oid,tid,
+                f'http://127.0.0.1:{app.server_port}'+PATH],cwd=repo,text=True))
+        result=run(oid,tid)
+        self.assertEqual(result['state'],'completed',result)
+        self.assertEqual(result['resultRef'],f'binari/assemblies/{identity}/metadata.json')
+        folder=self.data/'assemblies'/identity
+        metadata=json.loads((folder/'metadata.json').read_bytes())
+        self.assertEqual(metadata['id'],identity)
+        self.assertEqual(metadata['revision'],1)
+        self.assertNotIn('content',metadata)
+        for name,digest in metadata['files'].items():
+            self.assertEqual(hashlib.sha256((folder/'data'/'1'/name).read_bytes()).hexdigest(),digest)
+        self.assertEqual(json.loads((folder/'data'/'1'/'references.json').read_text())['references'][0]['id'],'missing.prop')
+        oid2,tid2=staged('b',oid)
+        self.assertEqual(run(oid2,tid2)['state'],'completed')
+        self.assertEqual(json.loads((folder/'metadata.json').read_bytes())['revision'],2)
+        self.assertTrue((folder/'data'/'1'/'scene-states.json').is_file())
+        mirror_source=self.root/'canonical-files'; domain=mirror_source/'binari'/'assemblies'
+        (domain/'meta').mkdir(parents=True)
+        (domain/'meta'/'content.json').write_text(json.dumps({'schemaVersion':'ngs.assembly-folder-catalog.v1','itemIds':[],'entries':{}}))
+        shutil.copytree(folder,domain/identity)
+        result=scan(ProjectFolders(mirror_source,validate_mount=False),'binari','assemblies')
+        paths={row[0] for row in result.folders[identity].rows}
+        self.assertIn('assemblies/'+identity+'/metadata.json',paths)
+        self.assertIn('assemblies/'+identity+'/data/2/references.json',paths)
+        self.assertFalse(any('.receipt.json' in name for name in paths))

@@ -559,9 +559,11 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                           MAP_ROUTE+'/metadata-update':lambda p:update_map_metadata(store,p)})
                     ASSEMBLY='/v1/workflow/assemblies'
                     if url.path==ASSEMBLY or url.path.startswith(ASSEMBLY+'/'):
-                        from assembly_store import call as assembly_call
+                        from assembly_store import call as assembly_call, scene_graph_call
                         routes.update({ASSEMBLY:lambda p:assembly_call(store,'publish',p),
-                         **{ASSEMBLY+'/'+op:(lambda p,op=op:assembly_call(store,op,p)) for op in ('head','revision','list','map','metadata-update')}})
+                         **{ASSEMBLY+'/'+op:(lambda p,op=op:assembly_call(store,op,p)) for op in ('head','revision','list','map','metadata-update')},
+                         ASSEMBLY+'/scene-graph':lambda p:scene_graph_call(store,'publish',p),
+                         ASSEMBLY+'/scene-graph/revision':lambda p:scene_graph_call(store,'revision',p)})
                     ACTOR='/v1/workflow/actors'
                     if url.path in (ACTOR,ACTOR+'/result') and hasattr(store,'cinematic_source_generate'):
                         from actor_store import call as actor_call
@@ -591,7 +593,7 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                     n=self.headers.get('Content-Length','')
                     if (url.query or self.headers.get('Origin') is not None or self.headers.get('Transfer-Encoding') is not None or
                         self.headers.get('Content-Type')!='application/json' or not n.isascii() or not n.isdecimal() or
-                        len(n)>9 or not 0<int(n)<=(ADAPTIVE_BODY_MAX if url.path==ADAPTIVE_ROUTE else 4*((PROP_ATLAS_MAX_BYTES+2)//3)+16*1024 if url.path==LAYERS+'/publish' else BACKGROUND_BODY if url.path==BACKGROUND_ROUTE else 64*1024 if url.path.startswith((LAYERS+'/',MAP_START+'/')) else CINEMATIC_BODY if url.path in (CINEMATIC_ROUTE,SOURCE_ROUTE) else BACKGROUND_BODY if url.path==SEQUENCE_ROUTE+'/frame' else 64*1024 if url.path in (SEQUENCE_ROUTE,PLAYBACK_ROUTE,PLAYBACK_ROUTE+'/result',MAP_ROUTE,MAP_ROUTE+'/metadata-update',ASSEMBLY,ASSEMBLY+'/metadata-update',ACTOR,STORY) else 4096)):
+                        len(n)>9 or not 0<int(n)<=(ADAPTIVE_BODY_MAX if url.path==ADAPTIVE_ROUTE else 4*((PROP_ATLAS_MAX_BYTES+2)//3)+16*1024 if url.path==LAYERS+'/publish' else BACKGROUND_BODY if url.path==BACKGROUND_ROUTE else 64*1024 if url.path.startswith((LAYERS+'/',MAP_START+'/')) else CINEMATIC_BODY if url.path in (CINEMATIC_ROUTE,SOURCE_ROUTE) else BACKGROUND_BODY if url.path==SEQUENCE_ROUTE+'/frame' else 64*1024 if url.path in (SEQUENCE_ROUTE,PLAYBACK_ROUTE,PLAYBACK_ROUTE+'/result',MAP_ROUTE,MAP_ROUTE+'/metadata-update',ASSEMBLY,ASSEMBLY+'/metadata-update',ASSEMBLY+'/scene-graph',ACTOR,STORY) else 4096)):
                         raise ValueError('cinematic transport')
                     def distinct(values):
                         out=dict(values)

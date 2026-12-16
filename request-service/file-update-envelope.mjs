@@ -3,7 +3,7 @@ import {ritualAssemblyTarget,ritualAssemblyRef,validRitualAssembly} from './ritu
 import {mapStartRoot,mapStartRef,mapStartTarget,mapStartExpected,validMapStartContent,mapPortalTarget,mapPortalRef,validMapPortalContent,mapPresentationTarget,mapPresentationRef,validMapPresentation} from './map-start-contract.mjs';
 import {titleUpdateRoot,titleRef,validTitleMeta} from './title-contract.mjs';
 import {validAssemblyContent,assemblyRef} from './assembly-contract.mjs';
-import {mapFields, mapCanonical, officialId, validMapGraph} from './map-contract.mjs';
+import {mapFields, mapCanonical, mapText, officialId, validMapGraph} from './map-contract.mjs';
 
 export const fileUpdateType='file.update',fileUpdateSchema='ngs.file-update.v1';
 export const fileUpdateTaskKey='file_update',fileUpdatePds='/v1/storage/workflow-file-update';
@@ -69,7 +69,38 @@ const targets=Object.freeze({
   ref:(id,revision)=>'binari/maps/'+id+'/'+revision+'.json',
  },
 });
+export const sceneAssemblyKind='scene-graph', sceneAssemblySchema='ngs.scene-assembly';
+const stateId=v=>typeof v==='string'&&/^state-[a-f0-9-]{36}$/u.test(v);
+export const sceneAssemblyId=v=>typeof v==='string'&&/^assembly\.scene\.[a-f0-9]{64}$/u.test(v);
+export const sceneAssemblyFromRequest=oid=>officialId(oid)?'assembly.scene.'+oid.slice(-64):null;
+const coordinate=v=>Number.isSafeInteger(v)&&v>=0&&v<=12000;
+export function validSceneAssemblyGraph(v){
+ if(!mapFields(v,['title','initialStateId','states','transitions','references'])||!mapText(v.title,100)||!v.title.isWellFormed()||
+    !Array.isArray(v.states)||v.states.length>80||!Array.isArray(v.transitions)||v.transitions.length>240||
+    !v.states.every(s=>mapFields(s,['id','title','x','y'])&&stateId(s.id)&&mapText(s.title,80)&&s.title.isWellFormed()&&coordinate(s.x)&&coordinate(s.y)))return false;
+ const ids=new Set(v.states.map(s=>s.id)),edges=new Set();
+ if(!Array.isArray(v.references)||v.references.length>240||!v.references.every(r=>
+    mapFields(r,['stateId','kind','id'])&&ids.has(r.stateId)&&['scene','prop','cinematic','map','warp'].includes(r.kind)&&
+    typeof r.id==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,239}$/u.test(r.id)))return false;
+ if(new Set(v.references.map(r=>[r.stateId,r.kind,r.id].join('|'))).size!==v.references.length)return false;
+ return ids.size===v.states.length&&(ids.size?ids.has(v.initialStateId):v.initialStateId===null)&&v.transitions.every(e=>{
+  if(!mapFields(e,['from','to'])||!ids.has(e.from)||!ids.has(e.to)||e.from===e.to)return false;
+  const key=e.from+':'+e.to;
+  if(edges.has(key))return false;
+  edges.add(key);return true;
+ });
+}
+export const isSceneAssemblyUpdate=t=>t?.root===assemblyUpdateRoot&&t.kind===sceneAssemblyKind;
+export const sceneAssemblyResultId=(p,oid)=>p.target.path==='new'?sceneAssemblyFromRequest(oid):p.target.path;
+function validSceneAssemblyUpdate(p){
+ const t=p.target,e=p.expected;
+ return mapFields(p,['schemaVersion','projectId','target','expected','content'])&&p.schemaVersion===fileUpdateSchema&&p.projectId==='binari'&&
+  mapFields(t,['root','path','kind'])&&(t.path==='new'?mapFields(e,['revision','officialRequestId'])&&e.revision===0&&e.officialRequestId===null:sceneAssemblyId(t.path)&&pin(e))&&
+  validSceneAssemblyGraph(p.content)&&new TextEncoder().encode(mapCanonical(p)).length<=60*1024;
+}
+
 export function validFileUpdate(p){
+ if(isSceneAssemblyUpdate(p?.target))return validSceneAssemblyUpdate(p);
  const t=p?.target,a=Object.hasOwn(targets,t?.root)?targets[t.root]:null;
  return mapFields(p,['schemaVersion','projectId','target','expected','content'])&&
   p.schemaVersion===fileUpdateSchema&&p.projectId==='binari'&&
@@ -80,4 +111,4 @@ export function validateFileUpdate(p){
  if(!validFileUpdate(p))throw Error('NGS_FILE_UPDATE_PAYLOAD_INVALID');
  return mapCanonical(p);
 }
-export const fileUpdateRef=p=>targets[p.target.root].ref(p.target.path,p.expected.revision+1);
+export const fileUpdateRef=(p,oid)=>isSceneAssemblyUpdate(p.target)?'binari/assemblies/'+sceneAssemblyResultId(p,oid)+'/metadata.json':targets[p.target.root].ref(p.target.path,p.expected.revision+1);
