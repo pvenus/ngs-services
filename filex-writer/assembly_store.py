@@ -255,7 +255,7 @@ def scene_actor_bindings_valid(rows):
 
 def scene_graph_valid(v):
     fields=('title','initialMainStateId','mainStates','mainTransitions','references','dialogueBindings','storyId','actorBindings','mapBindings')
-    if not (type(v) is dict and (keys(v,fields) or keys(v,fields+('mapArrivals',))) and
+    if not (type(v) is dict and keys(v,fields+tuple(k for k in ('mapArrivals','mapWarps') if k in v)) and
             scene_actor_bindings_valid(v['actorBindings']) and
             match(v['storyId'],r'request\.official\.[a-f0-9]{64}') and
             type(v['mainStates']) is list and len(v['mainStates'])<=80 and
@@ -305,6 +305,15 @@ def scene_graph_valid(v):
         slot=(row['stateId'],row['kind'])
         if slot in slots or row['kind']=='start' and has_start:return False
         slots.add(slot);has_start=has_start or row['kind']=='start'
+    warps=v.get('mapWarps',[]);warp_ids=set()
+    if type(warps) is not list or len(warps)>96:return False
+    def point(p):return keys(p,('x','y')) and all(type(p[k]) is int and 0<=p[k]<=1000 for k in ('x','y'))
+    for row in warps:
+        if not (keys(row,('id','from','to','point','arrival','range','facing')) and match(row['id'],r'portal-[a-z0-9]{1,32}') and row['id'] not in warp_ids and
+                all(match(row[k],r'background[.]layers[.][a-f0-9]{64}') for k in ('from','to')) and row['from']!=row['to'] and
+                point(row['point']) and point(row['arrival']) and type(row['range']) is int and 8<=row['range']<=360 and
+                row['facing'] in ('n','ne','e','se','s','sw','w','nw')):return False
+        warp_ids.add(row['id'])
     bindings=v['dialogueBindings']
     if type(bindings) is not list or len(bindings)>80:return False
     state_ids={s['id'] for s in states};seen=set();total=0
@@ -370,7 +379,7 @@ def scene_graph_call(store,operation,body):
                'references.json':{'references':content['references']},
                'dialogue-bindings.json':{'storyId':content['storyId'],'dialogueBindings':content['dialogueBindings']},
                'actor-bindings.json':{'actorBindings':content['actorBindings']},
-               'map-bindings.json':{k:content[k] for k in ('mapBindings','mapArrivals') if k in content}}
+               'map-bindings.json':{k:content[k] for k in ('mapBindings','mapArrivals','mapWarps') if k in content}}
         meta['files']={}
         for name,data in files.items():
             raw=wire(data)+b'\n'

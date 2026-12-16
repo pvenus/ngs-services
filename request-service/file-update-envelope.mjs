@@ -155,8 +155,19 @@ function validSceneMapArrivals(rows,states){
   slots.add(slot);return true;
  })&&rows.filter(p=>p.kind==='start').length<=1;
 }
+function validSceneMapWarps(rows){
+ if(!Array.isArray(rows)||rows.length>96)return false;
+ const seen=new Set(),background=id=>typeof id==='string'&&/^background[.]layers[.][a-f0-9]{64}$/u.test(id);
+ const point=p=>mapFields(p,['x','y'])&&['x','y'].every(k=>Number.isInteger(p[k])&&p[k]>=0&&p[k]<=1000);
+ return rows.every(r=>{
+  if(!mapFields(r,['id','from','to','point','arrival','range','facing'])||typeof r.id!=='string'||!/^portal-[a-z0-9]{1,32}$/u.test(r.id)||seen.has(r.id)||
+   !background(r.from)||!background(r.to)||r.from===r.to||!point(r.point)||!point(r.arrival)||
+   !Number.isInteger(r.range)||r.range<8||r.range>360||!mapArrivalDirections.includes(r.facing))return false;
+  seen.add(r.id);return true;
+ });
+}
 export function flattenSceneAssemblyGraph(v){
- if(!mapFields(v,['title','initialMainStateId','mainStates','mainTransitions','references',...(Object.hasOwn(v??{},'dialogueBindings')?['dialogueBindings']:[]),...(Object.hasOwn(v??{},'storyId')?['storyId']:[]),...(Object.hasOwn(v??{},'actorBindings')?['actorBindings']:[]),...(Object.hasOwn(v??{},'mapBindings')?['mapBindings']:[]),...(Object.hasOwn(v??{},'mapArrivals')?['mapArrivals']:[])])||
+ if(!mapFields(v,['title','initialMainStateId','mainStates','mainTransitions','references',...(Object.hasOwn(v??{},'dialogueBindings')?['dialogueBindings']:[]),...(Object.hasOwn(v??{},'storyId')?['storyId']:[]),...(Object.hasOwn(v??{},'actorBindings')?['actorBindings']:[]),...(Object.hasOwn(v??{},'mapBindings')?['mapBindings']:[]),...(Object.hasOwn(v??{},'mapArrivals')?['mapArrivals']:[]),...(Object.hasOwn(v??{},'mapWarps')?['mapWarps']:[])])||
     !Array.isArray(v.mainStates)||v.mainStates.length>80||
     !Array.isArray(v.mainTransitions)||v.mainTransitions.length>240)return null;
  const states=[],transitions=v.mainTransitions.slice(),mainIds=new Set(v.mainStates.map(s=>s?.id));
@@ -175,6 +186,7 @@ export function flattenSceneAssemblyGraph(v){
   for(const s of subStates)states.push({...s,parentId:main.id});
   for(const e of subTransitions)transitions.push(e);
  }
+ if(Object.hasOwn(v,'mapWarps')&&!validSceneMapWarps(v.mapWarps))return null;
  if(Object.hasOwn(v,'mapArrivals')&&!validSceneMapArrivals(v.mapArrivals,states))return null;
  if(Object.hasOwn(v,'mapBindings')&&!validSceneMapBindings(v.mapBindings,states))return null;
  if(Object.hasOwn(v,'actorBindings')&&!validSceneActorBindings(v.actorBindings))return null;
