@@ -36,6 +36,19 @@ s.close();"""
                       {'stateId':two,'backgroundId':map_bindings[0]['backgroundId'],'kind':'travel','x':530,'y':920,'facing':'s'}]
         map_warps=[{'id':'portal-test','from':map_bindings[0]['backgroundId'],'to':'background.layers.'+'e'*64,
                     'point':{'x':310,'y':490},'arrival':{'x':530,'y':920},'range':70,'facing':'ne'}]
+        prop_id='request.official.'+'3'*64
+        story_head=self.data/'stories'/story/'overview'/'metadata.json'
+        story_head.parent.mkdir(parents=True,exist_ok=True)
+        from assembly_contract import wire
+        story_head.write_bytes(wire({'storyId':story,'propDocumentReferences':[prop_id]})+b'\n')
+        prop_instance='prop-'+'1'*32
+        zone_instance='zone-'+'2'*32
+        map_objects={'props':[{'id':prop_instance,'propDocumentId':prop_id,'backgroundId':map_bindings[0]['backgroundId'],
+                               'title':'온이의 태항아리','x':450,'y':700,'behavior':'inspect'}],
+                     'zones':[{'id':zone_instance,'backgroundId':map_bindings[0]['backgroundId'],
+                               'title':'굿 시작 지점','x':440,'y':690,'width':120,'height':70}],
+                     'events':[{'sourceId':zone_instance,'from':one,'to':two,'when':'enter'},
+                               {'sourceId':prop_instance,'from':one,'to':two,'when':'close'}]}
         actor_bindings=[{'speaker':'명선','characterId':story,'portraits':[
             {'emotion':'차분함','npcId':'npc-myeongseon','media':'named-portrait/calm','sha256':'1'*64}]}]
         bindings=[{'id':'dialogue-'+one,'stateId':one,'trigger':'onEnter','presentation':'portrait',
@@ -55,6 +68,7 @@ s.close();"""
                 p['content']['mapBindings']=map_bindings
                 p['content']['mapArrivals']=map_arrivals
                 p['content']['mapWarps']=map_warps
+                p['content']['mapObjects']=map_objects
                 parent=p['content']['mainStates'][0]
                 parent.update(entryStateId=one,exitStateId=two,
                               subStates=[{'id':one,'title':'내부 시작','x':0,'y':0},
@@ -97,7 +111,8 @@ const result=await runManifestMutationFromPath({dbPath,officialRequestId,taskId,
             self.assertEqual(hashlib.sha256((folder/'data'/'1'/name).read_bytes()).hexdigest(),digest)
         self.assertEqual(json.loads((folder/'data'/'1'/'references.json').read_text())['references'][0]['id'],'missing.prop')
         oid2,tid2=staged('b',oid)
-        self.assertEqual(run(oid2,tid2)['state'],'completed')
+        result=run(oid2,tid2)
+        self.assertEqual(result['state'],'completed',result)
         self.assertEqual(json.loads((folder/'metadata.json').read_bytes())['revision'],2)
         self.assertTrue((folder/'data'/'1'/'scene-states.json').is_file())
         nested=json.loads((folder/'data'/'2'/'scene-states.json').read_text())
@@ -109,6 +124,7 @@ const result=await runManifestMutationFromPath({dbPath,officialRequestId,taskId,
         self.assertEqual(json.loads((folder/'data'/'2'/'dialogue-bindings.json').read_text()),{'storyId':story,'dialogueBindings':bindings})
         self.assertEqual(json.loads((folder/'data'/'2'/'actor-bindings.json').read_text()),{'actorBindings':actor_bindings})
         self.assertEqual(json.loads((folder/'data'/'2'/'map-bindings.json').read_text()),{'mapBindings':map_bindings,'mapArrivals':map_arrivals,'mapWarps':map_warps})
+        self.assertEqual(json.loads((folder/'data'/'2'/'map-objects.json').read_text()),{'mapObjects':map_objects})
         mirror_source=self.root/'canonical-files'; domain=mirror_source/'binari'/'assemblies'
         (domain/'meta').mkdir(parents=True)
         (domain/'meta'/'content.json').write_text(json.dumps({'schemaVersion':'ngs.assembly-folder-catalog.v1','itemIds':[],'entries':{}}))
@@ -120,4 +136,5 @@ const result=await runManifestMutationFromPath({dbPath,officialRequestId,taskId,
         self.assertIn('assemblies/'+identity+'/data/2/dialogue-bindings.json',paths)
         self.assertIn('assemblies/'+identity+'/data/2/actor-bindings.json',paths)
         self.assertIn('assemblies/'+identity+'/data/2/map-bindings.json',paths)
+        self.assertIn('assemblies/'+identity+'/data/2/map-objects.json',paths)
         self.assertFalse(any('.receipt.json' in name for name in paths))

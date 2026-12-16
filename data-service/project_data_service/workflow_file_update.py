@@ -806,7 +806,7 @@ def scene_actor_bindings_valid(rows):
 
 def scene_graph_valid(v):
     fields=('title','initialMainStateId','mainStates','mainTransitions','references','dialogueBindings','storyId','actorBindings','mapBindings')
-    if not (type(v) is dict and keys(v,fields+tuple(k for k in ('mapArrivals','mapWarps') if k in v)) and
+    if not (type(v) is dict and keys(v,fields+tuple(k for k in ('mapArrivals','mapWarps','mapObjects') if k in v)) and
             scene_actor_bindings_valid(v['actorBindings']) and
             match(v['storyId'],r'request\.official\.[a-f0-9]{64}') and
             type(v['mainStates']) is list and len(v['mainStates'])<=80 and
@@ -856,6 +856,27 @@ def scene_graph_valid(v):
         slot=(row['stateId'],row['kind'])
         if slot in slots or row['kind']=='start' and has_start:return False
         slots.add(slot);has_start=has_start or row['kind']=='start'
+    if 'mapObjects' in v:
+        obj=v['mapObjects']; kinds={'inspect':('interact','close'),'switch':('interact',),'puzzle':('complete',)}
+        if not keys(obj,('props','zones','events')) or not all(type(obj[k]) is list and len(obj[k])<=64 for k in ('props','zones','events')):return False
+        def xy(n):return type(n) is int and 0<=n<=1000
+        def general(r):return match(r['backgroundId'],r'background[.]layers[.][a-f0-9]{64}') and type(r['title']) is str and 0<len(r['title'])<=80 and r['title']==r['title'].strip() and xy(r['x']) and xy(r['y'])
+        sources={}
+        for r in obj['props']:
+            if not (keys(r,('id','propDocumentId','backgroundId','title','x','y','behavior')) and general(r) and match(r['id'],r'prop-[a-f0-9]{32}') and r['id'] not in sources and
+                    match(r['propDocumentId'],r'request[.]official[.][a-f0-9]{64}') and type(r['behavior']) is str and r['behavior'] in kinds):return False
+            sources[r['id']]=kinds[r['behavior']]
+        for r in obj['zones']:
+            if not (keys(r,('id','backgroundId','title','x','y','width','height')) and general(r) and match(r['id'],r'zone-[a-f0-9]{32}') and r['id'] not in sources and
+                    xy(r['width']) and xy(r['height']) and r['width']>0 and r['height']>0 and r['x']+r['width']<=1000 and r['y']+r['height']<=1000):return False
+            sources[r['id']]=('enter',)
+        available={(e['from'],e['to']) for e in edges};event_keys=set()
+        for r in obj['events']:
+            if not (keys(r,('sourceId','from','to','when')) and all(type(r[k]) is str for k in ('sourceId','from','to','when')) and
+                    (r['from'],r['to']) in available and r['sourceId'] in sources and r['when'] in sources[r['sourceId']]):return False
+            k=(r['sourceId'],r['from'],r['when'])
+            if k in event_keys:return False
+            event_keys.add(k)
     warps=v.get('mapWarps',[]);warp_ids=set()
     if type(warps) is not list or len(warps)>96:return False
     def point(p):return keys(p,('x','y')) and all(type(p[k]) is int and 0<=p[k]<=1000 for k in ('x','y'))

@@ -166,8 +166,36 @@ function validSceneMapWarps(rows){
   seen.add(r.id);return true;
  });
 }
+function validSceneMapObjects(value,edges){
+ const bg=id=>typeof id==='string'&&/^background[.]layers[.][a-f0-9]{64}$/u.test(id);
+ const xy=n=>Number.isInteger(n)&&n>=0&&n<=1000;
+ const name=v=>typeof v==='string'&&v.trim()===v&&v.length>0&&v.length<=80;
+ const id=(s,p)=>typeof s==='string'&&s.startsWith(p)&&/^[a-f0-9]{32}$/u.test(s.slice(p.length));
+ const kinds={inspect:['interact','close'],switch:['interact'],puzzle:['complete']};
+ if(!mapFields(value,['props','zones','events'])||!['props','zones','events'].every(k=>Array.isArray(value[k])&&value[k].length<=64))return false;
+ const sources=new Map(),keys=new Set();
+ for(const row of value.props){
+  if(!mapFields(row,['id','propDocumentId','backgroundId','title','x','y','behavior'])||!id(row.id,'prop-')||
+     !officialId(row.propDocumentId)||!bg(row.backgroundId)||!name(row.title)||!xy(row.x)||!xy(row.y)||!Object.hasOwn(kinds,row.behavior)||sources.has(row.id))return false;
+  sources.set(row.id,kinds[row.behavior]);
+ }
+ for(const row of value.zones){
+  if(!mapFields(row,['id','backgroundId','title','x','y','width','height'])||!id(row.id,'zone-')||!bg(row.backgroundId)||
+     !name(row.title)||!xy(row.x)||!xy(row.y)||!xy(row.width)||!xy(row.height)||row.width<1||row.height<1||
+     row.x+row.width>1000||row.y+row.height>1000||sources.has(row.id))return false;
+  sources.set(row.id,['enter']);
+ }
+ const edgeset=new Set(edges.map(e=>e.from+'|'+e.to));
+ for(const row of value.events){
+  if(!mapFields(row,['sourceId','from','to','when'])||!stateId(row.from)||!stateId(row.to)||!edgeset.has(row.from+'|'+row.to)||
+     !sources.get(row.sourceId)?.includes(row.when))return false;
+  const key=[row.sourceId,row.from,row.when].join('|');
+  if(keys.has(key))return false;keys.add(key);
+ }
+ return true;
+}
 export function flattenSceneAssemblyGraph(v){
- if(!mapFields(v,['title','initialMainStateId','mainStates','mainTransitions','references',...(Object.hasOwn(v??{},'dialogueBindings')?['dialogueBindings']:[]),...(Object.hasOwn(v??{},'storyId')?['storyId']:[]),...(Object.hasOwn(v??{},'actorBindings')?['actorBindings']:[]),...(Object.hasOwn(v??{},'mapBindings')?['mapBindings']:[]),...(Object.hasOwn(v??{},'mapArrivals')?['mapArrivals']:[]),...(Object.hasOwn(v??{},'mapWarps')?['mapWarps']:[])])||
+ if(!mapFields(v,['title','initialMainStateId','mainStates','mainTransitions','references',...(Object.hasOwn(v??{},'dialogueBindings')?['dialogueBindings']:[]),...(Object.hasOwn(v??{},'storyId')?['storyId']:[]),...(Object.hasOwn(v??{},'actorBindings')?['actorBindings']:[]),...(Object.hasOwn(v??{},'mapBindings')?['mapBindings']:[]),...(Object.hasOwn(v??{},'mapArrivals')?['mapArrivals']:[]),...(Object.hasOwn(v??{},'mapWarps')?['mapWarps']:[]),...(Object.hasOwn(v??{},'mapObjects')?['mapObjects']:[])])||
     !Array.isArray(v.mainStates)||v.mainStates.length>80||
     !Array.isArray(v.mainTransitions)||v.mainTransitions.length>240)return null;
  const states=[],transitions=v.mainTransitions.slice(),mainIds=new Set(v.mainStates.map(s=>s?.id));
@@ -186,6 +214,7 @@ export function flattenSceneAssemblyGraph(v){
   for(const s of subStates)states.push({...s,parentId:main.id});
   for(const e of subTransitions)transitions.push(e);
  }
+ if(Object.hasOwn(v,'mapObjects')&&!validSceneMapObjects(v.mapObjects,transitions))return null;
  if(Object.hasOwn(v,'mapWarps')&&!validSceneMapWarps(v.mapWarps))return null;
  if(Object.hasOwn(v,'mapArrivals')&&!validSceneMapArrivals(v.mapArrivals,states))return null;
  if(Object.hasOwn(v,'mapBindings')&&!validSceneMapBindings(v.mapBindings,states))return null;
