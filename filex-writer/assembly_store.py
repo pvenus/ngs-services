@@ -347,13 +347,19 @@ def scene_graph_valid(v):
                     match(r['id'],r'state-warp-[a-f0-9]{32}') and r['id'] not in warp_ids and
                     match(r['endsStateId'],_SCENE_STATE_ID)):return False
             warp_ids.add(r['id'])
-        sources={}
+        sources={};end_keys=set()
         for r in obj['props']:
             boundaries=tuple(k for k in ('activationStateId','deactivationStateId') if type(r) is dict and k in r)
-            if not (keys(r,('id','propDocumentId','backgroundId','title','x','y','behavior')+boundaries) and
+            ends=('endSceneOn',) if type(r) is dict and 'endSceneOn' in r else ()
+            if not (keys(r,('id','propDocumentId','backgroundId','title','x','y','behavior')+boundaries+ends) and
                     all(match(r[k],r'state-[a-f0-9-]{36}') for k in boundaries) and
                     ('activationStateId' not in r or r['activationStateId']!=r.get('deactivationStateId')) and general(r) and match(r['id'],r'prop-[a-f0-9]{32}') and r['id'] not in sources and
                     match(r['propDocumentId'],r'request[.]official[.][a-f0-9]{64}') and type(r['behavior']) is str and r['behavior'] in kinds):return False
+            if ends:
+                trigger=r['endSceneOn']
+                if not (keys(trigger,('stateId','when')) and match(trigger['stateId'],_SCENE_STATE_ID) and
+                        trigger['when'] in kinds[r['behavior']]):return False
+                end_keys.add((r['id'],trigger['stateId'],trigger['when']))
             sources[r['id']]=kinds[r['behavior']]
         for r in obj['zones']:
             if not (keys(r,('id','backgroundId','title','x','y','width','height')) and general(r) and match(r['id'],r'zone-[a-f0-9]{32}') and r['id'] not in sources and
@@ -364,7 +370,7 @@ def scene_graph_valid(v):
             if not (keys(r,('sourceId','from','to','when')) and all(type(r[k]) is str for k in ('sourceId','from','to','when')) and
                     (r['from'],r['to']) in available and r['sourceId'] in sources and r['when'] in sources[r['sourceId']]):return False
             k=(r['sourceId'],r['from'],r['when'])
-            if k in event_keys:return False
+            if k in event_keys or k in end_keys:return False
             event_keys.add(k)
     warps=v.get('mapWarps',[]);warp_ids=set()
     if type(warps) is not list or len(warps)>96:return False

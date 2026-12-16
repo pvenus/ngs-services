@@ -45,13 +45,14 @@ s.close();"""
         zone_instance='zone-'+'2'*32
         map_objects={'props':[{'id':prop_instance,'propDocumentId':prop_id,'backgroundId':map_bindings[0]['backgroundId'],
                                'title':'온이의 태항아리','x':450,'y':700,'behavior':'inspect',
-                               'activationStateId':one,'deactivationStateId':two}],
+                               'activationStateId':one,'deactivationStateId':two,
+                               'endSceneOn':{'stateId':one,'when':'close'}}],
                      'zones':[{'id':zone_instance,'backgroundId':map_bindings[0]['backgroundId'],
                                'title':'굿 시작 지점','x':440,'y':690,'width':120,'height':70}],
                      'stateWarps':[{'id':'state-warp-'+'3'*32,'backgroundId':map_bindings[0]['backgroundId'],
                                    'title':'굿 시작 워프','x':440,'y':690,'endsStateId':one,'snapFacing':'ne','fade':{'outMs':240,'inMs':280}}],
                      'events':[{'sourceId':zone_instance,'from':one,'to':two,'when':'enter'},
-                               {'sourceId':prop_instance,'from':one,'to':two,'when':'close'}]}
+                               {'sourceId':prop_instance,'from':one,'to':two,'when':'interact'}]}
         actor_bindings=[{'speaker':'명선','characterId':story,'portraits':[
             {'emotion':'차분함','npcId':'npc-myeongseon','media':'named-portrait/calm','sha256':'1'*64}]}]
         bindings=[{'id':'dialogue-'+one,'stateId':one,'trigger':'onEnter','presentation':'portrait',

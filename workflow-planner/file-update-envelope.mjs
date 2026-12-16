@@ -194,12 +194,18 @@ function validSceneMapObjects(value,edges){
      warpIds.has(row.id)||!bg(row.backgroundId)||!name(row.title)||!xy(row.x)||!xy(row.y)||!stateId(row.endsStateId))return false;
   warpIds.add(row.id);
  }
- const sources=new Map(),keys=new Set();
+ const sources=new Map(),keys=new Set(),endKeys=new Set();
  for(const row of value.props){
   const boundaries=['activationStateId','deactivationStateId'].filter(k=>Object.hasOwn(row??{},k));
-  if(!mapFields(row,['id','propDocumentId','backgroundId','title','x','y','behavior',...boundaries])||
+  const ends=Object.hasOwn(row??{},'endSceneOn');
+  if(!mapFields(row,['id','propDocumentId','backgroundId','title','x','y','behavior',...boundaries,...(ends?['endSceneOn']:[])])||
      !boundaries.every(k=>stateId(row[k]))||row.activationStateId&&row.activationStateId===row.deactivationStateId||!id(row.id,'prop-')||
      !officialId(row.propDocumentId)||!bg(row.backgroundId)||!name(row.title)||!xy(row.x)||!xy(row.y)||!Object.hasOwn(kinds,row.behavior)||sources.has(row.id))return false;
+  if(ends){
+   const trigger=row.endSceneOn;
+   if(!mapFields(trigger,['stateId','when'])||!stateId(trigger.stateId)||!kinds[row.behavior].includes(trigger.when))return false;
+   endKeys.add([row.id,trigger.stateId,trigger.when].join('|'));
+  }
   sources.set(row.id,kinds[row.behavior]);
  }
  for(const row of value.zones){
@@ -213,7 +219,7 @@ function validSceneMapObjects(value,edges){
   if(!mapFields(row,['sourceId','from','to','when'])||!stateId(row.from)||!stateId(row.to)||!edgeset.has(row.from+'|'+row.to)||
      !sources.get(row.sourceId)?.includes(row.when))return false;
   const key=[row.sourceId,row.from,row.when].join('|');
-  if(keys.has(key))return false;keys.add(key);
+  if(keys.has(key)||endKeys.has(key))return false;keys.add(key);
  }
  return true;
 }
