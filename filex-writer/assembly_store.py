@@ -204,9 +204,10 @@ def _valid_warp_fade(r):
         all(type(r['fade'][k]) is int and 0<=r['fade'][k]<=30000 for k in ('outMs','inMs')))
 
 def _staging_keys(s):
-    return tuple(k for k in ('movementLocked','onEnterActions') if type(s) is dict and k in s)
+    return tuple(k for k in ('movementLocked','onEnterActions','playerActorId') if type(s) is dict and k in s)
 
 def _valid_scene_staging(s):
+    if 'playerActorId' in s and not match(s['playerActorId'],r'request[.]official[.][a-f0-9]{64}'):return False
     if 'movementLocked' in s and type(s['movementLocked']) is not bool:return False
     if 'onEnterActions' not in s:return True
     rows=s['onEnterActions']
@@ -409,7 +410,12 @@ def scene_graph_valid(v):
             boundaries=tuple(k for k in ('activationStateId','deactivationStateId') if type(r) is dict and k in r)
             ends=('endSceneOn',) if type(r) is dict and 'endSceneOn' in r else ()
             images=('images',) if type(r) is dict and 'images' in r else ()
-            if not (keys(r,('id','propDocumentId','backgroundId','title','x','y','behavior')+boundaries+ends+images) and
+            if not (keys(r,('id','propDocumentId','backgroundId','title','x','y','behavior')+boundaries+ends+images+tuple(k for k in ('heightMm','collisionDisabled','collisionByState','scalePercent') if type(r) is dict and k in r)) and
+                    ('collisionDisabled' not in r or type(r['collisionDisabled']) is bool) and
+                    ('scalePercent' not in r or type(r['scalePercent']) is int and 25<=r['scalePercent']<=400) and
+                    ('collisionByState' not in r or type(r['collisionByState']) is dict and r['collisionByState'] and
+                     set(r['collisionByState'])<= {'start','complete'} and all(type(v) is bool for v in r['collisionByState'].values())) and
+                    ('heightMm' not in r or type(r['heightMm']) is int and 0<=r['heightMm']<=10000) and
                     all(match(r[k],r'state-[a-f0-9-]{36}') for k in boundaries) and
                     ('activationStateId' not in r or r['activationStateId']!=r.get('deactivationStateId')) and general(r) and match(r['id'],r'prop-[a-f0-9]{32}') and r['id'] not in sources and
                     match(r['propDocumentId'],r'request[.]official[.][a-f0-9]{64}') and type(r['behavior']) is str and r['behavior'] in kinds):return False
@@ -499,16 +505,23 @@ def scene_graph_call(store,operation,body):
         if (current is None and expected['revision']!=0 or current is not None and
             {k:current[k] for k in ('revision','officialRequestId')}!=expected):
             raise Conflict('scene graph revision changed')
-        if content.get('playerActorId'):
+        def actor_links(graph):
+            rows={None:graph.get('playerActorId')}
+            for main in graph.get('mainStates',[]):
+                for state in (main,*main['subStates']):
+                    if state.get('playerActorId'):rows[state['id']]=state['playerActorId']
+            return rows
+        prior=current and scene_graph_revision(store,history,current['revision']) or {}
+        prior_actors=actor_links(prior.get('content',{}))
+        changed={aid for sid,aid in actor_links(content).items() if aid and prior_actors.get(sid)!=aid}
+        if changed:
             from actor_store import read as actor_read
-            aid=content['playerActorId']
-            prior=current and scene_graph_revision(store,history,current['revision']) or {}
-            if prior.get('content',{}).get('playerActorId')!=aid:
-                try:
+            try:
+                for aid in changed:
                     if actor_read(store,store.layout_path(f'actors/{aid}/metadata.json'),aid) is None:
                         raise FileNotFoundError
-                except (OSError,ValueError,TypeError,KeyError) as exc:
-                    raise Conflict('SCENE_PLAYER_ACTOR_UNAVAILABLE') from exc
+            except (OSError,ValueError,TypeError,KeyError) as exc:
+                raise Conflict('SCENE_PLAYER_ACTOR_UNAVAILABLE') from exc
         if content.get('mapObjects',{}).get('props'):
             from story_store import story_path
             old=current and scene_graph_revision(store,history,current['revision']) or {}

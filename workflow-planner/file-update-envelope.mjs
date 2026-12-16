@@ -74,8 +74,9 @@ const stateId=v=>typeof v==='string'&&/^state-[a-f0-9-]{36}$/u.test(v);
 export const sceneAssemblyId=v=>typeof v==='string'&&/^assembly\.scene\.[a-f0-9]{64}$/u.test(v);
 export const sceneAssemblyFromRequest=oid=>officialId(oid)?'assembly.scene.'+oid.slice(-64):null;
 const coordinate=v=>Number.isSafeInteger(v)&&v>=0&&v<=12000;
-const stagingKeys=s=>['movementLocked','onEnterActions'].filter(k=>Object.hasOwn(s??{},k));
-const validSceneStaging=s=>(!Object.hasOwn(s,'movementLocked')||typeof s.movementLocked==='boolean')&&
+const stagingKeys=s=>['movementLocked','onEnterActions','playerActorId'].filter(k=>Object.hasOwn(s??{},k));
+const validSceneStaging=s=>(!Object.hasOwn(s,'playerActorId')||officialId(s.playerActorId))&&
+ (!Object.hasOwn(s,'movementLocked')||typeof s.movementLocked==='boolean')&&
  (!Object.hasOwn(s,'onEnterActions')||Array.isArray(s.onEnterActions)&&s.onEnterActions.length<=12&&s.onEnterActions.every(a=>{
   if(a?.type==='align'||a?.type==='dialogue')return mapFields(a,['type']);
   const walk=a?.type==='walk';
@@ -198,7 +199,12 @@ function validSceneMapObjects(value,edges){
  for(const row of value.props){
   const boundaries=['activationStateId','deactivationStateId'].filter(k=>Object.hasOwn(row??{},k));
   const ends=Object.hasOwn(row??{},'endSceneOn'),images=Object.hasOwn(row??{},'images');
-  if(!mapFields(row,['id','propDocumentId','backgroundId','title','x','y','behavior',...boundaries,...(ends?['endSceneOn']:[]),...(images?['images']:[])])||
+  if(!mapFields(row,['id','propDocumentId','backgroundId','title','x','y','behavior',...boundaries,...(ends?['endSceneOn']:[]),...(images?['images']:[]),...(Object.hasOwn(row??{},'heightMm')?['heightMm']:[]),...['collisionDisabled','collisionByState','scalePercent'].filter(k=>Object.hasOwn(row??{},k))])||
+     Object.hasOwn(row,'scalePercent')&&(!Number.isInteger(row.scalePercent)||row.scalePercent<25||row.scalePercent>400)||
+     Object.hasOwn(row,'collisionByState')&&(!row.collisionByState||typeof row.collisionByState!=='object'||Array.isArray(row.collisionByState)||
+      !Object.keys(row.collisionByState).length||!Object.entries(row.collisionByState).every(([k,v])=>['start','complete'].includes(k)&&typeof v==='boolean'))||
+     Object.hasOwn(row,'collisionDisabled')&&typeof row.collisionDisabled!=='boolean'||
+     Object.hasOwn(row,'heightMm')&&(!Number.isInteger(row.heightMm)||row.heightMm<0||row.heightMm>10000)||
      !boundaries.every(k=>stateId(row[k]))||row.activationStateId&&row.activationStateId===row.deactivationStateId||!id(row.id,'prop-')||
      !officialId(row.propDocumentId)||!bg(row.backgroundId)||!name(row.title)||!xy(row.x)||!xy(row.y)||!Object.hasOwn(kinds,row.behavior)||sources.has(row.id))return false;
   if(images){

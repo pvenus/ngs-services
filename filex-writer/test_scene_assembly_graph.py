@@ -96,7 +96,7 @@ s.close();"""
         map_objects={'props':[{'id':prop_instance,'propDocumentId':prop_id,'backgroundId':map_bindings[0]['backgroundId'],
                                'title':'온이의 태항아리','x':450,'y':700,'behavior':'inspect',
                                'activationStateId':one,'deactivationStateId':two,
-                               'endSceneOn':{'stateId':one,'when':'close'},'images':prop_images}],
+                               'endSceneOn':{'stateId':one,'when':'close'},'images':prop_images,'heightMm':1350,'collisionDisabled':True,'collisionByState':{'start':True,'complete':False},'scalePercent':120}],
                      'zones':[{'id':zone_instance,'backgroundId':map_bindings[0]['backgroundId'],
                                'title':'굿 시작 지점','x':440,'y':690,'width':120,'height':70}],
                      'stateWarps':[{'id':'state-warp-'+'3'*32,'backgroundId':map_bindings[0]['backgroundId'],
@@ -128,7 +128,7 @@ s.close();"""
                 parent=p['content']['mainStates'][0]
                 parent.update(entryStateId=one,exitStateId=two,
                               subStates=[{'id':one,'title':'내부 시작','x':0,'y':0},
-                                         {'id':two,'title':'내부 종료','x':230,'y':0,'movementLocked':True,
+                                         {'id':two,'title':'내부 종료','x':230,'y':0,'movementLocked':True,'playerActorId':player,
                                           'onEnterActions':[{'type':'align'},{'type':'walk','durationMs':2000,'direction':'ne'}]}],
                               subTransitions=[{'from':one,'to':two}])
             return oid,subprocess.check_output(['node','--input-type=module','-e',stage_script,str(db),oid,json.dumps(p)],cwd=repo,text=True).strip()
@@ -177,6 +177,7 @@ const result=await runManifestMutationFromPath({dbPath,officialRequestId,taskId,
         self.assertEqual(nested['mainStates'][0]['exitStateId'],two)
         self.assertEqual(nested['mainStates'][0]['subStates'][1]['id'],two)
         self.assertNotIn('parentId',nested['mainStates'][0]['subStates'][1])
+        self.assertEqual(nested['mainStates'][0]['subStates'][1]['playerActorId'],player)
         self.assertEqual(nested['mainStates'][0]['subTransitions'][0],{'from':one,'to':two})
         self.assertEqual(json.loads((folder/'data'/'2'/'dialogue-bindings.json').read_text()),{'storyId':story,'dialogueBindings':bindings})
         self.assertEqual(json.loads((folder/'data'/'2'/'actor-bindings.json').read_text()),{'actorBindings':actor_bindings,'playerActorId':player})
@@ -209,7 +210,17 @@ const result=await runManifestMutationFromPath({dbPath,officialRequestId,taskId,
             self.assertTrue(validate(content))
             wrong=deepcopy(content);wrong['mapObjects']['props'][0]['images']['detail']['imageSha256']='nope'
             self.assertFalse(validate(wrong))
+            wrong=deepcopy(content);wrong['mapObjects']['props'][0]['collisionDisabled']=1
+            self.assertFalse(validate(wrong))
+            for field,value in (('collisionByState',{'hidden':True}),('collisionByState',{'start':1}),('scalePercent',24),('scalePercent',401)):
+                wrong=deepcopy(content);wrong['mapObjects']['props'][0][field]=value
+                self.assertFalse(validate(wrong))
+            for height in (-1,10001,0.5,True):
+                wrong=deepcopy(content);wrong['mapObjects']['props'][0]['heightMm']=height
+                self.assertFalse(validate(wrong))
             self.assertFalse(validate({**content,'playerActorId':'npc-myeongseon'}))
+            wrong=deepcopy(content);wrong['mainStates'][0]['subStates'][1]['playerActorId']='npc-myeongseon'
+            self.assertFalse(validate(wrong))
             for invalid in (
                 lambda bindings:bindings.append(deepcopy(bindings[0])),
                 lambda bindings:bindings[0]['cuts'][1].update(directionId=direction_ids[0]),
