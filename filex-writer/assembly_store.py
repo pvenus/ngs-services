@@ -196,6 +196,13 @@ def call(store,operation,body):
 
 _SCENE_GRAPH_ID=r'assembly\.scene\.[a-f0-9]{64}'
 _SCENE_STATE_ID=r'state-[a-f0-9-]{36}'
+def _warp_fade_fields(r):
+    return ('fade',) if type(r) is dict and 'fade' in r else ()
+
+def _valid_warp_fade(r):
+    return 'fade' not in r or (keys(r['fade'],('outMs','inMs')) and
+        all(type(r['fade'][k]) is int and 0<=r['fade'][k]<=30000 for k in ('outMs','inMs')))
+
 def _staging_keys(s):
     return tuple(k for k in ('movementLocked','onEnterActions') if type(s) is dict and k in s)
 
@@ -318,7 +325,8 @@ def scene_graph_valid(v):
     slots=set();has_start=False;arrivals=v.get('mapArrivals',[])
     if type(arrivals) is not list or len(arrivals)>80:return False
     for row in arrivals:
-        if not (keys(row,('stateId','backgroundId','kind','x','y','facing')) and type(row['stateId']) is str and row['stateId'] in ids and
+        if not (keys(row,('stateId','backgroundId','kind','x','y','facing')+_warp_fade_fields(row)) and _valid_warp_fade(row) and
+                (row['kind']!='start' or 'fade' not in row) and type(row['stateId']) is str and row['stateId'] in ids and
                 match(row['backgroundId'],r'background[.]layers[.][a-f0-9]{64}') and row['kind'] in ('start','travel') and
                 row['facing'] in ('n','ne','e','se','s','sw','w','nw') and
                 all(type(row[k]) is int and 0<=row[k]<=1000 for k in ('x','y'))):return False
@@ -333,7 +341,9 @@ def scene_graph_valid(v):
         def general(r):return match(r['backgroundId'],r'background[.]layers[.][a-f0-9]{64}') and type(r['title']) is str and 0<len(r['title'])<=80 and r['title']==r['title'].strip() and xy(r['x']) and xy(r['y'])
         warp_ids=set()
         for r in obj.get('stateWarps',[]):
-            if not (keys(r,('id','backgroundId','title','x','y','endsStateId')) and general(r) and
+            snap=('snapFacing',) if type(r) is dict and 'snapFacing' in r else ()
+            if not (keys(r,('id','backgroundId','title','x','y','endsStateId')+_warp_fade_fields(r)+snap) and _valid_warp_fade(r) and
+                    (not snap or r['snapFacing'] in ('n','ne','e','se','s','sw','w','nw')) and general(r) and
                     match(r['id'],r'state-warp-[a-f0-9]{32}') and r['id'] not in warp_ids and
                     match(r['endsStateId'],_SCENE_STATE_ID)):return False
             warp_ids.add(r['id'])
@@ -360,7 +370,7 @@ def scene_graph_valid(v):
     if type(warps) is not list or len(warps)>96:return False
     def point(p):return keys(p,('x','y')) and all(type(p[k]) is int and 0<=p[k]<=1000 for k in ('x','y'))
     for row in warps:
-        if not (keys(row,('id','from','to','point','arrival','range','facing')) and match(row['id'],r'portal-[a-z0-9]{1,32}') and row['id'] not in warp_ids and
+        if not (keys(row,('id','from','to','point','arrival','range','facing')+_warp_fade_fields(row)) and _valid_warp_fade(row) and match(row['id'],r'portal-[a-z0-9]{1,32}') and row['id'] not in warp_ids and
                 all(match(row[k],r'background[.]layers[.][a-f0-9]{64}') for k in ('from','to')) and row['from']!=row['to'] and
                 point(row['point']) and point(row['arrival']) and type(row['range']) is int and 8<=row['range']<=360 and
                 row['facing'] in ('n','ne','e','se','s','sw','w','nw')):return False

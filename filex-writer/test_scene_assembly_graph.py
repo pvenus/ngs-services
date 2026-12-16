@@ -33,7 +33,7 @@ s.close();"""
         map_bindings=[{'stateId':one,'backgroundId':'background.layers.'+'a'*64,'bundleId':'background.layers.'+'b'*64,
                        'sourceSha256':'c'*64,'placementRevision':3,'placementOfficialRequestId':story}]
         map_arrivals=[{'stateId':one,'backgroundId':map_bindings[0]['backgroundId'],'kind':'start','x':450,'y':800,'facing':'ne'},
-                      {'stateId':two,'backgroundId':map_bindings[0]['backgroundId'],'kind':'travel','x':530,'y':920,'facing':'s'}]
+                      {'stateId':two,'backgroundId':map_bindings[0]['backgroundId'],'kind':'travel','fade':{'outMs':250,'inMs':0},'x':530,'y':920,'facing':'s'}]
         map_warps=[{'id':'portal-test','from':map_bindings[0]['backgroundId'],'to':'background.layers.'+'e'*64,
                     'point':{'x':310,'y':490},'arrival':{'x':530,'y':920},'range':70,'facing':'ne'}]
         prop_id='request.official.'+'3'*64
@@ -49,7 +49,7 @@ s.close();"""
                      'zones':[{'id':zone_instance,'backgroundId':map_bindings[0]['backgroundId'],
                                'title':'굿 시작 지점','x':440,'y':690,'width':120,'height':70}],
                      'stateWarps':[{'id':'state-warp-'+'3'*32,'backgroundId':map_bindings[0]['backgroundId'],
-                                   'title':'굿 시작 워프','x':440,'y':690,'endsStateId':one}],
+                                   'title':'굿 시작 워프','x':440,'y':690,'endsStateId':one,'snapFacing':'ne','fade':{'outMs':240,'inMs':280}}],
                      'events':[{'sourceId':zone_instance,'from':one,'to':two,'when':'enter'},
                                {'sourceId':prop_instance,'from':one,'to':two,'when':'close'}]}
         actor_bindings=[{'speaker':'명선','characterId':story,'portraits':[

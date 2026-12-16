@@ -149,13 +149,17 @@ function validSceneMapBindings(rows,states){
   seen.add(row.stateId);return true;
  });
 }
+const warpFadeFields=row=>Object.hasOwn(row??{},'fade')?['fade']:[];
+const validWarpFade=row=>!Object.hasOwn(row,'fade')||mapFields(row.fade,['outMs','inMs'])&&
+ ['outMs','inMs'].every(k=>Number.isInteger(row.fade[k])&&row.fade[k]>=0&&row.fade[k]<=30000);
 const mapArrivalKinds=['start','travel'];
 const mapArrivalDirections=['n','ne','e','se','s','sw','w','nw'];
 function validSceneMapArrivals(rows,states){
  if(!Array.isArray(rows)||rows.length>80)return false;
  const slots=new Set(),ids=new Set(states.map(s=>s.id));
  return rows.every(row=>{
-  if(!mapFields(row,['stateId','backgroundId','kind','x','y','facing'])||!ids.has(row.stateId)||
+  if(!mapFields(row,['stateId','backgroundId','kind','x','y','facing',...warpFadeFields(row)])||!validWarpFade(row)||
+     row.kind==='start'&&Object.hasOwn(row,'fade')||!ids.has(row.stateId)||
      typeof row.backgroundId!=='string'||!/^background[.]layers[.][a-f0-9]{64}$/u.test(row.backgroundId)||!mapArrivalKinds.includes(row.kind)||
      !mapArrivalDirections.includes(row.facing)||!['x','y'].every(k=>Number.isInteger(row[k])&&row[k]>=0&&row[k]<=1000))return false;
   const slot=row.stateId+'|'+row.kind;
@@ -168,7 +172,7 @@ function validSceneMapWarps(rows){
  const seen=new Set(),background=id=>typeof id==='string'&&/^background[.]layers[.][a-f0-9]{64}$/u.test(id);
  const point=p=>mapFields(p,['x','y'])&&['x','y'].every(k=>Number.isInteger(p[k])&&p[k]>=0&&p[k]<=1000);
  return rows.every(r=>{
-  if(!mapFields(r,['id','from','to','point','arrival','range','facing'])||typeof r.id!=='string'||!/^portal-[a-z0-9]{1,32}$/u.test(r.id)||seen.has(r.id)||
+  if(!mapFields(r,['id','from','to','point','arrival','range','facing',...warpFadeFields(r)])||!validWarpFade(r)||typeof r.id!=='string'||!/^portal-[a-z0-9]{1,32}$/u.test(r.id)||seen.has(r.id)||
    !background(r.from)||!background(r.to)||r.from===r.to||!point(r.point)||!point(r.arrival)||
    !Number.isInteger(r.range)||r.range<8||r.range>360||!mapArrivalDirections.includes(r.facing))return false;
   seen.add(r.id);return true;
@@ -184,7 +188,9 @@ function validSceneMapObjects(value,edges){
  if(!mapFields(value,fields)||!fields.every(k=>Array.isArray(value[k])&&value[k].length<=64))return false;
  const warpIds=new Set();
  for(const row of value.stateWarps??[]){
-  if(!mapFields(row,['id','backgroundId','title','x','y','endsStateId'])||!id(row.id,'state-warp-')||
+  const snap=Object.hasOwn(row??{},'snapFacing');
+  if(!mapFields(row,['id','backgroundId','title','x','y','endsStateId',...warpFadeFields(row),...(snap?['snapFacing']:[])])||
+     !validWarpFade(row)||snap&&!mapArrivalDirections.includes(row.snapFacing)||!id(row.id,'state-warp-')||
      warpIds.has(row.id)||!bg(row.backgroundId)||!name(row.title)||!xy(row.x)||!xy(row.y)||!stateId(row.endsStateId))return false;
   warpIds.add(row.id);
  }
