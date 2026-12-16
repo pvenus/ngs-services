@@ -6,7 +6,7 @@ import re
 from datetime import datetime, timezone
 import stat
 import time
-from story_contract import LIMIT,MARKDOWN_LIMIT,OFFICIAL,exact,match,revision,state,markdown_state,markdown_filename,character_link,wire,story_parts,script_markdown,restore_story_source,SCRIPT_SOURCE_LIMIT,text,story_link
+from story_contract import LIMIT,MARKDOWN_LIMIT,OFFICIAL,exact,match,revision,state,markdown_state,markdown_filename,character_link,wire,story_parts,script_markdown,restore_story_source,SCRIPT_SOURCE_LIMIT,text,story_link,legacy_character_markdown
 from server import Conflict
 from types import SimpleNamespace
 from single_target_delete import PinnedDeleteRejected,SingleTargetDelete,STAMP,validate_target
@@ -568,9 +568,56 @@ def story_bundle(store,packet):
                 if len(wire(result))>450*1024:raise Conflict('STORY_CONTINUITY_TOO_LARGE')
         return result
 
+def dialogue_characters(store,packet):
+    """Read only the exact Story's linked Character documents in one snapshot."""
+    need(exact(packet,('storyId','officialRequestId','revision','dialogueCharacters')) and
+         packet['dialogueCharacters'] is True and match(packet['storyId'],OFFICIAL) and
+         match(packet['officialRequestId'],OFFICIAL) and revision(packet['revision']))
+    def published(row):
+        if row is None:return None
+        _,proof=receipt(store,row['storyId'],row['officialRequestId'],row['revision'],True)
+        need(proof==publication_proof(row))
+        return row
+    def document(row):
+        return {'title':row['title'],'markdown':row['markdown'] if 'markdown' in row else legacy_character_markdown(row)}
+    with store.lock():
+        sid=packet['storyId']
+        main=read_story(store,sid)
+        if not main or 'design' in main or not all(main[key]==packet[key] for key in ('revision','officialRequestId')):
+            raise Conflict('reference story changed or unavailable')
+        _,proof=receipt(store,sid,main['officialRequestId'],main['revision'])
+        need(proof==publication_proof(main))
+        parents={}
+        for link in main.get('references',[]):
+            kind=link['kind']
+            if kind not in ('character-overview','character-plan'):continue
+            row=published(read_character(store,link['id']))
+            if row is None:continue  # A removed optional reference must not block writing.
+            need(kind=='character-'+row['character']['kind'])
+            parent=row if kind=='character-overview' else published(read_character(store,row['character']['base']['id']))
+            if parent is None:continue
+            need(parent['character']['kind']=='overview')
+            parents.setdefault(parent['storyId'],parent)
+        result=[]
+        for cid,parent in parents.items():
+            item={'overview':document(parent),'plans':[]}
+            result.append(item)
+            folder=character_path(store,cid,'plans')
+            if folder.is_dir():
+                for child in sorted(folder.iterdir()):
+                    if not match(child.name,OFFICIAL):continue
+                    row=published(read(store,character_path(store,cid,'plans',child.name,'metadata.json'),child.name,True))
+                    if row is None:continue
+                    need(row['character']['kind']=='plan' and row['character']['base']['id']==cid)
+                    item['plans'].append(document(row))
+                    if len(wire(result))>400*1024:raise Conflict('STORY_CONTINUITY_TOO_LARGE')
+            if len(wire(result))>400*1024:raise Conflict('STORY_CONTINUITY_TOO_LARGE')
+        return {'characters':result}
+
 def call(store,operation,packet):
     if operation=='result':
         if type(packet)is dict and 'bundle' in packet:return story_bundle(store,packet)
+        if type(packet)is dict and 'dialogueCharacters' in packet:return dialogue_characters(store,packet)
         head=type(packet)is dict and packet.get('current') is True
         is_character=type(packet)is dict and packet.get('character') is True
         is_prop=type(packet)is dict and packet.get('propDocument') is True

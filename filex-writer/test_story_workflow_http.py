@@ -133,7 +133,7 @@ console.log(JSON.stringify(result));"""
         if worker_root:
             derived_worker=worker.replace("readStoryGuide:claim=>call('/guide',{claim})","readStoryGuide:claim=>call('/guide',{claim}),readStoryContext:claim=>call('/context',{claim})").replace('render:async()=>JSON.parse(notes)',"""render:async input=>{
                 if(input.designMode!=='dialogue'||!input.mainStory.markdown.includes('##')||
-                     !input.chapter.markdown.includes('서진이 마을을 바라본다.')||input.cast||input.npcs||input.continuity||input.authoringGuide)throw Error('wrong prompt');
+                     !input.chapter.markdown.includes('서진이 마을을 바라본다.')||input.cast||input.npcs||input.continuity||input.authoringGuide||input.characters.length)throw Error('wrong prompt');
                 return JSON.parse(notes);
             }""")
             derived=json.loads(subprocess.check_output(['node','--input-type=module','-e',derived_worker,str(db),unique('dialogue-one'),
@@ -141,9 +141,11 @@ console.log(JSON.stringify(result));"""
             self.assertEqual(derived['state'],'completed',derived)
         else:
             ctx=call(PATH+'/context',{'claim':dclaim})
-            self.assertEqual(set(ctx),{'mainStory','chapter'})
+            self.assertEqual(set(ctx),{'mainStory','chapter','characters'})
+            self.assertEqual(ctx['characters'],[])
             self.assertEqual(ctx['chapter']['markdown'],chapter_md)
-            call(PATH,{'claim':dclaim,'content':{'script':script}},403)
+            invalid=stage('dialogue-invalid-format',dialogue_payload,'story.derive')
+            call(PATH,{'claim':invalid,'content':{'script':script}},403)
             call(PATH,{'claim':dclaim,'content':{'markdown':dialogue_md}})
         child=f.parent.parent/'dialogues'/unique('dialogue-one')/'metadata.json'
         meta=json.loads(child.read_bytes())
@@ -318,6 +320,42 @@ s.close();"""
         attached=json.loads((self.data/'stories'/parent_id/'overview'/'metadata.json').read_bytes())
         self.assertEqual((attached['references'],attached['revision']),([{'kind':'story','id':OID('a')},*links],2))
         self.assertTrue(call(PATH+'/result',{'officialRequestId':unique('attach-global-cast')})['ok'])
+        linked_pin={'id':parent_id,'revision':2,'officialRequestId':unique('attach-global-cast')}
+        linked_chapter=stage('linked-chapter',{**chapter_payload,'design':{'kind':'chapter','story':linked_pin,'chapter':None}},'story.derive')
+        call(PATH,{'claim':linked_chapter,'content':{'markdown':chapter_md}})
+        linked_chapter_id=unique('linked-chapter')
+        linked_dialogue={**dialogue_payload,'design':{'kind':'dialogue','story':linked_pin,
+            'chapter':{'id':linked_chapter_id,'revision':1,'officialRequestId':linked_chapter_id}}}
+        linked=stage('linked-dialogue',linked_dialogue,'story.derive',claim=not worker_root)
+        expected_characters=[{'overview':{'title':'서진','markdown':subj},'plans':sorted(
+            [{'title':name,'markdown':subj} for name in ('plan-a','plan-b')],key=lambda doc:unique(doc['title']))}]
+        if worker_root:
+            linked_worker=worker.replace('{runStoryFromPath}','{runStoryFromPath,createStoryRenderer}')
+            linked_worker=linked_worker.replace("readStoryGuide:claim=>call('/guide',{claim})",
+                "readStoryGuide:claim=>call('/guide',{claim}),readStoryContext:claim=>call('/context',{claim})")
+            linked_worker=linked_worker.replace('render:async()=>JSON.parse(notes)',"""render:createStoryRenderer({execute:async ({prompt,outputSchema})=>{
+                const {deepStrictEqual}=await import('node:assert/strict');
+                const expected=JSON.parse(notes);
+                const input=JSON.parse(prompt.split('\\n\\n').at(-1));
+                if(input.designMode!=='dialogue'||input.mainStory.markdown!==expected.story||
+                   input.chapter.markdown!==expected.chapter||
+                   JSON.stringify(outputSchema.required)!=='["markdown"]')throw Error('wrong linked dialogue prompt');
+                deepStrictEqual(input.characters,expected.characters);
+                return {markdown:expected.output};
+            }})""")
+            notes_json=json.dumps({'story':text,'chapter':chapter_md,'characters':expected_characters,'output':dialogue_md},sort_keys=True)
+            out=json.loads(subprocess.check_output(['node','--input-type=module','-e',linked_worker,str(db),unique('linked-dialogue'),
+                linked['taskId'],origin+PATH,'story.derive',notes_json],cwd=worker_root))
+            self.assertEqual(out['state'],'completed',out)
+        else:
+            ctx=call(PATH+'/context',{'claim':linked})
+            self.assertEqual(ctx['mainStory']['markdown'],text)
+            self.assertEqual(ctx['chapter']['markdown'],chapter_md)
+            self.assertEqual(ctx['characters'],expected_characters)
+            call(PATH,{'claim':linked,'content':{'markdown':dialogue_md}})
+        linked_result=self.data/'stories'/parent_id/'dialogues'/unique('linked-dialogue')
+        self.assertEqual((linked_result/'dialogue.md').read_text(),dialogue_md)
+        self.assertNotIn('characters',json.loads((linked_result/'metadata.json').read_bytes()))
         future={'schemaVersion':'ngs.story-revise.v1','projectId':'binari','storyId':parent_id,
                 'expectedRevision':2,'expectedOfficialRequestId':unique('attach-global-cast'),'instructions':'말투 반영',
                 'cast':[],'references':[previous,fresh,*plan_refs]}

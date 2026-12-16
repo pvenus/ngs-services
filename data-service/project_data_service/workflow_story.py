@@ -175,7 +175,17 @@ class WorkflowStory(WorkflowCinematic):
             need(prior.get('design',{}).get('kind')=='chapter' and prior['design']['story']['id']==p['design']['story']['id'] and prior['title']==p['title'])
             return {'mainStory':context['mainStory'],'priorMarkdown':prior['markdown'] if 'markdown' in prior else legacy_main_markdown(prior)}
         need(context['chapter'] is not None and 'markdown' in context['chapter'])
-        return context
+        pin=p['design']['story']
+        cast=self.storage('result',{'storyId':pin['id'],'revision':pin['revision'],
+                                    'officialRequestId':pin['officialRequestId'],'dialogueCharacters':True})
+        def valid_doc(doc):
+            return exact(doc,('title','markdown')) and isinstance(doc['title'],str) and bool(doc['title'].strip()) and markdown(doc['markdown'])
+        need(exact(cast,('characters',)) and type(cast['characters']) is list and
+             all(exact(row,('overview','plans')) and valid_doc(row['overview']) and type(row['plans']) is list and
+                 all(valid_doc(doc) for doc in row['plans']) for row in cast['characters']))
+        result={**context,'characters':cast['characters']}
+        need(len(wire(result))<512*1024)
+        return result
 
     def require_image_npcs(self, npc_ids):
         if not npc_ids:return
