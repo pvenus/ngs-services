@@ -180,7 +180,11 @@ const mapFileDeletePayload={...fileDeletePayload,properties:{...fileDeletePayloa
 }};
 const backgroundLayerFileDeletePayload={...mapFileDeletePayload,properties:{...mapFileDeletePayload.properties,
  target:{...mapFileDeletePayload.properties.target,properties:{root:{const:backgroundLayerDeleteRoot},kind:{const:'directory'},
- path:{type:'string',pattern:'^background\\.layers\\.[a-f0-9]{64}$'}}}}};
+ path:{type:'string',pattern:'^background\\.layers\\.[a-f0-9]{64}$'}}},
+ expected:{...mapFileDeletePayload.properties.expected,properties:{...mapFileDeletePayload.properties.expected.properties,
+  family:{type:'array',maxItems:256,items:{...mapFileDeletePayload.properties.expected,
+   required:['id','officialRequestId','revision'],properties:{...mapFileDeletePayload.properties.expected.properties,
+    id:{type:'string',pattern:'^background\\.layers\\.[a-f0-9]{64}$'}}}}}}}};
 const assemblyPropFileDeletePayload={...mapFileDeletePayload,properties:{...mapFileDeletePayload.properties,
  target:{...mapFileDeletePayload.properties.target,properties:{root:{const:assemblyPropDeleteRoot},kind:{const:'directory'},
  path:{type:'string',pattern:'^prop\\.assembly\\.[a-f0-9]{64}$'}}}}};

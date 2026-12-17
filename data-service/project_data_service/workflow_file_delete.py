@@ -223,7 +223,7 @@ def authorize_for(planner,root):
             if active is not None:raise PinnedDeleteRejected('story direction in active use')
         elif root in (MAP_ROOT,ASSEMBLY_ROOT,ACTOR_ROOT,STORY_ROOT,PROP_DOCUMENT_ROOT,LAYER_ROOT,PROP_ASSEMBLY_ROOT):
             need(target['kind']=='directory' and re.fullmatch({LAYER_ROOT:LAYER_ID,PROP_ASSEMBLY_ROOT:PROP_ASSEMBLY_ID}.get(root,MAP_ID),target['path']) and
-                 keys(expected,('revision','officialRequestId')) and type(expected['revision']) is int and
+                 (keys(expected,('revision','officialRequestId')) or root==LAYER_ROOT and keys(expected,('revision','officialRequestId','family'))) and type(expected['revision']) is int and
                  1<=expected['revision']<2**53 and type(expected['officialRequestId']) is str and
                  re.fullmatch(MAP_ID,expected['officialRequestId']))
             if root==PROP_DOCUMENT_ROOT:
@@ -255,15 +255,26 @@ def authorize_for(planner,root):
                   LIMIT 1""",(expected['officialRequestId'],target['path'])).fetchone()
                 need(active is None)
             if root==LAYER_ROOT:
+                family=expected.get('family',[])
+                need(type(family) is list and len(family)<=256 and all(
+                    keys(pin,('id','revision','officialRequestId')) and type(pin['id']) is str and
+                    re.fullmatch(LAYER_ID,pin['id']) and pin['id']!=target['path'] and
+                    type(pin['revision']) is int and 1<=pin['revision']<2**53 and
+                    type(pin['officialRequestId']) is str and re.fullmatch(MAP_ID,pin['officialRequestId'])
+                    for pin in family))
+                ids=[pin['id'] for pin in family]
+                need(ids==sorted(set(ids)))
+                targets=canonical([target['path'],*ids]).decode()
                 need(db.execute("""SELECT 1 FROM workflow_runs WHERE project_id='binari' AND reason IS NULL
                   AND state IN ('awaiting_rs','planned') AND request_type IN ('prop.assembly.generate','prop.assembly.revise')
-                  AND json_extract(payload,'$.reference.itemId')=? LIMIT 1""",(target['path'],)).fetchone() is None)
+                  AND json_extract(payload,'$.reference.itemId') IN (SELECT value FROM json_each(?)) LIMIT 1""",(targets,)).fetchone() is None)
                 active=db.execute("""SELECT 1 FROM workflow_runs r LEFT JOIN workflow_tasks t USING(official_request_id)
                   WHERE r.project_id='binari' AND r.reason IS NULL AND r.state IN ('awaiting_rs','planned')
                   AND r.request_type IN ('background.layer.workflow','background.layer.update')
-                  AND (json_extract(r.payload,'$.targetId')=? OR json_extract(r.payload,'$.reference.bundleId')=?)
+                  AND (json_extract(r.payload,'$.targetId') IN (SELECT value FROM json_each(?)) OR
+                       json_extract(r.payload,'$.reference.bundleId') IN (SELECT value FROM json_each(?)))
                   AND (t.status IS NULL OR t.status IN ('pending','running','saving') OR
-                       t.status='failed' AND t.retry_count<t.retry_limit) LIMIT 1""",(target['path'],target['path'])).fetchone()
+                       t.status='failed' AND t.retry_count<t.retry_limit) LIMIT 1""",(targets,targets)).fetchone()
                 need(active is None)
         elif root==MOTION_ROOT:
             preset=target['path']

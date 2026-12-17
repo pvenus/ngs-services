@@ -591,73 +591,147 @@ def protected_three_layer_baseline(row):
                for collection in (row.get('previewAssets') or [],assets[1:]))
 
 
+def _prepare_background_family_locked(store,command,catalog,store_delete):
+    """Validate and unpublish one selected background and its bound result folders."""
+    from single_target_delete import PinnedDeleteRejected
+    bid=command['target']['path'];oid_=command['operationId'];expected=command['expected']
+    pins={bid:{k:expected[k] for k in ('revision','officialRequestId')}}
+    for member in expected['family']:
+        pins[member['id']]={k:member[k] for k in ('revision','officialRequestId')}
+    record_path=f'{BASE}/.deleted/family-{oid_}.json'
+    record=load(store,record_path)
+    need(record is None or record==command)
+    entries=catalog['entries']
+    if record is None or bid in entries:
+        rows={}
+        for ident,entry in entries.items():
+            need(bundle(ident))
+            raw=store._read(store.layout_path(f'{BASE}/{ident}/source.json'),64*1024)
+            row=json.loads(raw)
+            need(entry.get('sha256')==sha(raw) and row.get('id')==ident)
+            rows[ident]=row
+        root=rows.get(bid)
+        if root is None or root.get('depthGroup') or root.get('reference'):
+            raise PinnedDeleteRejected('whole background delete requires a main background')
+        children={}
+        for ident,row in rows.items():
+            parent=(row.get('reference') or {}).get('bundleId')
+            if parent is not None:children.setdefault(parent,[]).append(ident)
+        family=[bid];seen={bid}
+        for parent in family:
+            for child in children.get(parent,[]):
+                if child in seen:continue
+                seen.add(child);family.append(child)
+        if seen!=set(pins):
+            raise PinnedDeleteRejected('background family changed; refresh and select it again')
+        for ident,pin in pins.items():
+            if load(store,replacement_pending_path(ident)) or not all(
+                rows[ident].get(k)==v and entries[ident].get(k)==v for k,v in pin.items()
+            ):
+                raise PinnedDeleteRejected('background revision changed or is in publication')
+    else:
+        need(not any(ident in entries for ident in pins))
+    commands={}
+    for ident,pin in pins.items():
+        step=command if ident==bid else {'operationId':'workflow.task.'+hash_parts([oid_,ident]),
+            'target':{**command['target'],'path':ident},'expected':pin}
+        frozen=load(store,f'{BASE}/.deleted/{ident}.json')
+        need((bid in entries and (frozen is None or frozen==step)) or frozen==step)
+        commands[ident]=step
+    def commit():
+        save_immutable(store,record_path,command)
+        if bid in entries:
+            for ident,step in commands.items():
+                save_immutable(store,f'{BASE}/.deleted/{ident}.json',step)
+            remaining={ident:entry for ident,entry in entries.items() if ident not in pins}
+            dump(store,CATALOG,{**catalog,'entries':remaining,'itemIds':sorted(remaining)})
+        for ident in sorted(set(pins)-{bid}):
+            step=commands[ident]
+            store_delete.remove_locked({'operationId':step['operationId'],'target':step['target']})
+        return store_delete.remove_locked({'operationId':oid_,'target':command['target']})
+    return commit
+
+
 def remove_background_layer_folder(store,command):
-    """Delete exactly the selected published folder through the common recoverable move."""
+    """Keep single-set protection separate from an explicit, pinned whole-background removal."""
     from types import SimpleNamespace
     from single_target_delete import PinnedDeleteRejected,SingleTargetDelete,validate_target
     try:
         need(exact(command,('operationId','target','expected')))
         target=validate_target(command['target']);expected=command['expected'];operation=command['operationId']
         need(target['root']==LAYER_DELETE_ROOT and target['kind']=='directory' and bundle(target['path'])
-             and match(operation,r'workflow[.]task[.][a-f0-9]{64}') and exact(expected,('revision','officialRequestId'))
+             and match(operation,r'workflow[.]task[.][a-f0-9]{64}') and
+             (exact(expected,('revision','officialRequestId')) or exact(expected,('revision','officialRequestId','family')))
              and type(expected['revision']) is int and 1<=expected['revision']<2**53 and oid(expected['officialRequestId']))
+        if 'family' in expected:
+            members=expected['family']
+            need(type(members) is list and len(members)<=256 and all(
+                exact(pin,('id','revision','officialRequestId')) and bundle(pin['id']) and pin['id']!=target['path']
+                and type(pin['revision']) is int and 1<=pin['revision']<2**53 and oid(pin['officialRequestId']) for pin in members))
+            ids=[pin['id'] for pin in members]
+            need(ids==sorted(set(ids)))
     except (ValueError,KeyError) as exc:raise PinnedDeleteRejected('layer delete binding') from exc
     bid=target['path'];marker=f'{BASE}/.deleted/{bid}.json'
     with store.lock():
         try:
             need(not load(store,replacement_pending_path(bid)))
-            frozen=load(store,marker,4096)
+            frozen=load(store,marker)
             need(frozen is None or frozen==command)
             catalog=load(store,CATALOG)
             need(exact(catalog,('schemaVersion','entries','itemIds')) and catalog['schemaVersion']==CATALOG_SCHEMA
                  and type(catalog['entries']) is dict and type(catalog['itemIds']) is list
                  and len(set(catalog['itemIds']))==len(catalog['itemIds']) and set(catalog['itemIds'])==set(catalog['entries']))
-            entry=catalog['entries'].get(bid)
-            if entry is not None:
-                raw=store._read(store.layout_path(f'{BASE}/{bid}/source.json'),64*1024)
-                current=json.loads(raw)
-                need(entry.get('sha256')==sha(raw) and current.get('id')==bid and
-                     all(current.get(k)==v and entry.get(k)==v for k,v in expected.items()))
-                if protected_three_layer_baseline(current):
-                    raise PinnedDeleteRejected('initial 3-layer split is protected')
-                # Publication pins alone are lineage, not delete locks. Keep the ordinary comparison
-                # pixels inside any surviving vision result before archiving its source.
-                for other in catalog['itemIds']:
-                    if other==bid:continue
-                    need(bundle(other))
-                    data=store._read(store.layout_path(f'{BASE}/{other}/source.json'),64*1024)
-                    need(sha(data)==catalog['entries'][other].get('sha256'))
-                    downstream=json.loads(data)
-                    ref=downstream.get('reference')
-                    if not ref or ref.get('bundleId')!=bid or downstream.get('depthGroup') not in VISION_GROUPS:
-                        continue
-                    paired=downstream.get('sourceLayerSha256')
-                    need(type(paired) is dict and 1<=len(paired)<=8 and all(digest(v) for v in paired.values()))
-                    own_digests={a['sha256'] for a in current.get('assets',[])}
-                    need(ref.get('officialRequestId')==current['officialRequestId'] and
-                         ref.get('sha256')==current['assets'][0]['sha256'] and set(paired.values())<=own_digests)
-                    for value in set(paired.values()):
-                        try:read_asset(store,other,value)
-                        except FileNotFoundError:
-                            store.write(store.layout_path(asset_path(other,value)),read_asset(store,bid,value))
+            store_delete=SingleTargetDelete(SimpleNamespace(root=store.layout_path(BASE)),LAYER_DELETE_ROOT)
+            whole='family' in expected
+            if whole:
+                finish=_prepare_background_family_locked(store,command,catalog,store_delete)
             else:
-                need(frozen is not None)
+                entry=catalog['entries'].get(bid)
+                if entry is not None:
+                    raw=store._read(store.layout_path(f'{BASE}/{bid}/source.json'),64*1024)
+                    current=json.loads(raw)
+                    need(entry.get('sha256')==sha(raw) and current.get('id')==bid and
+                         all(current.get(k)==v and entry.get(k)==v for k,v in expected.items()))
+                    if protected_three_layer_baseline(current):
+                        raise PinnedDeleteRejected('initial 3-layer split is protected')
+                    # Publication pins alone are lineage, not delete locks. Keep the ordinary comparison
+                    # pixels inside any surviving vision result before archiving its source.
+                    for other in catalog['itemIds']:
+                        if other==bid:continue
+                        need(bundle(other))
+                        data=store._read(store.layout_path(f'{BASE}/{other}/source.json'),64*1024)
+                        need(sha(data)==catalog['entries'][other].get('sha256'))
+                        downstream=json.loads(data)
+                        ref=downstream.get('reference')
+                        if not ref or ref.get('bundleId')!=bid or downstream.get('depthGroup') not in VISION_GROUPS:
+                            continue
+                        paired=downstream.get('sourceLayerSha256')
+                        need(type(paired) is dict and 1<=len(paired)<=8 and all(digest(v) for v in paired.values()))
+                        own_digests={a['sha256'] for a in current.get('assets',[])}
+                        need(ref.get('officialRequestId')==current['officialRequestId'] and
+                             ref.get('sha256')==current['assets'][0]['sha256'] and set(paired.values())<=own_digests)
+                        for value in set(paired.values()):
+                            try:read_asset(store,other,value)
+                            except FileNotFoundError:
+                                store.write(store.layout_path(asset_path(other,value)),read_asset(store,bid,value))
+                else:
+                    need(frozen is not None)
         except PinnedDeleteRejected:
             raise
         except (FileNotFoundError,NotADirectoryError,ValueError,TypeError,KeyError,Conflict) as exc:
             raise PinnedDeleteRejected('stale layer set or unverified comparison assets before moving') from exc
+        if whole:return finish()
         if frozen is None:dump(store,marker,command)
         # Publish the catalog change first: no canonical index points at the move.
         # The durable fence makes a retry after either step deterministic.
         if entry is not None:
             entries={key:value for key,value in catalog['entries'].items() if key!=bid}
             dump(store,CATALOG,{**catalog,'entries':entries,'itemIds':sorted(entries)})
-        return SingleTargetDelete(SimpleNamespace(root=store.layout_path(BASE)),LAYER_DELETE_ROOT).remove_locked(
-            {'operationId':operation,'target':target})
+        return store_delete.remove_locked({'operationId':operation,'target':target})
 
 
 def assert_bundle_live(store,bid):
-    if bundle(bid) and load(store,f'{BASE}/.deleted/{bid}.json',4096) is not None:
+    if bundle(bid) and load(store,f'{BASE}/.deleted/{bid}.json') is not None:
         raise Conflict('BACKGROUND_LAYER_DELETED')
 
 

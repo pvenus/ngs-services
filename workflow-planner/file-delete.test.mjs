@@ -121,6 +121,10 @@ test('published background layer deletion plans exactly one pinned set folder',(
  const payload={schemaVersion:'ngs.file-delete.v1',projectId:'binari',target,expected};
  assert.deepEqual(plan(payload).tasks.map(({key,type,workerType,input})=>({key,type,workerType,input})),
   [{key:'file_delete',type:'file.delete',workerType:'file',input:{target,expected}}]);
+ const family=[{id:'background.layers.'+'d'.repeat(64),revision:3,officialRequestId:expected.officialRequestId}];
+ assert.deepEqual(plan({...payload,expected:{...expected,family}}).tasks.map(t=>t.input),
+  [{target,expected:{...expected,family}}]);
+ assert.throws(()=>plan({...payload,expected:{...expected,family:[...family,...family]}}),/NGS_FILE_DELETE_PAYLOAD_INVALID/);
  for(const path of ['meta',target.path+'/source.json',expected.officialRequestId])
   assert.throws(()=>plan({...payload,target:{...target,path}}));
 });

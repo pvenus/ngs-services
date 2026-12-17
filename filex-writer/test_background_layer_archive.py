@@ -96,6 +96,47 @@ class ArchiveTest(unittest.TestCase):
             self.assertIn(ids["b"],kept.read_text())
             self.assertTrue(delete('c')['targetAbsent'])
 
+    def test_whole_background_delete_pins_all_descendants_and_resumes_after_unpublish(self):
+        from unittest.mock import patch
+        from single_target_delete import PinnedDeleteRejected,SingleTargetDelete
+        from background_layer_store import load
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp)/'cinematics').mkdir();store=CinematicProjectStore(Path(tmp)/'cinematics')
+            bid=lambda k:'background.layers.'+k*64
+            rid=lambda k:'request.official.'+k*64
+            assets=[{'id':x,'role':x,'sha256':str(i)*64} for i,x in enumerate(('original','far','middle','near'))]
+            ref=lambda k:{'bundleId':bid(k),'officialRequestId':rid(k),'sha256':assets[0]['sha256']}
+            base=lambda k:{'id':bid(k),'revision':1,'officialRequestId':rid(k),'assets':assets}
+            rows=[base('a'),{**base('b'),'depthGroup':'regenerate-three','reference':ref('a')},
+                  {**base('c'),'depthGroup':'detail-prop-sheet','reference':ref('b')},
+                  {**base('d'),'sceneReference':ref('a')}]
+            entries={}
+            for row in rows:
+                dump(store,f'background-layers/{row["id"]}/source.json',row)
+                entries[row['id']]={'sha256':sha(wire(row)),'revision':1,'officialRequestId':row['officialRequestId']}
+            catalog={'schemaVersion':CATALOG_SCHEMA,'entries':entries,'itemIds':sorted(entries)}
+            dump(store,CATALOG,catalog)
+            expected={'revision':1,'officialRequestId':rid('a'),'family':[
+                {'id':bid(k),'revision':1,'officialRequestId':rid(k)} for k in 'bc']}
+            command={'operationId':'workflow.task.'+'a'*64,
+                     'target':{'root':LAYER_DELETE_ROOT,'path':bid('a'),'kind':'directory'},'expected':expected}
+            for family in [[],[expected['family'][0]],expected['family']+[{'id':bid('d'),'revision':1,'officialRequestId':rid('d')}],
+                           [expected['family'][0],{**expected['family'][1],'revision':2}]]:
+                with self.assertRaises(PinnedDeleteRejected):
+                    remove_background_layer_folder(store,{**command,'expected':{**expected,'family':family}})
+            with self.assertRaisesRegex(PinnedDeleteRejected,'requires a main background'):
+                remove_background_layer_folder(store,{**command,'target':{**command['target'],'path':bid('b')},
+                    'expected':{**expected,'officialRequestId':rid('b'),'family':expected['family'][1:]}})
+            self.assertEqual(load(store,CATALOG),catalog)
+            with patch.object(SingleTargetDelete,'remove_locked',side_effect=OSError('interrupted')):
+                with self.assertRaisesRegex(OSError,'interrupted'):remove_background_layer_folder(store,command)
+            self.assertEqual(load(store,CATALOG)['itemIds'],[bid('d')])
+            result=remove_background_layer_folder(store,command)
+            self.assertTrue(result['targetAbsent'])
+            self.assertEqual(remove_background_layer_folder(store,command),result)
+            self.assertFalse(any(store.layout_path(f'background-layers/{bid(k)}/source.json').exists() for k in 'abc'))
+            self.assertEqual(load(store,f'background-layers/{bid("d")}/source.json'),rows[-1])
+
     def test_protects_whole_ground_baseline_with_or_without_props(self):
         from background_layer_store import protected_three_layer_baseline,WHOLE_SPLIT_SLOTS
         for count in (2,3):

@@ -95,6 +95,13 @@ export function validateFileDelete(value,projectId){
     exact(p,['officialRequestId','sha256'])&&p.officialRequestId===t.path.split('/')[2]&&
     typeof p.sha256==='string'&&sha.test(p.sha256)&&p.sha256.length===64)
   expected={officialRequestId:p.officialRequestId,sha256:p.sha256};
+ if(common&&t.kind==='directory'&&t.root===backgroundLayerDeleteRoot&&/^background\.layers\.[a-f0-9]{64}$/u.test(t.path)&&
+    exact(p,['revision','officialRequestId','family'])&&Number.isSafeInteger(p.revision)&&p.revision>=1&&
+    typeof p.officialRequestId==='string'&&source.test(p.officialRequestId)&&Array.isArray(p.family)&&p.family.length<=256&&
+    p.family.every((pin,i)=>exact(pin,['id','officialRequestId','revision'])&&typeof pin.id==='string'&&
+     /^background\.layers\.[a-f0-9]{64}$/u.test(pin.id)&&pin.id!==t.path&&Number.isSafeInteger(pin.revision)&&pin.revision>=1&&
+     typeof pin.officialRequestId==='string'&&source.test(pin.officialRequestId)&&(i===0||p.family[i-1].id<pin.id)))
+  expected={family:p.family.map(({id,officialRequestId,revision})=>({id,officialRequestId,revision})),officialRequestId:p.officialRequestId,revision:p.revision};
  if(common&&t.kind==='directory'&&([mapDeleteRoot,assemblyDeleteRoot,actorDeleteRoot,propDocumentDeleteRoot,storyDeleteRoot].includes(t.root)&&source.test(t.path)||t.root===characterPlanDeleteRoot&&characterPlanDeletePath(t.path)||t.root===backgroundLayerDeleteRoot&&/^background\.layers\.[a-f0-9]{64}$/u.test(t.path)||t.root===assemblyPropDeleteRoot&&/^prop\.assembly\.[a-f0-9]{64}$/u.test(t.path))&&
     exact(p,['revision','officialRequestId'])&&Number.isSafeInteger(p.revision)&&p.revision>=1&&
     typeof p.officialRequestId==='string'&&source.test(p.officialRequestId))
