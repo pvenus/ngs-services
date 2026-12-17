@@ -1,5 +1,5 @@
 """Atomic assembly publication on the existing cinematic store and lock."""
-import json
+import base64,binascii,hashlib,json,os,re,stat
 from assembly_contract import LIMIT,OID,V3,V4,SPIRIT_TYPE,payload,definitions_preserved,int_range,keys,match,playable,state,wire,MAX_REV,puzzles,story_targets,affected_conditions_exist,condition_index,milestone_index
 from map_store import map_base,read_revision,REVISION,deletion_marker
 from server import Conflict
@@ -336,10 +336,42 @@ def scene_cinematic_bindings_valid(bindings, ids):
     return True
 
 
+def scene_playback_valid(v):
+    """Bound plain JSON at this boundary; the Unity compiler owns semantics."""
+    import math,re
+    budgets={'actions':384,'propRecipes':160,'audioCues':160}
+    if not keys(v,('schemaVersion',*budgets)) or v['schemaVersion']!='ngs.scene-playback.v1':
+        return False
+    nodes=0
+    unsafe_key=re.compile(r'(?:__proto__|constructor|prototype|localFile|fileName|filename|.*(?:path|url|uri))',re.I|re.ASCII)
+    key_shape=re.compile(r'[A-Za-z_][A-Za-z0-9_.-]{0,63}')
+    controls=re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f/\\\ud800-\udfff]')
+    scheme=re.compile(r'^(?:[a-z]:|(?:file|https?|ftps?|sftp|smb|data|blob|ipfs):|~(?:[.\s]|$))',re.I|re.ASCII)
+    resource=re.compile(r'(?:%(?:2f|5c)|\.(?:json|xml|asset|unity|bundle|png|jpe?g|svg|webp|gif|ogg|mp3|mp4|wav|m4a|mov|webm|zip|txt|csv|md|sh|ps1|bat|exe|dll|so|dylib)\s*$)',re.I)
+    def value(x,depth):
+        nonlocal nodes
+        nodes+=1
+        if depth>14 or nodes>24000:return False
+        if x is None or type(x) is bool:return True
+        if type(x) is int:return abs(x)<=9007199254740991
+        if type(x) is float:return math.isfinite(x) and abs(x)<=9007199254740991
+        if type(x) is str:
+            return (len(x.encode('utf-16-le',errors='surrogatepass'))//2<=2048 and
+                    not controls.search(x) and not scheme.search(x.strip()) and not resource.search(x))
+        if type(x) is list:return len(x)<=384 and all(value(y,depth+1) for y in x)
+        if type(x) is dict:
+            return len(x)<=384 and all(type(k) is str and key_shape.fullmatch(k) and not unsafe_key.fullmatch(k) and
+                                        value(y,depth+1) for k,y in x.items())
+        return False
+    return all(type(v[k]) is list and len(v[k])<=limit and
+               all(type(row) is dict and value(row,2) for row in v[k]) for k,limit in budgets.items())
+
+
 def scene_graph_valid(v):
     fields=('title','initialMainStateId','mainStates','mainTransitions','references','dialogueBindings','storyId','actorBindings','mapBindings')
-    if not (type(v) is dict and keys(v,fields+tuple(k for k in ('maps','mapArrivals','mapWarps','mapObjects','cinematicBindings','playerActorId') if k in v)) and
+    if not (type(v) is dict and keys(v,fields+tuple(k for k in ('maps','mapArrivals','mapWarps','mapObjects','cinematicBindings','playerActorId','playback') if k in v)) and
             scene_actor_bindings_valid(v['actorBindings']) and
+            ('playback' not in v or scene_playback_valid(v['playback'])) and
             ('playerActorId' not in v or match(v['playerActorId'],r'request[.]official[.][a-f0-9]{64}')) and
             match(v['storyId'],r'request\.official\.[a-f0-9]{64}') and
             type(v['mainStates']) is list and len(v['mainStates'])<=80 and
@@ -610,6 +642,7 @@ def scene_graph_call(store,operation,body):
                'map-bindings.json':{k:content[k] for k in ('maps','mapBindings','mapArrivals','mapWarps') if k in content}}
         if 'mapObjects' in content:files['map-objects.json']={'mapObjects':content['mapObjects']}
         if 'cinematicBindings' in content:files['cinematic-bindings.json']={'cinematicBindings':content['cinematicBindings']}
+        if 'playback' in content:files['playback.json']=content['playback']
         meta['files']={}
         for name,data in files.items():
             raw=wire(data)+b'\n'
@@ -624,3 +657,193 @@ def scene_graph_revision(store,history,n):
     directory=history/str(n)
     need(not directory.is_symlink())
     return read(store,directory/'.receipt.json',2*1024*1024+8192)
+
+# Sealed formal Unity playback; scoped access is enforced by the writer.
+RUNTIME_ROUTE = '/v1/workflow/assemblies/runtime'
+PRELOAD_SCHEMA = 'ngs.unity-assembly-preload.v1'
+PIN_FIELDS = {'assemblyId', 'revision', 'officialRequestId'}
+MAX_OBJECT = 32 * 1024 * 1024
+MAX_TOTAL = 768 * 1024 * 1024
+MAX_FILES = 8192
+MAX_MANIFEST = 2 * 1024 * 1024
+MAX_UPLOAD = 4 * ((MAX_OBJECT + 2) // 3) + 4096
+HEX = r'[a-f0-9]{64}'
+ROOT_FILES = {
+    'actors-runtime.json', 'assembly-package.json', 'dialogue-runtime.json',
+    'scene-runtime.json', 'Map/route.json',
+}
+ASSET_PATH = re.compile(rf'(?:Actor/)?Media/({HEX})\.(?:png|wav)|Map/(?:art-|background[.]layers[.]){HEX}/({HEX})\.png')
+OTHER_PATH = re.compile(
+    rf'Actor/(?:PointRouteActor|request[.]official[.]{HEX})\.json'
+    rf'|Map/(?:art-|background[.]layers[.]){HEX}/(?:placement-render-plan|map-spatial-placement)\.json'
+    r'|Memory/[A-Za-z0-9_.-]{1,160}(?:-dialogue)?\.json'
+)
+
+
+def require(condition):
+    if not condition:
+        raise ValueError('ASSEMBLY_RUNTIME_INVALID')
+
+
+def matches(value, pattern):
+    return type(value) is str and re.fullmatch(pattern, value) is not None
+
+
+def pin_valid(packet):
+    return (matches(packet.get('assemblyId'), rf'assembly[.]scene[.]{HEX}') and
+            type(packet.get('revision')) is int and 0 < packet['revision'] < 2**53 and
+            matches(packet.get('officialRequestId'), rf'request[.]official[.]{HEX}'))
+
+
+def manifest_objects(manifest):
+    require(type(manifest) is dict and set(manifest) == {'schemaVersion', 'files'} and
+            manifest['schemaVersion'] == PRELOAD_SCHEMA and type(manifest['files']) is list and
+            1 <= len(manifest['files']) <= MAX_FILES)
+    files, objects = {}, {}
+    for row in manifest['files']:
+        require(type(row) is dict and set(row) == {'path', 'sha256', 'bytes'})
+        path, digest, size = (row[x] for x in ('path', 'sha256', 'bytes'))
+        require(type(path) is str and path not in files and matches(digest, HEX) and
+                type(size) is int and 0 < size <= MAX_OBJECT)
+        asset = ASSET_PATH.fullmatch(path)
+        require(path in ROOT_FILES or path == 'Map/self-portals.json' or OTHER_PATH.fullmatch(path) or asset)
+        require(not path.startswith('Memory/') or path.removeprefix('Memory/').removesuffix('.json') not in ('.','..'))
+        if asset:
+            require(digest == next(x for x in asset.groups() if x))
+        require(digest not in objects or objects[digest] == size)
+        files[path], objects[digest] = row, size
+    require(ROOT_FILES <= files.keys() and 'Actor/PointRouteActor.json' in files and
+            sum(row["bytes"] for row in files.values()) <= MAX_TOTAL and list(files) == sorted(files))
+    map_objects = {p.rsplit('/', 1)[0] for p in files if p.startswith('Map/') and p.endswith('/placement-render-plan.json')}
+    require(map_objects and all(f'{p}/map-spatial-placement.json' in files for p in map_objects))
+    # Art and spatial geometry must live inside the same authored map resource.
+    require(all(p.rsplit('/', 1)[0] in map_objects for p in files
+                if p.startswith('Map/') and p.count('/') == 2))
+    return files, objects
+
+
+def _sync_directory(path):
+    fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def _verify_object(store, path, digest, size):
+    # No trust in staged bytes on retry or at the publish boundary.
+    raw = store._read(path, size)
+    require(len(raw) == size and hashlib.sha256(raw).hexdigest() == digest)
+    return raw
+
+
+def _location(store, packet):
+    aid, n = packet['assemblyId'], packet['revision']
+    parent = store.layout_path(f'assemblies/{aid}')
+    revision = store.layout_path(f'assemblies/{aid}/data/{n}')
+    current = read(store, parent / 'metadata.json')
+    if any(current.get(k) != v for k, v in {'id': aid, 'revision': n, 'officialRequestId': packet['officialRequestId'],
+                                            'projectId': 'binari', 'schemaVersion': 'ngs.scene-assembly'}.items()):
+        raise Conflict('ASSEMBLY_RUNTIME_HEAD_CHANGED')
+    pin = current.get('files', {}).get('playback.json')
+    if not matches(pin, HEX):
+        raise Conflict('ASSEMBLY_RUNTIME_FORMAL_PLAYBACK_REQUIRED')
+    raw = store._read(revision / 'playback.json', 2 * 1024 * 1024 + 8192)
+    need = hashlib.sha256(raw).hexdigest() == pin and scene_playback_valid(json.loads(raw))
+    if not need:
+        raise Conflict('ASSEMBLY_RUNTIME_FORMAL_PLAYBACK_REQUIRED')
+    return revision
+
+
+def _regular_dir(path):
+    if path.exists() or path.is_symlink():
+        require(path.is_dir() and not path.is_symlink())
+
+
+def _staging_budget(folder, incoming):
+    total, count = 0, 0
+    if folder.exists():
+        for entry in os.scandir(folder):
+            require(matches(entry.name, HEX) and entry.is_file(follow_symlinks=False))
+            row = entry.stat(follow_symlinks=False)
+            require(stat.S_ISREG(row.st_mode) and row.st_nlink == 1 and 0 < row.st_size <= MAX_OBJECT)
+            total += row.st_size
+            count += 1
+    require(count < MAX_FILES and total + incoming <= MAX_TOTAL)
+
+
+def _verify_package(store, object_dir, files, packet):
+    for logical, row in files.items():
+        if not logical.endswith('.json'):
+            continue
+        raw = store._read(object_dir / row['sha256'], row['bytes'])
+        doc = json.loads(raw)
+        require(type(doc) is dict)
+        if logical == 'assembly-package.json':
+            require(doc.get('schemaVersion') == 'ngs.unity-assembly-package.v2' and
+                    doc.get('assemblyId') == packet['assemblyId'] and doc.get('revision') == packet['revision'])
+
+
+def runtime_call(store, operation, packet):
+    fields = {'sha256', 'bytes', 'base64'} if operation == 'object' else {'manifest'}
+    require(type(packet) is dict and set(packet) == PIN_FIELDS | fields and pin_valid(packet))
+    if operation == 'object':
+        size, digest = packet['bytes'], packet['sha256']
+        require(matches(digest, HEX) and type(size) is int and 0 < size <= MAX_OBJECT and
+                type(packet['base64']) is str and len(packet['base64']) == 4 * ((size + 2) // 3))
+        try:
+            raw = base64.b64decode(packet['base64'], validate=True)
+        except (ValueError, binascii.Error) as exc:
+            raise ValueError('ASSEMBLY_RUNTIME_INVALID') from exc
+        require(len(raw) == size and hashlib.sha256(raw).hexdigest() == digest)
+    else:
+        require(operation == 'seal')
+        files, objects = manifest_objects(packet['manifest'])
+        seal = wire(packet) + b'\n'
+        require(len(seal) <= MAX_MANIFEST)
+
+    with store.lock():
+        revision = _location(store, packet)
+        live, stage = revision / 'runtime', revision / '.runtime-stage'
+        _regular_dir(live)
+        _regular_dir(stage)
+        if live.exists():
+            stored = read(store, live / 'manifest.json', MAX_MANIFEST)
+            require(all(stored.get(k) == packet[k] for k in PIN_FIELDS))
+            if operation == 'seal':
+                if stored != packet:
+                    raise Conflict('ASSEMBLY_RUNTIME_ALREADY_SEALED')
+                return {'sealed': True, **{k:packet[k] for k in PIN_FIELDS}, 'files': len(files)}
+            _, live_objects = manifest_objects(stored['manifest'])
+            if live_objects.get(digest) != size:
+                raise Conflict('ASSEMBLY_RUNTIME_ALREADY_SEALED')
+            _regular_dir(live / 'objects')
+            _verify_object(store, live / 'objects' / digest, digest, size)
+            return {'sha256': digest, 'bytes': size}
+        object_dir = stage / 'objects'
+        _regular_dir(object_dir)
+        if operation == 'object':
+            path = object_dir / digest
+            if path.exists() or path.is_symlink():
+                _verify_object(store, path, digest, size)
+            else:
+                _staging_budget(object_dir, size)
+                store.write(path, raw)
+            return {'sha256': digest, 'bytes': size}
+        # Verify all requested objects, and never publish abandoned staging objects.
+        for digest, size in objects.items():
+            _verify_object(store, object_dir / digest, digest, size)
+        _verify_package(store, object_dir, files, packet)
+        for entry in os.scandir(object_dir):
+            if entry.name not in objects:
+                require(matches(entry.name, HEX) and entry.is_file(follow_symlinks=False))
+                os.unlink(entry.path)
+        _sync_directory(object_dir)
+        staged_manifest = stage / 'manifest.json'
+        require(not staged_manifest.is_symlink())
+        store.write(staged_manifest, seal)
+        # Every public reader and replication walk sees only the complete directory.
+        # A failed rename never exposes any runtime files in the public namespace.
+        os.rename(stage, live)
+        _sync_directory(revision)
+        return {'sealed': True, **{k:packet[k] for k in PIN_FIELDS}, 'files': len(files)}

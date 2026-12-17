@@ -302,9 +302,37 @@ export function validSceneCinematicBindings(bindings,states){
  }
  return true;
 }
+// Playback semantics belong to the Unity compiler. Transport only admits bounded,
+ // path-free JSON in these three authored collections.
+export const scenePlaybackSchema='ngs.scene-playback.v1';
+const playbackBudgets={actions:384,propRecipes:160,audioCues:160};
+const playbackForbiddenKey=/^(?:__proto__|constructor|prototype|localFile|fileName|filename|(.*)(?:path|url|uri))$/iu;
+const playbackKey=/^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/u;
+const playbackString=v=>v.length<=2048&&v.isWellFormed()&&
+ !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f/\\]/u.test(v)&&
+ !/^(?:[a-z]:|(?:file|https?|ftps?|sftp|smb|data|blob|ipfs):|~(?:[.\s]|$))/iu.test(v.trim())&&
+ !/(?:%(?:2f|5c)|\.(?:json|xml|asset|unity|bundle|png|jpe?g|svg|webp|gif|ogg|mp3|mp4|wav|m4a|mov|webm|zip|txt|csv|md|sh|ps1|bat|exe|dll|so|dylib)\s*$)/iu.test(v);
+const playbackPlain=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&
+ (Object.getPrototypeOf(v)===Object.prototype||Object.getPrototypeOf(v)===null);
+export function validScenePlayback(v){
+ if(!mapFields(v,['schemaVersion',...Object.keys(playbackBudgets)])||v.schemaVersion!==scenePlaybackSchema)return false;
+ let nodes=0;
+ function value(x,depth){
+  if(depth>14||++nodes>24000)return false;
+  if(x===null||typeof x==='boolean')return true;
+  if(typeof x==='number')return Number.isFinite(x)&&Math.abs(x)<=Number.MAX_SAFE_INTEGER;
+  if(typeof x==='string')return playbackString(x);
+  if(Array.isArray(x))return x.length<=384&&Array.from(x).every(y=>value(y,depth+1));
+  if(!playbackPlain(x))return false;
+  const entries=Object.entries(x);
+  return entries.length<=384&&entries.every(([k,y])=>playbackKey.test(k)&&!playbackForbiddenKey.test(k)&&value(y,depth+1));
+ }
+ return Object.entries(playbackBudgets).every(([k,n])=>Array.isArray(v[k])&&v[k].length<=n&&
+  Array.from(v[k]).every(row=>playbackPlain(row)&&value(row,2)));
+}
 export function flattenSceneAssemblyGraph(v){
  const logical=Object.hasOwn(v??{},'maps');
- if(!mapFields(v,['title','initialMainStateId','mainStates','mainTransitions','references',...(logical?['maps']:[]),...(Object.hasOwn(v??{},'dialogueBindings')?['dialogueBindings']:[]),...(Object.hasOwn(v??{},'storyId')?['storyId']:[]),...(Object.hasOwn(v??{},'actorBindings')?['actorBindings']:[]),...(Object.hasOwn(v??{},'mapBindings')?['mapBindings']:[]),...(Object.hasOwn(v??{},'mapArrivals')?['mapArrivals']:[]),...(Object.hasOwn(v??{},'mapWarps')?['mapWarps']:[]),...(Object.hasOwn(v??{},'mapObjects')?['mapObjects']:[]),...(Object.hasOwn(v??{},'cinematicBindings')?['cinematicBindings']:[]),...(Object.hasOwn(v??{},'playerActorId')?['playerActorId']:[])])||
+ if(!mapFields(v,['title','initialMainStateId','mainStates','mainTransitions','references',...(logical?['maps']:[]),...(Object.hasOwn(v??{},'playback')?['playback']:[]),...(Object.hasOwn(v??{},'dialogueBindings')?['dialogueBindings']:[]),...(Object.hasOwn(v??{},'storyId')?['storyId']:[]),...(Object.hasOwn(v??{},'actorBindings')?['actorBindings']:[]),...(Object.hasOwn(v??{},'mapBindings')?['mapBindings']:[]),...(Object.hasOwn(v??{},'mapArrivals')?['mapArrivals']:[]),...(Object.hasOwn(v??{},'mapWarps')?['mapWarps']:[]),...(Object.hasOwn(v??{},'mapObjects')?['mapObjects']:[]),...(Object.hasOwn(v??{},'cinematicBindings')?['cinematicBindings']:[]),...(Object.hasOwn(v??{},'playerActorId')?['playerActorId']:[])])||
     !Array.isArray(v.mainStates)||v.mainStates.length>80||
     !Array.isArray(v.mainTransitions)||v.mainTransitions.length>240)return null;
  const states=[],transitions=v.mainTransitions.slice(),mainIds=new Set(v.mainStates.map(s=>s?.id));
@@ -323,6 +351,7 @@ export function flattenSceneAssemblyGraph(v){
   for(const s of subStates)states.push({...s,parentId:main.id});
   for(const e of subTransitions)transitions.push(e);
  }
+ if(Object.hasOwn(v,'playback')&&!validScenePlayback(v.playback))return null;
  if(logical&&!validSceneMapDefinitions(v.maps))return null;
  if(Object.hasOwn(v,'mapObjects')&&!validSceneMapObjects(v.mapObjects,transitions,logical))return null;
  if(Object.hasOwn(v,'cinematicBindings')&&!validSceneCinematicBindings(v.cinematicBindings,states))return null;

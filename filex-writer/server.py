@@ -526,6 +526,31 @@ def handler(store, token, *, workflow_delete=False, workflow_preset=False, workf
                     body=self.rfile.read(int(n))
                     if len(body)!=int(n):raise ValueError('ui asset body incomplete')
                     return self.reply(200,action(json.loads(body,object_pairs_hook=distinct)))
+                runtime_root='/v1/workflow/assemblies/runtime/'
+                if url.path.startswith(runtime_root) and hasattr(store,'cinematic_publish'):
+                    from assembly_store import MAX_UPLOAD,MAX_MANIFEST,runtime_call
+                    operation=url.path.removeprefix(runtime_root)
+                    if self.command!='POST' or operation not in ('object','seal'):
+                        return self.reply(404,{'error':'NOT_FOUND'})
+                    n=self.headers.get('Content-Length','')
+                    if (url.query or self.headers.get('Origin') is not None or self.headers.get('Transfer-Encoding') is not None or
+                        self.headers.get_all('Content-Length')!=[n] or self.headers.get('Content-Type')!='application/json' or
+                        not n.isascii() or not n.isdecimal() or len(n)>9 or not 0<int(n)<=(MAX_UPLOAD if operation=='object' else MAX_MANIFEST)):
+                        raise ValueError('assembly runtime transport')
+                    def distinct_runtime(items):
+                        out=dict(items)
+                        if len(out)!=len(items):raise ValueError('duplicate assembly runtime key')
+                        return out
+                    self.connection.settimeout(20)
+                    raw=self.rfile.read(int(n))
+                    if len(raw)!=int(n):raise ValueError('assembly runtime transport')
+                    try:
+                        return self.reply(200,runtime_call(store,operation,json.loads(raw,object_pairs_hook=distinct_runtime)))
+                    except Conflict as exc:
+                        if str(exc) in ('ASSEMBLY_RUNTIME_ALREADY_SEALED','ASSEMBLY_RUNTIME_HEAD_CHANGED','ASSEMBLY_RUNTIME_FORMAL_PLAYBACK_REQUIRED'):
+                            return self.reply(409,{'error':str(exc)})
+                        raise
+
                 if hasattr(store,'cinematic_publish'):
                     from media_store import CINEMATIC_ROUTE,CINEMATIC_BODY,BACKGROUND_BODY,SEQUENCE_ROUTE,PLAYBACK_ROUTE,SOURCE_ROUTE,BACKGROUND_ROUTE,ARCHIVE_ROUTE
                     routes={CINEMATIC_ROUTE:store.cinematic_publish,

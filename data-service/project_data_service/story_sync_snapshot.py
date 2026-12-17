@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import os
+import re
 import secrets
 import threading
 import time
@@ -28,8 +29,16 @@ def document_path(category, parts, directory=False):
         rest=parts[1:]
         if not directory and tuple(rest)==('metadata.json',):return True
         if directory and (not rest or rest==('data',) or list(rest)==['data']):return True
-        return bool(len(rest) in (2,3) and rest[0]=='data' and rest[1].isascii() and rest[1].isdigit() and
-                    (directory and len(rest)==2 or not directory and len(rest)==3 and rest[2] in ('scene-states.json','references.json','dialogue-bindings.json','actor-bindings.json','map-bindings.json','map-objects.json','cinematic-bindings.json')))
+        if len(rest)<2 or rest[0]!='data' or not re.fullmatch(r'[1-9][0-9]{0,15}',rest[1]) or int(rest[1])>=2**53:
+            return False
+        if len(rest)<=3:
+            return (directory and (len(rest)==2 or rest[2]=='runtime') or not directory and len(rest)==3 and
+                    rest[2] in ('scene-states.json','references.json','dialogue-bindings.json','actor-bindings.json','map-bindings.json','map-objects.json','cinematic-bindings.json','playback.json'))
+        if rest[2]!='runtime':
+            return False
+        if len(rest)==4:
+            return rest[3]==('objects' if directory else 'manifest.json')
+        return len(rest)==5 and not directory and rest[3]=='objects' and re.fullmatch(r'[a-f0-9]{64}',rest[4]) is not None
     if category in ASSET_CATEGORIES:
         if category=='cinematics' and parts[0] not in ('map-start','character-designs','assembly-props','background-archive','meta','scene-index','sources','results','sequences','stories'):
             return False

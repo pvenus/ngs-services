@@ -367,6 +367,64 @@ for(const validate of [rs,planner,workerValidate])
                          {k:modern[k] for k in ('maps','mapBindings','mapArrivals','mapWarps')})
         self.assertEqual(scene_graph_call(store,'revision',{'id':identity,'revision':2})['content'],content)
 
+        # Formal playback metadata is immutable authored data, published and synced separately.
+        formal=deepcopy(modern)
+        # Realistic authored recipe media proof reaches the maximum leaf depth 14.
+        clip={'id':'audio.import.'+'7'*64,'sha256':'e'*64}
+        recipe={'propId':prop_instance,'type':'ritual','params':{'states':[
+            {'id':'buried','transitions':[{'id':'dig','steps':[{'type':'effect','variants':[
+                {'id':'ground-reveal','media':{'effect':clip}}]}]}]}]}}
+        overdeep=0
+        for _ in range(12):overdeep=[overdeep]
+        playback={'schemaVersion':'ngs.scene-playback.v1',
+                  'actions':[{'stateId':one,'type':'walk','params':{'durationMs':2000,'speed':0.5}}],
+                  'propRecipes':[recipe],
+                  'audioCues':[{'id':'audio.import.'+'7'*64,'sha256':'e'*64,'loop':True}]}
+        formal['playback']=playback
+        def attack(apply):
+            graph=deepcopy(formal);apply(graph['playback']);return graph
+        rejected=[
+            attack(lambda f:f.update(schemaVersion='ngs.scene-playback.v2')),
+            attack(lambda f:f.update(unknown=[])),
+            attack(lambda f:f['actions'].append('walk')),
+            attack(lambda f:f['actions'][0].update(sample='/tmp/dialogue.wav')),
+            attack(lambda f:f['actions'][0].update(sample='C:'+chr(92)+'Temp')),
+            attack(lambda f:f['audioCues'][0].update(sample='loop.wav')),
+            attack(lambda f:f['audioCues'][0].update(sample='relative/subfolder')),
+            attack(lambda f:f['audioCues'][0].update(sample='file:background')),
+            attack(lambda f:f['audioCues'][0].update(sample='data:audio')),
+            attack(lambda f:f['audioCues'][0].update(sample='dir%2Ftrack')),
+            attack(lambda f:f['audioCues'][0].update(url='signed-id')),
+            attack(lambda f:f['actions'][0].update(**{'constructor':{}})),
+            attack(lambda f:f['actions'][0].update(**{'__proto__':{}})),
+            attack(lambda f:f['actions'][0].update(text='x'*2049)),
+            attack(lambda f:f['actions'][0].update(speed=2**54)),
+            attack(lambda f:f['actions'][0].update(nested=overdeep)),
+            attack(lambda f:f.update(actions=[{}]*385)),
+        ]
+        formal_cases=[(True,modern),(True,formal),*((False,graph) for graph in rejected)]
+        for validator in (filex_valid,pds_valid):
+            for accepted,graph in formal_cases:self.assertEqual(validator(graph),accepted)
+        subprocess.check_call(['node','--input-type=module','-e',js_checks,json.dumps(formal_cases),
+                               str(worker.with_name('file-update-envelope.mjs'))],cwd=repo)
+        oid_formal='request.official.'+'5'*64
+        formal_update={**update,'expected':{'revision':4,'officialRequestId':oid_map},'content':formal}
+        _,formal_ticket=stage_payload(oid_formal,formal_update)
+        self.assertEqual(run(oid_formal,formal_ticket)['state'],'completed')
+        formal_saved=scene_graph_call(store,'revision',{'id':identity,'revision':5})
+        self.assertEqual(formal_saved['content'],formal)
+        playback_file=folder/'data'/'5'/'playback.json'
+        self.assertEqual(json.loads(playback_file.read_bytes()),playback)
+        head=json.loads((folder/'metadata.json').read_bytes())
+        self.assertEqual(head['files']['playback.json'],hashlib.sha256(playback_file.read_bytes()).hexdigest())
+        self.assertNotIn('playback',json.loads((folder/'data'/'5'/'scene-states.json').read_bytes()))
+        self.assertNotIn('playback',scene_graph_call(store,'revision',{'id':identity,'revision':4})['content'])
+        shutil.rmtree(domain/identity)
+        shutil.copytree(folder,domain/identity)
+        result=scan(ProjectFolders(mirror_source,validate_mount=False),'binari','assemblies')
+        paths={row[0] for row in result.folders[identity].rows}
+        self.assertIn('assemblies/'+identity+'/data/5/playback.json',paths)
+
         # Megabyte test through the real planner -> worker -> PDS -> Filex route.
         # Many valid elements, not padding or a relaxed field validator.
         big=deepcopy(content)

@@ -887,10 +887,42 @@ def scene_cinematic_bindings_valid(bindings, ids):
     return True
 
 
+def scene_playback_valid(v):
+    """Bound plain JSON at this boundary; the Unity compiler owns semantics."""
+    import math,re
+    budgets={'actions':384,'propRecipes':160,'audioCues':160}
+    if not keys(v,('schemaVersion',*budgets)) or v['schemaVersion']!='ngs.scene-playback.v1':
+        return False
+    nodes=0
+    unsafe_key=re.compile(r'(?:__proto__|constructor|prototype|localFile|fileName|filename|.*(?:path|url|uri))',re.I|re.ASCII)
+    key_shape=re.compile(r'[A-Za-z_][A-Za-z0-9_.-]{0,63}')
+    controls=re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f/\\\ud800-\udfff]')
+    scheme=re.compile(r'^(?:[a-z]:|(?:file|https?|ftps?|sftp|smb|data|blob|ipfs):|~(?:[.\s]|$))',re.I|re.ASCII)
+    resource=re.compile(r'(?:%(?:2f|5c)|\.(?:json|xml|asset|unity|bundle|png|jpe?g|svg|webp|gif|ogg|mp3|mp4|wav|m4a|mov|webm|zip|txt|csv|md|sh|ps1|bat|exe|dll|so|dylib)\s*$)',re.I)
+    def value(x,depth):
+        nonlocal nodes
+        nodes+=1
+        if depth>14 or nodes>24000:return False
+        if x is None or type(x) is bool:return True
+        if type(x) is int:return abs(x)<=9007199254740991
+        if type(x) is float:return math.isfinite(x) and abs(x)<=9007199254740991
+        if type(x) is str:
+            return (len(x.encode('utf-16-le',errors='surrogatepass'))//2<=2048 and
+                    not controls.search(x) and not scheme.search(x.strip()) and not resource.search(x))
+        if type(x) is list:return len(x)<=384 and all(value(y,depth+1) for y in x)
+        if type(x) is dict:
+            return len(x)<=384 and all(type(k) is str and key_shape.fullmatch(k) and not unsafe_key.fullmatch(k) and
+                                        value(y,depth+1) for k,y in x.items())
+        return False
+    return all(type(v[k]) is list and len(v[k])<=limit and
+               all(type(row) is dict and value(row,2) for row in v[k]) for k,limit in budgets.items())
+
+
 def scene_graph_valid(v):
     fields=('title','initialMainStateId','mainStates','mainTransitions','references','dialogueBindings','storyId','actorBindings','mapBindings')
-    if not (type(v) is dict and keys(v,fields+tuple(k for k in ('maps','mapArrivals','mapWarps','mapObjects','cinematicBindings','playerActorId') if k in v)) and
+    if not (type(v) is dict and keys(v,fields+tuple(k for k in ('maps','mapArrivals','mapWarps','mapObjects','cinematicBindings','playerActorId','playback') if k in v)) and
             scene_actor_bindings_valid(v['actorBindings']) and
+            ('playback' not in v or scene_playback_valid(v['playback'])) and
             ('playerActorId' not in v or match(v['playerActorId'],r'request[.]official[.][a-f0-9]{64}')) and
             match(v['storyId'],r'request\.official\.[a-f0-9]{64}') and
             type(v['mainStates']) is list and len(v['mainStates'])<=80 and
