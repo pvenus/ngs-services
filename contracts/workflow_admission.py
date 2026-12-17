@@ -28,6 +28,14 @@ def validate_aggregate(request,request_type):
   def match(pattern,value):return type(value)is str and re.fullmatch(pattern,value) is not None
   kind=request.get('kind');intent=request.get('intent')
   core={'schemaVersion','projectId','kind','intent'}
+  if kind=='variant' and 'propReference' in request:
+   prop=request['propReference']
+   if (type(prop)is not dict or set(prop)!={'propId','revision','sha256','imageSha256'} or
+       not match(r'[a-z0-9]+(?:[-._][a-z0-9]+)*',prop['propId']) or not 2<=len(prop['propId'])<=80 or
+       type(prop['revision'])is not int or not 1<=prop['revision']<=2**53-2 or
+       not all(match(r'[a-f0-9]{64}',prop[k]) for k in ('sha256','imageSha256'))):
+    raise ValueError('NGS_NPC_DESIGN_INVALID')
+   core.add('propReference')
   if (schema!='ngs.npc-design-generate' or request.get('projectId')!='binari' or kind not in ('original','variant','portrait','representative') or
       set(request)!=(core if kind=='original' else core|{'npcId','source'}) or
       type(intent)is not str or not 1<=len(intent)<=2000 or intent.strip()!=intent or

@@ -47,3 +47,29 @@ test('representative selection binds only the named candidate and resolves to th
  assert.equal(designResultRef('request.official.'+'1'.repeat(64),payload),'binari/npcs/'+npcId+'/assets/portraits/representative/portrait.png');
  assert.throws(()=>validateNPCDesign({...payload,source:{...source,id:'portrait/representative/portrait'}},'binari'));
 });
+
+test('only a variant can carry an optional exact prop image pin, unchanged through intake and planning',()=>{
+ const propReference={propId:'prologue-oni-market-swaddle-soft-04-wrap-01',revision:2,sha256:'1'.repeat(64),imageSha256:'0'.repeat(64)};
+ const payload={...base,kind:'variant',npcId:'npc.yeonju',intent:'연주가 천을 안는다',
+  source:{id:'cutout-'+'a'.repeat(64),sha256:'b'.repeat(64)},propReference};
+ for(const [intake,sourceId] of [[validateOfficialSubmit,'local'],[validateVerifiedSpaceSubmit,'space']]){
+  const cmd=(p)=>({sourceId,requestType:designType,idempotencyKey:'npc-prop-test',payload:p});
+  assert.doesNotThrow(()=>intake(cmd(payload)));
+  for(const reference of [null,{...propReference,propId:'../props'},{...propReference,revision:0},
+     {...propReference,revision:Number.MAX_SAFE_INTEGER},{...propReference,imageSha256:'a'},
+     {...propReference,prompt:'always hold this'}]){
+   const invalid={...payload,propReference:reference};
+   assert.throws(()=>intake(cmd(invalid)));
+   assert.throws(()=>buildPlan(request(invalid)));
+  }
+  assert.throws(()=>intake(cmd({...payload,kind:'portrait'})));
+  assert.throws(()=>intake(cmd({...base,propReference})));
+ }
+ const plan=buildPlan(request(payload));
+ assert.equal(plan.payload,canonical(payload));
+ assert.equal(plan.tasks.length,2);
+ for(const task of plan.tasks){
+  assert.deepEqual(task.input.propReference,propReference);
+  assert.equal(task.input.intent,payload.intent);
+ }
+});

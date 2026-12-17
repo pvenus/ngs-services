@@ -10,24 +10,34 @@ const variantId='(?:cutout|variant)-[a-f0-9]{64}';
 const portraitId='(?:named-portrait/[a-z0-9][a-z0-9_-]{0,47}|portrait/(?:representative|idle|combat)/portrait)';
 const sourceId=k=>k==='representative'?'^named-portrait/design-[a-f0-9]{40}$':'^(?:'+variantId+(k==='portrait'?'|'+portraitId:'')+')$';
 const hash='^[a-f0-9]{64}$';
+const propId='^[a-z0-9]+(?:[-._][a-z0-9]+)*$';
+const propPinKeys=['propId','revision','sha256','imageSha256'];
+const validPropPin=v=>exact(v,propPinKeys)&&string(v.propId,propId)&&v.propId.length>=2&&v.propId.length<=80&&
+ Number.isSafeInteger(v.revision)&&v.revision>=1&&v.revision<Number.MAX_SAFE_INTEGER&&string(v.sha256,hash)&&string(v.imageSha256,hash);
 const string=(value,pattern)=>typeof value==='string'&&value.trim()===value&&new RegExp(pattern,'u').test(value);
 const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
 export function validateNPCDesign(p,project){
  const core=['schemaVersion','projectId','kind','intent'];
  const t=p?.intent;
  if(!p||!kind.includes(p.kind)||p.projectId!=='binari'||project!=='binari'||p.schemaVersion!==designSchema||
-    !exact(p,p.kind==='original'?core:[...core,'npcId','source'])||
+    !exact(p,p.kind==='original'?core:[...core,'npcId','source',...(p.kind==='variant'&&Object.hasOwn(p,'propReference')?['propReference']:[])])||
+    Object.hasOwn(p,'propReference')&&!validPropPin(p.propReference)||
     typeof t!=='string'||!t.isWellFormed()||t.trim()!==t||t.length<1||[...t].length>2000||Buffer.byteLength(t)>6000||
     /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u.test(t)||
     p.kind!=='original'&&(!string(p.npcId,npc)||!exact(p.source,['id','sha256'])||!string(p.source.id,sourceId(p.kind))||!string(p.source.sha256,hash)))throw Error('NGS_NPC_DESIGN_INVALID');
- return JSON.stringify(Object.fromEntries(Object.keys(p).sort().map(k=>[k,k==='source'?{id:p.source.id,sha256:p.source.sha256}:p[k]])));
+ return JSON.stringify(Object.fromEntries(Object.keys(p).sort().map(k=>[k,k==='source'?{id:p.source.id,sha256:p.source.sha256}:k==='propReference'?Object.fromEntries([...propPinKeys].sort().map(key=>[key,p[k][key]])):p[k]])));
 }
 const props={schemaVersion:{const:designSchema},projectId:{const:'binari'},intent:{type:'string',minLength:1,maxLength:2000}};
 const downstream=k=>({npcId:{type:'string',pattern:npc},source:{type:'object',required:['id','sha256'],additionalProperties:false,
  properties:{id:{type:'string',pattern:sourceId(k)},sha256:{type:'string',pattern:hash}}}});
 export const designPayloadSchema={oneOf:kind.map(k=>{
  const properties={...props,kind:{const:k},...(k==='original'?{}:downstream(k))};
- return {type:'object',required:Object.keys(properties),additionalProperties:false,properties};
+ const required=Object.keys(properties);
+ if(k==='variant')properties.propReference={type:'object',required:propPinKeys,additionalProperties:false,properties:{
+  propId:{type:'string',pattern:propId,minLength:2,maxLength:80},
+  revision:{type:'integer',minimum:1,maximum:Number.MAX_SAFE_INTEGER-1},
+  sha256:{type:'string',pattern:hash},imageSha256:{type:'string',pattern:hash}}};
+ return {type:'object',required,additionalProperties:false,properties};
 })};
 export const designOwner=(oid,input)=>input.npcId??'npc.design-'+oid.split('.').at(-1);
 export const designResultRef=(oid,p)=>'binari/npcs/'+designOwner(oid,p)+(p.kind==='portrait'?

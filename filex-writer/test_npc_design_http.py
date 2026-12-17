@@ -123,3 +123,52 @@ store.close();"""
         self.assertEqual(pds('/result',{'officialRequestId':oid}),saved)
         self.assertEqual(store.safe(saved['resultRef'].removeprefix('binari/npcs/')).read_bytes(),__import__('base64').b64decode(png['base64']))
         self.assertFalse(store.safe('.npc-design-raw/'+oid.split('.')[-1]).exists())
+
+        # Use the same real request service, planner, PDS and scoped Filex path
+        # for an NPC variant with an independently pinned published prop PNG.
+        from base64 import b64decode
+        from test_prop_package_http import make
+        from prop_package_contract import manifest,wire,sha
+        prop_id='swaddle-soft-variant'
+        prop=make('b',prop_id=prop_id)
+        m=prop['manifest'];detail=m['media']['detail']
+        m['media']={'detail':detail}
+        m['sourceProp']={'propId':'swaddle-soft','revision':1,'sha256':'a'*64}
+        release=manifest(m);head_sha=sha(release);folder=self.data/'props'/prop_id
+        (folder/'releases'/'1').mkdir(parents=True)
+        (folder/'releases'/'1'/'manifest.json').write_bytes(release)
+        (folder/'metadata.json').write_bytes(wire({'schemaVersion':'ngs.prop-pointer.v1','projectId':'binari',
+            'propId':prop_id,'title':m['title'],'revision':1,'sha256':head_sha,'sourceProp':m['sourceProp']}))
+        (folder/'assets').mkdir()
+        prop_image=prop['media'][detail['assetId']]
+        asset=folder/'assets'/detail['assetId']
+        raw=b64decode(prop_image);asset.write_bytes(raw)
+        ref={'propId':prop_id,'revision':1,'sha256':head_sha,'imageSha256':detail['sha256']}
+
+        variant_js=portrait_js.replace("kind:'portrait'","kind:'variant'").replace(
+            "intent:'이름: 초상","propReference:JSON.parse(process.argv[6]),intent:'이름: 속싸개를 든 연주").replace("'npc-portrait-direct'","process.argv[7]")
+        def register_variant(pin,tag):
+            args=['node','--input-type=module','-e',variant_js,str(db),str(self.root/('variant-'+tag)),
+                  npc,'cutout-'+claim['officialRequestId'].split('.')[-1],cutout['sha256'],json.dumps(pin),'npc-prop-'+tag]
+            run=subprocess.run(args,cwd=Path(__file__).resolve().parents[1],capture_output=True)
+            self.assertEqual(run.returncode,0,run.stderr.decode())
+            return json.loads(run.stdout)
+
+        v=register_variant(ref,'ok')
+        self.assertEqual(pds('/read',{'claim':v}),{'kind':'variant','intent':'이름: 속싸개를 든 연주\n전신',
+            'npcId':npc,'source':{'id':'cutout-'+claim['officialRequestId'].split('.')[-1],**cutout},
+            'propReference':{**ref,'base64':prop_image}})
+        stale=register_variant({**ref,'sha256':'9'*64},'changed-manifest')
+        with self.assertRaises(HTTPError):pds('/read',{'claim':stale})
+        mismatch=register_variant({**ref,'imageSha256':'9'*64},'changed-image')
+        with self.assertRaises(HTTPError):pds('/read',{'claim':mismatch})
+        asset.write_bytes(raw+b'corrupt')
+        with self.assertRaises(HTTPError):pds('/read',{'claim':v})
+        asset.write_bytes(raw)
+        del m['sourceProp']
+        original=manifest(m);original_sha=sha(original)
+        (folder/'releases'/'1'/'manifest.json').write_bytes(original)
+        (folder/'metadata.json').write_bytes(wire({'schemaVersion':'ngs.prop-pointer.v1','projectId':'binari',
+            'propId':prop_id,'title':m['title'],'revision':1,'sha256':original_sha}))
+        base_ref=register_variant({**ref,'sha256':original_sha},'not-variant')
+        with self.assertRaises(HTTPError):pds('/read',{'claim':base_ref})

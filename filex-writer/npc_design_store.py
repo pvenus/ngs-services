@@ -11,6 +11,8 @@ from npc_store import encoded,digest
 from npc_document import decode
 from ownership_plan import plan
 from media_validation import _png,png
+from prop_package_contract import prop_id,MAX_REVISION
+from prop_package_store import PropPackageStore
 from server import Conflict
 
 BASE='/v1/workflow/npc-design'
@@ -32,8 +34,16 @@ def valid_source(source,kind):
     return (kind in ('variant','portrait') and pin(source) and source['id']!='original' or
             kind=='portrait' and exact(source,('id','sha256')) and match(source['sha256'],SHA) and match(source['id'],PORTRAIT))
 
+PROP_PIN=('propId','revision','sha256','imageSha256')
+
 def validate(b):
-    check(exact(b,('officialRequestId','taskId','kind','npcId','source','name')) and match(b['officialRequestId'],OFFICIAL) and
+    fields=('officialRequestId','taskId','kind','npcId','source','name')
+    if type(b)is dict and b.get('kind')=='variant' and 'propReference' in b:
+        fields+=('propReference',)
+        ref=b['propReference']
+        check(exact(ref,PROP_PIN) and prop_id(ref['propId']) and type(ref['revision']) is int and
+              1<=ref['revision']<=MAX_REVISION and all(match(ref[k],SHA) for k in ('sha256','imageSha256')))
+    check(exact(b,fields) and match(b['officialRequestId'],OFFICIAL) and
           match(b['taskId'],r'workflow\.task\.[a-f0-9]{64}') and b['taskId']=='workflow.task.'+digest([b['officialRequestId'],'npc_design_generate']) and
           match(b['npcId'],NPC) and name(b['name']) and (b['kind']=='original' and b['npcId']==owner_for(b['officialRequestId']) and b['source'] is None
               or valid_source(b['source'],b['kind'])))
@@ -189,6 +199,23 @@ def read_source(store,b,docs,state):
     if sha256(raw).hexdigest()!=source['sha256']:raise Conflict('NPC_DESIGN_SOURCE_CHANGED')
     return raw,manifest,virtual
 
+def read_prop_reference(store,ref):
+    # Resolve only a published, exact prop variant, never a path from the caller.
+    # Read only during rendering; a later prop deletion cannot break committed NPCs.
+    root=store.root.parent/'props'
+    if not root.exists():raise FileNotFoundError('NPC_DESIGN_PROP_REFERENCE_MISSING')
+    props=PropPackageStore(root)
+    pin={k:ref[k] for k in ('propId','revision','sha256')}
+    with props._item_lock(pin['propId']):
+        manifest=props.release_locked(pin,props.head_locked(pin['propId']))
+        detail=manifest['media']['detail']
+        if ('sourceProp' not in manifest or detail['mediaType']!='image/png' or
+            detail['sha256']!=ref['imageSha256'] or detail['bytes']>MAX):
+            raise Conflict('NPC_DESIGN_PROP_REFERENCE_CHANGED')
+        raw=props.asset_locked(pin['propId'],manifest,detail['assetId'])
+        png(raw)
+    return {**ref,'base64':b64encode(raw).decode('ascii')}
+
 def call(store,op,p):
     pub=op=='publish';fence=op=='reconcile'
     check(op in ('publish','read','result','reconcile') and exact(p,{'binding'}|({'artifact','claimStamp'} if pub else {'claimStamp'} if fence else set())|({'profile'} if pub and p.get('binding',{}).get('kind')=='original' else set())))
@@ -247,7 +274,9 @@ def call(store,op,p):
             if state is None:raise FileNotFoundError('NPC_DESIGN_OWNER_UNAVAILABLE')
             source,package,virtual=read_source(store,b,docs,state)
         if op=='read':
-            return {'source':None if source is None else {**b['source'],'base64':b64encode(source).decode('ascii')}}
+            result={'source':None if source is None else {**b['source'],'base64':b64encode(source).decode('ascii')}}
+            if 'propReference' in b:result['propReference']=read_prop_reference(store,b['propReference'])
+            return result
         writes={};representative={};meta=docs.get(meta_key);row={'id':'original','name':b['name'],'sha256':hashes['image']}
         if b['kind']=='original':
             profile=p['profile']

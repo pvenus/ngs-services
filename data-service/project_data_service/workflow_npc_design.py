@@ -19,6 +19,7 @@ ALPHA_CAP='workflow.npc-design-remove-background'
 BASE='/v1/npcs/ownership/workflow-design'
 RPC='/v1/workflow/npc-design'
 CAP='workflow.npc-design-write'
+PROP_PIN=('propId','revision','sha256','imageSha256')
 MAX=8*1024*1024
 BODY=4*((MAX+2)//3)+128*1024
 OWNER=r'(?:npc|character)\.[A-Za-z0-9][A-Za-z0-9._-]{0,120}'
@@ -31,6 +32,12 @@ def design_input(p):
     core=('kind','intent')
     need(type(p)is dict and p.get('kind') in ('original','variant','portrait','representative'))
     fields=core if p['kind']=='original' else (*core,'npcId','source')
+    if p['kind']=='variant' and 'propReference' in p:
+        fields+=('propReference',)
+        ref=p['propReference']
+        need(keys(ref,PROP_PIN) and match(ref['propId'],r'[a-z0-9]+(?:[-._][a-z0-9]+)*') and
+             2<=len(ref['propId'])<=80 and type(ref['revision']) is int and 1<=ref['revision']<=2**53-2 and
+             all(match(ref[k],HASH) for k in ('sha256','imageSha256')))
     need(keys(p,('schemaVersion','projectId',*fields)) and p['schemaVersion']==SCHEMA and p['projectId']=='binari' and
          valid_text(p['intent'],2000) and len(p['intent'].encode())<=6000)
     if p['kind']!='original':
@@ -49,7 +56,8 @@ def binding(oid,task_id,inp):
     m=re.fullmatch(r'(?:이름|표시 이름|제목|name|title)\s*[:：]\s*(.*)',first,re.I)
     candidate=m[1].strip()[:100].rstrip() if m else None
     title=candidate if valid_text(candidate,100,True) else NEW_TITLE[inp['kind']] or nid
-    return {'kind':inp['kind'],'npcId':nid,'source':inp.get('source'),'name':title,'officialRequestId':oid,'taskId':task_id}
+    return {'kind':inp['kind'],'npcId':nid,'source':inp.get('source'),'name':title,'officialRequestId':oid,'taskId':task_id,
+            **({'propReference':inp['propReference']} if 'propReference' in inp else {})}
 
 def profile(b):
     row=dict.fromkeys(NPC_TEXT_FIELDS,'')
@@ -114,8 +122,13 @@ class WorkflowNPCDesign(WorkflowCinematic):
             if op=='read':
                 with self.writer_factory() as tx:out=tx.call('POST',RPC+'/read',packet,missing=True)
                 if out is None:raise FileNotFoundError('NPC_DESIGN_REFERENCE_MISSING')
-                need(keys(out,('source',)) and (out['source'] is None if b['source'] is None else
+                ref=b.get('propReference')
+                need(keys(out,('source','propReference') if ref is not None else ('source',)) and (out['source'] is None if b['source'] is None else
                     keys(out['source'],('id','sha256','base64')) and all(out['source'][k]==b['source'][k] for k in ('id','sha256'))))
+                if ref is not None:
+                    image=out['propReference']
+                    need(keys(image,(*PROP_PIN,'base64')) and all(image[k]==ref[k] for k in PROP_PIN) and
+                         type(image['base64']) is str and 0<len(image['base64'])<=4*((MAX+2)//3))
                 return {'kind':b['kind'],'intent':inp['intent'],'npcId':b['npcId'],**out}
             direct=stage=='raw' and b['kind'] in DIRECT_KINDS
             expect=raw_ref(b['officialRequestId']) if stage=='raw' and not direct else result_ref(b)
