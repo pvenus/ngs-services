@@ -131,8 +131,8 @@ s.close();"""
                 p['content']['mapObjects']=map_objects
                 p['content']['cinematicBindings']=cinema
                 parent=p['content']['mainStates'][0]
-                parent.update(entryStateId=one,exitStateId=two,
-                              subStates=[{'id':one,'title':'내부 시작','x':0,'y':0},
+                parent.update(x=-8400,y=16000,entryStateId=one,exitStateId=two,
+                              subStates=[{'id':one,'title':'내부 시작','x':-16000,'y':20000},
                                          {'id':two,'title':'내부 종료','x':230,'y':0,'movementLocked':True,'playerActorId':player,
                                           'onEnterActions':[{'type':'align'},{'type':'walk','durationMs':2000,'direction':'ne'}]}],
                               subTransitions=[{'from':one,'to':two}])
@@ -184,6 +184,10 @@ const result=await runManifestMutationFromPath({dbPath,officialRequestId,taskId,
         self.assertTrue((folder/'data'/'1'/'scene-states.json').is_file())
         nested=json.loads((folder/'data'/'2'/'scene-states.json').read_text())
         self.assertEqual(set(nested),{'mainStates','mainTransitions','initialMainStateId'})
+        saved_scene=nested['mainStates'][0]
+        self.assertEqual((saved_scene['x'],saved_scene['y']),(-8400,16000))
+        child=saved_scene['subStates'][0]
+        self.assertEqual((child['x'],child['y']),(-16000,20000))
         self.assertEqual(nested['mainStates'][0]['exitStateId'],two)
         self.assertEqual(nested['mainStates'][0]['subStates'][1]['id'],two)
         self.assertNotIn('parentId',nested['mainStates'][0]['subStates'][1])

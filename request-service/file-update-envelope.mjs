@@ -73,7 +73,7 @@ export const sceneAssemblyKind='scene-graph', sceneAssemblySchema='ngs.scene-ass
 const stateId=v=>typeof v==='string'&&/^state-[a-f0-9-]{36}$/u.test(v);
 export const sceneAssemblyId=v=>typeof v==='string'&&/^assembly\.scene\.[a-f0-9]{64}$/u.test(v);
 export const sceneAssemblyFromRequest=oid=>officialId(oid)?'assembly.scene.'+oid.slice(-64):null;
-const coordinate=v=>Number.isSafeInteger(v)&&v>=0&&v<=12000;
+const coordinate=v=>Number.isSafeInteger(v)&&Math.abs(v)<=1_000_000;
 const stagingKeys=s=>['movementLocked','onEnterActions','playerActorId'].filter(k=>Object.hasOwn(s??{},k));
 const validSceneStaging=s=>(!Object.hasOwn(s,'playerActorId')||officialId(s.playerActorId))&&
  (!Object.hasOwn(s,'movementLocked')||typeof s.movementLocked==='boolean')&&

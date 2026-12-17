@@ -237,7 +237,7 @@ const sceneGraphPayload=exactObject({
  target:exactObject({root:{const:assemblyUpdateRoot},kind:{const:'scene-graph'},path:{type:'string',pattern:'^(?:new|assembly[.]scene[.][a-f0-9]{64})$'}}),
  expected:exactObject({revision:{type:'integer',minimum:0},officialRequestId:{anyOf:[metadataId,{type:'null'}]}}),
  content:exactObject({title:{type:'string',minLength:1,maxLength:100},initialStateId:{anyOf:[sceneNodeId,{type:'null'}]},
-  states:{type:'array',maxItems:80,items:exactObject({id:sceneNodeId,title:{type:'string',minLength:1,maxLength:80},x:{type:'integer',minimum:0,maximum:12000},y:{type:'integer',minimum:0,maximum:12000}})},
+  states:{type:'array',maxItems:80,items:exactObject({id:sceneNodeId,title:{type:'string',minLength:1,maxLength:80},x:{type:'integer',minimum:-1_000_000,maximum:1_000_000},y:{type:'integer',minimum:-1_000_000,maximum:1_000_000}})},
   transitions:{type:'array',maxItems:240,items:exactObject({from:sceneNodeId,to:sceneNodeId})},
   references:{type:'array',maxItems:240,items:exactObject({stateId:sceneNodeId,kind:{enum:['scene','prop','cinematic','map','warp']},id:{type:'string',pattern:'^[A-Za-z0-9][A-Za-z0-9._:-]{0,239}$'}})},
  }),

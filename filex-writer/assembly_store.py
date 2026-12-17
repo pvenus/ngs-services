@@ -231,7 +231,7 @@ def scene_graph_layout_valid(v):
             type(v['states']) is list and len(v['states'])<=80 and type(v['transitions']) is list and len(v['transitions'])<=240):
         return False
     if not all(type(s) is dict and keys(s,('id','title','x','y')+tuple(k for k in ('parentId','entryStateId','exitStateId') if k in s)+_staging_keys(s)) and _valid_scene_staging(s) and match(s['id'],_SCENE_STATE_ID) and text(s['title'],80) and
-               type(s['x']) is int and type(s['y']) is int and 0<=s['x']<=12000 and 0<=s['y']<=12000 for s in v['states']):
+               type(s['x']) is int and type(s['y']) is int and abs(s['x'])<=1_000_000 and abs(s['y'])<=1_000_000 for s in v['states']):
         return False
     by_id={s['id']:s for s in v['states']}
     ids=set(by_id)
