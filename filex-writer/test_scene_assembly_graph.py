@@ -425,6 +425,66 @@ for(const validate of [rs,planner,workerValidate])
         paths={row[0] for row in result.folders[identity].rows}
         self.assertIn('assemblies/'+identity+'/data/5/playback.json',paths)
 
+        # Independent player-actor frames are valid, even when two use the same
+        # asset or a draft is not in use. Scene states store only stable frame IDs.
+        frames=deepcopy(formal)
+        del frames['playerActorId']
+        del frames['mainStates'][0]['subStates'][1]['playerActorId']
+        first,second,draft=['actor-frame-'+i*32 for i in ('1','2','3')]
+        frames['playerActorFrames']=[
+            {'id':first,'title':'서진 · 현재','actorId':player},
+            {'id':second,'title':'서진 · 기억','actorId':player},
+            {'id':draft,'title':'추가 인물','actorId':None},
+        ]
+        frames['defaultPlayerActorFrameId']=first
+        frames['mainStates'][0]['playerActorFrameId']=first
+        frames['mainStates'][0]['subStates'][1]['playerActorFrameId']=second
+        def frame_case(mutate):
+            graph=deepcopy(frames);mutate(graph);return graph
+        def many_frames(c,n):
+            c['playerActorFrames'].extend({'id':f'actor-frame-{1000+i:032x}','title':'미연결','actorId':None} for i in range(n))
+        def empty_frames(c):
+            c['playerActorFrames']=[]
+            c['defaultPlayerActorFrameId']=None
+            del c['mainStates'][0]['playerActorFrameId']
+            del c['mainStates'][0]['subStates'][1]['playerActorFrameId']
+        frame_cases=[
+            (True,formal),(True,frames),(True,frame_case(empty_frames)),
+            (True,frame_case(lambda c:c.pop('defaultPlayerActorFrameId'))),
+            (True,frame_case(lambda c:many_frames(c,157))),
+            (False,frame_case(lambda c:many_frames(c,158))),
+            (False,frame_case(lambda c:c.update(playerActorId=player))),
+            (False,frame_case(lambda c:c['mainStates'][0].update(playerActorId=player))),
+            (False,frame_case(lambda c:c['mainStates'][0]['subStates'][1].update(playerActorId=player))),
+            (False,frame_case(lambda c:c.update(defaultPlayerActorFrameId='actor-frame-'+'0'*32))),
+            (False,frame_case(lambda c:c['mainStates'][0]['subStates'][1].update(playerActorFrameId=None))),
+            (False,frame_case(lambda c:c['mainStates'][0]['subStates'][1].update(playerActorFrameId='actor-frame-'+'0'*32))),
+            (False,frame_case(lambda c:c.pop('playerActorFrames'))),
+            (False,frame_case(lambda c:c['playerActorFrames'].append(c['playerActorFrames'][0]))),
+            (False,frame_case(lambda c:c['playerActorFrames'][2].update(id=draft+'\n'))),
+            (False,frame_case(lambda c:c['playerActorFrames'][2].update(actorId=player+'\n'))),
+            (False,frame_case(lambda c:c['playerActorFrames'][2].update(title=' 외곽 공백 '))),
+            (False,frame_case(lambda c:c['playerActorFrames'][2].update(title='😀'*51))),
+        ]
+        for validator in (filex_valid,pds_valid):
+            for accepted,graph in frame_cases:self.assertEqual(validator(graph),accepted)
+        subprocess.check_call(['node','--input-type=module','-e',js_checks,json.dumps(frame_cases),
+                               str(worker.with_name('file-update-envelope.mjs'))],cwd=repo)
+        oid_frames='request.official.'+'6'*64
+        frame_update={**update,'expected':{'revision':5,'officialRequestId':oid_formal},'content':frames}
+        _,frame_ticket=stage_payload(oid_frames,frame_update)
+        self.assertEqual(run(oid_frames,frame_ticket)['state'],'completed')
+        self.assertEqual(scene_graph_call(store,'revision',{'id':identity,'revision':6})['content'],frames)
+        self.assertEqual(scene_graph_call(store,'revision',{'id':identity,'revision':5})['content'],formal)
+        location=folder/'data'/'6'
+        self.assertEqual(json.loads((location/'actor-bindings.json').read_bytes()),
+                         {k:frames[k] for k in ('actorBindings','playerActorFrames','defaultPlayerActorFrameId')})
+        self.assertEqual(json.loads((location/'scene-states.json').read_bytes())['mainStates'],frames['mainStates'])
+        unavailable=frame_case(lambda c:c['playerActorFrames'][2].update(actorId='request.official.'+'0'*64))
+        with self.assertRaisesRegex(Conflict,'SCENE_PLAYER_ACTOR_UNAVAILABLE'):
+            scene_graph_call(store,'publish',{'id':identity,'expected':{'revision':6,'officialRequestId':oid_frames},
+                                              'officialRequestId':'request.official.'+'9'*64,'content':unavailable})
+
         # Megabyte test through the real planner -> worker -> PDS -> Filex route.
         # Many valid elements, not padding or a relaxed field validator.
         big=deepcopy(content)

@@ -74,8 +74,10 @@ const stateId=v=>typeof v==='string'&&/^state-[a-f0-9-]{36}$/u.test(v);
 export const sceneAssemblyId=v=>typeof v==='string'&&/^assembly\.scene\.[a-f0-9]{64}$/u.test(v);
 export const sceneAssemblyFromRequest=oid=>officialId(oid)?'assembly.scene.'+oid.slice(-64):null;
 const coordinate=v=>Number.isSafeInteger(v)&&Math.abs(v)<=1_000_000;
-const stagingKeys=s=>['movementLocked','onEnterActions','playerActorId'].filter(k=>Object.hasOwn(s??{},k));
+const playerFrameId=v=>typeof v==='string'&&v.length===44&&/^actor-frame-[a-f0-9]{32}$/u.test(v);
+const stagingKeys=s=>['movementLocked','onEnterActions','playerActorId','playerActorFrameId'].filter(k=>Object.hasOwn(s??{},k));
 const validSceneStaging=s=>(!Object.hasOwn(s,'playerActorId')||officialId(s.playerActorId))&&
+ (!Object.hasOwn(s,'playerActorFrameId')||playerFrameId(s.playerActorFrameId))&&
  (!Object.hasOwn(s,'movementLocked')||typeof s.movementLocked==='boolean')&&
  (!Object.hasOwn(s,'onEnterActions')||Array.isArray(s.onEnterActions)&&s.onEnterActions.length<=12&&s.onEnterActions.every(a=>{
   if(a?.type==='align'||a?.type==='dialogue')return mapFields(a,['type']);
@@ -330,9 +332,24 @@ export function validScenePlayback(v){
  return Object.entries(playbackBudgets).every(([k,n])=>Array.isArray(v[k])&&v[k].length<=n&&
   Array.from(v[k]).every(row=>playbackPlain(row)&&value(row,2)));
 }
+function validScenePlayerFrames(graph,states){
+ const has=(v,k)=>Object.hasOwn(v,k);
+ if(!has(graph,'playerActorFrames'))return !has(graph,'defaultPlayerActorFrameId')&&states.every(s=>!has(s,'playerActorFrameId'));
+ const rows=graph.playerActorFrames,ids=new Set();
+ if(!Array.isArray(rows)||rows.length>160||has(graph,'playerActorId'))return false;
+ for(const row of rows){
+  if(!mapFields(row,['id','title','actorId'])||!playerFrameId(row.id)||ids.has(row.id)||
+     typeof row.title!=='string'||!row.title.isWellFormed()||row.title.length<1||row.title.length>100||
+     row.title.trim()!==row.title||/[\x00-\x1f\x7f]/u.test(row.title)||
+     row.actorId!==null&&(!officialId(row.actorId)||row.actorId.length!==81))return false;
+  ids.add(row.id);
+ }
+ return (!has(graph,'defaultPlayerActorFrameId')||graph.defaultPlayerActorFrameId===null||ids.has(graph.defaultPlayerActorFrameId))&&
+  states.every(s=>!has(s,'playerActorId')&&(!has(s,'playerActorFrameId')||ids.has(s.playerActorFrameId)));
+}
 export function flattenSceneAssemblyGraph(v){
  const logical=Object.hasOwn(v??{},'maps');
- if(!mapFields(v,['title','initialMainStateId','mainStates','mainTransitions','references',...(logical?['maps']:[]),...(Object.hasOwn(v??{},'playback')?['playback']:[]),...(Object.hasOwn(v??{},'dialogueBindings')?['dialogueBindings']:[]),...(Object.hasOwn(v??{},'storyId')?['storyId']:[]),...(Object.hasOwn(v??{},'actorBindings')?['actorBindings']:[]),...(Object.hasOwn(v??{},'mapBindings')?['mapBindings']:[]),...(Object.hasOwn(v??{},'mapArrivals')?['mapArrivals']:[]),...(Object.hasOwn(v??{},'mapWarps')?['mapWarps']:[]),...(Object.hasOwn(v??{},'mapObjects')?['mapObjects']:[]),...(Object.hasOwn(v??{},'cinematicBindings')?['cinematicBindings']:[]),...(Object.hasOwn(v??{},'playerActorId')?['playerActorId']:[])])||
+ if(!mapFields(v,['title','initialMainStateId','mainStates','mainTransitions','references',...(logical?['maps']:[]),...(Object.hasOwn(v??{},'playback')?['playback']:[]),...(Object.hasOwn(v??{},'dialogueBindings')?['dialogueBindings']:[]),...(Object.hasOwn(v??{},'storyId')?['storyId']:[]),...(Object.hasOwn(v??{},'actorBindings')?['actorBindings']:[]),...(Object.hasOwn(v??{},'mapBindings')?['mapBindings']:[]),...(Object.hasOwn(v??{},'mapArrivals')?['mapArrivals']:[]),...(Object.hasOwn(v??{},'mapWarps')?['mapWarps']:[]),...(Object.hasOwn(v??{},'mapObjects')?['mapObjects']:[]),...(Object.hasOwn(v??{},'cinematicBindings')?['cinematicBindings']:[]),...['playerActorId','playerActorFrames','defaultPlayerActorFrameId'].filter(k=>Object.hasOwn(v??{},k))])||
     !Array.isArray(v.mainStates)||v.mainStates.length>80||
     !Array.isArray(v.mainTransitions)||v.mainTransitions.length>240)return null;
  const states=[],transitions=v.mainTransitions.slice(),mainIds=new Set(v.mainStates.map(s=>s?.id));
@@ -351,6 +368,7 @@ export function flattenSceneAssemblyGraph(v){
   for(const s of subStates)states.push({...s,parentId:main.id});
   for(const e of subTransitions)transitions.push(e);
  }
+ if(!validScenePlayerFrames(v,states))return null;
  if(Object.hasOwn(v,'playback')&&!validScenePlayback(v.playback))return null;
  if(logical&&!validSceneMapDefinitions(v.maps))return null;
  if(Object.hasOwn(v,'mapObjects')&&!validSceneMapObjects(v.mapObjects,transitions,logical))return null;

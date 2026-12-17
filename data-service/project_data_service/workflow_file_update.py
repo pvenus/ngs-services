@@ -754,10 +754,13 @@ def _valid_warp_fade(r):
     return 'fade' not in r or (keys(r['fade'],('outMs','inMs')) and
         all(type(r['fade'][k]) is int and 0<=r['fade'][k]<=30000 for k in ('outMs','inMs')))
 
+_SCENE_PLAYER_FRAME_ID=r'actor-frame-[a-f0-9]{32}'
+
 def _staging_keys(s):
-    return tuple(k for k in ('movementLocked','onEnterActions','playerActorId') if type(s) is dict and k in s)
+    return tuple(k for k in ('movementLocked','onEnterActions','playerActorId','playerActorFrameId') if type(s) is dict and k in s)
 
 def _valid_scene_staging(s):
+    if 'playerActorFrameId' in s and not match(s['playerActorFrameId'],_SCENE_PLAYER_FRAME_ID):return False
     if 'playerActorId' in s and not match(s['playerActorId'],r'request[.]official[.][a-f0-9]{64}'):return False
     if 'movementLocked' in s and type(s['movementLocked']) is not bool:return False
     if 'onEnterActions' not in s:return True
@@ -918,9 +921,26 @@ def scene_playback_valid(v):
                all(type(row) is dict and value(row,2) for row in v[k]) for k,limit in budgets.items())
 
 
+def _scene_player_frames_valid(graph,states):
+    if 'playerActorFrames' not in graph:
+        return 'defaultPlayerActorFrameId' not in graph and all('playerActorFrameId' not in s for s in states)
+    rows=graph['playerActorFrames'];ids=set()
+    if type(rows) is not list or len(rows)>160 or 'playerActorId' in graph:return False
+    for row in rows:
+        if not (keys(row,('id','title','actorId')) and match(row['id'],_SCENE_PLAYER_FRAME_ID) and row['id'] not in ids and
+                type(row['title']) is str and 1<=len(row['title'].encode('utf-16-le',errors='surrogatepass'))//2<=100 and
+                row['title']==row['title'].strip('\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff') and not __import__('re').search(r'[\x00-\x1f\x7f\ud800-\udfff]',row['title']) and
+                (row['actorId'] is None or match(row['actorId'],r'request[.]official[.][a-f0-9]{64}'))):return False
+        ids.add(row['id'])
+    default=graph.get('defaultPlayerActorFrameId')
+    return (default is None or match(default,_SCENE_PLAYER_FRAME_ID) and default in ids) and all(
+        'playerActorId' not in s and ('playerActorFrameId' not in s or
+        match(s['playerActorFrameId'],_SCENE_PLAYER_FRAME_ID) and s['playerActorFrameId'] in ids) for s in states)
+
+
 def scene_graph_valid(v):
     fields=('title','initialMainStateId','mainStates','mainTransitions','references','dialogueBindings','storyId','actorBindings','mapBindings')
-    if not (type(v) is dict and keys(v,fields+tuple(k for k in ('maps','mapArrivals','mapWarps','mapObjects','cinematicBindings','playerActorId','playback') if k in v)) and
+    if not (type(v) is dict and keys(v,fields+tuple(k for k in ('maps','mapArrivals','mapWarps','mapObjects','cinematicBindings','playerActorId','playerActorFrames','defaultPlayerActorFrameId','playback') if k in v)) and
             scene_actor_bindings_valid(v['actorBindings']) and
             ('playback' not in v or scene_playback_valid(v['playback'])) and
             ('playerActorId' not in v or match(v['playerActorId'],r'request[.]official[.][a-f0-9]{64}')) and
@@ -950,6 +970,7 @@ def scene_graph_valid(v):
                 p[k]=val
         if not scoped(links,ids):return False
         states.append(p);states.extend(dict(s,parentId=p['id']) for s in subs);edges.extend(links)
+    if not _scene_player_frames_valid(v,states):return False
     logical='maps' in v
     field='mapId' if logical else 'backgroundId'
     map_pattern=r'map[.]instance[.][a-f0-9]{64}' if logical else r'background[.]layers[.][a-f0-9]{64}'
@@ -965,7 +986,7 @@ def scene_graph_valid(v):
         for row in definitions:
             if not (keys(row,('id','title','background')) and match(row['id'],map_pattern) and row['id'] not in seen and
                     type(row['title']) is str and 0<len(row['title'].encode('utf-16-le',errors='surrogatepass'))//2<=80 and
-                    row['title']==row['title'].strip() and not __import__('re').search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]',row['title']) and
+                    row['title']==row['title'].strip('\u0009\u000a\u000b\u000c\u000d\u0020\u00a0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000\ufeff') and not __import__('re').search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]',row['title']) and
                     keys(row['background'],art_fields) and valid_background(row['background'])):return False
             seen.add(row['id'])
     bindings=v['mapBindings']
