@@ -421,7 +421,7 @@ def scene_graph_valid(v):
                     match(r['propDocumentId'],r'request[.]official[.][a-f0-9]{64}') and type(r['behavior']) is str and r['behavior'] in kinds):return False
             if images:
                 slots=r['images']
-                if not (type(slots) is dict and slots and set(slots)<= {'detail','start','complete'} and
+                if not (type(slots) is dict and slots and set(slots)<= {'detail','start','complete','placement'} and
                         all(keys(p,('propId','revision','sha256','imageSha256')) and
                             type(p['propId']) is str and 2<=len(p['propId'])<=80 and match(p['propId'],r'[a-z0-9]+(?:[-._][a-z0-9]+)*') and
                             type(p['revision']) is int and 1<=p['revision']<9007199254740991 and
@@ -536,6 +536,7 @@ def scene_graph_call(store,operation,body):
             try:
                 for prop in content['mapObjects']['props']:
                     prev=old_props.get(prop['id'],{})
+                    # Placement and detail pins use the same exact Story-owned prop PNG proof.
                     new_pins=[image for slot,image in prop.get('images',{}).items() if
                               prev.get('propDocumentId')!=prop['propDocumentId'] or prev.get('images',{}).get(slot)!=image]
                     if not new_pins:continue

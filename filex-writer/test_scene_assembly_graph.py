@@ -54,21 +54,25 @@ s.close();"""
         from test_prop_package_http import make
         from prop_package_contract import manifest as prop_manifest,wire as prop_wire,sha as prop_sha
         import base64
-        prop_images={}
-        for index,slot in enumerate(('detail','start','complete')):
+        prop_pins={}
+        prop_asset_paths={}
+        for index,slot in enumerate(('detail','start','complete','placement','alternate','foreign')):
             name=base_prop if slot=='start' else f'jar-variant-{index}'
             fixture=make('1',prop_id=name);m=fixture['manifest'];raws=fixture['media']
             m['media']={'detail':m['media']['detail']}
-            if name!=base_prop:m['sourceProp']={'propId':base_prop,'revision':1,'sha256':'d'*64}
+            if name!=base_prop and slot!='foreign':m['sourceProp']={'propId':base_prop,'revision':1,'sha256':'d'*64}
             release=prop_manifest(m);head_sha=prop_sha(release);detail=m['media']['detail']
             folder=self.data/'props'/name
             (folder/'releases'/'1').mkdir(parents=True)
             (folder/'releases'/'1'/'manifest.json').write_bytes(release)
             (folder/'metadata.json').write_bytes(prop_wire({'schemaVersion':'ngs.prop-pointer.v1','projectId':'binari',
-              'propId':name,'title':m['title'],'revision':1,'sha256':head_sha,**({'sourceProp':m['sourceProp']} if name!=base_prop else {})}))
+              'propId':name,'title':m['title'],'revision':1,'sha256':head_sha,**({'sourceProp':m['sourceProp']} if 'sourceProp' in m else {})}))
             (folder/'assets').mkdir()
-            (folder/'assets'/detail['assetId']).write_bytes(base64.b64decode(raws[detail['assetId']]))
-            prop_images[slot]={'propId':name,'revision':1,'sha256':head_sha,'imageSha256':detail['sha256']}
+            asset=folder/'assets'/detail['assetId']
+            asset.write_bytes(base64.b64decode(raws[detail['assetId']]))
+            prop_asset_paths[slot]=asset
+            prop_pins[slot]={'propId':name,'revision':1,'sha256':head_sha,'imageSha256':detail['sha256']}
+        prop_images={slot:prop_pins[slot] for slot in ('start','complete','detail','placement')}
         from test_workflow_native_media_http import image
         raw_image=image(24,24,12)
         digest=hashlib.sha256(raw_image).hexdigest()
@@ -206,9 +210,29 @@ const result=await runManifestMutationFromPath({dbPath,officialRequestId,taskId,
         from assembly_store import scene_graph_valid as filex_valid
         from project_data_service.workflow_file_update import scene_graph_valid as pds_valid
         content=json.loads((folder/'data'/'2'/'.receipt.json').read_bytes())['content']
+        validators="""import assert from 'node:assert/strict';
+import {validSceneAssemblyGraph as rs} from './request-service/file-update-envelope.mjs';
+import {validSceneAssemblyGraph as planner} from './workflow-planner/file-update-envelope.mjs';
+const [source]=process.argv.slice(1);
+const content=JSON.parse(source);
+for(const validate of [rs,planner]){
+ assert.equal(validate(content),true);
+ const malformed=structuredClone(content);
+ malformed.mapObjects.props[0].images.placement.revision=0;
+ assert.equal(validate(malformed),false);
+ const old=structuredClone(content);
+ delete old.mapObjects.props[0].images.placement;
+ assert.equal(validate(old),true);
+}"""
+        subprocess.check_call(['node','--input-type=module','-e',validators,json.dumps(content)],cwd=repo)
         for validate in (pds_valid,filex_valid):
             self.assertTrue(validate(content))
-            wrong=deepcopy(content);wrong['mapObjects']['props'][0]['images']['detail']['imageSha256']='nope'
+            old=deepcopy(content);del old['mapObjects']['props'][0]['images']['placement']
+            self.assertTrue(validate(old))
+            for slot in ('detail','placement'):
+                wrong=deepcopy(content);wrong['mapObjects']['props'][0]['images'][slot]['imageSha256']='nope'
+                self.assertFalse(validate(wrong))
+            wrong=deepcopy(content);wrong['mapObjects']['props'][0]['images']['placement']['unverified']=True
             self.assertFalse(validate(wrong))
             wrong=deepcopy(content);wrong['mapObjects']['props'][0]['collisionDisabled']=1
             self.assertFalse(validate(wrong))
@@ -241,9 +265,24 @@ const result=await runManifestMutationFromPath({dbPath,officialRequestId,taskId,
         store.production_roots={key:self.data/key for key in ("titles","actors","assemblies")}
         request={'id':identity,'expected':{'revision':2,'officialRequestId':oid2},
                  'officialRequestId':'request.official.'+'7'*64,'content':deepcopy(content)}
-        request['content']['mapObjects']['props'][0]['images']['detail']['imageSha256']='0'*64
+        for slot in ('detail','placement'):
+            request['content']=deepcopy(content)
+            request['content']['mapObjects']['props'][0]['images'][slot]['imageSha256']='0'*64
+            with self.assertRaisesRegex(Conflict,'SCENE_PROP_DETAIL_VARIANT_UNAVAILABLE'):
+                scene_graph_call(store,'publish',request)
+        request['content']=deepcopy(content)
+        request['content']['mapObjects']['props'][0]['images']['placement']=prop_pins['foreign']
         with self.assertRaisesRegex(Conflict,'SCENE_PROP_DETAIL_VARIANT_UNAVAILABLE'):
             scene_graph_call(store,'publish',request)
+        request['content']['mapObjects']['props'][0]['images']['placement']=prop_pins['alternate']
+        asset=prop_asset_paths['alternate']
+        original=asset.read_bytes()
+        asset.write_bytes(b'tampered')
+        try:
+            with self.assertRaisesRegex(Conflict,'SCENE_PROP_DETAIL_VARIANT_UNAVAILABLE'):
+                scene_graph_call(store,'publish',request)
+        finally:asset.write_bytes(original)
+        self.assertEqual(json.loads((folder/'metadata.json').read_bytes())['revision'],2)
         request['content']=deepcopy(content)
         # A changed digest may not claim a file belonging to another story or tampered pixels.
         scope_path=self.data/'stories'/'directions'/direction_ids[1]/'metadata.json'

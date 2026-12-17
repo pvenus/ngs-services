@@ -213,7 +213,7 @@ function validSceneMapObjects(value,edges){
     typeof p.propId==='string'&&p.propId.length>=2&&p.propId.length<=80&&/^[a-z0-9]+(?:[-._][a-z0-9]+)*$/u.test(p.propId)&&
     Number.isSafeInteger(p.revision)&&p.revision>=1&&p.revision<Number.MAX_SAFE_INTEGER&&[p.sha256,p.imageSha256].every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/u.test(x));
    if(!slots||typeof slots!=='object'||Array.isArray(slots)||!Object.keys(slots).length||
-      !Object.entries(slots).every(([key,pin])=>['detail','start','complete'].includes(key)&&validPin(pin)))return false;
+      !Object.entries(slots).every(([key,pin])=>['detail','start','complete','placement'].includes(key)&&validPin(pin)))return false;
   }
   if(ends){
    const trigger=row.endSceneOn;
