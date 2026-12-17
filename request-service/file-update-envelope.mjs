@@ -1,3 +1,12 @@
+const sceneTriggerKey=v=>typeof v==='string'&&/^[A-Za-z0-9_.-]{1,160}$/u.test(v)&&v!=='.'&&v!=='..';
+function validSceneTransitionTrigger(t){
+ if(t?.type==='prop-button')return mapFields(t,['type','slotId'])&&sceneTriggerKey(t.slotId);
+ if(t?.type==='prop-state')return mapFields(t,['type','propId','state'])&&sceneTriggerKey(t.propId)&&sceneTriggerKey(t.state);
+ if(t?.type==='puzzle-signal')return mapFields(t,['type','puzzleId','signal'])&&sceneTriggerKey(t.puzzleId)&&sceneTriggerKey(t.signal);
+ return t?.type==='dialogue-complete'&&mapFields(t,['type']);
+}
+const validSceneTransitionShape=e=>mapFields(e,['from','to'])||
+ (mapFields(e,['from','to','trigger'])&&validSceneTransitionTrigger(e.trigger));
 import {isSpatialPuzzleTarget,spatialPuzzleRef,validSpatialPuzzles} from './spatial-puzzle-contract.mjs';
 import {ritualAssemblyTarget,ritualAssemblyRef,validRitualAssembly} from './ritual-assembly-contract.mjs';
 import {mapStartRoot,mapStartRef,mapStartTarget,mapStartExpected,validMapStartContent,mapPortalTarget,mapPortalRef,validMapPortalContent,mapPresentationTarget,mapPresentationRef,validMapPresentation} from './map-start-contract.mjs';
@@ -102,7 +111,7 @@ export function validSceneAssemblyLayout(v){
     typeof r.id==='string'&&/^[A-Za-z0-9][A-Za-z0-9._:-]{0,239}$/u.test(r.id)))return false;
  if(new Set(v.references.map(r=>[r.stateId,r.kind,r.id].join('|'))).size!==v.references.length)return false;
  return ids.size===v.states.length&&(ids.size?ids.has(v.initialStateId)&&!byId.get(v.initialStateId).parentId:v.initialStateId===null)&&v.transitions.every(e=>{
-  if(!mapFields(e,['from','to'])||!ids.has(e.from)||!ids.has(e.to)||e.from===e.to||byId.get(e.from).parentId!==byId.get(e.to).parentId)return false;
+  if(!validSceneTransitionShape(e)||!ids.has(e.from)||!ids.has(e.to)||e.from===e.to||byId.get(e.from).parentId!==byId.get(e.to).parentId)return false;
   const key=e.from+':'+e.to;
   if(edges.has(key))return false;
   edges.add(key);return true;
@@ -353,7 +362,7 @@ export function flattenSceneAssemblyGraph(v){
     !Array.isArray(v.mainStates)||v.mainStates.length>80||
     !Array.isArray(v.mainTransitions)||v.mainTransitions.length>240)return null;
  const states=[],transitions=v.mainTransitions.slice(),mainIds=new Set(v.mainStates.map(s=>s?.id));
- const within=(edge,ids)=>mapFields(edge,['from','to'])&&ids.has(edge.from)&&ids.has(edge.to);
+ const within=(edge,ids)=>validSceneTransitionShape(edge)&&ids.has(edge.from)&&ids.has(edge.to);
  if(!v.mainTransitions.every(e=>within(e,mainIds)))return null;
  for(const main of v.mainStates){
   if(!mapFields(main,['id','title','x','y','entryStateId','exitStateId','subStates','subTransitions',...stagingKeys(main)])||

@@ -759,6 +759,20 @@ _SCENE_PLAYER_FRAME_ID=r'actor-frame-[a-f0-9]{32}'
 def _staging_keys(s):
     return tuple(k for k in ('movementLocked','onEnterActions','playerActorId','playerActorFrameId') if type(s) is dict and k in s)
 
+def _scene_transition_shape(edge):
+    if keys(edge,('from','to')):
+        return True
+    if not keys(edge,('from','to','trigger')):
+        return False
+    t=edge['trigger']
+    shape={'prop-button':('slotId',),'prop-state':('propId','state'),
+           'puzzle-signal':('puzzleId','signal'),'dialogue-complete':()}
+    if type(t) is not dict or type(t.get('type')) is not str or t['type'] not in shape:
+        return False
+    params=shape[t['type']]
+    return keys(t,('type',)+params) and all(match(t[k],r'[A-Za-z0-9_.-]{1,160}') and t[k] not in ('.','..') for k in params)
+
+
 def _valid_scene_staging(s):
     if 'playerActorFrameId' in s and not match(s['playerActorFrameId'],_SCENE_PLAYER_FRAME_ID):return False
     if 'playerActorId' in s and not match(s['playerActorId'],r'request[.]official[.][a-f0-9]{64}'):return False
@@ -807,7 +821,7 @@ def scene_graph_layout_valid(v):
     if len({(r['stateId'],r['kind'],r['id']) for r in refs})!=len(refs):return False
     edges=set()
     for e in v['transitions']:
-        if not keys(e,('from','to')) or not all(type(e[k]) is str and e[k] in ids for k in ('from','to')) or e['from']==e['to'] or by_id[e['from']].get('parentId')!=by_id[e['to']].get('parentId') or (e['from'],e['to']) in edges:
+        if not _scene_transition_shape(e) or not all(type(e[k]) is str and e[k] in ids for k in ('from','to')) or e['from']==e['to'] or by_id[e['from']].get('parentId')!=by_id[e['to']].get('parentId') or (e['from'],e['to']) in edges:
             return False
         edges.add((e['from'],e['to']))
     return True
@@ -953,7 +967,7 @@ def scene_graph_valid(v):
                match(s['id'],_SCENE_STATE_ID) for s in mains):
         return False
     def scoped(edges, ids):
-        return all(keys(e,('from','to')) and all(type(e[k]) is str and e[k] in ids for k in ('from','to')) for e in edges)
+        return all(_scene_transition_shape(e) and all(type(e[k]) is str and e[k] in ids for k in ('from','to')) for e in edges)
     states=[];edges=v['mainTransitions'].copy()
     if not scoped(edges,{s['id'] for s in mains}):return False
     for main in mains:

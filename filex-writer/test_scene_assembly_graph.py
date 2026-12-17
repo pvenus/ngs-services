@@ -135,7 +135,7 @@ s.close();"""
                               subStates=[{'id':one,'title':'내부 시작','x':-16000,'y':20000},
                                          {'id':two,'title':'내부 종료','x':230,'y':0,'movementLocked':True,'playerActorId':player,
                                           'onEnterActions':[{'type':'align'},{'type':'walk','durationMs':2000,'direction':'ne'}]}],
-                              subTransitions=[{'from':one,'to':two}])
+                              subTransitions=[{'from':one,'to':two,'trigger':{'type':'puzzle-signal','puzzleId':'market','signal':'purchase-open'}}])
             return stage_payload(oid,p)
         def stage_payload(oid,p):
             payload_path=self.root/'scene-request.json'
@@ -192,7 +192,7 @@ const result=await runManifestMutationFromPath({dbPath,officialRequestId,taskId,
         self.assertEqual(nested['mainStates'][0]['subStates'][1]['id'],two)
         self.assertNotIn('parentId',nested['mainStates'][0]['subStates'][1])
         self.assertEqual(nested['mainStates'][0]['subStates'][1]['playerActorId'],player)
-        self.assertEqual(nested['mainStates'][0]['subTransitions'][0],{'from':one,'to':two})
+        self.assertEqual(nested['mainStates'][0]['subTransitions'][0],{'from':one,'to':two,'trigger':{'type':'puzzle-signal','puzzleId':'market','signal':'purchase-open'}})
         self.assertEqual(json.loads((folder/'data'/'2'/'dialogue-bindings.json').read_text()),{'storyId':story,'dialogueBindings':bindings})
         self.assertEqual(json.loads((folder/'data'/'2'/'actor-bindings.json').read_text()),{'actorBindings':actor_bindings,'playerActorId':player})
         self.assertEqual(json.loads((folder/'data'/'2'/'map-bindings.json').read_text()),{'mapBindings':map_bindings,'mapArrivals':map_arrivals,'mapWarps':map_warps})
