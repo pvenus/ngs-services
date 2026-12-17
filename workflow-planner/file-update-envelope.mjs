@@ -138,15 +138,29 @@ function validSceneActorBindings(rows){
   });
  });
 }
-function validSceneMapBindings(rows,states){
+const sceneLayerId=v=>typeof v==='string'&&/^background\.layers\.[a-f0-9]{64}$/u.test(v);
+const sceneMapId=v=>typeof v==='string'&&/^map\.instance\.[a-f0-9]{64}$/u.test(v);
+const sceneMapReferenceField=logical=>logical?'mapId':'backgroundId';
+const sceneMapReferenceId=logical=>logical?sceneMapId:sceneLayerId;
+const sceneBackgroundFields=['backgroundId','bundleId','sourceSha256','placementRevision','placementOfficialRequestId'];
+const validSceneBackground=row=>sceneLayerId(row.backgroundId)&&sceneLayerId(row.bundleId)&&row.backgroundId!==row.bundleId&&
+ typeof row.sourceSha256==='string'&&/^[a-f0-9]{64}$/u.test(row.sourceSha256)&&
+ pin({revision:row.placementRevision,officialRequestId:row.placementOfficialRequestId});
+function validSceneMapDefinitions(rows){
  if(!Array.isArray(rows)||rows.length>80)return false;
- const ids=new Set(states.map(s=>s.id)),seen=new Set();
- const layer=v=>typeof v==='string'&&/^background\.layers\.[a-f0-9]{64}$/u.test(v);
+ const seen=new Set();
  return rows.every(row=>{
-  if(!mapFields(row,['stateId','backgroundId','bundleId','sourceSha256','placementRevision','placementOfficialRequestId'])||
-     !ids.has(row.stateId)||seen.has(row.stateId)||!layer(row.backgroundId)||!layer(row.bundleId)||row.backgroundId===row.bundleId||
-     typeof row.sourceSha256!=='string'||!(/^[a-f0-9]{64}$/u.test(row.sourceSha256))||
-     !pin({revision:row.placementRevision,officialRequestId:row.placementOfficialRequestId}))return false;
+  if(!mapFields(row,['id','title','background'])||!sceneMapId(row.id)||seen.has(row.id)||
+     !mapText(row.title,80)||!row.title.isWellFormed()||!mapFields(row.background,sceneBackgroundFields)||!validSceneBackground(row.background))return false;
+  seen.add(row.id);return true;
+ });
+}
+function validSceneMapBindings(rows,states,logical){
+ if(!Array.isArray(rows)||rows.length>80)return false;
+ const ids=new Set(states.map(s=>s.id)),seen=new Set(),fields=['stateId',...(logical?['mapId']:sceneBackgroundFields)];
+ return rows.every(row=>{
+  if(!mapFields(row,fields)||!ids.has(row.stateId)||seen.has(row.stateId)||
+     !(logical?sceneMapId(row.mapId):validSceneBackground(row)))return false;
   seen.add(row.stateId);return true;
  });
 }
@@ -155,32 +169,33 @@ const validWarpFade=row=>!Object.hasOwn(row,'fade')||mapFields(row.fade,['outMs'
  ['outMs','inMs'].every(k=>Number.isInteger(row.fade[k])&&row.fade[k]>=0&&row.fade[k]<=30000);
 const mapArrivalKinds=['start','travel'];
 const mapArrivalDirections=['n','ne','e','se','s','sw','w','nw'];
-function validSceneMapArrivals(rows,states){
+function validSceneMapArrivals(rows,states,logical){
+ const field=sceneMapReferenceField(logical),mapId=sceneMapReferenceId(logical);
  if(!Array.isArray(rows)||rows.length>80)return false;
  const slots=new Set(),ids=new Set(states.map(s=>s.id));
  return rows.every(row=>{
-  if(!mapFields(row,['stateId','backgroundId','kind','x','y','facing',...warpFadeFields(row)])||!validWarpFade(row)||
+  if(!mapFields(row,['stateId',field,'kind','x','y','facing',...warpFadeFields(row)])||!validWarpFade(row)||
      row.kind==='start'&&Object.hasOwn(row,'fade')||!ids.has(row.stateId)||
-     typeof row.backgroundId!=='string'||!/^background[.]layers[.][a-f0-9]{64}$/u.test(row.backgroundId)||!mapArrivalKinds.includes(row.kind)||
+     !mapId(row[field])||!mapArrivalKinds.includes(row.kind)||
      !mapArrivalDirections.includes(row.facing)||!['x','y'].every(k=>Number.isInteger(row[k])&&row[k]>=0&&row[k]<=1000))return false;
   const slot=row.stateId+'|'+row.kind;
   if(slots.has(slot))return false;
   slots.add(slot);return true;
  })&&rows.filter(p=>p.kind==='start').length<=1;
 }
-function validSceneMapWarps(rows){
+function validSceneMapWarps(rows,logical){
  if(!Array.isArray(rows)||rows.length>96)return false;
- const seen=new Set(),background=id=>typeof id==='string'&&/^background[.]layers[.][a-f0-9]{64}$/u.test(id);
+ const seen=new Set(),mapId=sceneMapReferenceId(logical);
  const point=p=>mapFields(p,['x','y'])&&['x','y'].every(k=>Number.isInteger(p[k])&&p[k]>=0&&p[k]<=1000);
  return rows.every(r=>{
   if(!mapFields(r,['id','from','to','point','arrival','range','facing',...warpFadeFields(r)])||!validWarpFade(r)||typeof r.id!=='string'||!/^portal-[a-z0-9]{1,32}$/u.test(r.id)||seen.has(r.id)||
-   !background(r.from)||!background(r.to)||r.from===r.to||!point(r.point)||!point(r.arrival)||
+   !mapId(r.from)||!mapId(r.to)||r.from===r.to||!point(r.point)||!point(r.arrival)||
    !Number.isInteger(r.range)||r.range<8||r.range>360||!mapArrivalDirections.includes(r.facing))return false;
   seen.add(r.id);return true;
  });
 }
-function validSceneMapObjects(value,edges){
- const bg=id=>typeof id==='string'&&/^background[.]layers[.][a-f0-9]{64}$/u.test(id);
+function validSceneMapObjects(value,edges,logical){
+ const field=sceneMapReferenceField(logical),mapId=sceneMapReferenceId(logical);
  const xy=n=>Number.isInteger(n)&&n>=0&&n<=1000;
  const name=v=>typeof v==='string'&&v.trim()===v&&v.length>0&&v.length<=80;
  const id=(s,p)=>typeof s==='string'&&s.startsWith(p)&&/^[a-f0-9]{32}$/u.test(s.slice(p.length));
@@ -190,23 +205,23 @@ function validSceneMapObjects(value,edges){
  const warpIds=new Set();
  for(const row of value.stateWarps??[]){
   const snap=Object.hasOwn(row??{},'snapFacing');
-  if(!mapFields(row,['id','backgroundId','title','x','y','endsStateId',...warpFadeFields(row),...(snap?['snapFacing']:[])])||
+  if(!mapFields(row,['id',field,'title','x','y','endsStateId',...warpFadeFields(row),...(snap?['snapFacing']:[])])||
      !validWarpFade(row)||snap&&!mapArrivalDirections.includes(row.snapFacing)||!id(row.id,'state-warp-')||
-     warpIds.has(row.id)||!bg(row.backgroundId)||!name(row.title)||!xy(row.x)||!xy(row.y)||!stateId(row.endsStateId))return false;
+     warpIds.has(row.id)||!mapId(row[field])||!name(row.title)||!xy(row.x)||!xy(row.y)||!stateId(row.endsStateId))return false;
   warpIds.add(row.id);
  }
  const sources=new Map(),keys=new Set(),endKeys=new Set();
  for(const row of value.props){
   const boundaries=['activationStateId','deactivationStateId'].filter(k=>Object.hasOwn(row??{},k));
   const ends=Object.hasOwn(row??{},'endSceneOn'),images=Object.hasOwn(row??{},'images');
-  if(!mapFields(row,['id','propDocumentId','backgroundId','title','x','y','behavior',...boundaries,...(ends?['endSceneOn']:[]),...(images?['images']:[]),...(Object.hasOwn(row??{},'heightMm')?['heightMm']:[]),...['collisionDisabled','collisionByState','scalePercent'].filter(k=>Object.hasOwn(row??{},k))])||
+  if(!mapFields(row,['id','propDocumentId',field,'title','x','y','behavior',...boundaries,...(ends?['endSceneOn']:[]),...(images?['images']:[]),...(Object.hasOwn(row??{},'heightMm')?['heightMm']:[]),...['collisionDisabled','collisionByState','scalePercent'].filter(k=>Object.hasOwn(row??{},k))])||
      Object.hasOwn(row,'scalePercent')&&(!Number.isInteger(row.scalePercent)||row.scalePercent<25||row.scalePercent>400)||
      Object.hasOwn(row,'collisionByState')&&(!row.collisionByState||typeof row.collisionByState!=='object'||Array.isArray(row.collisionByState)||
       !Object.keys(row.collisionByState).length||!Object.entries(row.collisionByState).every(([k,v])=>['start','complete'].includes(k)&&typeof v==='boolean'))||
      Object.hasOwn(row,'collisionDisabled')&&typeof row.collisionDisabled!=='boolean'||
      Object.hasOwn(row,'heightMm')&&(!Number.isInteger(row.heightMm)||row.heightMm<0||row.heightMm>10000)||
      !boundaries.every(k=>stateId(row[k]))||row.activationStateId&&row.activationStateId===row.deactivationStateId||!id(row.id,'prop-')||
-     !officialId(row.propDocumentId)||!bg(row.backgroundId)||!name(row.title)||!xy(row.x)||!xy(row.y)||!Object.hasOwn(kinds,row.behavior)||sources.has(row.id))return false;
+     !officialId(row.propDocumentId)||!mapId(row[field])||!name(row.title)||!xy(row.x)||!xy(row.y)||!Object.hasOwn(kinds,row.behavior)||sources.has(row.id))return false;
   if(images){
    const slots=row.images;
    const validPin=p=>mapFields(p,['propId','revision','sha256','imageSha256'])&&
@@ -223,7 +238,7 @@ function validSceneMapObjects(value,edges){
   sources.set(row.id,kinds[row.behavior]);
  }
  for(const row of value.zones){
-  if(!mapFields(row,['id','backgroundId','title','x','y','width','height'])||!id(row.id,'zone-')||!bg(row.backgroundId)||
+  if(!mapFields(row,['id',field,'title','x','y','width','height'])||!id(row.id,'zone-')||!mapId(row[field])||
      !name(row.title)||!xy(row.x)||!xy(row.y)||!xy(row.width)||!xy(row.height)||row.width<1||row.height<1||
      row.x+row.width>1000||row.y+row.height>1000||sources.has(row.id))return false;
   sources.set(row.id,['enter']);
@@ -288,7 +303,8 @@ export function validSceneCinematicBindings(bindings,states){
  return true;
 }
 export function flattenSceneAssemblyGraph(v){
- if(!mapFields(v,['title','initialMainStateId','mainStates','mainTransitions','references',...(Object.hasOwn(v??{},'dialogueBindings')?['dialogueBindings']:[]),...(Object.hasOwn(v??{},'storyId')?['storyId']:[]),...(Object.hasOwn(v??{},'actorBindings')?['actorBindings']:[]),...(Object.hasOwn(v??{},'mapBindings')?['mapBindings']:[]),...(Object.hasOwn(v??{},'mapArrivals')?['mapArrivals']:[]),...(Object.hasOwn(v??{},'mapWarps')?['mapWarps']:[]),...(Object.hasOwn(v??{},'mapObjects')?['mapObjects']:[]),...(Object.hasOwn(v??{},'cinematicBindings')?['cinematicBindings']:[]),...(Object.hasOwn(v??{},'playerActorId')?['playerActorId']:[])])||
+ const logical=Object.hasOwn(v??{},'maps');
+ if(!mapFields(v,['title','initialMainStateId','mainStates','mainTransitions','references',...(logical?['maps']:[]),...(Object.hasOwn(v??{},'dialogueBindings')?['dialogueBindings']:[]),...(Object.hasOwn(v??{},'storyId')?['storyId']:[]),...(Object.hasOwn(v??{},'actorBindings')?['actorBindings']:[]),...(Object.hasOwn(v??{},'mapBindings')?['mapBindings']:[]),...(Object.hasOwn(v??{},'mapArrivals')?['mapArrivals']:[]),...(Object.hasOwn(v??{},'mapWarps')?['mapWarps']:[]),...(Object.hasOwn(v??{},'mapObjects')?['mapObjects']:[]),...(Object.hasOwn(v??{},'cinematicBindings')?['cinematicBindings']:[]),...(Object.hasOwn(v??{},'playerActorId')?['playerActorId']:[])])||
     !Array.isArray(v.mainStates)||v.mainStates.length>80||
     !Array.isArray(v.mainTransitions)||v.mainTransitions.length>240)return null;
  const states=[],transitions=v.mainTransitions.slice(),mainIds=new Set(v.mainStates.map(s=>s?.id));
@@ -307,11 +323,12 @@ export function flattenSceneAssemblyGraph(v){
   for(const s of subStates)states.push({...s,parentId:main.id});
   for(const e of subTransitions)transitions.push(e);
  }
- if(Object.hasOwn(v,'mapObjects')&&!validSceneMapObjects(v.mapObjects,transitions))return null;
+ if(logical&&!validSceneMapDefinitions(v.maps))return null;
+ if(Object.hasOwn(v,'mapObjects')&&!validSceneMapObjects(v.mapObjects,transitions,logical))return null;
  if(Object.hasOwn(v,'cinematicBindings')&&!validSceneCinematicBindings(v.cinematicBindings,states))return null;
- if(Object.hasOwn(v,'mapWarps')&&!validSceneMapWarps(v.mapWarps))return null;
- if(Object.hasOwn(v,'mapArrivals')&&!validSceneMapArrivals(v.mapArrivals,states))return null;
- if(Object.hasOwn(v,'mapBindings')&&!validSceneMapBindings(v.mapBindings,states))return null;
+ if(Object.hasOwn(v,'mapWarps')&&!validSceneMapWarps(v.mapWarps,logical))return null;
+ if(Object.hasOwn(v,'mapArrivals')&&!validSceneMapArrivals(v.mapArrivals,states,logical))return null;
+ if(Object.hasOwn(v,'mapBindings')&&!validSceneMapBindings(v.mapBindings,states,logical))return null;
  if(Object.hasOwn(v,'playerActorId')&&!officialId(v.playerActorId))return null;
  if(Object.hasOwn(v,'actorBindings')&&!validSceneActorBindings(v.actorBindings))return null;
  if(Object.hasOwn(v,'storyId')&&!officialId(v.storyId))return null;

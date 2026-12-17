@@ -310,6 +310,59 @@ for(const validate of [rs,planner]){
         self.assertEqual(saved['revision'],3)
         self.assertEqual(saved['content']['cinematicBindings'],cinema)
 
+        # Two logical maps may share one exact placement. Their refs remain independent.
+        modern=deepcopy(content)
+        current='map.instance.'+'1'*64
+        past='map.instance.'+'2'*64
+        artwork={k:v for k,v in map_bindings[0].items() if k!='stateId'}
+        modern['maps']=[{'id':current,'title':'Current','background':artwork},
+                        {'id':past,'title':'Past','background':deepcopy(artwork)}]
+        modern['mapBindings']=[{'stateId':one,'mapId':current},{'stateId':two,'mapId':past}]
+        for i,row in enumerate(modern['mapArrivals']):
+            del row['backgroundId'];row['mapId']=(current,past)[i]
+        modern['mapWarps'][0].update({'from':current,'to':past})
+        for kind in ('props','zones','stateWarps'):
+            for row in modern['mapObjects'][kind]:
+                del row['backgroundId'];row['mapId']=past
+        def case(change):
+            value=deepcopy(modern);change(value);return value
+        cases=[
+            (True,content),
+            (True,modern),
+            (True,case(lambda c:c['mapArrivals'][0].update(mapId='map.instance.'+'3'*64))),
+            (False,case(lambda c:c['maps'].append(c['maps'][1]))),
+            (False,case(lambda c:c['mapBindings'][0].update(backgroundId=artwork['backgroundId']))),
+            (False,case(lambda c:c['mapObjects']['props'][0].update(backgroundId=artwork['backgroundId']))),
+            (False,case(lambda c:c['mapWarps'][0].update(to=artwork['backgroundId']))),
+            (False,case(lambda c:c['maps'][0]['background'].update(bundleId=artwork['backgroundId']))),
+            (False,case(lambda c:c['maps'][0]['background'].update(placementRevision=0))),
+            (False,case(lambda c:c.pop('maps'))),
+        ]
+        for validator in (filex_valid,pds_valid):
+            for accepted,graph in cases:self.assertEqual(validator(graph),accepted)
+        js_checks="""import assert from 'node:assert/strict';
+import {pathToFileURL} from 'node:url';
+import {validSceneAssemblyGraph as rs} from './request-service/file-update-envelope.mjs';
+import {validSceneAssemblyGraph as planner} from './workflow-planner/file-update-envelope.mjs';
+const [cases,worker]=process.argv.slice(1);
+const {validSceneAssemblyGraph: workerValidate}=await import(pathToFileURL(worker));
+for(const validate of [rs,planner,workerValidate])
+ for(const [valid,content] of JSON.parse(cases))assert.equal(validate(content),valid);
+"""
+        subprocess.check_call(['node','--input-type=module','-e',js_checks,json.dumps(cases),
+                               str(worker.with_name('file-update-envelope.mjs'))],cwd=repo)
+        oid_map='request.official.'+'4'*64
+        update={'schemaVersion':'ngs.file-update.v1','projectId':'binari',
+            'target':{'root':'canonical-files/binari/assemblies','kind':'scene-graph','path':identity},
+            'expected':{'revision':3,'officialRequestId':saved['officialRequestId']},'content':modern}
+        _,map_ticket=stage_payload(oid_map,update)
+        self.assertEqual(run(oid_map,map_ticket)['state'],'completed')
+        published_map=scene_graph_call(store,'revision',{'id':identity,'revision':4})
+        self.assertEqual(published_map['content'],modern)
+        self.assertEqual(json.loads((folder/'data'/'4'/'map-bindings.json').read_bytes()),
+                         {k:modern[k] for k in ('maps','mapBindings','mapArrivals','mapWarps')})
+        self.assertEqual(scene_graph_call(store,'revision',{'id':identity,'revision':2})['content'],content)
+
         # Megabyte test through the real planner -> worker -> PDS -> Filex route.
         # Many valid elements, not padding or a relaxed field validator.
         big=deepcopy(content)

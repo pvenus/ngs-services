@@ -338,7 +338,7 @@ def scene_cinematic_bindings_valid(bindings, ids):
 
 def scene_graph_valid(v):
     fields=('title','initialMainStateId','mainStates','mainTransitions','references','dialogueBindings','storyId','actorBindings','mapBindings')
-    if not (type(v) is dict and keys(v,fields+tuple(k for k in ('mapArrivals','mapWarps','mapObjects','cinematicBindings','playerActorId') if k in v)) and
+    if not (type(v) is dict and keys(v,fields+tuple(k for k in ('maps','mapArrivals','mapWarps','mapObjects','cinematicBindings','playerActorId') if k in v)) and
             scene_actor_bindings_valid(v['actorBindings']) and
             ('playerActorId' not in v or match(v['playerActorId'],r'request[.]official[.][a-f0-9]{64}')) and
             match(v['storyId'],r'request\.official\.[a-f0-9]{64}') and
@@ -367,25 +367,40 @@ def scene_graph_valid(v):
                 p[k]=val
         if not scoped(links,ids):return False
         states.append(p);states.extend(dict(s,parentId=p['id']) for s in subs);edges.extend(links)
-    maps=v['mapBindings']
-    if type(maps) is not list or len(maps)>80:return False
+    logical='maps' in v
+    field='mapId' if logical else 'backgroundId'
+    map_pattern=r'map[.]instance[.][a-f0-9]{64}' if logical else r'background[.]layers[.][a-f0-9]{64}'
+    art_fields=('backgroundId','bundleId','sourceSha256','placementRevision','placementOfficialRequestId')
+    def valid_background(row):
+        return (all(match(row[k],r'background[.]layers[.][a-f0-9]{64}') for k in ('backgroundId','bundleId')) and
+                row['backgroundId']!=row['bundleId'] and match(row['sourceSha256'],r'[a-f0-9]{64}') and
+                type(row['placementRevision']) is int and 1<=row['placementRevision']<9007199254740991 and
+                match(row['placementOfficialRequestId'],r'request[.]official[.][a-f0-9]{64}'))
+    if logical:
+        definitions=v['maps'];seen=set()
+        if type(definitions) is not list or len(definitions)>80:return False
+        for row in definitions:
+            if not (keys(row,('id','title','background')) and match(row['id'],map_pattern) and row['id'] not in seen and
+                    type(row['title']) is str and 0<len(row['title'].encode('utf-16-le',errors='surrogatepass'))//2<=80 and
+                    row['title']==row['title'].strip() and not __import__('re').search(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f\ud800-\udfff]',row['title']) and
+                    keys(row['background'],art_fields) and valid_background(row['background'])):return False
+            seen.add(row['id'])
+    bindings=v['mapBindings']
+    if type(bindings) is not list or len(bindings)>80:return False
     ids={s['id'] for s in states};mapped=set()
     if 'cinematicBindings' in v and not scene_cinematic_bindings_valid(v['cinematicBindings'],ids):return False
-    base=('stateId','backgroundId','bundleId','sourceSha256','placementRevision','placementOfficialRequestId')
-    def valid_pin(row):
-        return (type(row['stateId']) is str and row['stateId'] in ids and
-                all(match(row[k],r'background\.layers\.[a-f0-9]{64}') for k in ('backgroundId','bundleId')) and row['backgroundId']!=row['bundleId'] and
-                match(row['sourceSha256'],r'[a-f0-9]{64}') and type(row['placementRevision']) is int and
-                1<=row['placementRevision']<9007199254740991 and match(row['placementOfficialRequestId'],r'request\.official\.[a-f0-9]{64}'))
-    for row in maps:
-        if not (keys(row,base) and valid_pin(row) and row['stateId'] not in mapped):return False
+    base=('stateId','mapId') if logical else ('stateId',)+art_fields
+    for row in bindings:
+        if not (keys(row,base) and type(row['stateId']) is str and row['stateId'] in ids and
+                row['stateId'] not in mapped and
+                (match(row['mapId'],map_pattern) if logical else valid_background(row))):return False
         mapped.add(row['stateId'])
     slots=set();has_start=False;arrivals=v.get('mapArrivals',[])
     if type(arrivals) is not list or len(arrivals)>80:return False
     for row in arrivals:
-        if not (keys(row,('stateId','backgroundId','kind','x','y','facing')+_warp_fade_fields(row)) and _valid_warp_fade(row) and
+        if not (keys(row,('stateId',field,'kind','x','y','facing')+_warp_fade_fields(row)) and _valid_warp_fade(row) and
                 (row['kind']!='start' or 'fade' not in row) and type(row['stateId']) is str and row['stateId'] in ids and
-                match(row['backgroundId'],r'background[.]layers[.][a-f0-9]{64}') and row['kind'] in ('start','travel') and
+                match(row[field],map_pattern) and row['kind'] in ('start','travel') and
                 row['facing'] in ('n','ne','e','se','s','sw','w','nw') and
                 all(type(row[k]) is int and 0<=row[k]<=1000 for k in ('x','y'))):return False
         slot=(row['stateId'],row['kind'])
@@ -396,11 +411,11 @@ def scene_graph_valid(v):
         object_fields=('props','zones','events')+(('stateWarps',) if type(obj) is dict and 'stateWarps' in obj else ())
         if not keys(obj,object_fields) or not all(type(obj[k]) is list and len(obj[k])<=64 for k in object_fields):return False
         def xy(n):return type(n) is int and 0<=n<=1000
-        def general(r):return match(r['backgroundId'],r'background[.]layers[.][a-f0-9]{64}') and type(r['title']) is str and 0<len(r['title'])<=80 and r['title']==r['title'].strip() and xy(r['x']) and xy(r['y'])
+        def general(r):return match(r[field],map_pattern) and type(r['title']) is str and 0<len(r['title'])<=80 and r['title']==r['title'].strip() and xy(r['x']) and xy(r['y'])
         warp_ids=set()
         for r in obj.get('stateWarps',[]):
             snap=('snapFacing',) if type(r) is dict and 'snapFacing' in r else ()
-            if not (keys(r,('id','backgroundId','title','x','y','endsStateId')+_warp_fade_fields(r)+snap) and _valid_warp_fade(r) and
+            if not (keys(r,('id',field,'title','x','y','endsStateId')+_warp_fade_fields(r)+snap) and _valid_warp_fade(r) and
                     (not snap or r['snapFacing'] in ('n','ne','e','se','s','sw','w','nw')) and general(r) and
                     match(r['id'],r'state-warp-[a-f0-9]{32}') and r['id'] not in warp_ids and
                     match(r['endsStateId'],_SCENE_STATE_ID)):return False
@@ -410,7 +425,7 @@ def scene_graph_valid(v):
             boundaries=tuple(k for k in ('activationStateId','deactivationStateId') if type(r) is dict and k in r)
             ends=('endSceneOn',) if type(r) is dict and 'endSceneOn' in r else ()
             images=('images',) if type(r) is dict and 'images' in r else ()
-            if not (keys(r,('id','propDocumentId','backgroundId','title','x','y','behavior')+boundaries+ends+images+tuple(k for k in ('heightMm','collisionDisabled','collisionByState','scalePercent') if type(r) is dict and k in r)) and
+            if not (keys(r,('id','propDocumentId',field,'title','x','y','behavior')+boundaries+ends+images+tuple(k for k in ('heightMm','collisionDisabled','collisionByState','scalePercent') if type(r) is dict and k in r)) and
                     ('collisionDisabled' not in r or type(r['collisionDisabled']) is bool) and
                     ('scalePercent' not in r or type(r['scalePercent']) is int and 25<=r['scalePercent']<=400) and
                     ('collisionByState' not in r or type(r['collisionByState']) is dict and r['collisionByState'] and
@@ -433,7 +448,7 @@ def scene_graph_valid(v):
                 end_keys.add((r['id'],trigger['stateId'],trigger['when']))
             sources[r['id']]=kinds[r['behavior']]
         for r in obj['zones']:
-            if not (keys(r,('id','backgroundId','title','x','y','width','height')) and general(r) and match(r['id'],r'zone-[a-f0-9]{32}') and r['id'] not in sources and
+            if not (keys(r,('id',field,'title','x','y','width','height')) and general(r) and match(r['id'],r'zone-[a-f0-9]{32}') and r['id'] not in sources and
                     xy(r['width']) and xy(r['height']) and r['width']>0 and r['height']>0 and r['x']+r['width']<=1000 and r['y']+r['height']<=1000):return False
             sources[r['id']]=('enter',)
         available={(e['from'],e['to']) for e in edges};event_keys=set()
@@ -448,7 +463,7 @@ def scene_graph_valid(v):
     def point(p):return keys(p,('x','y')) and all(type(p[k]) is int and 0<=p[k]<=1000 for k in ('x','y'))
     for row in warps:
         if not (keys(row,('id','from','to','point','arrival','range','facing')+_warp_fade_fields(row)) and _valid_warp_fade(row) and match(row['id'],r'portal-[a-z0-9]{1,32}') and row['id'] not in warp_ids and
-                all(match(row[k],r'background[.]layers[.][a-f0-9]{64}') for k in ('from','to')) and row['from']!=row['to'] and
+                all(match(row[k],map_pattern) for k in ('from','to')) and row['from']!=row['to'] and
                 point(row['point']) and point(row['arrival']) and type(row['range']) is int and 8<=row['range']<=360 and
                 row['facing'] in ('n','ne','e','se','s','sw','w','nw')):return False
         warp_ids.add(row['id'])
@@ -592,7 +607,7 @@ def scene_graph_call(store,operation,body):
                'references.json':{'references':content['references']},
                'dialogue-bindings.json':{'storyId':content['storyId'],'dialogueBindings':content['dialogueBindings']},
                'actor-bindings.json':{'actorBindings':content['actorBindings'], **({'playerActorId':content['playerActorId']} if 'playerActorId' in content else {})},
-               'map-bindings.json':{k:content[k] for k in ('mapBindings','mapArrivals','mapWarps') if k in content}}
+               'map-bindings.json':{k:content[k] for k in ('maps','mapBindings','mapArrivals','mapWarps') if k in content}}
         if 'mapObjects' in content:files['map-objects.json']={'mapObjects':content['mapObjects']}
         if 'cinematicBindings' in content:files['cinematic-bindings.json']={'cinematicBindings':content['cinematicBindings']}
         meta['files']={}
