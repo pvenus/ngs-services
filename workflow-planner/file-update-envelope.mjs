@@ -337,7 +337,7 @@ function validSceneAssemblyUpdate(p){
  const t=p.target,e=p.expected;
  return mapFields(p,['schemaVersion','projectId','target','expected','content'])&&p.schemaVersion===fileUpdateSchema&&p.projectId==='binari'&&
   mapFields(t,['root','path','kind'])&&(t.path==='new'?mapFields(e,['revision','officialRequestId'])&&e.revision===0&&e.officialRequestId===null:sceneAssemblyId(t.path)&&pin(e))&&
-  officialId(p.content?.storyId)&&Object.hasOwn(p.content??{},'dialogueBindings')&&Object.hasOwn(p.content??{},'actorBindings')&&Object.hasOwn(p.content??{},'mapBindings')&&validSceneAssemblyGraph(p.content)&&validSceneWriteRanges(p.content.dialogueBindings)&&new TextEncoder().encode(mapCanonical(p)).length<=60*1024;
+  officialId(p.content?.storyId)&&Object.hasOwn(p.content??{},'dialogueBindings')&&Object.hasOwn(p.content??{},'actorBindings')&&Object.hasOwn(p.content??{},'mapBindings')&&validSceneAssemblyGraph(p.content)&&validSceneWriteRanges(p.content.dialogueBindings);
 }
 
 export function validFileUpdate(p){

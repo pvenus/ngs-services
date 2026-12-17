@@ -584,7 +584,6 @@ def scene_graph_call(store,operation,body):
         import time
         value={'schemaVersion':'ngs.scene-assembly','projectId':'binari','id':body['id'],'revision':n,
                'officialRequestId':oid,'updatedAt':int(time.time()*1000),'content':content}
-        need(len(wire(value))<=64*1024)
         directory=history/str(n);need(not directory.is_symlink())
         meta={k:v for k,v in value.items() if k!='content'}
         meta['title']=content['title']
@@ -609,4 +608,4 @@ def scene_graph_call(store,operation,body):
 def scene_graph_revision(store,history,n):
     directory=history/str(n)
     need(not directory.is_symlink())
-    return read(store,directory/'.receipt.json')
+    return read(store,directory/'.receipt.json',2*1024*1024+8192)

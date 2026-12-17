@@ -18,7 +18,8 @@ class SceneAssemblyGraph(UnifiedFixture):
         db=self.root/'planner.sqlite'
         stage_script="""import {PlannerStore} from './workflow-planner/planner.mjs';
 import {canonical,sha} from './workflow-planner/envelope.mjs';
-const [path,officialRequestId,body]=process.argv.slice(1),payload=JSON.parse(body),s=new PlannerStore(path);
+import {readFileSync} from 'node:fs';
+const [path,officialRequestId,bodyPath]=process.argv.slice(1),payload=JSON.parse(readFileSync(bodyPath,'utf8')),s=new PlannerStore(path);
 s.stage({officialRequestId,requestType:'file.update',projectId:'binari',schemaVersion:payload.schemaVersion,payload,payloadSha256:sha(canonical(payload)),registeredAt:1,status:'registered'});
 s.acknowledge(officialRequestId);
 console.log(s.db.prepare('SELECT task_id FROM workflow_tasks WHERE official_request_id=?').get(officialRequestId).task_id);
@@ -135,7 +136,12 @@ s.close();"""
                                          {'id':two,'title':'내부 종료','x':230,'y':0,'movementLocked':True,'playerActorId':player,
                                           'onEnterActions':[{'type':'align'},{'type':'walk','durationMs':2000,'direction':'ne'}]}],
                               subTransitions=[{'from':one,'to':two}])
-            return oid,subprocess.check_output(['node','--input-type=module','-e',stage_script,str(db),oid,json.dumps(p)],cwd=repo,text=True).strip()
+            return stage_payload(oid,p)
+        def stage_payload(oid,p):
+            payload_path=self.root/'scene-request.json'
+            payload_path.write_text(json.dumps(p,ensure_ascii=False),encoding='utf8')
+            tid=subprocess.check_output(['node','--input-type=module','-e',stage_script,str(db),oid,str(payload_path)],cwd=repo,text=True).strip()
+            return oid,tid
         oid,tid=staged('a')
         db.chmod(0o600);stat=db.stat()
         planner=PrivatePlannerClaim(str(db),stat.st_dev,stat.st_ino)
@@ -303,3 +309,38 @@ for(const validate of [rs,planner]){
         saved=scene_graph_call(store,'publish',request)
         self.assertEqual(saved['revision'],3)
         self.assertEqual(saved['content']['cinematicBindings'],cinema)
+
+        # Megabyte test through the real planner -> worker -> PDS -> Filex route.
+        # Many valid elements, not padding or a relaxed field validator.
+        big=deepcopy(content)
+        ids=[f'state-{i:08x}-1111-4111-8111-111111111111' for i in range(60)]
+        big['mainStates'][0]['subStates'] += [{'id':i,'title':'장면 설명','x':220,'y':440} for i in ids]
+        for i in range(2,12):
+            new_id='request.official.'+f'{4100+i:064x}'
+            good=self.data/'stories'/story/'directions'/direction_ids[0]
+            target=good.with_name(new_id);target.mkdir()
+            meta=json.loads((good/'metadata.json').read_bytes());meta['officialRequestId']=new_id
+            (target/'metadata.json').write_bytes(wire(meta))
+            shutil.copyfile(good/'source.png',target/'source.png')
+        cuts=[{**cinema[0]['cuts'][0],'directionId':i,'durationMs':4000} for i in
+              [direction_ids[0],*['request.official.'+f'{4100+j:064x}' for j in range(2,12)]]]
+        big['cinematicBindings']=[{**cinema[0],'stateId':state_id,'cuts':cuts,
+             'subtitles':[{'startMs':j*1200,'endMs':j*1200+900,'text':'조'*240} for j in range(32)]} for state_id in ids[:32]]
+        big['references']=[{'stateId':ids[0],'kind':'prop','id':'p'*228+f'{j:012d}'} for j in range(240)]
+        big['dialogueBindings']=[{**bindings[0],'lines':[{**bindings[0]['lines'][0],'lineId':f'line-{j+1}'} for j in range(240)]}]
+        big['actorBindings']=[{**actor_bindings[0],'portraits':[
+             {'emotion':'감'*75+str(j),'npcId':'n'*120,'media':'named-portrait/'+'a'*63,'sha256':'f'*64} for j in range(240)]}]
+        big['mapObjects']['props'] += [{**map_objects['props'][0],'id':'prop-'+f'{987+j:032x}'} for j in range(63)]
+        oid_big='request.official.'+'e'*64
+        aid_big='assembly.scene.'+'e'*64
+        payload={'schemaVersion':'ngs.file-update.v1','projectId':'binari',
+             'target':{'root':'canonical-files/binari/assemblies','kind':'scene-graph','path':'new'},
+             'expected':{'revision':0,'officialRequestId':None},'content':big}
+        self.assertGreater(len(wire(payload)),1024*1024)
+        _,ticket=stage_payload(oid_big,payload)
+        self.assertEqual(run(oid_big,ticket)['state'],'completed')
+        published=scene_graph_call(store,'revision',{'id':aid_big,'revision':1})
+        self.assertEqual(published['content'],big)
+        mb_case=os.environ.get('NGS_SCENE_SIZE_TEST_EXPORT')
+        if mb_case:Path(mb_case).write_bytes(wire(payload))
+        print('SCENE_MB_OFFICIAL_PUBLISH_AND_READBACK',len(wire(payload)),flush=True)

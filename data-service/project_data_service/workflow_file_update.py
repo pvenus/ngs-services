@@ -1050,7 +1050,7 @@ def planned(db,oid,taskid=None):
          run['project_id']=='binari' and run['state']=='planned' and run['reason'] in (None,'RS_COMPLETED'))
     raw=run['payload'].encode()
     p=strict_json(raw)
-    need(len(raw)<=60*1024 and keys(p,('schemaVersion','projectId','target','expected','content')) and
+    need(keys(p,('schemaVersion','projectId','target','expected','content')) and
          p['schemaVersion']==SCHEMA and p['projectId']=='binari' and hashlib.sha256(raw).hexdigest()==run['payload_sha256'])
     target=p['target']
     scene=type(target) is dict and target.get('root')==ASSEMBLY_ROOT and target.get('kind')=='scene-graph'
@@ -1058,6 +1058,7 @@ def planned(db,oid,taskid=None):
          target['kind']==('scene-graph' if scene else 'spritesheet' if target['root']==SPRITE_ROOT else 'metadata') and target['path']!=oid and ((valid_pin(p['expected']) and not (scene and target['path']=='new')) or
          (target['root'] in (MAP_START_ROOT,_RUNTIME_MAP_ROOT) or scene and target['path']=='new') and keys(p['expected'],('revision','officialRequestId')) and
          type(p['expected']['revision']) is int and p['expected']['revision']==0 and p['expected']['officialRequestId'] is None))
+    need(scene or len(raw)<=60*1024)
     adapter=SceneGraphMetadata() if scene else ADAPTERS[target['root']]
     if scene and target['path']!='new':need(valid_pin(p['expected']))
     is_title=target['root']==TITLE_ROOT

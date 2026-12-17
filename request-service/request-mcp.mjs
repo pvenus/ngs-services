@@ -39,7 +39,7 @@ import {propImageType,propImagePayloadSchema,propImageInvalid,propImageUnavailab
 import {cinematicType,cinematicInvalid,cinematicUnavailable,cinematicSourceMissing,cinematicPayloadSchema,validateCinematic,cinematicSequenceType,cinematicSequencePayloadSchema,validateCinematicSequence,cinematicLegacyRetired,cinematicPlaybackType,cinematicPlaybackStale,cinematicPlaybackRequestPayloadSchema,validateCinematicPlaybackUpdate,backgroundAnimationType,backgroundPixelType,currentBackgroundRequestSchema,validBackgroundAnimationLoop,uiAssetTypes,extraCinematicTypes,extraCinematicRequests,validateExtraCinematic} from './cinematic-envelope.mjs';
 
 const version='2025-06-18';
-const maxBody=96*1024,maxAttachmentBody=maxFbxBytes*4/3+8192;
+const maxBody=96*1024,maxScenePacket=2*1024*1024+8192,maxAttachmentBody=Math.max(maxScenePacket,maxFbxBytes*4/3+8192);
 const known={
  [cinematicInvalid]:400,[cinematicUnavailable]:503,[cinematicSourceMissing]:404,[cinematicLegacyRetired]:422,[cinematicPlaybackStale]:409,
  [retiredNpcPlanningReason]:410,[retiredStandaloneBackgroundReason]:410,NGS_NPC_PORTRAIT_DIRECTION_REPAIR_RETIRED:410,NPC_DESIGN_REFERENCE_REQUIRED:410,NGS_NPC_DESIGN_INVALID:400,[propGenerateInvalid]:400,[propGenerateUnavailable]:503,[propGenerateMotionUnavailable]:503,[propMutationUnavailable]:503,[propRegenerateRetired]:422,
@@ -419,7 +419,10 @@ async function body(req){
  if(size!==Number(len))throw Error();
  const value=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks,size)));
  if(size>maxBody&&!(value?.method==='tools/call'&&value.params?.name===submitTool&&
-   value.params.arguments?.requestType===motionFbxType))throw Error();
+   (value.params.arguments?.requestType===motionFbxType&&size<=maxFbxBytes*4/3+8192||
+    size<=maxScenePacket&&value.params.arguments?.requestType===fileUpdateType&&
+    value.params.arguments?.payload?.target?.root===assemblyUpdateRoot&&
+    value.params.arguments?.payload?.target?.kind==='scene-graph')))throw Error();
  return value;
 }
 function addPropFamily(tool,kind,payload){
