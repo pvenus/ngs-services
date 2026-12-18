@@ -32,6 +32,9 @@ def design_input(p):
     core=('kind','intent')
     need(type(p)is dict and p.get('kind') in ('original','variant','portrait','representative'))
     fields=core if p['kind']=='original' else (*core,'npcId','source')
+    if p['kind']=='portrait' and 'name' in p:
+        fields+=('name',)
+        need(valid_text(p['name'],100,True) and p['name'].strip('﻿')==p['name'])
     if p['kind']=='variant' and 'propReference' in p:
         fields+=('propReference',)
         ref=p['propReference']
@@ -55,7 +58,7 @@ def binding(oid,task_id,inp):
     nid=inp.get('npcId',owner(oid));first=inp['intent'].splitlines()[0].strip()
     m=re.fullmatch(r'(?:이름|표시 이름|제목|name|title)\s*[:：]\s*(.*)',first,re.I)
     candidate=m[1].strip()[:100].rstrip() if m else None
-    title=candidate if valid_text(candidate,100,True) else NEW_TITLE[inp['kind']] or nid
+    title=inp.get('name') or (candidate if valid_text(candidate,100,True) else NEW_TITLE[inp['kind']] or nid)
     return {'kind':inp['kind'],'npcId':nid,'source':inp.get('source'),'name':title,'officialRequestId':oid,'taskId':task_id,
             **({'propReference':inp['propReference']} if 'propReference' in inp else {})}
 
@@ -129,7 +132,8 @@ class WorkflowNPCDesign(WorkflowCinematic):
                     image=out['propReference']
                     need(keys(image,(*PROP_PIN,'base64')) and all(image[k]==ref[k] for k in PROP_PIN) and
                          type(image['base64']) is str and 0<len(image['base64'])<=4*((MAX+2)//3))
-                return {'kind':b['kind'],'intent':inp['intent'],'npcId':b['npcId'],**out}
+                return {'kind':b['kind'],'intent':inp['intent'],'npcId':b['npcId'],**out,
+                        **({'name':inp['name']} if 'name' in inp else {})}
             direct=stage=='raw' and b['kind'] in DIRECT_KINDS
             expect=raw_ref(b['officialRequestId']) if stage=='raw' and not direct else result_ref(b)
             if op.endswith('/reconcile'):packet['claimStamp']=claim['claimStamp']

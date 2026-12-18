@@ -18,8 +18,14 @@ class NpcDesignSelection(unittest.TestCase):
                 if kind != 'original':
                     request.update(npcId='npc.seojin', source={'id':'named-portrait/design-'+'a'*40
                                    if kind=='representative' else 'cutout-'+'a'*64,'sha256':'a'*64})
+                if kind == 'portrait':
+                    request['name'] = '연주 · 걱정'
                 r = select_workflow({'requestType':family,'mode':'single' if direct else 'aggregate','request':request},snapshot)
                 self.assertEqual([x['id'] for x in r['stages']],[family] if direct else [family,'npc.design.remove-background'])
+                if kind == 'portrait':
+                    for name in ('', ' 이름 ', '두\n줄', False):
+                        with self.assertRaises(SelectionError):
+                            select_workflow({'requestType':family,'mode':'single','request':{**request,'name':name}},snapshot)
                 if direct:
                     wrong = {**request,'source':{'id':'unexpected','sha256':'a'*64}}
                     with self.assertRaises(SelectionError):

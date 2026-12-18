@@ -3312,7 +3312,8 @@
       "kind",
       "intent",
       "NPC ID and exact variant or published center portrait PNG pin for the applicable downstream creation",
-      "Optional exact published prop variant revision and detail PNG pin for NPC variant requests only (visual reference)"
+      "Optional exact published prop variant revision and detail PNG pin for NPC variant requests only (visual reference)",
+      "Authored display name for new center portrait submissions only; publish metadata, not a model instruction"
     ],
     "outputs": [
       "one private, immutable raw PNG checkpoint"

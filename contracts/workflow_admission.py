@@ -28,6 +28,12 @@ def validate_aggregate(request,request_type):
   def match(pattern,value):return type(value)is str and re.fullmatch(pattern,value) is not None
   kind=request.get('kind');intent=request.get('intent')
   core={'schemaVersion','projectId','kind','intent'}
+  if kind=='portrait' and 'name' in request:
+   name=request['name']
+   if (type(name)is not str or not 1<=len(name)<=100 or name.strip().strip('\ufeff')!=name or
+       re.search(r'[\x00-\x1f\x7f-\x9f\ud800-\udfff\u2028\u2029]',name)):
+    raise ValueError('NGS_NPC_DESIGN_INVALID')
+   core.add('name')
   if kind=='variant' and 'propReference' in request:
    prop=request['propReference']
    if (type(prop)is not dict or set(prop)!={'propId','revision','sha256','imageSha256'} or

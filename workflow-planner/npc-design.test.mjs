@@ -73,3 +73,21 @@ test('only a variant can carry an optional exact prop image pin, unchanged throu
   assert.equal(task.input.intent,payload.intent);
  }
 });
+
+test('portrait display name survives both authorized intake channels and exact task planning',()=>{
+ const payload={...base,kind:'portrait',npcId:'npc.yeonju',intent:'시선 아래로',name:'연주 · 걱정',
+  source:{id:'named-portrait/test',sha256:'b'.repeat(64)}};
+ const {schemaVersion,projectId,...input}=payload;
+ const plan=buildPlan(request(payload));
+ assert.equal(plan.payload,canonical(payload));
+ assert.deepEqual(plan.tasks.map(t=>t.input),[input]);
+ for(const [sourceId,validate] of [['local',validateOfficialSubmit],['space',validateVerifiedSpaceSubmit]]){
+  const accept=p=>validate({sourceId,requestType:designType,idempotencyKey:'center-portrait-name',payload:p});
+  assert.doesNotThrow(()=>accept(payload));
+  for(const name of ['  ', 'trim me ', 'line\nbreak', '가'.repeat(101), null]){
+   assert.throws(()=>accept({...payload,name}));
+   assert.throws(()=>buildPlan(request({...payload,name})));
+  }
+  assert.throws(()=>accept({...payload,kind:'variant',source:{...payload.source,id:'cutout-'+'c'.repeat(64)}}));
+ }
+});

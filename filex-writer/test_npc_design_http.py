@@ -106,13 +106,17 @@ store.close();"""
         portrait_js=js.replace("kind:'original',intent:'이름: 명선", "kind:'portrait',npcId:process.argv[3],source:{id:process.argv[4],sha256:process.argv[5]},intent:'이름: 초상").replace("'npc-design-test'","'npc-portrait-direct'")
         # Use a separate formal inbox for this second request, retaining the
         # existing owner and its already-published source in Filex.
-        args=['node','--input-type=module','-e',portrait_js,str(db),str(self.root/'portrait-inbox'),npc,
+        named_js=portrait_js.replace("kind:'portrait'", "kind:'portrait',name:'연주 · 걱정'").replace("이름: 초상","시선 아래로")
+        args=['node','--input-type=module','-e',named_js,str(db),str(self.root/'portrait-inbox'),npc,
               'cutout-'+claim['officialRequestId'].split('.')[-1],cutout['sha256']]
         portrait_claim=json.loads(subprocess.run(args,cwd=Path(__file__).resolve().parents[1],check=True,capture_output=True).stdout)
         oid=portrait_claim['officialRequestId']
         with sqlite3.connect(db) as sql:
             self.assertEqual(sql.execute('SELECT task_key FROM workflow_tasks WHERE official_request_id=?',(oid,)).fetchall(),[('npc_design_generate',)])
-        self.assertEqual(pds('/read',{'claim':portrait_claim})['source']['sha256'],cutout['sha256'])
+        portrait_read=pds('/read',{'claim':portrait_claim})
+        self.assertEqual(portrait_read['source']['sha256'],cutout['sha256'])
+        self.assertEqual(portrait_read['name'],'연주 · 걱정')
+        self.assertEqual(portrait_read['intent'],'시선 아래로\n전신')
         self.assertEqual(pds('/raw/result',{'claim':portrait_claim}),{'state':'absent'})
         png=image(93,False)
         saved=pds('/raw',{'claim':portrait_claim,'artifact':{'image':png}})
@@ -123,6 +127,10 @@ store.close();"""
         self.assertEqual(pds('/result',{'officialRequestId':oid}),saved)
         self.assertEqual(store.safe(saved['resultRef'].removeprefix('binari/npcs/')).read_bytes(),__import__('base64').b64decode(png['base64']))
         self.assertFalse(store.safe('.npc-design-raw/'+oid.split('.')[-1]).exists())
+        item=Path(saved['resultRef']).parent.name
+        meta=json.loads(store.safe(npc+'/metadata.json').read_bytes())
+        self.assertEqual(meta['namedPortraits'][item],
+                         {'name':'연주 · 걱정','officialRequestId':oid,'assetId':png['sha256']+'.png'})
 
         # Use the same real request service, planner, PDS and scoped Filex path
         # for an NPC variant with an independently pinned published prop PNG.

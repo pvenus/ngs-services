@@ -16,12 +16,15 @@ const validPropPin=v=>exact(v,propPinKeys)&&string(v.propId,propId)&&v.propId.le
  Number.isSafeInteger(v.revision)&&v.revision>=1&&v.revision<Number.MAX_SAFE_INTEGER&&string(v.sha256,hash)&&string(v.imageSha256,hash);
 const string=(value,pattern)=>typeof value==='string'&&value.trim()===value&&new RegExp(pattern,'u').test(value);
 const exact=(v,keys)=>v&&typeof v==='object'&&!Array.isArray(v)&&Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
+const validPortraitName=v=>typeof v==='string'&&v.isWellFormed()&&v.trim()===v&&v.length>0&&[...v].length<=100&&
+ !/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/u.test(v);
 export function validateNPCDesign(p,project){
  const core=['schemaVersion','projectId','kind','intent'];
  const t=p?.intent;
  if(!p||!kind.includes(p.kind)||p.projectId!=='binari'||project!=='binari'||p.schemaVersion!==designSchema||
-    !exact(p,p.kind==='original'?core:[...core,'npcId','source',...(p.kind==='variant'&&Object.hasOwn(p,'propReference')?['propReference']:[])])||
+    !exact(p,p.kind==='original'?core:[...core,'npcId','source',...(p.kind==='variant'&&Object.hasOwn(p,'propReference')?['propReference']:[]),...(p.kind==='portrait'&&Object.hasOwn(p,'name')?['name']:[])])||
     Object.hasOwn(p,'propReference')&&!validPropPin(p.propReference)||
+    Object.hasOwn(p,'name')&&!validPortraitName(p.name)||
     typeof t!=='string'||!t.isWellFormed()||t.trim()!==t||t.length<1||[...t].length>2000||Buffer.byteLength(t)>6000||
     /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f]/u.test(t)||
     p.kind!=='original'&&(!string(p.npcId,npc)||!exact(p.source,['id','sha256'])||!string(p.source.id,sourceId(p.kind))||!string(p.source.sha256,hash)))throw Error('NGS_NPC_DESIGN_INVALID');
@@ -33,6 +36,7 @@ const downstream=k=>({npcId:{type:'string',pattern:npc},source:{type:'object',re
 export const designPayloadSchema={oneOf:kind.map(k=>{
  const properties={...props,kind:{const:k},...(k==='original'?{}:downstream(k))};
  const required=Object.keys(properties);
+ if(k==='portrait')properties.name={type:'string',minLength:1,maxLength:100};
  if(k==='variant')properties.propReference={type:'object',required:propPinKeys,additionalProperties:false,properties:{
   propId:{type:'string',pattern:propId,minLength:2,maxLength:80},
   revision:{type:'integer',minimum:1,maximum:Number.MAX_SAFE_INTEGER-1},
