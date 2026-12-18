@@ -359,6 +359,28 @@ test('reference CREATE retains exact optional pin across official Local and Spac
   schemaVersion:'ngs.prop-regenerate.v1',source:{revision:1,sha256:'c'.repeat(64)}}}),/PROP_REGENERATE_RETIRED/);
 });
 
+test('direct variant intake keeps both pins on the base stage for Local and Space',async t=>{
+ const reference={prop:{propId:'source-jar',revision:3,sha256:'b'.repeat(64)},
+  additionalProp:{propId:'source-talisman',revision:2,sha256:'c'.repeat(64)}};
+ const payload={...p,presentationProfile:'original',reference};
+ const temp=root(t),queueId='ngs.space.dual-prop.fixture';
+ const rs=await server(t,temp,{propGenerateEnabled:true,readSpaceRequest:async id=>{
+  assert.equal(id,queueId);return {queueId,idempotencyKey:queueId,requestType:'prop.generate',payload};
+ }});
+ await rs.call('request_submit',command(payload));
+ await rs.call('request_submit_space',{queueId});
+ const rows=(await rs.call('request_workflow_list',{})).requests;
+ assert.equal(rows.length,2);
+ for(const row of rows){
+  assert.deepEqual(row.payload.reference,reference);
+  assert.equal(row.payloadSha256,sha(canonical(row.payload)));
+  const tasks=buildPlan(row).tasks;
+  assert.deepEqual(tasks.map(task=>task.key),[propKeys.base,propKeys.detail,propKeys.publish]);
+  assert.deepEqual(tasks[0].input.reference,reference);
+  assert(tasks.slice(1).every(task=>!('reference' in task.input)));
+ }
+});
+
 test('official scale intake plans independent postprocess tasks and one publish',async t=>{
  const temp=root(t),rs=await server(t,temp,{propGenerateEnabled:true,propMutationsEnabled:true});
  const advertised=(await rs.rpc('tools/list',{})).tools.find(tool=>tool.name==='request_submit');

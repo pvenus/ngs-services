@@ -59,7 +59,10 @@ def payload_valid(p,kind):
     need(keys(p,required) and p['schemaVersion']==FAMILIES[kind] and p['projectId']==P and prop_id(p['propId']))
     if 'reference' in p:
         ref=p['reference']
-        if keys(ref,('backgroundLayer','prop')) or keys(ref,('backgroundLayer',)):
+        if keys(ref,('prop','additionalProp')):
+            prop=pin(ref['prop'])['propId'];extra=pin(ref['additionalProp'])['propId']
+            need(p.get('presentationProfile')=='original' and len({p['propId'],prop,extra})==3)
+        elif keys(ref,('backgroundLayer','prop')) or keys(ref,('backgroundLayer',)):
             layer=ref['backgroundLayer']
             need(keys(layer,('bundleId','revision','officialRequestId','sha256')) and
                  background_bundle(layer['bundleId']) and background_request(layer['officialRequestId']) and

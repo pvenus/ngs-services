@@ -14,3 +14,16 @@ test('Request and Planner share the exact published layer-set reference contract
   for(const validate of [validatePropGenerate,planner])assert.throws(()=>validate({...payload,reference},'binari'),/NGS_PROP_GENERATE_PAYLOAD_INVALID/);
  }
 });
+
+test('optional additional published prop preserves the primary pin through Request and Planner',()=>{
+ const prop={propId:'main-jar',revision:5,sha256:'e'.repeat(64)}, additionalProp={propId:'talisman',revision:2,sha256:'f'.repeat(64)};
+ const reference={prop,additionalProp};
+ assert.equal(validatePropGenerate({...payload,reference},'binari'),planner({...payload,reference},'binari'));
+ assert.deepEqual(JSON.parse(planner({...payload,reference},'binari')).reference,reference);
+ for(const validate of [validatePropGenerate,planner]){
+  for(const bad of [{...payload,reference:{prop,additionalProp:prop}},{...payload,reference:{prop,additionalProp:{...additionalProp,propId:payload.propId}}},
+   {...payload,reference:{additionalProp}},{...payload,reference:{...reference,backgroundLayer:layer}},{...payload,presentationProfile:'spirit-v1',reference}]){
+   assert.throws(()=>validate(bad,'binari'),/NGS_PROP_GENERATE_PAYLOAD_INVALID/);
+  }
+ }
+});

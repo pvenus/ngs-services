@@ -305,3 +305,17 @@ to the exact base receipt and `media.detail` to the exact normalized receipt.
 The browser shows the former on the original tab and the latter as a protected row in
 the variant list. No automatic scale request, document worker or separate prop is created.
 Historical published manifests without the raw field remain readable.
+
+
+### Additional prop image in variant generation
+
+For an original-profile still variant, `reference` may hold `{prop, additionalProp}`.
+Both are distinct published prop pins (ID, revision, metadata SHA-256).
+The base `prop` determines `sourceProp` and variant family ownership. The
+`additionalProp` is only a generation-time visual input: it never changes
+the published result's owner, storage root or runtime dependencies. Outputs
+remain in `<project>/props/<variant ID>/` under the existing package contract.
+The worker receives the base PNG first and secondary PNG second; the approved
+appearance request decides what to carry over. If either source is stale,
+unavailable or invalid, fail rather than silently dropping the source.
+The two PNGs together must fit the existing 8 MiB reference budget.

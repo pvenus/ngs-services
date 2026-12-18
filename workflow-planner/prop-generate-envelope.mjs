@@ -23,16 +23,18 @@ const validLayerPin=v=>exactProp(v,layerFields)&&typeof v.bundleId==='string'&&n
  typeof v.officialRequestId==='string'&&new RegExp(officialPattern,'u').test(v.officialRequestId)&&sourcePin({revision:v.revision,sha256:v.sha256});
 export const validPropGenerateReference=(ref,target)=>validPropPin(ref,target)||
  exactProp(ref,['backgroundLayer'])&&validLayerPin(ref.backgroundLayer)||
- exactProp(ref,['backgroundLayer','prop'])&&validLayerPin(ref.backgroundLayer)&&validPropPin(ref.prop,target);
+ exactProp(ref,['backgroundLayer','prop'])&&validLayerPin(ref.backgroundLayer)&&validPropPin(ref.prop,target)||
+ exactProp(ref,['prop','additionalProp'])&&validPropPin(ref.prop,target)&&validPropPin(ref.additionalProp,target)&&ref.prop.propId!==ref.additionalProp.propId;
 const canonicalRef=r=>Object.hasOwn(r,'backgroundLayer')?
  {backgroundLayer:Object.fromEntries(layerFields.map(f=>[f,r.backgroundLayer[f]])),...(r.prop?{prop:canonicalRef(r.prop)}:{})}:
+ Object.hasOwn(r,'additionalProp')?{additionalProp:canonicalRef(r.additionalProp),prop:canonicalRef(r.prop)}:
  Object.fromEntries(referenceFields.map(f=>[f,r[f]]));
 export function validatePropGenerate(v,project){
  const motion=Object.hasOwn(v??{},'motion'),reference=Object.hasOwn(v??{},'reference');
  if(!exactProp(v,[...fields,...(motion?['motion']:[]),...(reference?['reference']:[]),...(presentation(v)?['presentationProfile']:[]),...(Object.hasOwn(v??{},'scalePercents')?['scalePercents']:[])])||v.schemaVersion!==propGenerateSchema||
     Object.hasOwn(v,'scalePercents')&&(!validPropScalePercents(v.scalePercents)||v.presentationProfile!==pixelSourcePresentationProfile)||
     v.presentationProfile==='original'&&v.motion==='subtle'||
-    reference&&!validPropGenerateReference(v.reference,v.propId)||
+    reference&&(!validPropGenerateReference(v.reference,v.propId)||v.reference.additionalProp&&v.presentationProfile!=='original')||
     presentation(v)&&!propPresentationProfiles.includes(v.presentationProfile)||
     project!=='binari'||v.projectId!==project||!slug(v.propId)||!propHash(v.designContextSha256)||
     Object.hasOwn(v,'motion')&&!['still','subtle'].includes(v.motion)||typeof v.intent!=='string'||
@@ -53,7 +55,8 @@ const layerPinSchema={type:'object',properties:{bundleId:{type:'string',pattern:
  required:layerFields,additionalProperties:false};
 export const propGeneratePayloadSchema={type:'object',properties:{...generateProperties,scalePercents:scaleSchema,
  reference:{oneOf:[propPinSchema,{type:'object',properties:{backgroundLayer:layerPinSchema},required:['backgroundLayer'],additionalProperties:false},
- {type:'object',properties:{backgroundLayer:layerPinSchema,prop:propPinSchema},required:['backgroundLayer','prop'],additionalProperties:false}]},
+ {type:'object',properties:{backgroundLayer:layerPinSchema,prop:propPinSchema},required:['backgroundLayer','prop'],additionalProperties:false},
+ {type:'object',properties:{prop:propPinSchema,additionalProp:propPinSchema},required:['prop','additionalProp'],additionalProperties:false}]},
 },required:fields,additionalProperties:false,if:{required:['scalePercents']},
  then:{required:['presentationProfile'],properties:{presentationProfile:{const:pixelSourcePresentationProfile}}}};
 

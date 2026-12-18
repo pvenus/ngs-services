@@ -268,7 +268,12 @@ console.log(JSON.stringify(JSON.parse(arg).map(([requestType,payload])=>buildPla
                     self.assertEqual(packet['intent'],self.payload['intent'])
                     self.assertEqual(packet['context']['contextSha256'],DESIGN_HASH)
                     self.assertNotIn('design',packet)
-                    if ref:self.assertEqual(packet['reference']['sha256'],expected_ref_media['sha256'])
+                    if ref and 'additionalProp' in ref:
+                        self.assertEqual(packet['reference']['pin'],ref)
+                        for name,media in zip(('prop','additionalProp'),expected_ref_media):
+                            self.assertEqual(packet['reference'][name]['pin'],ref[name])
+                            self.assertEqual(packet['reference'][name]['sha256'],media['sha256'])
+                    elif ref:self.assertEqual(packet['reference']['sha256'],expected_ref_media['sha256'])
                 if key=='prop_base':
                     # Match the provider's real ancillary provenance chunk.
                     body=b'caBX'+b'fixture provenance box'
@@ -289,7 +294,7 @@ console.log(JSON.stringify(JSON.parse(arg).map(([requestType,payload])=>buildPla
             final=self.mark('prop_pack_publish',5)
             m=self.api('/prepare',{'claim':final})['manifest']
             self.assertEqual(set(m['media']),{'detail'})
-            self.assertEqual(m.get('sourceProp'),ref)
+            self.assertEqual(m.get('sourceProp'),ref.get('prop',ref) if ref else None)
             self.assertEqual(m.get('familyProp'),family)
             self.assertNotIn('scaleVariants',m)
             self.assertEqual(m['renderOriginal']['sha256'],sha(raw_original))
@@ -303,7 +308,9 @@ console.log(JSON.stringify(JSON.parse(arg).map(([requestType,payload])=>buildPla
             return m
         parent=produce(PROP,'c')
         child=produce('broken-test-prop','d',self.pin(parent),parent['media']['detail'])
-        grandchild=produce('chipped-test-prop','f',self.pin(child),child['media']['detail'],self.pin(parent))
+        extra=produce('test-talisman','9')
+        grandchild=produce('chipped-test-prop','f',{'prop':self.pin(child),'additionalProp':self.pin(extra)},
+                          (child['media']['detail'],extra['media']['detail']),self.pin(parent))
         head=self.filex_writer(WRITER+'/head',{'propId':grandchild['propId']})['pointer']
         self.assertEqual(head['sourceProp'],self.pin(child))
         self.assertEqual(head['familyProp'],self.pin(parent))

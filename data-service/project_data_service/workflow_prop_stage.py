@@ -357,6 +357,17 @@ class RealPropAuthority:
     def reference_artifact(self,pin):
         # References come only from the exact active CREATE claim, never paths,
         # arbitrary uploads or a current-version substitution.
+        if keys(pin,('prop','additionalProp')):
+            prop=self.reference_artifact(pin['prop'])
+            extra=self.reference_artifact(pin['additionalProp'])
+            if sum(len(item['base64']) for item in (prop,extra)) > 4*((MAX_IMAGE_REFERENCE+2)//3):
+                raise ReferenceChanged()
+            # Close the validation window across both reads, not just within each.
+            for source in (pin['prop'],pin['additionalProp']):
+                if _pointer(self.writer(WRITER+'/head',{'propId':source['propId']})['pointer']) != {
+                        'revision':source['revision'],'sha256':source['sha256']}:
+                    raise ReferenceChanged()
+            return {'pin':pin,'prop':prop,'additionalProp':extra}
         if keys(pin,('backgroundLayer','prop')):
             scene=self.reference_artifact({'backgroundLayer':pin['backgroundLayer']})
             prop=self.reference_artifact(pin['prop'])
