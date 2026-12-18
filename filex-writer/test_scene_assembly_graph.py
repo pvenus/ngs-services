@@ -535,13 +535,37 @@ for(const validate of [rs,planner,workerValidate])
                 'inspection':{},'stateBridge':{},'noticeStates':[]}}}]
         independent['playback']['actions'].append({'type':'memory','stateId':source_id,'params':{'id':'market-fixture',
             'puzzleSceneId':'market-fixture','returnStateId':return_id,'continuationStateId':continuation_id,'triggerProp':'trigger-fixture'}})
-        invalid=deepcopy(independent)
-        invalid['puzzleScenes'][0]['transitions'][0]['to']=return_id
+        checked={'id':'reaction-checked','title':'안감 확인 반응','stateId':entry_id,
+            'trigger':{'type':'prop-state','propId':'cloth-fixture','state':'lining-checked'},
+            'dialogue':{'presentation':'portrait','lines':[
+                {'dialogueId':doc,'revision':1,'officialRequestId':doc,'lineId':'line-1'},
+                {'dialogueId':doc,'revision':1,'officialRequestId':doc,'lineId':'line-2'}]}}
+        buy={**checked,'id':'reaction-buy','title':'구매 전 반응',
+            'trigger':{'type':'prop-button','propId':'cloth-fixture','buttonIndex':1}}
+        buy_checked={**buy,'id':'reaction-buy-checked','trigger':{**buy['trigger'],'propState':'lining-checked'}}
+        def scope(obj):return obj['puzzleScenes'][0]
+        legacy=deepcopy(independent)
+        scope(independent)['reactions']=[checked,buy,buy_checked]
+        invalid=deepcopy(independent); scope(invalid)['transitions'][0]['to']=return_id
+        invalid_outside=deepcopy(independent); scope(invalid_outside)['reactions'][0]['stateId']=return_id
+        invalid_terminal=deepcopy(independent); scope(invalid_terminal)['reactions'][0]['stateId']=end_id
+        invalid_collision=deepcopy(independent); scope(invalid_collision)['reactions'][0]['id']=entry_id
+        invalid_scope_collision=deepcopy(independent); scope(invalid_scope_collision)['reactions'][0]['id']='market-fixture'
+        invalid_duplicate=deepcopy(independent); scope(invalid_duplicate)['reactions'][2]['trigger'].pop('propState')
+        invalid_lines=deepcopy(independent); scope(invalid_lines)['reactions'][0]['dialogue']['lines'][1]['lineId']='line-3'
+        invalid_button=deepcopy(independent); scope(invalid_button)['reactions'][1]['trigger']['buttonIndex']=0
+        invalid_dst=deepcopy(independent); scope(invalid_dst)['reactions'][0]['to']=end_id
+        forgeries=(invalid,invalid_outside,invalid_terminal,invalid_collision,invalid_scope_collision,invalid_duplicate,invalid_lines,invalid_button,invalid_dst)
         for validator in (filex_valid,pds_valid):
+            self.assertTrue(validator(legacy))
             self.assertTrue(validator(independent))
-            self.assertFalse(validator(invalid))
-        subprocess.check_call(['node','--input-type=module','-e',js_checks,json.dumps([(True,independent),(False,invalid)]),
-                               str(worker.with_name('file-update-envelope.mjs'))],cwd=repo)
+            for forged in forgeries:self.assertFalse(validator(forged))
+        pairs=[(True,legacy),(True,independent),*((False,f) for f in forgeries)]
+        modules=[worker.with_name('file-update-envelope.mjs'),repo/'request-service/file-update-envelope.mjs']
+        relay=os.environ.get('NGS_FILE_UPDATE_RELAY')
+        if relay:modules.append(Path(relay))
+        for module in modules:
+            subprocess.check_call(['node','--input-type=module','-e',js_checks,json.dumps(pairs),str(module)],cwd=repo)
         oid_independent='request.official.'+'c'*64
         separate={**update,'expected':{'revision':6,'officialRequestId':oid_frames},'content':independent}
         _,ticket=stage_payload(oid_independent,separate)
@@ -551,4 +575,6 @@ for(const validate of [rs,planner,workerValidate])
         self.assertEqual(json.loads((archive/'puzzle-scenes.json').read_text()),{'puzzleScenes':independent['puzzleScenes']})
         host=json.loads((archive/'scene-states.json').read_text())
         self.assertNotIn(entry_id,json.dumps(host))
+        self.assertNotIn('reaction-checked',json.dumps(host))
+        self.assertNotIn('reaction-checked',(archive/'playback.json').read_text())
         self.assertEqual(scene_graph_call(store,'revision',{'id':identity,'revision':7})['content'],independent)

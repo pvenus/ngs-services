@@ -356,6 +356,33 @@ function validScenePlayerFrames(graph,states){
  return (!has(graph,'defaultPlayerActorFrameId')||graph.defaultPlayerActorFrameId===null||ids.has(graph.defaultPlayerActorFrameId))&&
   states.every(s=>!has(s,'playerActorId')&&(!has(s,'playerActorFrameId')||ids.has(s.playerActorFrameId)));
 }
+// The rules have input signals and effects, not destination states.
+function validPuzzleSceneReactions(scope,local,reactionIds){
+ if(!Object.hasOwn(scope,'reactions'))return true;
+ const rows=scope.reactions, inputs=new Set();
+ if(!Array.isArray(rows))return false;
+ const key=x=>typeof x==='string'&&/^[A-Za-z0-9_.-]{1,160}$/u.test(x)&&x!=='.'&&x!=='..';
+ for(const r of rows){
+  if(!mapFields(r,['id','title','stateId','trigger','dialogue'])||
+     !key(r.id)||reactionIds.has(r.id)||!mapText(r.title,100)||!r.title.isWellFormed()||
+     /[\x00-\x1f\x7f]/u.test(r.title)||!local.has(r.stateId)||r.stateId===scope.completionStateId)return false;
+  const t=r.trigger,d=r.dialogue;
+  if(!t||!key(t.propId))return false;
+  let input;
+  if(t.type==='prop-state'&&mapFields(t,['type','propId','state'])&&key(t.state))
+   input=[r.stateId,t.type,t.propId,t.state];
+  else if(t.type==='prop-button'&&mapFields(t,['type','propId','buttonIndex',...(Object.hasOwn(t,'propState')?['propState']:[])])&&
+          Number.isInteger(t.buttonIndex)&&t.buttonIndex>=1&&t.buttonIndex<=9999&&(!Object.hasOwn(t,'propState')||key(t.propState)))
+   input=[r.stateId,t.type,t.propId,t.buttonIndex,t.propState??null];
+  else return false;
+  const signature=input.join('|');
+  if(inputs.has(signature)||!mapFields(d,['presentation','lines'])||d.presentation!=='portrait')return false;
+  const binding={id:'dialogue-reaction',stateId:'reaction',trigger:'onEnter',presentation:d.presentation,lines:d.lines};
+  if(!validSceneDialogueBindings([binding],[{id:'reaction'}])||!validSceneWriteRanges([binding]))return false;
+  inputs.add(signature);reactionIds.add(r.id);
+ }
+ return true;
+}
 function projectIndependentPuzzleScenes(graph){
  if(!Array.isArray(graph.puzzleScenes)||graph.puzzleScenes.length>80||!Array.isArray(graph.mainStates)||
     !Array.isArray(graph.dialogueBindings)||!validScenePlayback(graph.playback))return null;
@@ -370,9 +397,9 @@ function projectIndependentPuzzleScenes(graph){
   ids.add(s.id);owners.set(s.id,m);
  }
  for(const m of mainStates)if(!m.subTransitions.every(e=>owners.get(e?.from)===m&&owners.get(e?.to)===m))return null;
- const scopes=new Map(),used=new Set(),dialogueBindings=[...outer.dialogueBindings];
+ const scopes=new Map(),used=new Set(),reactionIds=new Set(),dialogueBindings=[...outer.dialogueBindings];
  for(const p of puzzleScenes){
-  if(!mapFields(p,['id','title','entryStateId','completionStateId','states','transitions','dialogueBindings','puzzle'])||
+  if(!mapFields(p,['id','title','entryStateId','completionStateId','states','transitions','dialogueBindings','puzzle',...(Object.hasOwn(p??{},'reactions')?['reactions']:[])])||
      !matchId(p.id)||scopes.has(p.id)||!mapText(p.title,80)||!Array.isArray(p.states)||p.states.length>80||
      !Array.isArray(p.transitions)||p.transitions.length>240||!Array.isArray(p.dialogueBindings)||p.dialogueBindings.length>240||
      !mapFields(p.puzzle,['type','params'])||p.puzzle.type!=='market')return null;
@@ -385,10 +412,10 @@ function projectIndependentPuzzleScenes(graph){
   }
   if(p.entryStateId===p.completionStateId||!local.has(p.entryStateId)||!local.has(p.completionStateId)||
      !p.transitions.every(e=>validSceneTransitionShape(e)&&Object.hasOwn(e,'trigger')&&local.has(e.from)&&local.has(e.to))||
-     !p.dialogueBindings.every(d=>local.has(d?.stateId)))return null;
+     !p.dialogueBindings.every(d=>local.has(d?.stateId))||!validPuzzleSceneReactions(p,local,reactionIds))return null;
   scopes.set(p.id,p);
  }
- if(outer.dialogueBindings.some(d=>!owners.has(d?.stateId)))return null;
+ if(outer.dialogueBindings.some(d=>!owners.has(d?.stateId))||[...reactionIds].some(id=>ids.has(id)||scopes.has(id)))return null;
  const actions=[];
  for(const a of outer.playback.actions){
   if(a?.type!=='memory'||!Object.hasOwn(a.params??{},'puzzleSceneId')){actions.push(a);continue;}

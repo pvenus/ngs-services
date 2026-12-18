@@ -952,6 +952,51 @@ def _scene_player_frames_valid(graph,states):
         match(s['playerActorFrameId'],_SCENE_PLAYER_FRAME_ID) and s['playerActorFrameId'] in ids) for s in states)
 
 
+def _scene_dialogue_lines_valid(lines):
+    if not (type(lines) is list and 1<=len(lines)<=240 and
+            all(keys(l,('dialogueId','revision','officialRequestId','lineId')) and
+                match(l['dialogueId'],r'request\.official\.[a-f0-9]{64}') and type(l['revision']) is int and
+                1<=l['revision']<9007199254740991 and match(l['officialRequestId'],r'request\.official\.[a-f0-9]{64}') and
+                match(l['lineId'],r'(?:line-[1-9][0-9]{0,4}|beat-[a-z][a-z0-9_-]{0,63})') for l in lines)):
+        return False
+    first=lines[0]
+    if len({l['lineId'] for l in lines})!=len(lines):return False
+    for i,l in enumerate(lines):
+        if any(l[k]!=first[k] for k in ('dialogueId','revision','officialRequestId')):return False
+        if first['lineId'].startswith('line-'):
+            if l['lineId']!='line-'+str(int(first['lineId'][5:])+i):return False
+        elif not l['lineId'].startswith('beat-'):return False
+    return True
+
+
+def _puzzle_scene_reactions_valid(scope, local, reaction_ids, key):
+    rows=scope.get('reactions',[])
+    if type(rows) is not list:return False
+    inputs=set()
+    for r in rows:
+        if not (keys(r,('id','title','stateId','trigger','dialogue')) and key(r['id']) and
+                r['id'] not in reaction_ids and type(r['title']) is str and 0<len(r['title'])<=100 and
+                r['title'].strip()==r['title'] and not re.search(r'[\x00-\x1f\x7f\ud800-\udfff]',r['title']) and
+                r['stateId'] in local and r['stateId']!=scope['completionStateId']):
+            return False
+        t=r['trigger'];d=r['dialogue']
+        if type(t) is not dict or not key(t.get('propId')):return False
+        fields=('type','propId','buttonIndex')
+        if 'propState' in t: fields+=('propState',)
+        if t.get('type')=='prop-state' and keys(t,('type','propId','state')) and key(t['state']):
+            target=t['state']
+        elif (t.get('type')=='prop-button' and keys(t,fields) and type(t['buttonIndex']) is int and
+              1<=t['buttonIndex']<=9999 and ('propState' not in t or key(t['propState']))):
+            target=t['buttonIndex']
+        else:return False
+        signature=(r['stateId'],t['type'],t['propId'],target,t.get('propState'))
+        if (signature in inputs or not keys(d,('presentation','lines')) or d['presentation']!='portrait' or
+                not _scene_dialogue_lines_valid(d['lines'])):
+            return False
+        inputs.add(signature);reaction_ids.add(r['id'])
+    return True
+
+
 def _project_independent_puzzle_scenes(graph):
     from copy import deepcopy
     if type(graph) is not dict or type(graph.get('puzzleScenes')) is not list or len(graph['puzzleScenes'])>80:
@@ -969,10 +1014,11 @@ def _project_independent_puzzle_scenes(graph):
                 ids.add(s['id']);owners[s['id']]=m
         for m in main_states:
             if not all(owners.get(e['from']) is m and owners.get(e['to']) is m for e in m['subTransitions']):return None
-        catalog={}
+        catalog={};reaction_ids=set()
         key=lambda x:match(x,r'[A-Za-z0-9_.-]{1,160}') and x not in ('.','..')
         for scope in scopes:
-            if not (keys(scope,('id','title','entryStateId','completionStateId','states','transitions','dialogueBindings','puzzle')) and
+            if not (keys(scope,('id','title','entryStateId','completionStateId','states','transitions','dialogueBindings','puzzle')+
+                         (('reactions',) if 'reactions' in scope else ())) and
                     key(scope['id']) and scope['id'] not in catalog and type(scope['title']) is str and 0<len(scope['title'])<=80 and
                     type(scope['states']) is list and len(scope['states'])<=80 and type(scope['transitions']) is list and
                     len(scope['transitions'])<=240 and type(scope['dialogueBindings']) is list and len(scope['dialogueBindings'])<=240 and
@@ -986,10 +1032,11 @@ def _project_independent_puzzle_scenes(graph):
                 local.add(s['id']);ids.add(s['id'])
             if (scope['entryStateId']==scope['completionStateId'] or not {scope['entryStateId'],scope['completionStateId']}<=local or
                 not all(_scene_transition_shape(e) and 'trigger' in e and {e['from'],e['to']}<=local for e in scope['transitions']) or
-                not all(d['stateId'] in local for d in scope['dialogueBindings'])):
+                not all(d['stateId'] in local for d in scope['dialogueBindings']) or
+                not _puzzle_scene_reactions_valid(scope,local,reaction_ids,key)):
                 return None
             catalog[scope['id']]=scope
-        if not all(d['stateId'] in owners for d in outer['dialogueBindings']):return None
+        if reaction_ids & (ids|set(catalog)) or not all(d['stateId'] in owners for d in outer['dialogueBindings']):return None
         used=set()
         for action in outer['playback']['actions']:
             if action.get('type')!='memory' or 'puzzleSceneId' not in action.get('params',{}):continue
@@ -1159,18 +1206,7 @@ def scene_graph_valid(v):
                 b['presentation'] in ('portrait','billboard') and type(b['lines']) is list and b['lines']):
             return False
         seen.add(b['stateId']);total+=len(b['lines'])
-        if total>240 or not all(keys(l,('dialogueId','revision','officialRequestId','lineId')) and
-                match(l['dialogueId'],r'request\.official\.[a-f0-9]{64}') and type(l['revision']) is int and
-                1<=l['revision']<9007199254740991 and match(l['officialRequestId'],r'request\.official\.[a-f0-9]{64}') and
-                match(l['lineId'],r'(?:line-[1-9][0-9]{0,4}|beat-[a-z][a-z0-9_-]{0,63})') for l in b['lines']):
-            return False
-        lines=b['lines'];first=lines[0]
-        if len({l['lineId'] for l in lines})!=len(lines):return False
-        for i,l in enumerate(lines):
-            if any(l[k]!=first[k] for k in ('dialogueId','revision','officialRequestId')):return False
-            if first['lineId'].startswith('line-'):
-                if l['lineId']!='line-'+str(int(first['lineId'][5:])+i):return False
-            elif not l['lineId'].startswith('beat-'):return False
+        if total>240 or not _scene_dialogue_lines_valid(b['lines']):return False
     return scene_graph_layout_valid({'title':v['title'],'initialStateId':v['initialMainStateId'],
                                      'states':states,'transitions':edges,'references':v['references']})
 
