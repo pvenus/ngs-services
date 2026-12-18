@@ -407,10 +407,55 @@ function validPuzzleSceneReactions(scope,local,reactionIds){
  }
  return true;
 }
+function validMechanicsScope(scope,local,placements,mechanicIds){
+ const p=scope.puzzle.params;
+ if(!mapFields(p,['mechanics',...(Object.hasOwn(p??{},'propEffects')?['propEffects']:[])])||
+    !Array.isArray(p.mechanics)||p.mechanics.length<1||p.mechanics.length>64)return false;
+ const effects=p.propEffects??[];
+ if(!Array.isArray(effects)||effects.length>64)return false;
+ const localMechanics=new Map(),locations=new Set(),effectKeys=new Set();
+ function values(v,depth=0){
+  if(depth>6)return false;
+  if(v===null||typeof v==='boolean')return true;
+  if(typeof v==='number')return Number.isFinite(v)&&Math.abs(v)<=1000000;
+  if(typeof v==='string')return v.length<=1024&&v.isWellFormed()&&!/[\x00-\x1f\x7f]/u.test(v);
+  if(Array.isArray(v))return v.length<=64&&v.every(x=>values(x,depth+1));
+  return !!v&&typeof v==='object'&&Object.keys(v).length<=32&&Object.entries(v).every(([k,x])=>
+   /^[A-Za-z][A-Za-z0-9_-]{0,63}$/u.test(k)&&!['constructor','prototype'].includes(k)&&values(x,depth+1));
+ }
+ for(const m of p.mechanics){
+  const failed=Object.hasOwn(m??{},'failedSignal');
+  if(!mapFields(m,['id','stateId','placementId','kind','settings','completedSignal',...(failed?['failedSignal']:[])])||
+     !sceneTriggerKey(m.id)||mechanicIds.has(m.id)||!local.has(m.stateId)||m.stateId===scope.completionStateId||
+     !placements.has(m.placementId)||!['cut','paint','assemble','connect','kite-flight'].includes(m.kind)||
+     !m.settings||typeof m.settings!=='object'||Array.isArray(m.settings)||!values(m.settings)||
+     !sceneTriggerKey(m.completedSignal)||(failed&&(!sceneTriggerKey(m.failedSignal)||m.failedSignal===m.completedSignal)))return false;
+  const location=JSON.stringify([m.stateId,m.placementId]);if(locations.has(location))return false;locations.add(location);
+  mechanicIds.add(m.id);localMechanics.set(m.id,m);
+ }
+ for(const effect of effects){
+  if(!mapFields(effect,['stateId','placementId','propState'])||!local.has(effect.stateId)||
+     !placements.has(effect.placementId)||!sceneTriggerKey(effect.propState))return false;
+  const key=JSON.stringify([effect.stateId,effect.placementId]);if(effectKeys.has(key))return false;effectKeys.add(key);
+ }
+ const supplied=new Set();
+ for(const e of scope.transitions){
+  const t=e.trigger;
+  if(t.type==='dialogue-complete')continue;
+  const m=localMechanics.get(t.puzzleId);
+  if(t.type!=='puzzle-signal'||!m||e.from!==m.stateId||![m.completedSignal,m.failedSignal].includes(t.signal))return false;
+  const key=JSON.stringify([t.puzzleId,t.signal]);if(supplied.has(key))return false;supplied.add(key);
+ }
+ return p.mechanics.every(m=>supplied.has(JSON.stringify([m.id,m.completedSignal]))&&
+   (!m.failedSignal||supplied.has(JSON.stringify([m.id,m.failedSignal]))));
+}
 function projectIndependentPuzzleScenes(graph){
  if(!Array.isArray(graph.puzzleScenes)||graph.puzzleScenes.length>80||!Array.isArray(graph.mainStates)||
     !Array.isArray(graph.dialogueBindings)||!validScenePlayback(graph.playback))return null;
- const {puzzleScenes,...outer}=graph;
+ const {puzzleScenes,puzzleMounts=[],...outer}=graph;
+ if(!Array.isArray(puzzleMounts)||puzzleMounts.length>80)return null;
+ const placements=new Set((Array.isArray(outer.mapObjects?.props)?outer.mapObjects.props:[]).map(p=>p?.id));
+ const mechanicIds=new Set();
  const mainStates=outer.mainStates.map(m=>m&&Array.isArray(m.subStates)&&Array.isArray(m.subTransitions)?
   {...m,subStates:[...m.subStates],subTransitions:[...m.subTransitions]}:null);
  if(mainStates.includes(null))return null;
@@ -426,9 +471,9 @@ function projectIndependentPuzzleScenes(graph){
   if(!mapFields(p,['id','title','entryStateId','completionStateId','states','transitions','dialogueBindings','puzzle',...(Object.hasOwn(p??{},'reactions')?['reactions']:[])])||
      !matchId(p.id)||scopes.has(p.id)||!mapText(p.title,80)||!Array.isArray(p.states)||p.states.length>80||
      !Array.isArray(p.transitions)||p.transitions.length>240||!Array.isArray(p.dialogueBindings)||p.dialogueBindings.length>240||
-     !mapFields(p.puzzle,['type','params'])||p.puzzle.type!=='market')return null;
+     !mapFields(p.puzzle,['type','params'])||!['market','mechanics'].includes(p.puzzle.type))return null;
   const market=p.puzzle.params;
-  if(!mapFields(market,['graphControl','coins','props','inspection','stateBridge','noticeStates'])||market.graphControl!==true)return null;
+  if(p.puzzle.type==='market'&&(!mapFields(market,['graphControl','coins','props','inspection','stateBridge','noticeStates'])||market.graphControl!==true))return null;
   const local=new Set();
   for(const s of p.states){
    if(!s||!stateId(s.id)||ids.has(s.id)||local.has(s.id)||Object.hasOwn(s,'parentId'))return null;
@@ -437,6 +482,7 @@ function projectIndependentPuzzleScenes(graph){
   if(p.entryStateId===p.completionStateId||!local.has(p.entryStateId)||!local.has(p.completionStateId)||
      !p.transitions.every(e=>validSceneTransitionShape(e)&&Object.hasOwn(e,'trigger')&&local.has(e.from)&&local.has(e.to))||
      !p.dialogueBindings.every(d=>local.has(d?.stateId))||!validPuzzleSceneReactions(p,local,reactionIds))return null;
+  if(p.puzzle.type==='mechanics'&&(!validMechanicsScope(p,local,placements,mechanicIds)||Object.hasOwn(p,'reactions')))return null;
   scopes.set(p.id,p);
  }
  if(outer.dialogueBindings.some(d=>!owners.has(d?.stateId))||[...reactionIds].some(id=>ids.has(id)||scopes.has(id)))return null;
@@ -445,16 +491,31 @@ function projectIndependentPuzzleScenes(graph){
   if(a?.type!=='memory'||!Object.hasOwn(a.params??{},'puzzleSceneId')){actions.push(a);continue;}
   const p=a.params,scope=scopes.get(p.puzzleSceneId),main=owners.get(a.stateId);
   const fields=['id','puzzleSceneId','triggerProp','returnStateId','continuationStateId',...(Object.hasOwn(p,'gatedPortals')?['gatedPortals']:[])];
-  if(!mapFields(a,['type','stateId','params'])||!mapFields(p,fields)||!scope||!main||used.has(scope.id)||
+  if(!mapFields(a,['type','stateId','params'])||!mapFields(p,fields)||!scope||scope.puzzle.type!=='market'||!main||used.has(scope.id)||
      p.id!==scope.id||!matchId(p.triggerProp)||owners.get(p.returnStateId)!==main||owners.get(p.continuationStateId)!==main||
      new Set([a.stateId,p.returnStateId,p.continuationStateId]).size!==3||
-     !main.subTransitions.some(e=>e.from===p.returnStateId&&e.to===p.continuationStateId))return null;
+     !main.subTransitions.some(e=>e.from===p.returnStateId&&e.to===p.continuationStateId)&&
+     !puzzleMounts.some(m=>m?.stateId===p.returnStateId&&m?.continuationStateId===p.continuationStateId))return null;
   used.add(scope.id);
   main.subStates.push(...scope.states);
   main.subTransitions.push(...scope.transitions,{from:a.stateId,to:scope.entryStateId},{from:scope.completionStateId,to:p.returnStateId});
   dialogueBindings.push(...scope.dialogueBindings);
   const {puzzleSceneId,...mount}=p;
   actions.push({...a,params:{...mount,...scope.puzzle.params,entryStateId:scope.entryStateId,completionStateId:scope.completionStateId}});
+ }
+ const mountIds=new Set();
+ for(const m of puzzleMounts){
+  if(!mapFields(m,['id','puzzleSceneId','stateId','triggerProp','returnStateId','continuationStateId'])||
+     !matchId(m.id)||mountIds.has(m.id)||!placements.has(m.triggerProp))return null;
+  const scope=scopes.get(m.puzzleSceneId),main=owners.get(m.stateId);
+  if(!scope||scope.puzzle.type!=='mechanics'||used.has(scope.id)||!main||
+     owners.get(m.returnStateId)!==main||owners.get(m.continuationStateId)!==main||
+     new Set([m.stateId,m.returnStateId,m.continuationStateId]).size!==3||
+     !main.subTransitions.some(e=>e.from===m.returnStateId&&e.to===m.continuationStateId))return null;
+  mountIds.add(m.id);used.add(scope.id);
+  main.subStates.push(...scope.states);
+  main.subTransitions.push(...scope.transitions,{from:m.stateId,to:scope.entryStateId},{from:scope.completionStateId,to:m.returnStateId});
+  dialogueBindings.push(...scope.dialogueBindings);
  }
  if(used.size!==scopes.size)return null;
  return {...outer,mainStates,dialogueBindings,playback:{...outer.playback,actions}};
@@ -480,7 +541,7 @@ function validWorldActorFrames(graph){
  return true;
 }
 export function flattenSceneAssemblyGraph(v){
- if(Object.hasOwn(v??{},'puzzleScenes')){
+ if(Object.hasOwn(v??{},'puzzleScenes')||Object.hasOwn(v??{},'puzzleMounts')){
   const view=projectIndependentPuzzleScenes(v);return view?flattenSceneAssemblyGraph(view):null;
  }
  const logical=Object.hasOwn(v??{},'maps');

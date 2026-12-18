@@ -611,3 +611,74 @@ for(const validate of [rs,planner,workerValidate])
         self.assertNotIn('reaction-checked',json.dumps(host))
         self.assertNotIn('reaction-checked',(archive/'playback.json').read_text())
         self.assertEqual(scene_graph_call(store,'revision',{'id':identity,'revision':7})['content'],independent)
+
+        # Craft mechanics and their explicit mount are authored separately from playback actions.
+        craft=deepcopy(independent)
+        placement=craft['mapObjects']['props'][0]['id']
+        puzzle=scope(craft)
+        puzzle.pop('reactions')
+        puzzle['id']='kite-craft'
+        puzzle['title']='연 제작'
+        puzzle['puzzle']={'type':'mechanics','params':{
+            'mechanics':[{'id':'craft-cut','stateId':entry_id,'placementId':placement,'kind':'cut',
+                         'settings':{},'completedSignal':'paper-cut'}],
+            'propEffects':[{'stateId':end_id,'placementId':placement,'propState':'complete'}]}}
+        puzzle['transitions'][0]['trigger']={'type':'puzzle-signal','puzzleId':'craft-cut','signal':'paper-cut'}
+        craft['playback']['actions']=[a for a in craft['playback']['actions'] if a['type']!='memory']
+        craft['puzzleMounts']=[{'id':'mount-kite-craft','puzzleSceneId':puzzle['id'],'stateId':source_id,
+            'triggerProp':placement,'returnStateId':return_id,'continuationStateId':continuation_id}]
+        def craft_case(fn):
+            g=deepcopy(craft);fn(g,scope(g)['puzzle']['params']['mechanics'][0]);return g
+        invalid_cases=(
+            craft_case(lambda g,m:m.update(stateId=source_id)),
+            craft_case(lambda g,m:m.update(placementId='missing')),
+            craft_case(lambda g,m:m.update(kind='test-only')),
+            craft_case(lambda g,m:m.update(settings={'constructor':{}})),
+            craft_case(lambda g,m:m.update(failedSignal='undeclared')),
+            craft_case(lambda g,m:m.update(completedSignal='mismatch')),
+            craft_case(lambda g,m:g['puzzleMounts'][0].update(triggerProp='missing')),
+            craft_case(lambda g,m:g['puzzleMounts'][0].update(continuationStateId=end_id)),
+            craft_case(lambda g,m:g['puzzleMounts'].append(g['puzzleMounts'][0])),
+            craft_case(lambda g,m:g.pop('puzzleMounts')),
+        )
+        for validator in (filex_valid,pds_valid):
+            self.assertTrue(validator(craft))
+            for invalid_craft in invalid_cases:self.assertFalse(validator(invalid_craft))
+        subprocess.check_call(['node','--input-type=module','-e',js_checks,
+            json.dumps([(True,craft),*((False,x) for x in invalid_cases)]),str(worker.with_name('file-update-envelope.mjs'))],cwd=repo)
+        oid_craft='request.official.'+'d'*64
+        _,ticket=stage_payload(oid_craft,{**update,'expected':{'revision':7,'officialRequestId':oid_independent},'content':craft})
+        result=run(oid_craft,ticket)
+        self.assertEqual(result['state'],'completed',result)
+        archive=folder/'data'/'8'
+        self.assertEqual(json.loads((archive/'puzzle-scenes.json').read_text()),
+                         {k:craft[k] for k in ('puzzleScenes','puzzleMounts')})
+        self.assertNotIn('craft-cut',(archive/'playback.json').read_text())
+        self.assertNotIn(entry_id,(archive/'scene-states.json').read_text())
+        self.assertEqual(scene_graph_call(store,'revision',{'id':identity,'revision':8})['content'],craft)
+
+        # A real market return hands off to the independently mounted craft,
+        # with no direct shortcut to the final continuation.
+        chained=deepcopy(independent)
+        chain_host=chained['mainStates'][0]
+        chain_host['subTransitions']=[e for e in chain_host['subTransitions']
+                                       if not (e['from']==return_id and e['to']==continuation_id)]
+        kite_entry,kite_complete,kite_return=[
+            f'state-{x:08x}-1111-4111-8111-111111111111' for x in range(705,708)]
+        chain_host['subStates'].append(st(kite_return,'연 복귀'))
+        chain_host['subTransitions'].append({'from':kite_return,'to':continuation_id})
+        kite=deepcopy(puzzle)
+        kite.update(entryStateId=kite_entry,completionStateId=kite_complete,
+                    states=[st(kite_entry,'연 시작'),st(kite_complete,'연 끝')])
+        kite['transitions'][0].update({'from':kite_entry,'to':kite_complete})
+        kite['puzzle']['params']['mechanics'][0]['stateId']=kite_entry
+        kite['puzzle']['params']['propEffects'][0]['stateId']=kite_complete
+        chained['puzzleScenes'].append(kite)
+        chained['puzzleMounts']=[{**craft['puzzleMounts'][0],'stateId':return_id,'returnStateId':kite_return}]
+        bad_chain=deepcopy(chained)
+        bad_chain['puzzleMounts'][0]['stateId']=continuation_id
+        for validator in (filex_valid,pds_valid):
+            self.assertTrue(validator(chained))
+            self.assertFalse(validator(bad_chain))
+        subprocess.check_call(['node','--input-type=module','-e',js_checks,
+            json.dumps([(True,chained),(False,bad_chain)]),str(worker.with_name('file-update-envelope.mjs'))],cwd=repo)
