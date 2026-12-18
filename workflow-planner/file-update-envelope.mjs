@@ -325,6 +325,26 @@ const playbackString=v=>v.length<=2048&&v.isWellFormed()&&
  !/(?:%(?:2f|5c)|\.(?:json|xml|asset|unity|bundle|png|jpe?g|svg|webp|gif|ogg|mp3|mp4|wav|m4a|mov|webm|zip|txt|csv|md|sh|ps1|bat|exe|dll|so|dylib)\s*$)/iu.test(v);
 const playbackPlain=v=>v!==null&&typeof v==='object'&&!Array.isArray(v)&&
  (Object.getPrototypeOf(v)===Object.prototype||Object.getPrototypeOf(v)===null);
+// Check the stateful indexed-button extension without interpreting legacy
+// button actions or resolving asset references at the save boundary.
+const puzzleAuthoredKey=x=>typeof x==='string'&&/^[A-Za-z0-9_.-]{1,160}$/u.test(x)&&x!=='.'&&x!=='..';
+const puzzleButtonIndex=x=>Number.isInteger(x)&&x>=1&&x<=9999;
+function validInspectionButtonStates(plan,inMarket=false){
+ if(!Array.isArray(plan?.buttons))return true;
+ return plan.buttons.every(row=>{
+  if(!playbackPlain(row))return true;
+  const a=row.action;
+  if(!Object.hasOwn(row,'initialState')&&a?.type!=='set-button-state')return true;
+  return inMarket&&puzzleButtonIndex(row.index)&&puzzleAuthoredKey(row.initialState)&&
+   mapFields(a,['type','stateId'])&&a.type==='set-button-state'&&puzzleAuthoredKey(a.stateId)&&a.stateId!==row.initialState;
+ });
+}
+function validMemoryButtonStates(params){
+ const unlock=params?.stateBridge?.unlock, children=params?.props;
+ return validInspectionButtonStates(params?.inspection,true)&&
+  (!Array.isArray(children)||children.every(p=>validInspectionButtonStates(p?.inspection,true)))&&
+  (!Object.hasOwn(unlock??{},'buttonState')||puzzleAuthoredKey(unlock.buttonState));
+}
 export function validScenePlayback(v){
  if(!mapFields(v,['schemaVersion',...Object.keys(playbackBudgets)])||v.schemaVersion!==scenePlaybackSchema)return false;
  let nodes=0;
@@ -339,7 +359,9 @@ export function validScenePlayback(v){
   return entries.length<=384&&entries.every(([k,y])=>playbackKey.test(k)&&!playbackForbiddenKey.test(k)&&value(y,depth+1));
  }
  return Object.entries(playbackBudgets).every(([k,n])=>Array.isArray(v[k])&&v[k].length<=n&&
-  Array.from(v[k]).every(row=>playbackPlain(row)&&value(row,2)));
+  Array.from(v[k]).every(row=>playbackPlain(row)&&value(row,2)))&&
+  v.propRecipes.every(row=>validInspectionButtonStates(row.params?.inspectionPuzzles))&&
+  v.actions.every(row=>row.type!=='memory'||validMemoryButtonStates(row.params));
 }
 function validScenePlayerFrames(graph,states){
  const has=(v,k)=>Object.hasOwn(v,k);
@@ -361,7 +383,7 @@ function validPuzzleSceneReactions(scope,local,reactionIds){
  if(!Object.hasOwn(scope,'reactions'))return true;
  const rows=scope.reactions, inputs=new Set();
  if(!Array.isArray(rows))return false;
- const key=x=>typeof x==='string'&&/^[A-Za-z0-9_.-]{1,160}$/u.test(x)&&x!=='.'&&x!=='..';
+ const key=puzzleAuthoredKey;
  for(const r of rows){
   if(!mapFields(r,['id','title','stateId','trigger','dialogue'])||
      !key(r.id)||reactionIds.has(r.id)||!mapText(r.title,100)||!r.title.isWellFormed()||
@@ -372,8 +394,10 @@ function validPuzzleSceneReactions(scope,local,reactionIds){
   if(t.type==='prop-state'&&mapFields(t,['type','propId','state'])&&key(t.state))
    input=[r.stateId,t.type,t.propId,t.state];
   else if(t.type==='prop-button'&&mapFields(t,['type','propId','buttonIndex',...(Object.hasOwn(t,'propState')?['propState']:[])])&&
-          Number.isInteger(t.buttonIndex)&&t.buttonIndex>=1&&t.buttonIndex<=9999&&(!Object.hasOwn(t,'propState')||key(t.propState)))
+          puzzleButtonIndex(t.buttonIndex)&&(!Object.hasOwn(t,'propState')||key(t.propState)))
    input=[r.stateId,t.type,t.propId,t.buttonIndex,t.propState??null];
+  else if(t.type==='prop-button-state'&&mapFields(t,['type','propId','buttonIndex','state'])&&puzzleButtonIndex(t.buttonIndex)&&key(t.state))
+   input=[r.stateId,t.type,t.propId,t.buttonIndex,t.state];
   else return false;
   const signature=input.join('|');
   if(inputs.has(signature)||!mapFields(d,['presentation','lines'])||d.presentation!=='portrait')return false;

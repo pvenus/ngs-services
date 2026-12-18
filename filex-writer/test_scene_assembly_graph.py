@@ -545,7 +545,16 @@ for(const validate of [rs,planner,workerValidate])
         buy_checked={**buy,'id':'reaction-buy-checked','trigger':{**buy['trigger'],'propState':'lining-checked'}}
         def scope(obj):return obj['puzzleScenes'][0]
         legacy=deepcopy(independent)
-        scope(independent)['reactions']=[checked,buy,buy_checked]
+        legacy_reactions=deepcopy(independent)
+        scope(legacy_reactions)['reactions']=[checked,buy,buy_checked]
+        stateful_button={'id':'fixture-buy-button','label':'사기','index':1,'initialState':'idle',
+            'action':{'type':'set-button-state','stateId':'pressed'}}
+        market=scope(independent)['puzzle']['params']
+        market['props']=[{'id':'cloth-fixture','inspection':{'buttons':[stateful_button]}}]
+        market['stateBridge']['unlock']={'propId':'cloth-fixture','buttonIndex':1,'buttonState':'pressed'}
+        button_state={**buy,'id':'reaction-buy-pressed','trigger':{'type':'prop-button-state',
+            'propId':'cloth-fixture','buttonIndex':1,'state':'pressed'}}
+        scope(independent)['reactions']=[checked,buy,buy_checked,button_state]
         invalid=deepcopy(independent); scope(invalid)['transitions'][0]['to']=return_id
         invalid_outside=deepcopy(independent); scope(invalid_outside)['reactions'][0]['stateId']=return_id
         invalid_terminal=deepcopy(independent); scope(invalid_terminal)['reactions'][0]['stateId']=end_id
@@ -555,12 +564,25 @@ for(const validate of [rs,planner,workerValidate])
         invalid_lines=deepcopy(independent); scope(invalid_lines)['reactions'][0]['dialogue']['lines'][1]['lineId']='line-3'
         invalid_button=deepcopy(independent); scope(invalid_button)['reactions'][1]['trigger']['buttonIndex']=0
         invalid_dst=deepcopy(independent); scope(invalid_dst)['reactions'][0]['to']=end_id
-        forgeries=(invalid,invalid_outside,invalid_terminal,invalid_collision,invalid_scope_collision,invalid_duplicate,invalid_lines,invalid_button,invalid_dst)
+        invalid_action=deepcopy(independent)
+        scoped_button=lambda obj:scope(obj)['puzzle']['params']['props'][0]['inspection']['buttons'][0]
+        scoped_button(invalid_action)['action']['stateId']='idle'
+        no_initial_state=deepcopy(independent); scoped_button(no_initial_state).pop('initialState')
+        invalid_button_state=deepcopy(independent); scope(invalid_button_state)['reactions'][3]['trigger']['state']=''
+        button_state_has_condition=deepcopy(independent); scope(button_state_has_condition)['reactions'][3]['trigger']['propState']='lining-checked'
+        invalid_unlock=deepcopy(independent); scope(invalid_unlock)['puzzle']['params']['stateBridge']['unlock']['buttonState']={'id':'pressed'}
+        bad_host_button=deepcopy(independent)
+        bad_host_button['playback']['propRecipes'].append({'type':'inspect','propId':'fixture-host-prop',
+            'params':{'inspectionPuzzles':{'buttons':[stateful_button]}}})
+        forgeries=(invalid,invalid_outside,invalid_terminal,invalid_collision,invalid_scope_collision,invalid_duplicate,
+            invalid_lines,invalid_button,invalid_dst,invalid_action,no_initial_state,invalid_button_state,
+            button_state_has_condition,invalid_unlock,bad_host_button)
         for validator in (filex_valid,pds_valid):
             self.assertTrue(validator(legacy))
+            self.assertTrue(validator(legacy_reactions))
             self.assertTrue(validator(independent))
             for forged in forgeries:self.assertFalse(validator(forged))
-        pairs=[(True,legacy),(True,independent),*((False,f) for f in forgeries)]
+        pairs=[(True,legacy),(True,legacy_reactions),(True,independent),*((False,f) for f in forgeries)]
         modules=[worker.with_name('file-update-envelope.mjs'),repo/'request-service/file-update-envelope.mjs']
         relay=os.environ.get('NGS_FILE_UPDATE_RELAY')
         if relay:modules.append(Path(relay))

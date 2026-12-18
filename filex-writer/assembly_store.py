@@ -353,6 +353,39 @@ def scene_cinematic_bindings_valid(bindings, ids):
     return True
 
 
+def _puzzle_authored_key(value):
+    return match(value,r'[A-Za-z0-9_.-]{1,160}') and value not in ('.','..')
+
+
+def _puzzle_button_index(value):
+    return type(value) is int and 1<=value<=9999
+
+
+def _inspection_button_states_valid(plan, in_market=False):
+    rows=plan.get('buttons') if type(plan) is dict else None
+    if type(rows) is not list:return True
+    for row in rows:
+        if type(row) is not dict:continue
+        a=row.get('action')
+        set_state=type(a) is dict and a.get('type')=='set-button-state'
+        if not set_state and 'initialState' not in row:continue
+        if not (in_market and _puzzle_button_index(row.get('index')) and _puzzle_authored_key(row.get('initialState')) and
+                set_state and keys(a,('type','stateId')) and _puzzle_authored_key(a['stateId']) and
+                a['stateId']!=row['initialState']):
+            return False
+    return True
+
+
+def _memory_button_states_valid(params):
+    if type(params) is not dict:return True
+    bridge=params.get('stateBridge'); unlock=bridge.get('unlock') if type(bridge) is dict else None
+    children=params.get('props')
+    return (_inspection_button_states_valid(params.get('inspection'),True) and
+            (type(children) is not list or all(type(p) is not dict or
+             _inspection_button_states_valid(p.get('inspection'),True) for p in children)) and
+            (type(unlock) is not dict or 'buttonState' not in unlock or _puzzle_authored_key(unlock['buttonState'])))
+
+
 def scene_playback_valid(v):
     """Bound plain JSON at this boundary; the Unity compiler owns semantics."""
     import math,re
@@ -380,8 +413,11 @@ def scene_playback_valid(v):
             return len(x)<=384 and all(type(k) is str and key_shape.fullmatch(k) and not unsafe_key.fullmatch(k) and
                                         value(y,depth+1) for k,y in x.items())
         return False
-    return all(type(v[k]) is list and len(v[k])<=limit and
-               all(type(row) is dict and value(row,2) for row in v[k]) for k,limit in budgets.items())
+    return (all(type(v[k]) is list and len(v[k])<=limit and
+                all(type(row) is dict and value(row,2) for row in v[k]) for k,limit in budgets.items()) and
+            all(type(row.get('params')) is not dict or
+                _inspection_button_states_valid(row['params'].get('inspectionPuzzles')) for row in v['propRecipes']) and
+            all(row.get('type')!='memory' or _memory_button_states_valid(row.get('params')) for row in v['actions']))
 
 
 def _scene_player_frames_valid(graph,states):
@@ -434,11 +470,14 @@ def _puzzle_scene_reactions_valid(scope, local, reaction_ids, key):
         if 'propState' in t: fields+=('propState',)
         if t.get('type')=='prop-state' and keys(t,('type','propId','state')) and key(t['state']):
             target=t['state']
-        elif (t.get('type')=='prop-button' and keys(t,fields) and type(t['buttonIndex']) is int and
-              1<=t['buttonIndex']<=9999 and ('propState' not in t or key(t['propState']))):
-            target=t['buttonIndex']
+        elif (t.get('type')=='prop-button' and keys(t,fields) and _puzzle_button_index(t['buttonIndex']) and
+              ('propState' not in t or key(t['propState']))):
+            target=(t['buttonIndex'],t.get('propState'))
+        elif (t.get('type')=='prop-button-state' and keys(t,('type','propId','buttonIndex','state')) and
+              _puzzle_button_index(t['buttonIndex']) and key(t['state'])):
+            target=(t['buttonIndex'],t['state'])
         else:return False
-        signature=(r['stateId'],t['type'],t['propId'],target,t.get('propState'))
+        signature=(r['stateId'],t['type'],t['propId'],target)
         if (signature in inputs or not keys(d,('presentation','lines')) or d['presentation']!='portrait' or
                 not _scene_dialogue_lines_valid(d['lines'])):
             return False
@@ -464,7 +503,7 @@ def _project_independent_puzzle_scenes(graph):
         for m in main_states:
             if not all(owners.get(e['from']) is m and owners.get(e['to']) is m for e in m['subTransitions']):return None
         catalog={};reaction_ids=set()
-        key=lambda x:match(x,r'[A-Za-z0-9_.-]{1,160}') and x not in ('.','..')
+        key=_puzzle_authored_key
         for scope in scopes:
             if not (keys(scope,('id','title','entryStateId','completionStateId','states','transitions','dialogueBindings','puzzle')+
                          (('reactions',) if 'reactions' in scope else ())) and
