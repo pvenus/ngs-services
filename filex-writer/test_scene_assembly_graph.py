@@ -519,3 +519,36 @@ for(const validate of [rs,planner,workerValidate])
         mb_case=os.environ.get('NGS_SCENE_SIZE_TEST_EXPORT')
         if mb_case:Path(mb_case).write_bytes(wire(payload))
         print('SCENE_MB_OFFICIAL_PUBLISH_AND_READBACK',len(wire(payload)),flush=True)
+
+        # The independent puzzle graph is written as its own resource, not copied into the host.
+        independent=deepcopy(frames)
+        outer=independent['mainStates'][0]
+        source_id,return_id,continuation_id,entry_id,end_id=[
+            f'state-{x:08x}-1111-4111-8111-111111111111' for x in range(700,705)]
+        st=lambda sid,title:{'id':sid,'title':title,'x':40,'y':80}
+        outer['subStates'] += [st(source_id,'장터 시작'),st(return_id,'장터 복귀'),st(continuation_id,'다음 씬')]
+        outer['subTransitions'].append({'from':return_id,'to':continuation_id})
+        independent['puzzleScenes']=[{'id':'market-fixture','title':'독립 장터','entryStateId':entry_id,
+            'completionStateId':end_id,'states':[st(entry_id,'입장'),st(end_id,'완료')],
+            'transitions':[{'from':entry_id,'to':end_id,'trigger':{'type':'puzzle-signal','puzzleId':'market-fixture','signal':'purchase-complete'}}],
+            'dialogueBindings':[],'puzzle':{'type':'market','params':{'graphControl':True,'coins':0,'props':[],
+                'inspection':{},'stateBridge':{},'noticeStates':[]}}}]
+        independent['playback']['actions'].append({'type':'memory','stateId':source_id,'params':{'id':'market-fixture',
+            'puzzleSceneId':'market-fixture','returnStateId':return_id,'continuationStateId':continuation_id,'triggerProp':'trigger-fixture'}})
+        invalid=deepcopy(independent)
+        invalid['puzzleScenes'][0]['transitions'][0]['to']=return_id
+        for validator in (filex_valid,pds_valid):
+            self.assertTrue(validator(independent))
+            self.assertFalse(validator(invalid))
+        subprocess.check_call(['node','--input-type=module','-e',js_checks,json.dumps([(True,independent),(False,invalid)]),
+                               str(worker.with_name('file-update-envelope.mjs'))],cwd=repo)
+        oid_independent='request.official.'+'c'*64
+        separate={**update,'expected':{'revision':6,'officialRequestId':oid_frames},'content':independent}
+        _,ticket=stage_payload(oid_independent,separate)
+        result=run(oid_independent,ticket)
+        self.assertEqual(result['state'],'completed',result)
+        archive=folder/'data'/'7'
+        self.assertEqual(json.loads((archive/'puzzle-scenes.json').read_text()),{'puzzleScenes':independent['puzzleScenes']})
+        host=json.loads((archive/'scene-states.json').read_text())
+        self.assertNotIn(entry_id,json.dumps(host))
+        self.assertEqual(scene_graph_call(store,'revision',{'id':identity,'revision':7})['content'],independent)

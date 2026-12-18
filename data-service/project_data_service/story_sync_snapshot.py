@@ -33,7 +33,7 @@ def document_path(category, parts, directory=False):
             return False
         if len(rest)<=3:
             return (directory and (len(rest)==2 or rest[2]=='runtime') or not directory and len(rest)==3 and
-                    rest[2] in ('scene-states.json','references.json','dialogue-bindings.json','actor-bindings.json','map-bindings.json','map-objects.json','cinematic-bindings.json','playback.json'))
+                    rest[2] in ('scene-states.json','references.json','dialogue-bindings.json','actor-bindings.json','map-bindings.json','map-objects.json','cinematic-bindings.json','playback.json','puzzle-scenes.json'))
         if rest[2]!='runtime':
             return False
         if len(rest)==4:

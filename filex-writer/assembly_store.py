@@ -401,7 +401,71 @@ def _scene_player_frames_valid(graph,states):
         match(s['playerActorFrameId'],_SCENE_PLAYER_FRAME_ID) and s['playerActorFrameId'] in ids) for s in states)
 
 
+def _project_independent_puzzle_scenes(graph):
+    from copy import deepcopy
+    if type(graph) is not dict or type(graph.get('puzzleScenes')) is not list or len(graph['puzzleScenes'])>80:
+        return None
+    try:
+        outer=deepcopy(graph)
+        scopes=outer.pop('puzzleScenes')
+        if not (type(outer['mainStates']) is list and type(outer['dialogueBindings']) is list and scene_playback_valid(outer['playback'])):
+            return None
+        main_states=outer['mainStates']
+        ids={m['id'] for m in main_states};owners={}
+        for m in main_states:
+            for s in m['subStates']:
+                if s['id'] in ids:return None
+                ids.add(s['id']);owners[s['id']]=m
+        for m in main_states:
+            if not all(owners.get(e['from']) is m and owners.get(e['to']) is m for e in m['subTransitions']):return None
+        catalog={}
+        key=lambda x:match(x,r'[A-Za-z0-9_.-]{1,160}') and x not in ('.','..')
+        for scope in scopes:
+            if not (keys(scope,('id','title','entryStateId','completionStateId','states','transitions','dialogueBindings','puzzle')) and
+                    key(scope['id']) and scope['id'] not in catalog and type(scope['title']) is str and 0<len(scope['title'])<=80 and
+                    type(scope['states']) is list and len(scope['states'])<=80 and type(scope['transitions']) is list and
+                    len(scope['transitions'])<=240 and type(scope['dialogueBindings']) is list and len(scope['dialogueBindings'])<=240 and
+                    keys(scope['puzzle'],('type','params')) and scope['puzzle']['type']=='market' and
+                    keys(scope['puzzle']['params'],('graphControl','coins','props','inspection','stateBridge','noticeStates')) and
+                    scope['puzzle']['params']['graphControl'] is True):
+                return None
+            local=set()
+            for s in scope['states']:
+                if not match(s['id'],_SCENE_STATE_ID) or s['id'] in ids or 'parentId' in s:return None
+                local.add(s['id']);ids.add(s['id'])
+            if (scope['entryStateId']==scope['completionStateId'] or not {scope['entryStateId'],scope['completionStateId']}<=local or
+                not all(_scene_transition_shape(e) and 'trigger' in e and {e['from'],e['to']}<=local for e in scope['transitions']) or
+                not all(d['stateId'] in local for d in scope['dialogueBindings'])):
+                return None
+            catalog[scope['id']]=scope
+        if not all(d['stateId'] in owners for d in outer['dialogueBindings']):return None
+        used=set()
+        for action in outer['playback']['actions']:
+            if action.get('type')!='memory' or 'puzzleSceneId' not in action.get('params',{}):continue
+            p=action['params']; scope_id=p['puzzleSceneId'];scope=catalog.get(scope_id);main=owners.get(action['stateId'])
+            fields=('id','puzzleSceneId','triggerProp','returnStateId','continuationStateId')
+            if 'gatedPortals' in p:fields+=('gatedPortals',)
+            if not (keys(action,('type','stateId','params')) and keys(p,fields) and scope and main and scope_id not in used and
+                    p['id']==scope_id and key(p['triggerProp']) and owners.get(p['returnStateId']) is main and
+                    owners.get(p['continuationStateId']) is main and len({action['stateId'],p['returnStateId'],p['continuationStateId']})==3 and
+                    any(e['from']==p['returnStateId'] and e['to']==p['continuationStateId'] for e in main['subTransitions'])):
+                return None
+            used.add(scope_id)
+            main['subStates']+=scope['states']
+            main['subTransitions']+=scope['transitions']+[{'from':action['stateId'],'to':scope['entryStateId']},
+                {'from':scope['completionStateId'],'to':p['returnStateId']}]
+            outer['dialogueBindings']+=scope['dialogueBindings']
+            mount={k:v for k,v in p.items() if k!='puzzleSceneId'}
+            action['params']={**mount,**scope['puzzle']['params'],'entryStateId':scope['entryStateId'],'completionStateId':scope['completionStateId']}
+        return outer if used==set(catalog) else None
+    except (KeyError,TypeError,ValueError,AttributeError):
+        return None
+
+
 def scene_graph_valid(v):
+    if type(v) is dict and 'puzzleScenes' in v:
+        view=_project_independent_puzzle_scenes(v)
+        return view is not None and scene_graph_valid(view)
     fields=('title','initialMainStateId','mainStates','mainTransitions','references','dialogueBindings','storyId','actorBindings','mapBindings')
     if not (type(v) is dict and keys(v,fields+tuple(k for k in ('maps','mapArrivals','mapWarps','mapObjects','cinematicBindings','playerActorId','playerActorFrames','defaultPlayerActorFrameId','playback') if k in v)) and
             scene_actor_bindings_valid(v['actorBindings']) and
@@ -680,6 +744,7 @@ def scene_graph_call(store,operation,body):
         if 'mapObjects' in content:files['map-objects.json']={'mapObjects':content['mapObjects']}
         if 'cinematicBindings' in content:files['cinematic-bindings.json']={'cinematicBindings':content['cinematicBindings']}
         if 'playback' in content:files['playback.json']=content['playback']
+        if 'puzzleScenes' in content:files['puzzle-scenes.json']={'puzzleScenes':content['puzzleScenes']}
         meta['files']={}
         for name,data in files.items():
             raw=wire(data)+b'\n'
