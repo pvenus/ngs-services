@@ -1099,13 +1099,35 @@ def _project_independent_puzzle_scenes(graph):
         return None
 
 
+def valid_world_actor_frames(graph):
+    rows=graph.get('worldActorFrames',[])
+    if type(rows) is not list or len(rows)>160:return False
+    ids=set()
+    for row in rows:
+        if not (keys(row,('id','title','actorId','placement')) and
+                match(row['id'],r'world-actor-frame-[a-f0-9]{32}') and row['id'] not in ids and
+                type(row['title']) is str and 1<=len(row['title'].encode('utf-16-le',errors='surrogatepass'))//2<=100 and
+                row['title']==row['title'].strip() and not __import__('re').search(r'[\x00-\x1f\x7f\ud800-\udfff]',row['title']) and
+                (row['actorId'] is None or match(row['actorId'],r'request[.]official[.][a-f0-9]{64}'))):return False
+        ids.add(row['id'])
+        point=row['placement']
+        if point is None:continue
+        if not (keys(point,('mapId','x','y','facing','memoryId')) and
+                match(point['mapId'],r'map[.]instance[.][a-f0-9]{64}') and
+                all(type(point[k]) is int and 0<=point[k]<=1000 for k in ('x','y')) and
+                point['facing'] in ('n','ne','e','se','s','sw','w','nw') and
+                (point['memoryId'] is None or match(point['memoryId'],r'[-a-zA-Z0-9_.]{1,160}') and point['memoryId'] not in ('.','..'))):return False
+    return True
+
+
 def scene_graph_valid(v):
     if type(v) is dict and 'puzzleScenes' in v:
         view=_project_independent_puzzle_scenes(v)
         return view is not None and scene_graph_valid(view)
     fields=('title','initialMainStateId','mainStates','mainTransitions','references','dialogueBindings','storyId','actorBindings','mapBindings')
-    if not (type(v) is dict and keys(v,fields+tuple(k for k in ('maps','mapArrivals','mapWarps','mapObjects','cinematicBindings','playerActorId','playerActorFrames','defaultPlayerActorFrameId','playback') if k in v)) and
+    if not (type(v) is dict and keys(v,fields+tuple(k for k in ('maps','mapArrivals','mapWarps','mapObjects','cinematicBindings','playerActorId','playerActorFrames','defaultPlayerActorFrameId','worldActorFrames','playback') if k in v)) and
             scene_actor_bindings_valid(v['actorBindings']) and
+            valid_world_actor_frames(v) and
             ('playback' not in v or scene_playback_valid(v['playback'])) and
             ('playerActorId' not in v or match(v['playerActorId'],r'request[.]official[.][a-f0-9]{64}')) and
             match(v['storyId'],r'request\.official\.[a-f0-9]{64}') and

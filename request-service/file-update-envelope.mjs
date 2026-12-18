@@ -459,12 +459,32 @@ function projectIndependentPuzzleScenes(graph){
  if(used.size!==scopes.size)return null;
  return {...outer,mainStates,dialogueBindings,playback:{...outer.playback,actions}};
 }
+function validWorldActorFrames(graph){
+ if(!Object.hasOwn(graph,'worldActorFrames'))return true;
+ const frames=graph.worldActorFrames;
+ if(!Array.isArray(frames)||frames.length>160)return false;
+ const ids=new Set();
+ for(const row of frames){
+  if(!mapFields(row,['id','title','actorId','placement'])||
+     typeof row.id!=='string'||!/^world-actor-frame-[a-f0-9]{32}$/u.test(row.id)||ids.has(row.id)||
+     !mapText(row.title,100)||!row.title.isWellFormed()||/[\x00-\x1f\x7f]/u.test(row.title)||
+     (row.actorId!==null&&!officialId(row.actorId)))return false;
+  ids.add(row.id);
+  const point=row.placement;
+  if(point!==null&&(!mapFields(point,['mapId','x','y','facing','memoryId'])||
+      typeof point.mapId!=='string'||!/^map[.]instance[.][a-f0-9]{64}$/u.test(point.mapId)||
+      ![point.x,point.y].every(n=>Number.isInteger(n)&&n>=0&&n<=1000)||
+      !['n','ne','e','se','s','sw','w','nw'].includes(point.facing)||
+      (point.memoryId!==null&&(typeof point.memoryId!=='string'||!/^[-a-zA-Z0-9_.]{1,160}$/u.test(point.memoryId)||['.','..'].includes(point.memoryId)))))return false;
+ }
+ return true;
+}
 export function flattenSceneAssemblyGraph(v){
  if(Object.hasOwn(v??{},'puzzleScenes')){
   const view=projectIndependentPuzzleScenes(v);return view?flattenSceneAssemblyGraph(view):null;
  }
  const logical=Object.hasOwn(v??{},'maps');
- if(!mapFields(v,['title','initialMainStateId','mainStates','mainTransitions','references',...(logical?['maps']:[]),...(Object.hasOwn(v??{},'playback')?['playback']:[]),...(Object.hasOwn(v??{},'dialogueBindings')?['dialogueBindings']:[]),...(Object.hasOwn(v??{},'storyId')?['storyId']:[]),...(Object.hasOwn(v??{},'actorBindings')?['actorBindings']:[]),...(Object.hasOwn(v??{},'mapBindings')?['mapBindings']:[]),...(Object.hasOwn(v??{},'mapArrivals')?['mapArrivals']:[]),...(Object.hasOwn(v??{},'mapWarps')?['mapWarps']:[]),...(Object.hasOwn(v??{},'mapObjects')?['mapObjects']:[]),...(Object.hasOwn(v??{},'cinematicBindings')?['cinematicBindings']:[]),...['playerActorId','playerActorFrames','defaultPlayerActorFrameId'].filter(k=>Object.hasOwn(v??{},k))])||
+ if(!mapFields(v,['title','initialMainStateId','mainStates','mainTransitions','references',...(logical?['maps']:[]),...(Object.hasOwn(v??{},'playback')?['playback']:[]),...(Object.hasOwn(v??{},'dialogueBindings')?['dialogueBindings']:[]),...(Object.hasOwn(v??{},'storyId')?['storyId']:[]),...(Object.hasOwn(v??{},'actorBindings')?['actorBindings']:[]),...(Object.hasOwn(v??{},'mapBindings')?['mapBindings']:[]),...(Object.hasOwn(v??{},'mapArrivals')?['mapArrivals']:[]),...(Object.hasOwn(v??{},'mapWarps')?['mapWarps']:[]),...(Object.hasOwn(v??{},'mapObjects')?['mapObjects']:[]),...(Object.hasOwn(v??{},'cinematicBindings')?['cinematicBindings']:[]),...['playerActorId','playerActorFrames','defaultPlayerActorFrameId','worldActorFrames'].filter(k=>Object.hasOwn(v??{},k))])||
     !Array.isArray(v.mainStates)||v.mainStates.length>80||
     !Array.isArray(v.mainTransitions)||v.mainTransitions.length>240)return null;
  const states=[],transitions=v.mainTransitions.slice(),mainIds=new Set(v.mainStates.map(s=>s?.id));
@@ -486,6 +506,7 @@ export function flattenSceneAssemblyGraph(v){
  if(!validScenePlayerFrames(v,states))return null;
  if(Object.hasOwn(v,'playback')&&!validScenePlayback(v.playback))return null;
  if(logical&&!validSceneMapDefinitions(v.maps))return null;
+ if(!validWorldActorFrames(v))return null;
  if(Object.hasOwn(v,'mapObjects')&&!validSceneMapObjects(v.mapObjects,transitions,logical))return null;
  if(Object.hasOwn(v,'cinematicBindings')&&!validSceneCinematicBindings(v.cinematicBindings,states))return null;
  if(Object.hasOwn(v,'mapWarps')&&!validSceneMapWarps(v.mapWarps,logical))return null;

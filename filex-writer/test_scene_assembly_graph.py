@@ -436,6 +436,8 @@ for(const validate of [rs,planner,workerValidate])
             {'id':second,'title':'서진 · 기억','actorId':player},
             {'id':draft,'title':'추가 인물','actorId':None},
         ]
+        frames['worldActorFrames']=[{'id':'world-actor-frame-'+'4'*32,'title':'장터 주인','actorId':player,
+            'placement':{'mapId':'map.instance.'+'8'*64,'x':510,'y':699,'facing':'s','memoryId':'market'}}]
         frames['defaultPlayerActorFrameId']=first
         frames['mainStates'][0]['playerActorFrameId']=first
         frames['mainStates'][0]['subStates'][1]['playerActorFrameId']=second
@@ -465,6 +467,10 @@ for(const validate of [rs,planner,workerValidate])
             (False,frame_case(lambda c:c['playerActorFrames'][2].update(actorId=player+'\n'))),
             (False,frame_case(lambda c:c['playerActorFrames'][2].update(title=' 외곽 공백 '))),
             (False,frame_case(lambda c:c['playerActorFrames'][2].update(title='😀'*51))),
+            (False,frame_case(lambda c:c['worldActorFrames'][0]['placement'].update(x=1001))),
+            (False,frame_case(lambda c:c['worldActorFrames'][0]['placement'].update(memoryId='../other'))),
+            (False,frame_case(lambda c:c['worldActorFrames'].append(c['worldActorFrames'][0]))),
+            (False,frame_case(lambda c:c['worldActorFrames'][0].update(controlsPlayer=True))),
         ]
         for validator in (filex_valid,pds_valid):
             for accepted,graph in frame_cases:self.assertEqual(validator(graph),accepted)
@@ -478,12 +484,17 @@ for(const validate of [rs,planner,workerValidate])
         self.assertEqual(scene_graph_call(store,'revision',{'id':identity,'revision':5})['content'],formal)
         location=folder/'data'/'6'
         self.assertEqual(json.loads((location/'actor-bindings.json').read_bytes()),
-                         {k:frames[k] for k in ('actorBindings','playerActorFrames','defaultPlayerActorFrameId')})
+                         {k:frames[k] for k in ('actorBindings','playerActorFrames','defaultPlayerActorFrameId','worldActorFrames')})
         self.assertEqual(json.loads((location/'scene-states.json').read_bytes())['mainStates'],frames['mainStates'])
         unavailable=frame_case(lambda c:c['playerActorFrames'][2].update(actorId='request.official.'+'0'*64))
         with self.assertRaisesRegex(Conflict,'SCENE_PLAYER_ACTOR_UNAVAILABLE'):
             scene_graph_call(store,'publish',{'id':identity,'expected':{'revision':6,'officialRequestId':oid_frames},
                                               'officialRequestId':'request.official.'+'9'*64,'content':unavailable})
+
+        unavailable_world=frame_case(lambda c:c['worldActorFrames'][0].update(actorId='request.official.'+'0'*64))
+        with self.assertRaisesRegex(Conflict,'SCENE_PLAYER_ACTOR_UNAVAILABLE'):
+            scene_graph_call(store,'publish',{'id':identity,'expected':{'revision':6,'officialRequestId':oid_frames},
+                                              'officialRequestId':'request.official.'+'9'*64,'content':unavailable_world})
 
         # Megabyte test through the real planner -> worker -> PDS -> Filex route.
         # Many valid elements, not padding or a relaxed field validator.
