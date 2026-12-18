@@ -487,9 +487,11 @@ def _puzzle_scene_reactions_valid(scope, local, reaction_ids, key):
 
 def _valid_mechanics_scope(scope,local,placements,mechanic_ids):
     p=scope['puzzle']['params']
-    if not keys(p,('mechanics',)+((('propEffects',) if 'propEffects' in p else ()) if type(p) is dict else ())):return False
+    if type(p) is not dict or not keys(p,('mechanics',)+tuple(k for k in ('propEffects','placements') if k in p)):return False
     if type(p['mechanics']) is not list or not 1<=len(p['mechanics'])<=64:return False
     effects=p.get('propEffects',[])
+    overrides=p.get('placements',[])
+    if type(overrides) is not list or len(overrides)>64:return False
     if type(effects) is not list or len(effects)>64:return False
     def values(v,depth=0):
         if depth>6:return False
@@ -511,9 +513,23 @@ def _valid_mechanics_scope(scope,local,placements,mechanic_ids):
         location=(m['stateId'],m['placementId'])
         if location in locations:return False
         locations.add(location);mechanic_ids.add(m['id']);local_mechanics[m['id']]=m
+    allowed_placements={m['placementId'] for m in p['mechanics']};statuses={}
+    for placement in overrides:
+        if not (keys(placement,('placementId','size','collision','initialState','states')) and
+                placement['placementId'] in allowed_placements and placement['placementId'] not in statuses and
+                keys(placement['size'],('width','height')) and all(type(x) in (int,float) and 0<x<=1000 for x in placement['size'].values()) and
+                placement['collision'] in ('none','box') and key(placement['initialState']) and
+                type(placement['states']) is list and 1<=len(placement['states'])<=32):return False
+        known=set()
+        for row in placement['states']:
+            if not (keys(row,('id','disabled')) and key(row['id']) and row['id'] not in known and type(row['disabled']) is bool):return False
+            known.add(row['id'])
+        if placement['initialState'] not in known:return False
+        statuses[placement['placementId']]=known
     for effect in effects:
         if not (keys(effect,('stateId','placementId','propState')) and effect['stateId'] in local and
-            effect['placementId'] in placements and key(effect['propState'])):return False
+            effect['placementId'] in placements and key(effect['propState']) and
+            (effect['placementId'] not in statuses or effect['propState'] in statuses[effect['placementId']])):return False
         pair=(effect['stateId'],effect['placementId'])
         if pair in effect_keys:return False
         effect_keys.add(pair)

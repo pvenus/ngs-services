@@ -409,9 +409,11 @@ function validPuzzleSceneReactions(scope,local,reactionIds){
 }
 function validMechanicsScope(scope,local,placements,mechanicIds){
  const p=scope.puzzle.params;
- if(!mapFields(p,['mechanics',...(Object.hasOwn(p??{},'propEffects')?['propEffects']:[])])||
+ if(!mapFields(p,['mechanics',...['propEffects','placements'].filter(k=>Object.hasOwn(p??{},k))])||
     !Array.isArray(p.mechanics)||p.mechanics.length<1||p.mechanics.length>64)return false;
  const effects=p.propEffects??[];
+ const overrides=Object.hasOwn(p,'placements')?p.placements:[];
+ if(!Array.isArray(overrides)||overrides.length>64)return false;
  if(!Array.isArray(effects)||effects.length>64)return false;
  const localMechanics=new Map(),locations=new Set(),effectKeys=new Set();
  function values(v,depth=0){
@@ -433,9 +435,26 @@ function validMechanicsScope(scope,local,placements,mechanicIds){
   const location=JSON.stringify([m.stateId,m.placementId]);if(locations.has(location))return false;locations.add(location);
   mechanicIds.add(m.id);localMechanics.set(m.id,m);
  }
+ const allowedPlacements=new Set(p.mechanics.map(m=>m.placementId)),statuses=new Map();
+ for(const placement of overrides){
+  if(!mapFields(placement,['placementId','size','collision','initialState','states'])||
+     !allowedPlacements.has(placement.placementId)||statuses.has(placement.placementId)||
+     !mapFields(placement.size,['width','height'])||
+     ![placement.size.width,placement.size.height].every(x=>Number.isFinite(x)&&x>0&&x<=1000)||
+     !['none','box'].includes(placement.collision)||!sceneTriggerKey(placement.initialState)||
+     !Array.isArray(placement.states)||placement.states.length<1||placement.states.length>32)return false;
+  const known=new Set();
+  for(const row of placement.states){
+   if(!mapFields(row,['id','disabled'])||!sceneTriggerKey(row.id)||known.has(row.id)||typeof row.disabled!=='boolean')return false;
+   known.add(row.id);
+  }
+  if(!known.has(placement.initialState))return false;
+  statuses.set(placement.placementId,known);
+ }
  for(const effect of effects){
   if(!mapFields(effect,['stateId','placementId','propState'])||!local.has(effect.stateId)||
-     !placements.has(effect.placementId)||!sceneTriggerKey(effect.propState))return false;
+     !placements.has(effect.placementId)||!sceneTriggerKey(effect.propState)||
+     (statuses.has(effect.placementId)&&!statuses.get(effect.placementId).has(effect.propState)))return false;
   const key=JSON.stringify([effect.stateId,effect.placementId]);if(effectKeys.has(key))return false;effectKeys.add(key);
  }
  const supplied=new Set();

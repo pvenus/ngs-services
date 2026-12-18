@@ -622,6 +622,8 @@ for(const validate of [rs,planner,workerValidate])
         puzzle['puzzle']={'type':'mechanics','params':{
             'mechanics':[{'id':'craft-cut','stateId':entry_id,'placementId':placement,'kind':'cut',
                          'settings':{},'completedSignal':'paper-cut'}],
+            'placements':[{'placementId':placement,'size':{'width':16,'height':24},'collision':'box','initialState':'idle',
+                           'states':[{'id':'idle','disabled':False},{'id':'complete','disabled':True}]}],
             'propEffects':[{'stateId':end_id,'placementId':placement,'propState':'complete'}]}}
         puzzle['transitions'][0]['trigger']={'type':'puzzle-signal','puzzleId':'craft-cut','signal':'paper-cut'}
         craft['playback']['actions']=[a for a in craft['playback']['actions'] if a['type']!='memory']
@@ -640,6 +642,10 @@ for(const validate of [rs,planner,workerValidate])
             craft_case(lambda g,m:g['puzzleMounts'][0].update(continuationStateId=end_id)),
             craft_case(lambda g,m:g['puzzleMounts'].append(g['puzzleMounts'][0])),
             craft_case(lambda g,m:g.pop('puzzleMounts')),
+            craft_case(lambda g,m:scope(g)['puzzle']['params']['placements'][0].update(initialState='missing')),
+            craft_case(lambda g,m:scope(g)['puzzle']['params']['placements'][0]['size'].update(width=0)),
+            craft_case(lambda g,m:scope(g)['puzzle']['params']['placements'][0]['states'][0].update(disabled=0)),
+            craft_case(lambda g,m:scope(g)['puzzle']['params']['propEffects'][0].update(propState='missing')),
         )
         for validator in (filex_valid,pds_valid):
             self.assertTrue(validator(craft))
