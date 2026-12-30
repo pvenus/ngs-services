@@ -186,32 +186,42 @@ def prepare(work, installed):
     data=command([*git,'archive','--format=tar',head,'ops-service'],timeout=12).stdout
     require(0<len(data)<=16*1024*1024,'OPS_ARCHIVE_INVALID')
     candidate={'sha':head,'tree':tree,'archiveSha256':digest(data)}
-    candidate['proof']=local_ops_ci(candidate,data)
+    candidate['proof']=local_ops_ci(candidate,data,git_repo=work)
     return candidate,data
 
 
-def local_ops_ci(candidate,data):
-    # Run the exact GitHub archive on Mac with a disposable HOME and test
-    # scratch. Never use a hosted Actions receipt to attest these local tests.
+def local_ops_ci(candidate,data,*,git_repo,diagnostic=None):
+    # Test the exact GitHub commit in a disposable full Git worktree. Some
+    # native deployment fixtures need Git identity and sibling service modules.
+    # The release still contains only the separately verified OPS source tar.
     node=Path.home()/'.nvm/versions/node/v24.21.0/bin/node'
     require(node.is_file(),'OPS_LOCAL_CI_NODE_UNAVAILABLE')
     with tempfile.TemporaryDirectory(prefix='ops-local-ci-') as source, tempfile.TemporaryDirectory(prefix='ops-local-ci-scratch-') as scratch:
         root=Path(source).resolve(); tmp=Path(scratch).resolve()
         home=tmp/'home';home.mkdir(mode=0o700)
-        materialize(candidate,root,data)
-        work=root/'ops-service'
-        env={'HOME':str(home),'TMPDIR':str(tmp),'PATH':str(node.parent)+':/opt/homebrew/bin:/usr/bin:/bin','LANG':'C','PYTHONDONTWRITEBYTECODE':'1'}
-        checks=[
-            ('python-ops',[PYTHON,'-B','-m','unittest','discover','-s','.','-p','test_*.py']),
-            ('browser-ops',[str(node),'--test','test_alarms_ui.mjs','test_deployments_ui.mjs','test_services_ui.mjs','test_requests_ui.mjs']),
-            ('python-deploy',[PYTHON,'-B','-m','unittest','discover','-s','deploy','-p','test_*.py']),
-        ]
-        proof=[]
-        for name,args in checks:
-            done=subprocess.run(args,cwd=work,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=300,check=False)
-            require(done.returncode==0, 'OPS_LOCAL_CI_'+name.upper().replace('-','_')+'_FAILED')
-            proof.append({'name':name,'outputSha256':digest(done.stdout)})
-        return {'source':'github-main-local-ci','headSha':candidate['sha'],'archiveSha256':candidate['archiveSha256'],'checks':proof,'conclusion':'success'}
+        checkout=root/'checkout'; git=['/usr/bin/git','-C',str(git_repo)]
+        require(digest(data)==candidate['archiveSha256'],'OPS_ARTIFACT_DIGEST_CHANGED')
+        command([*git,'worktree','add','--detach',str(checkout),candidate['sha']],timeout=45)
+        try:
+            require(command(['/usr/bin/git','-C',str(checkout),'rev-parse','HEAD']).stdout.decode().strip()==candidate['sha'],'OPS_LOCAL_CI_SOURCE_DRIFT')
+            exact=command(['/usr/bin/git','-C',str(checkout),'archive','--format=tar',candidate['sha'],'ops-service'],timeout=12).stdout
+            require(digest(exact)==candidate['archiveSha256'],'OPS_LOCAL_CI_SOURCE_DRIFT')
+            work=checkout/'ops-service'
+            env={'HOME':str(home),'TMPDIR':str(tmp),'PATH':str(node.parent)+':/opt/homebrew/bin:/usr/bin:/bin','LANG':'C','PYTHONDONTWRITEBYTECODE':'1'}
+            checks=[
+                ('python-ops',[PYTHON,'-B','-m','unittest','discover','-s','.','-p','test_*.py']),
+                ('browser-ops',[str(node),'--test','test_alarms_ui.mjs','test_deployments_ui.mjs','test_services_ui.mjs','test_requests_ui.mjs']),
+                ('python-deploy',[PYTHON,'-B','-m','unittest','discover','-s','deploy','-p','test_*.py']),
+            ]
+            proof=[]
+            for name,args in checks:
+                done=subprocess.run(args,cwd=work,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=300,check=False)
+                if diagnostic is not None:diagnostic(name,done.stdout,done.returncode)
+                require(done.returncode==0,'OPS_LOCAL_CI_'+name.upper().replace('-','_')+'_FAILED')
+                proof.append({'name':name,'outputSha256':digest(done.stdout)})
+            return {'source':'github-main-local-ci','headSha':candidate['sha'],'archiveSha256':candidate['archiveSha256'],'checks':proof,'conclusion':'success'}
+        finally:
+            command([*git,'worktree','remove','--force',str(checkout)],timeout=30,check=False)
 
 
 def materialize(candidate,directory,data):
