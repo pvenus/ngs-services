@@ -181,13 +181,37 @@ def prepare(work, installed):
     require(re.fullmatch(SHA,head) and re.fullmatch(SHA,installed) and
         command([*git,'merge-base','--is-ancestor',installed,head],check=False).returncode==0,
         'OPS_BASELINE_NOT_IN_BOUNDED_CANONICAL_HISTORY')
-    proof=github_receipt(head)
-    if not proof:return ({'state':'pending'},None)
     tree=command([*git,'rev-parse','--verify',head+':ops-service']).stdout.decode().strip()
     require(re.fullmatch(SHA,tree),'OPS_TREE_INVALID')
     data=command([*git,'archive','--format=tar',head,'ops-service'],timeout=12).stdout
     require(0<len(data)<=16*1024*1024,'OPS_ARCHIVE_INVALID')
-    return {'sha':head,'tree':tree,'archiveSha256':digest(data),'proof':proof},data
+    candidate={'sha':head,'tree':tree,'archiveSha256':digest(data)}
+    candidate['proof']=local_ops_ci(candidate,data)
+    return candidate,data
+
+
+def local_ops_ci(candidate,data):
+    # Run the exact GitHub archive on Mac with a disposable HOME and test
+    # scratch. Never use a hosted Actions receipt to attest these local tests.
+    node=Path.home()/'.nvm/versions/node/v24.21.0/bin/node'
+    require(node.is_file(),'OPS_LOCAL_CI_NODE_UNAVAILABLE')
+    with tempfile.TemporaryDirectory(prefix='ops-local-ci-') as source, tempfile.TemporaryDirectory(prefix='ops-local-ci-scratch-') as scratch:
+        root=Path(source).resolve(); tmp=Path(scratch).resolve()
+        home=tmp/'home';home.mkdir(mode=0o700)
+        materialize(candidate,root,data)
+        work=root/'ops-service'
+        env={'HOME':str(home),'TMPDIR':str(tmp),'PATH':str(node.parent)+':/opt/homebrew/bin:/usr/bin:/bin','LANG':'C','PYTHONDONTWRITEBYTECODE':'1'}
+        checks=[
+            ('python-ops',[PYTHON,'-B','-m','unittest','discover','-s','.','-p','test_*.py']),
+            ('browser-ops',[str(node),'--test','test_alarms_ui.mjs','test_deployments_ui.mjs','test_services_ui.mjs','test_requests_ui.mjs']),
+            ('python-deploy',[PYTHON,'-B','-m','unittest','discover','-s','deploy','-p','test_*.py']),
+        ]
+        proof=[]
+        for name,args in checks:
+            done=subprocess.run(args,cwd=work,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=300,check=False)
+            require(done.returncode==0, 'OPS_LOCAL_CI_'+name.upper().replace('-','_')+'_FAILED')
+            proof.append({'name':name,'outputSha256':digest(done.stdout)})
+        return {'source':'github-main-local-ci','headSha':candidate['sha'],'archiveSha256':candidate['archiveSha256'],'checks':proof,'conclusion':'success'}
 
 
 def materialize(candidate,directory,data):

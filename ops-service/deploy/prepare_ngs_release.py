@@ -282,9 +282,10 @@ def write_prepared(verified, control, installed, execution, prior_plist, *, expe
     now = stamp or dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     need(matches(re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ"), now), "VERIFIED_STAMP_INVALID")
     dt.datetime.strptime(now, "%Y-%m-%dT%H:%M:%SZ")
+    local = proof.get("source") == "github-main-local-ci"
+    provenance = {"localValidation": {"headSha": head, "headBranch": "main", "conclusion": "success", "validationSha256": proof["validationSha256"]}} if local else {"workflow": {"headSha": head, "headBranch": "main", "conclusion": "success", **{key: proof[key] for key in ("runId", "runAttempt", "artifactId")}}}
     manifest = {"schemaVersion": "ops.ngs-mac-release.v1", "sha": head, "repo": REPO, "ref": REF,
-                "workflow": {"headSha": head, "headBranch": "main", "conclusion": "success",
-                             **{key: proof[key] for key in ("runId", "runAttempt", "artifactId")}},
+                **provenance,
                 "archiveSha256": proof["archiveSha256"], "treeSha256": tree_sha(installed),
                 "expectedPriorPlistSha256": expected_prior_sha256}
     require_original_plist()
@@ -297,6 +298,10 @@ def write_prepared(verified, control, installed, execution, prior_plist, *, expe
         need(digest(saved.read_bytes()) == proof["archiveSha256"], "IMMUTABLE_SOURCE_TAR_MISMATCH")
     else:
         atomic_write(saved, verified["raw"])
+    if local:
+        validation = verified["validation"]
+        need(digest(validation) == proof["validationSha256"], "LOCAL_CI_VALIDATION_DRIFT")
+        atomic_write(package / "validation.json", validation)
     atomic_write(package / "manifest.json", json_bytes(manifest))
     record = {"schemaVersion": "ops.ngs-prepared-deploy.v1", "sha": head, "verifiedAt": now,
               "mac": {"ready": True}, "provenance": proof}

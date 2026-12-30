@@ -75,17 +75,28 @@ def prepare_rs_relay(control, home, *, sha, expected_prior_sha256, expected_runn
          'RS_RELAY_RUNNER_UNTRUSTED')
     manifest_bytes = manifest.read_bytes()
     m = json_load(manifest_bytes)
-    need(shape(m, 'schemaVersion sha repo ref workflow archiveSha256 treeSha256 expectedPriorPlistSha256')
+    local='localValidation' in m
+    need(shape(m, 'schemaVersion sha repo ref '+('localValidation' if local else 'workflow')+' archiveSha256 treeSha256 expectedPriorPlistSha256')
          and m['schemaVersion'] == 'ops.ngs-mac-release.v1' and m['sha'] == sha
          and m['repo'] == REPO and m['ref'] == REF and matches(DIGEST, m['archiveSha256'])
          and matches(DIGEST, m['treeSha256']) and matches(DIGEST, m['expectedPriorPlistSha256']),
          'RS_RELAY_LOCAL_MANIFEST_INVALID')
-    workflow = m['workflow']
-    need(shape(workflow, 'headSha headBranch conclusion runId runAttempt artifactId')
-         and workflow['headSha'] == sha and workflow['headBranch'] == 'main'
-         and workflow['conclusion'] == 'success'
-         and all(matches(NUMBER, workflow[k]) for k in ('runId', 'runAttempt', 'artifactId')),
-         'RS_RELAY_LOCAL_PROVENANCE_INVALID')
+    if local:
+        proof=m['localValidation']
+        validation=package/'validation.json';private_file(validation,0o600)
+        need(shape(proof,'headSha headBranch conclusion validationSha256') and proof['headSha']==sha
+             and proof['headBranch']=='main' and proof['conclusion']=='success'
+             and digest(validation.read_bytes())==proof['validationSha256'],'RS_RELAY_LOCAL_PROVENANCE_INVALID')
+        v=json_load(validation.read_bytes())
+        need(v.get('source')=='github-main-local-ci' and v.get('headSha')==sha and v.get('conclusion')=='success'
+             and v.get('archiveSha256')==m['archiveSha256'],'RS_RELAY_LOCAL_PROVENANCE_INVALID')
+    else:
+        workflow = m['workflow']
+        need(shape(workflow, 'headSha headBranch conclusion runId runAttempt artifactId')
+             and workflow['headSha'] == sha and workflow['headBranch'] == 'main'
+             and workflow['conclusion'] == 'success'
+             and all(matches(NUMBER, workflow[k]) for k in ('runId', 'runAttempt', 'artifactId')),
+             'RS_RELAY_LOCAL_PROVENANCE_INVALID')
     need(0 < tar.stat().st_size <= LIMIT, 'RS_RELAY_LOCAL_ARCHIVE_INVALID')
     raw = tar.read_bytes()
     need(digest(raw) == m['archiveSha256'], 'RS_RELAY_LOCAL_ARCHIVE_CHANGED')

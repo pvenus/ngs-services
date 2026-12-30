@@ -63,7 +63,7 @@ def bounded_private(path, limit):
 
 
 class DeployControl:
-    def __init__(self, root, *, cycle=None, clock=time.monotonic, wall_clock=time.time, viewer=None):
+    def __init__(self, root, *, cycle=None, clock=time.monotonic, wall_clock=time.time, viewer=None, local_only=False):
         if cycle is None:
             from deploy_cycle import DeploymentCycle
             cycle = DeploymentCycle(root)
@@ -74,6 +74,7 @@ class DeployControl:
         self.bootstraps = {}
         self.bootstrap_challenges = {}
         self.viewer = viewer
+        self.local_only=local_only
 
     def _proof(self):
         secure_directory(self.root)
@@ -201,7 +202,10 @@ class DeployControl:
             try:
                 csrf=self._session(sid)
                 cycle=self.cycle.status()
-                if self.viewer:
+                if self.local_only:
+                    cycle={**cycle,'groups':[{**group,'targets':[t for t in group['targets'] if t not in ('ngs-space','ngs-viewer')]} for group in cycle['groups']],
+                           'targets':[row for row in cycle['targets'] if row['id'] not in ('ngs-space','ngs-viewer')]}
+                if self.viewer and not self.local_only:
                     row=self.viewer.status()
                     groups=[{**group,'targets':[*group['targets'],row['id']]} if group['id']=='ngs' else group
                             for group in cycle['groups']]
@@ -215,6 +219,7 @@ class DeployControl:
         if (type(target) is not str or not re.fullmatch(r'[a-z][a-z0-9-]{0,40}',target)
                 or sha is not None and not is_sha(sha) or target=='all' and sha is not None):
             reject(400,'OPS_DEPLOY_SELECTION_INVALID')
+        if self.local_only and target in ('ngs-space','ngs-viewer'):reject(410,'NGS_TARGET_RETIRED')
         if target=='ngs-space':
             self.authorize_owner(sid,csrf)
             if not is_sha(sha) or space_publisher is None:
@@ -303,5 +308,4 @@ def from_environment(env=os.environ, *, root=None):
                 return None
         except (OSError,ValueError):
             return None
-    from viewer_deploy import ViewerDeploy
-    return DeployControl(root,viewer=ViewerDeploy(root))
+    return DeployControl(root,local_only=True)

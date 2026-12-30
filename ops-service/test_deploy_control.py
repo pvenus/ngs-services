@@ -48,6 +48,19 @@ class DeployTests(unittest.TestCase):
     def wake(self,p,auth,target='ngs-local'):
         return self.req(p,'/api/deployments',{'action':'wake','target':target},auth)
 
+    def test_local_only_hides_retired_targets_and_denies_direct_requests(self):
+        class Cycle:
+            def status(self):
+                return {'groups':[{'id':'ngs','targets':['ngs-local','ngs-space','ngs-viewer']}],
+                        'targets':[{'id':x} for x in ('ngs-local','ngs-space','ngs-viewer')]}
+        control=D.DeployControl(self.root,cycle=Cycle(),local_only=True)
+        sid=control.begin(KEY)
+        state=control.status(sid)
+        self.assertEqual([x['id'] for x in state['cycle']['targets']],['ngs-local'])
+        for target in ('ngs-space','ngs-viewer'):
+            with self.assertRaises(D.Rejected) as e:control.deploy_selected(sid,state['csrf'],target,SHA)
+            self.assertEqual(e.exception.status,410)
+
     def test_launcher_challenge_and_ticket_single_use_expire_and_require_same_origin(self):
         clock=[0.0]
         controller=D.DeployControl(self.root,clock=lambda:clock[0])

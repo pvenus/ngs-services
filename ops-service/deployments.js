@@ -8,13 +8,13 @@ const stateLabels={
  failed:'실패 · 확인 필요',unknown:'상태 확인 필요',
 };
 const groupLayout={
- ngs:{label:'NGS',targets:[['ngs-local','로컬'],['ngs-space','스페이스'],['ngs-viewer','Viewer (Mac)']]},
+ ngs:{label:'NGS',targets:[['ngs-local','Mac 로컬']]},
  services:{label:'서비스',targets:[['request-service','RS'],['rs-mcp','RS-MCP'],['workflow-planner','Workflow Planner'],['filex-writer','Filex 저장기'],['backend-stack','백엔드 스택 · PDS 포함']]},
  workers:{label:'워커',targets:[['worker-document','문서 1'],['worker-document-2','문서 2'],['worker-file','파일'],['worker-image','이미지 1'],['worker-image-2','이미지 2'],['worker-image-3','이미지 3'],['worker-image-4','이미지 4'],
   ['worker-animation','애니메이션'],['worker-upscale','업스케일'],['worker-postprocess','후처리'],['worker-audio','음악']]},
 };
 const preparationLabels={ready:'후보 검증 완료',current:'현재 배포와 동일',equivalent:'현재 배포와 동일',
- pending:'GitHub 빌드 대기',blocked:'후보 준비 차단',failed:'후보 준비 실패',in_progress:'후보 검증 중',
+ pending:'로컬 검증 대기',blocked:'후보 준비 차단',failed:'후보 준비 실패',in_progress:'후보 검증 중',
  auth_required:'GitHub 읽기 권한 확인 필요',not_configured:'후보 준비 경로 미설정'};
 function preparationText(item){
  if(!item||!Object.hasOwn(preparationLabels,item.state))return '';
@@ -143,7 +143,7 @@ function groupSection(id,layout,value,targets){
  const section=node('section',undefined,'deploy-group');
  section.dataset.group=id;section.setAttribute('aria-labelledby','deploy-heading-'+id);
  const heading=node('h2',layout.label);heading.id='deploy-heading-'+id;section.append(heading);
- if(id==='ngs')section.append(compare(value,targets));
+
  const scroll=node('div',undefined,'table-scroll');
  const table=node('table'),head=node('thead'),body=node('tbody'),columns=node('tr');
  for(const name of ['대상','상태','마지막 확인 배포','실행']){

@@ -24,11 +24,11 @@ test('service tab shows observed NGS, services and workers in deployment order w
   [['deploy-group','ngs','NGS'],['deploy-group','services','서비스'],['deploy-group','workers','워커']]);
  const cards=groups.map(g=>g.children[1].children.map(r=>r.children.map(c=>c.textContent)));
  assert.deepEqual(cards.map(group=>group.map(row=>row[0])),
-  [['NGS Local','NGS Space'],['unknown-service'],['문서 워커 1','문서 워커 2','업스케일 워커']]);
+  [['NGS Local'],['unknown-service'],['문서 워커 1','문서 워커 2','업스케일 워커']]);
  assert.equal(cards[2][2][1],'연결됨');
  assert.match(cards[0][0][2],/^마지막 연락 /);
  assert.equal(cards[0][0][3],'커밋 '+sha);
- assert.equal(cards[0][1][3],'커밋 확인 안 됨');
+ assert.equal(cards[0].length,1);
  services=[{...state,serverName:'rs'}];await ids.refresh.onclick();
  assert.deepEqual(ids['service-rows'].children.map(g=>g.dataset.group),['services']);
  services=[];await ids.refresh.onclick();

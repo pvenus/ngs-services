@@ -250,6 +250,7 @@ class Handler(BaseHTTPRequestHandler):
         return control
 
     def space_publisher(self, control):
+        if control.local_only:raise Rejected(410,'NGS_TARGET_RETIRED')
         with self.server.space_publisher_lock:
             if self.server.current_space_publisher is None or self.server.current_space_publisher.control is not control:
                 self.server.current_space_publisher=SpacePublisher(control,self.server.space_candidate)
@@ -417,7 +418,7 @@ class Handler(BaseHTTPRequestHandler):
             tokens=self.headers.get_all('X-OPS-Space-Publisher',[])
             if len(tokens)==1 and KEY.fullmatch(tokens[0]):
                 control=self.active_control()
-                if control and self.space_publisher(control).authenticated(tokens[0]):
+                if control and not control.local_only and self.space_publisher(control).authenticated(tokens[0]):
                     for name in SPACE_PUBLISH_TOOLS:
                         props={} if name.endswith('_peek') else {'requestId':{'type':'string'}}
                         if name.endswith('_finish'):props['report']={'type':'object'}

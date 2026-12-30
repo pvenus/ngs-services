@@ -333,7 +333,8 @@ function serviceGroups(rows){
  const byGroup={ngs:[],services:[],workers:[]};
  for(const row of rows){
   const name=row.serverName;
-  const group=name==='ngs-local'||name==='ngs-space'?'ngs':
+  if(['ngs-space','ngs-viewer','pds-mcp-file-sync'].includes(name))continue;
+  const group=name==='ngs-local'?'ngs':
    (name.endsWith('-worker')||name.startsWith('worker-')||/^(?:image-worker-[234]|document-worker-2)$/.test(name))?'workers':'services';
   byGroup[group].push(row);
  }

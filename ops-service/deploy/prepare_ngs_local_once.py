@@ -13,11 +13,12 @@ import sys
 import tarfile
 import types
 import zipfile
+import tempfile
 
 from github_actions_keychain import KeychainGitHubEvidence, MAIN_ROUTE
 from prepare_ngs_release import (DIGEST, REF, REPO, SHA, Refused, atomic_write, digest, json_bytes, json_load,
                                  matches, need, private_directory, private_file, tree_sha,
-                                 verified_main_candidate, write_prepared)
+                                 source_members, verified_main_candidate, write_prepared)
 
 HOME = Path.home()
 CONTROL = HOME / "Workspaces/OPS/runtime/deploy-control"
@@ -29,7 +30,7 @@ NODE = HOME / ".nvm/versions/node/v24.21.0/bin/node"
 CACHE = CONTROL / "ngs-local-npm-cache"
 SELECTOR = "com.vinus.ngs.local-mcp"
 ENTRY = Path("sites/npcgen/build/local-miniflare-app.mjs")
-ASSEMBLER_SHA = "c06adf41ffd13970a37748df453765d7846ae8fcf0f6b5bc51175eba323b5edd"
+ASSEMBLER_SHA = "b645ed35e660b2a8c980f928564d0c36c7c73a4f2527977f28276722d10d46b0"
 ASSEMBLY = "ops.ngs-local-assembly.v1"
 READY = "ops.deploy-target-ready.v1"
 PLAN = "ops.ngs-prepared-deploy.v1"
@@ -131,8 +132,10 @@ def already_ready(control, target, expected, head, runner):
             and prepared.get("schemaVersion") == PLAN and prepared.get("mac") == {"ready": True}):
         return False
     proof = prepared.get("provenance", {})
-    if not (isinstance(proof, dict) and set(proof) == {"archiveSha256", "artifactId", "runId", "runAttempt"}
-            and matches(DIGEST, proof["archiveSha256"])):
+    local = isinstance(proof,dict) and proof.get("source")=="github-main-local-ci"
+    if not (isinstance(proof, dict) and matches(DIGEST, proof.get("archiveSha256")) and
+            (set(proof)=={"source","archiveSha256","validationSha256"} and matches(DIGEST,proof.get("validationSha256")) if local else
+             set(proof)=={"archiveSha256","artifactId","runId","runAttempt"})):
         return False
     expected_ready = {"schemaVersion": READY, "target": "ngs-local", "sha": head,
                       "artifactSha256": proof["archiveSha256"], "runnerSha256": runner,
@@ -144,20 +147,62 @@ def already_ready(control, target, expected, head, runner):
     manifest = read_optional(folder / "manifest.json")
     if not isinstance(manifest, dict):
         return False
-    workflow = {"headSha": head, "headBranch": "main", "conclusion": "success",
-                **{k: proof[k] for k in ("runId", "runAttempt", "artifactId")}}
+    if local:
+        need(digest(read_private(folder/"validation.json",65536,mode=0o600))==proof["validationSha256"],"LOCAL_CI_VALIDATION_DRIFT")
+    validation = {"localValidation": {"headSha":head,"headBranch":"main","conclusion":"success","validationSha256":proof["validationSha256"]}} if local else {"workflow":{"headSha":head,"headBranch":"main","conclusion":"success",**{k:proof[k] for k in ("runId","runAttempt","artifactId")}}}
     return all(manifest.get(k) == v for k, v in {
         "schemaVersion": "ops.ngs-mac-release.v1", "sha": head, "repo": REPO, "ref": REF,
-        "workflow": workflow, "archiveSha256": proof["archiveSha256"], "expectedPriorPlistSha256": expected,
+        **validation, "archiveSha256": proof["archiveSha256"], "expectedPriorPlistSha256": expected,
     }.items()) and matches(DIGEST, manifest.get("treeSha256"))
 
+
+LOCAL_TESTS = ("direct-original.mjs", "card-project-shell.mjs", "local-audio-workspace.mjs",
+               "document-sync-scope.mjs", "local-miniflare-runtime.mjs")
+REMOTE = "https://github.com/pvenus/ngs-platform.git"
+
+def verified_local_main_candidate(github, head, node, cache, assembler, *, remote=REMOTE, diagnostic=None):
+    # Fetch only canonical GitHub main ref. Do not load scripts/config from user checkout.
+    with tempfile.TemporaryDirectory(prefix="ngs-local-ci-") as name, tempfile.TemporaryDirectory(prefix="ngs-local-ci-tests-") as testtmp:
+        sandbox = Path(name).resolve(); home=sandbox/"home"; home.mkdir(mode=0o700)
+        env={"HOME":str(home),"PATH":str(node.parent)+":/usr/bin:/bin","TMPDIR":str(Path(testtmp).resolve()),
+             "LANG":"C","GIT_CONFIG_NOSYSTEM":"1","GIT_CONFIG_GLOBAL":"/dev/null",
+             "GIT_TERMINAL_PROMPT":"0","NPM_CONFIG_UPDATE_NOTIFIER":"false"}
+        repo=sandbox/"git"; repo.mkdir()
+        def run(cmd, cwd, *, cap=180):
+            done=subprocess.run([str(x) for x in cmd],cwd=cwd,env=env,stdin=subprocess.DEVNULL,
+                               stdout=subprocess.PIPE,stderr=subprocess.STDOUT,timeout=cap,check=False)
+            if diagnostic is not None: diagnostic(done.stdout,done.returncode)
+            need(done.returncode==0, "LOCAL_CI_CHECK_FAILED")
+            return done.stdout
+        run(["/usr/bin/git","init","-q"],repo)
+        run(["/usr/bin/git","-c","core.hooksPath=/dev/null","fetch","--no-tags","--depth=1",remote,REF],repo)
+        fetched=run(["/usr/bin/git","rev-parse","FETCH_HEAD"],repo).decode().strip()
+        need(fetched==head and main_head(github)==head,"MAIN_ADVANCED")
+        raw=run(["/usr/bin/git","archive","--format=tar",head+":ngs-local"],repo)
+        files=source_members(raw)
+        tree=sandbox/"source";tree.mkdir(mode=0o700)
+        for relative, body in files.items():
+            path=tree/relative;path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(body)
+        assembler.lock_packages(files)
+        assembler.npm_install(tree,node,cache,sandbox)
+        need(run([node,"--version"],tree).decode().strip()=="v24.21.0","PINNED_NODE_VERSION_DRIFT")
+        env["NGS_MINIFLARE_TEST_PACKAGE_JSON"]=str(tree/"local-miniflare/package.json")
+        outputs = [run([node,"--experimental-vm-modules","sites/npcgen/build/generate-browser-assets.mjs","--check"],tree)]
+        outputs.append(run([node,"--test","--test-concurrency=1",*[str(tree/"sites/npcgen/tests"/f) for f in LOCAL_TESTS]],tree,cap=300))
+        need(main_head(github)==head,"MAIN_ADVANCED")
+        validation=json_bytes({"schemaVersion":"ops.ngs-local-ci.v1","source":"github-main-local-ci",
+          "headSha":head,"ref":REF,"archiveSha256":digest(raw),"nodeVersion":"24.21.0",
+          "checks":["browser-assets",*LOCAL_TESTS],"checkOutputSha256":[digest(x) for x in outputs],
+          "conclusion":"success"})
+        return {"head":head,"raw":raw,"files":files,"validation":validation,
+                "evidence":{"source":"github-main-local-ci","archiveSha256":digest(raw),"validationSha256":digest(validation)}}
 
 def receipt(head, status):
     return {"target": "ngs-local", "sha": head, "state": status}
 
 
 def prepare_once(github, assembler, *, control=CONTROL, releases=RELEASES, scratch=EXECUTION,
-                 prior_plist=PLIST, node=NODE, npm_cache=CACHE):
+                 prior_plist=PLIST, node=NODE, npm_cache=CACHE, local_ci=False):
     target = control / "targets/ngs-local"
     for p in (control, control / "targets", target, control / "mac-releases", releases, scratch):
         private_directory(p)
@@ -175,7 +220,7 @@ def prepare_once(github, assembler, *, control=CONTROL, releases=RELEASES, scrat
             need(not any(os.path.lexists(folder / n) for n in ("prior.plist", "result.json")), "PREP_RECONCILE_REQUIRED")
         if already_ready(control, target, expected, head, runner):
             return receipt(head, "ready")
-        verified = verified_main_candidate(github)
+        verified = verified_local_main_candidate(github,head,node,npm_cache,assembler) if local_ci else verified_main_candidate(github)
         need(verified["head"] == head, "MAIN_ADVANCED")
         folder.mkdir(mode=0o700, exist_ok=True)
         private_directory(folder)
@@ -217,6 +262,7 @@ EXPECTED_WAIT = {
     "GITHUB_HTTP_RESPONSE_INVALID", "GITHUB_PUBLIC_MAIN_INVALID", "GITHUB_PUBLIC_MAIN_UNAVAILABLE", "CI_CANDIDATE_NOT_AVAILABLE", "CI_CANDIDATE_NOT_READY", "CI_ARTIFACT_AMBIGUOUS",
     "MAIN_ADVANCED", "PRIOR_PLIST_CHANGED", "PRIOR_SELECTOR_CHANGED", "PREP_RECONCILE_REQUIRED",
     "PINNED_NPM_CACHE_OR_INSTALL_UNAVAILABLE", "NATIVE_SCHEMA_OR_RUNTIME_CHANGE_OUTSIDE_SCOPE",
+    "LOCAL_CI_CHECK_FAILED", "LOCAL_CI_VALIDATION_DRIFT",
 }
 
 
@@ -254,7 +300,7 @@ def status_record(outcome, control=CONTROL, *, stamp=None):
 
 def main():
     need(len(sys.argv) == 1, "NO_NGS_PREP_ARGUMENTS")
-    return prepare_once(KeychainGitHubEvidence(), load_assembler(CONTROL))
+    return prepare_once(KeychainGitHubEvidence(), load_assembler(CONTROL), local_ci=True)
 
 
 if __name__ == "__main__":

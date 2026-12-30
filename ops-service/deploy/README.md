@@ -1,3 +1,7 @@
+# Mac-only NGS deployment (current)
+
+The Mac candidate runner verifies GitHub main directly, runs pinned local CI and records the genuine local validation digest. Legacy GitHub Actions receipts remain readable only for archived rollback history. Space and Viewer are retired operational targets; their stored records remain intact. NGS reads canonical Filex data and keeps the existing request queue. Explicit one-time helper migration: `tools/release/install-mac-local-ci.py PLATFORM_MAIN_SHA SERVICES_MAIN_SHA` after both reviewed commits are on GitHub main. This migration backs up and updates actual helper pins, never fabricates readiness or deployment receipts.
+
 # Verify a prepared NGS Local release
 
 `prepare_ngs_release.py` is a private OPS-side library, not a deployment job.

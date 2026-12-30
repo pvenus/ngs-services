@@ -1,3 +1,7 @@
+# Mac local CI update (current)
+
+OPS now fetches the exact canonical GitHub main archive and runs its Python/control/deploy and Node browser tests locally in isolated HOME and scratch before applying. The hosted OPS Actions workflow is retired. The existing source digest, exact-main recheck, explicit locks, launchd health, proxy and rollback guards remain. No GitHub run or artifact ID is fabricated. The historical coordinator notes below describe the prior workflow only.
+
 # OPS-only Mac self-update (not installed by this source)
 
 This staged coordinator is independent of the OPS web PID. A reviewed user
