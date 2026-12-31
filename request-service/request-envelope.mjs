@@ -110,11 +110,12 @@ function validateSubmit(value,sourceId,allowedType){
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==fields.length||
   !fields.every(k=>Object.hasOwn(value,k))||value.sourceId!==sourceId||
   !allowedType(value.requestType)||!workflowFamilies.has(value.requestType)||!ident(value.idempotencyKey))throw Error('REQUEST_SUBMIT_INVALID');
- const projectId=value.payload?.projectId,kind=value.requestType;
- if(projectId===cardProjectId?sourceId!=='local'||![conceptCategoryRequestType,...cardAuthoringTypes].includes(kind):projectId!=='binari'||cardAuthoringTypes.includes(kind))throw Error('REQUEST_SUBMIT_INVALID');
+ const explicitProject=value.payload?.projectId,projectId=explicitProject===cardProjectId?cardProjectId:'binari',kind=value.requestType;
+ if(projectId===cardProjectId?sourceId!=='local'||![conceptCategoryRequestType,...cardAuthoringTypes].includes(kind):cardAuthoringTypes.includes(kind))throw Error('REQUEST_SUBMIT_INVALID');
  if(kind===propRegenerateType)throw Error(propRegenerateRetired);
  // Preserve the legacy family-specific error for malformed NPC payloads.
  const payload=workflowFamilies.get(kind).validate(value.payload,projectId);
+ if(explicitProject!==projectId)throw Error('REQUEST_SUBMIT_INVALID');
  return {sourceId:value.sourceId,projectId,requestType:kind,idempotencyKey:value.idempotencyKey,payload,
   payloadSha256:sha(payload),schemaVersion:value.payload.schemaVersion,
   ...([spriteType,spriteUpscaleType,npcI2vType,npcAnimationGenerateType,npcAnimationRegenerateType,...npcScaleTypes].includes(kind)?{npcId:value.payload.npcId}:
