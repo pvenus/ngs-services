@@ -1,7 +1,8 @@
 'use strict';
 const $=id=>document.getElementById(id);
-let status='', stack=[null], cursor=null, request=0, controller=null;
+let status='', projectId='', stack=[null], cursor=null, request=0, controller=null;
 const statusLabels=new Map([['registered','등록됨'],['planned','계획됨'],['completed','완료됨'],['failed','실패'],['cancelled','취소됨']]);
+const projectLabels=new Map([['binari','비나리'],['card-company','DECK//HACK']]);
 const cell=value=>{const el=document.createElement('td');el.textContent=value??'—';return el};
 function requestIdCell(full,sourceId){
  const el=cell(''),short=document.createElement('code'),copy=document.createElement('button'),source=document.createElement('small');
@@ -29,7 +30,7 @@ async function load(){
  const id=++request;controller?.abort();controller=new AbortController();
  $('notice').textContent='불러오는 중…';$('notice').className='';$('rows').replaceChildren();cursor=null;
  $('next').disabled=true;$('prev').disabled=stack.length<2;$('page').textContent=stack.length+'쪽';
- const q=new URLSearchParams({limit:'25'});if(status)q.set('status',status);if(stack.at(-1))q.set('cursor',stack.at(-1));
+ const q=new URLSearchParams({limit:'25'});if(status)q.set('status',status);if(projectId)q.set('projectId',projectId);if(stack.at(-1))q.set('cursor',stack.at(-1));
  try{
   const res=await fetch('/api/official-requests?'+q,{cache:'no-store',signal:controller.signal});
   if(!res.ok)throw Error('UNAVAILABLE');const data=await res.json();if(id!==request)return;
@@ -45,7 +46,8 @@ async function load(){
    button.type='button';button.className='progress-open';button.textContent='상세 보기';
    button.setAttribute('aria-label',(r.targetName||r.targetNpcId||'요청')+' 진행 상세');
    button.addEventListener('click',()=>openProgress(r));detail.append(button);
-   row.append(identifier,state,target,cell(r.projectId+' / '+r.requestType),cell(date(r.registeredAt)),detail);$('rows').append(row);
+   const project=cell(projectLabels.get(r.projectId)??r.projectId);project.title=r.projectId;project.className='request-project';
+   row.append(identifier,state,target,project,cell(r.requestType),cell(date(r.registeredAt)),detail);$('rows').append(row);
   }
   $('notice').textContent=data.requests.length?data.requests.length+'건 표시':'표시할 공식 요청이 없습니다.';
   cursor=data.nextCursor;$('next').disabled=!cursor;
@@ -399,6 +401,7 @@ if($('rows')){
   clearInterval(progressTimer);progressTimer=null;
  });
  document.addEventListener('visibilitychange',()=>{if(!document.hidden)void checkProgress()});
+ $('project-filter')?.addEventListener('change',event=>{projectId=event.target.value;stack=[null];load()});
  $('status-filter').addEventListener('change',event=>{status=event.target.value;stack=[null];load()});
  $('refresh').onclick=()=>{stack=[null];load()};
  $('prev').onclick=()=>{if(stack.length>1){stack.pop();load()}};

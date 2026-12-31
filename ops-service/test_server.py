@@ -22,7 +22,8 @@ def get(p,path,headers=None,method='GET'):
 class ViewerTests(unittest.TestCase):
     def test_only_known_filters(self):
         self.assertEqual(S.parameters('status=cancelled&limit=22&cursor=next%3D'),{'status':'cancelled','limit':22,'cursor':'next='})
-        for q in ('status=all','status=','status=registered&status=cancelled','url=local',
+        self.assertEqual(S.parameters('projectId=card-company&status=planned&limit=25&cursor=abc'),{'projectId':'card-company','status':'planned','limit':25,'cursor':'abc'})
+        for q in ('projectId=','projectId=other','projectId=binari&projectId=card-company','status=all','status=','status=registered&status=cancelled','url=local',
                   'cursor=%00','limit=0','limit=1000','limit=1.2','cursor=x&limit=1&other=2'):
             with self.subTest(q=q),self.assertRaises(ValueError): S.parameters(q)
 
@@ -41,6 +42,18 @@ class ViewerTests(unittest.TestCase):
             self.assertEqual(get(p,'/api/official-requests',method='POST')[0],405)
             self.assertEqual(get(p,'/api/request?id=old')[0],404)
 
+    def test_project_filter_is_forwarded_to_common_request_service(self):
+        seen=[]
+        def call(method,params):
+            seen.append(params['arguments'])
+            return {'isError':False,'structuredContent':{'requests':[dict(ROW,projectId='card-company')],'nextCursor':None}}
+        with started(S.server(0,lambda filters:S.request_list(filters,call))) as p:
+            code,body=get(p,'/api/official-requests?projectId=card-company&status=registered&limit=25')
+            self.assertEqual(code,200)
+            self.assertEqual(json.loads(body)['requests'][0]['projectId'],'card-company')
+            self.assertEqual(seen,[{'projectId':'card-company','status':'registered','limit':25}])
+            self.assertEqual(get(p,'/api/official-requests?projectId=binari')[0],502)
+
     def test_no_cross_origin_or_wrong_host(self):
         with started(S.server(0,lambda _:self.fail('upstream call')) ) as p:
             for headers in ({'Host':f'localhost:{p}'},{'Origin':'http://wrong.invalid'},
@@ -54,6 +67,7 @@ class ViewerTests(unittest.TestCase):
                 self.assertEqual(status,200)
                 self.assertIn(b'href="/requests" aria-current="page"',body)
                 self.assertIn(b'id="status-filter"',body)
+                self.assertIn(b'id="project-filter"',body)
                 self.assertNotIn(b'id="service-rows"',body)
             status,body=get(p,'/services')
             self.assertEqual(status,200)

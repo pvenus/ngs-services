@@ -1,3 +1,5 @@
+import {cardProject,cardTypes,cardPlan,cardRoot,verifyCardPublication} from './card-plan.mjs';
+import {validateCardAuthoring,validateCardConcept} from './card-authoring-envelope.mjs';
 import {designType,designTask,designAlphaType,designAlphaTask,designRawRef,validateNPCDesign,designResultRef} from './npc-design-contract.mjs';
 import {requestType as adaptiveLayerType, schemaVersion as adaptiveLayerSchema,validateAdaptiveRequest,buildAdaptivePlan} from './adaptive-background-plan.mjs';
 import {layerCreateType,isRetiredLayerCreation,retiredLayerCreateReason,layerTypes,layerSchemas,layerImageType,layerPublicTypes,layerImageKey,layerUnavailable,layerInvalid,validateLayer,layerManifest,layerHash} from './background-layer-envelope.mjs';
@@ -69,6 +71,12 @@ const retiredNpcPlanningReason='NPC_PLANNING_WORKFLOW_RETIRED';
 const retiredNpcPlanningSql=retiredNpcPlanningTypes.map(type=>"'"+type+"'").join(',');
 
 export function checkRow(row,{historical=false}={}){
+ if(row?.projectId===cardProject){
+  ensure(exact(row,rowKeys)&&identity.test(row.officialRequestId??'')&&cardTypes.includes(row.requestType)&&row.status==='registered'&&Number.isSafeInteger(row.registeredAt)&&row.registeredAt>=0,'WORKFLOW_ROW_INVALID');
+  const body=row.requestType===conceptCategoryRequestType?validateCardConcept(row.payload,row.projectId):validateCardAuthoring(row.payload,row.projectId,row.requestType);
+  ensure(row.schemaVersion===row.payload.schemaVersion&&sha(body)===row.payloadSha256,'WORKFLOW_PAYLOAD_BINDING_CHANGED');
+  return body;
+ }
  if(!historical&&retiredNpcPlanningTypes.includes(row?.requestType))throw Error(retiredNpcPlanningReason);
  if(row?.requestType===motion2DRequestType&&!historical)throw Error('WORKFLOW_ROW_INVALID');
  const site=exact(row,[...rowKeys,'sourceId','sourceKey'])&&row.sourceId==='space'&&
@@ -171,6 +179,7 @@ export function buildPlan(row,{pixelPortraits=true,multiDependencies=false,split
 }
 
 function materializePlan(row,payload,pixelPortraits=true,multiDependencies=false,splitPropScales=true,replacePropScales=splitPropScales,trimEffect=true,legacyBackgroundBatch=false,historicalV2vGraph=false,historicalPropAtlas=false,historicalRegenerationOriginal=false){
+ if(row.projectId===cardProject)return cardPlan(row,payload);
  if(row.requestType===adaptiveLayerType)return {payload,tasks:buildAdaptivePlan(JSON.parse(payload),row.officialRequestId).tasks};
  if(layerPublicTypes.includes(row.requestType)){
   const p=JSON.parse(payload),images=buildSingleLayerWorkflow(p,row.officialRequestId,'0'.repeat(64),{nearThree:!legacyBackgroundBatch}).tasks;
@@ -638,6 +647,7 @@ function hasExhaustedNpcWorkflow(run,readTasks){
  });
 }
 const failurePolicies=new Map([
+ ...cardTypes.filter(t=>t!==conceptCategoryRequestType).map(t=>[t,hasExhaustedRegenerationGraph]),
  ['npc.workflow',hasExhaustedNpcWorkflow],
  [layerImageType,hasExhaustedSingleTask],
  [adaptiveLayerType,hasExhaustedPortraitGraph],
@@ -694,10 +704,11 @@ export class PlannerStore{
  #propMutationsEnabled;
  #cinematicEnabled;
  #readCinematicPublication;
+ #cardRoot;
  #multiDependencies;
  #backgroundLayerPorts;
  #adaptiveBackgroundResult;
- constructor(path,{propImageEnabled=false,propGenerateEnabled=false,propGenerateMotionEnabled=false,propAnimationEnabled=propGenerateMotionEnabled,propMutationsEnabled=false,readPropPublication,cinematicEnabled=false,readCinematicPublication,multiDependencies=false,backgroundLayerPorts,adaptiveBackgroundResult}={}){
+ constructor(path,{propImageEnabled=false,propGenerateEnabled=false,propGenerateMotionEnabled=false,propAnimationEnabled=propGenerateMotionEnabled,propMutationsEnabled=false,readPropPublication,cinematicEnabled=false,readCinematicPublication,multiDependencies=false,backgroundLayerPorts,adaptiveBackgroundResult,cardPublicationRoot=cardRoot()}={}){
   if(propGenerateEnabled===true&&typeof readPropPublication!=='function')throw Error(propGenerateUnavailable);
   this.#propGenerateEnabled=propGenerateEnabled===true;
   this.#propGenerateMotionEnabled=propGenerateMotionEnabled===true;
@@ -707,6 +718,7 @@ export class PlannerStore{
   this.#propImageEnabled=propImageEnabled===true;
   this.#cinematicEnabled=cinematicEnabled===true;
   this.#readCinematicPublication=readCinematicPublication;
+  this.#cardRoot=cardPublicationRoot;
   this.#multiDependencies=multiDependencies===true;
   this.#adaptiveBackgroundResult=typeof adaptiveBackgroundResult==='function'?adaptiveBackgroundResult:null;
   this.#backgroundLayerPorts=backgroundLayerPorts&&['pinParent','readPublication','publishSet'].every(k=>typeof backgroundLayerPorts[k]==='function')?backgroundLayerPorts:null;
@@ -807,6 +819,12 @@ export class PlannerStore{
     ORDER BY r.registered_at,r.official_request_id`).all();
    const evidence=this.db.prepare('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT ?');
    for(const row of candidates){
+    if(row.project_id===cardProject){
+     const plan=restoreStoredPlan(row);if(!plan)continue;
+     const rows=evidence.all(row.official_request_id,plan.tasks.length+1),byId=new Map(rows.map(t=>[t.task_id,t]));
+     if(rows.length===plan.tasks.length&&plan.tasks.every(t=>exactStoredTask(byId.get(t.id),t)&&verifyCardPublication(this.#cardRoot,{officialRequestId:row.official_request_id,taskId:t.id,resultRef:byId.get(t.id).result_ref})))result.push({official_request_id:row.official_request_id});
+     continue;
+    }
     if(row.request_type===adaptiveLayerType){
      if(!this.#adaptiveBackgroundResult)continue;
      const plan=restoreStoredPlan(row),payload=JSON.parse(row.payload),graph=buildAdaptivePlan(payload,row.official_request_id);
@@ -1146,14 +1164,14 @@ export class PlannerStore{
   this.db.exec('BEGIN');
   try{
    const candidates=this.db.prepare(`SELECT r.* FROM workflow_runs r
-    WHERE r.state='planned' AND r.reason IS NULL AND NOT (r.request_type='npc.portrait.add' AND r.schema_version<>'ngs.npc-portrait-add') AND r.request_type IN (${[...failurePolicies.keys()].map(()=>'?').join(',')})
+    WHERE r.state='planned' AND r.reason IS NULL AND NOT (r.request_type='npc.portrait.add' AND r.schema_version<>'ngs.npc-portrait-add') AND (r.request_type IN (${[...failurePolicies.keys()].map(()=>'?').join(',')}) OR (r.project_id='card-company' AND r.request_type='concept.category.workflow'))
       AND (?=1 OR r.request_type<>?) AND (?=1 OR r.request_type NOT IN (${allCinematicTypes.map(()=>'?').join(',')}))
       AND ${this.#propSql('r.request_type','r.payload')}
       AND EXISTS (SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=r.official_request_id
         AND t.status='failed' AND t.retry_count=t.retry_limit)
     ORDER BY r.registered_at,r.official_request_id`).all(...failurePolicies.keys(),Number(this.#propImageEnabled),propImageType,Number(this.#cinematicEnabled),...allCinematicTypes);
    const evidence=this.db.prepare('SELECT * FROM workflow_tasks WHERE official_request_id=? LIMIT ?');
-   const ready=candidates.filter(run=>failurePolicies.get(run.request_type)(run,evidence))
+   const ready=candidates.filter(run=>run.project_id===cardProject?hasExhaustedRegenerationGraph(run,evidence):failurePolicies.get(run.request_type)(run,evidence))
     .map(({official_request_id,request_type})=>({official_request_id,request_type}));
    // Do not start retired jobs. A running/saving legacy claim is not
    // guessed failed, and fully completed rows still use immutable proof.
@@ -1243,7 +1261,8 @@ export class PlannerStore{
     WHERE official_request_id=? AND request_type=? AND state IN ('awaiting_rs','planned') AND reason IS NULL
       AND NOT EXISTS(SELECT 1 FROM workflow_tasks t WHERE t.official_request_id=workflow_runs.official_request_id AND t.status='running')`)
    .run(propRegenerateRetired,Date.now(),id,requestType).changes;
-  if(requestType===layerImageType&&!this.#backgroundLayerPorts||!failurePolicies.has(requestType)||propTypes.includes(requestType)&&!this.#propGenerateEnabled||requestType===propImageType&&!this.#propImageEnabled||allCinematicTypes.includes(requestType)&&!this.#cinematicEnabled)return 0;
+  const cardConcept=requestType===conceptCategoryRequestType&&this.db.prepare("SELECT 1 FROM workflow_runs WHERE official_request_id=? AND project_id='card-company'").get(id);
+  if(requestType===layerImageType&&!this.#backgroundLayerPorts||!failurePolicies.has(requestType)&&!cardConcept||propTypes.includes(requestType)&&!this.#propGenerateEnabled||requestType===propImageType&&!this.#propImageEnabled||allCinematicTypes.includes(requestType)&&!this.#cinematicEnabled)return 0;
   return this.db.prepare(`UPDATE workflow_runs SET state='failed',reason='WORKFLOW_TASK_RETRIES_EXHAUSTED',updated_at=?
     WHERE official_request_id=? AND request_type=? AND state='planned' AND reason IS NULL`)
    .run(Date.now(),id,requestType).changes;

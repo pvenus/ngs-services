@@ -5,7 +5,7 @@ import {closeSync,constants,lstatSync,mkdirSync,openSync,realpathSync} from 'nod
 import {dirname,isAbsolute,join,resolve} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 import {oneStopSchemas,requestType,validateCancel,validateStatusUpdate} from './one-stop-envelope.mjs';
-import {validateOfficialSubmit,validatePlannerLayerSubmit,workflowScopeSql} from './request-envelope.mjs';
+import {validateOfficialSubmit,validatePlannerLayerSubmit,workflowScopeSql,workflowProjectSql} from './request-envelope.mjs';
 import {conceptCategoryRequestType,conceptCategorySchema} from './concept-category-envelope.mjs';
 import {motionFbxType,motionFbxSchema} from './motion-preset-generate.mjs';
 import {audioDeleteType,audioDeleteSchema} from './audio-delete-envelope.mjs';
@@ -73,7 +73,7 @@ export function openOfficialInbox(directory,{now=Date.now,readSpaceRequest,propI
   official_request_id,source_id,project_id,idempotency_key,request_type,schema_version,
   payload_json,payload_sha256,state,registered_at) VALUES(?,?,?,?,?,?,?,?,?,?)`);
  const ownedStatus=db.prepare(`SELECT state,request_type,payload_json FROM official_requests
-  WHERE official_request_id=? AND ${allowedWorkflowSourceSql} AND project_id='binari'
+  WHERE official_request_id=? AND ${allowedWorkflowSourceSql} AND ${workflowProjectSql}
   AND ${propMutationsEnabled===true?'1=1':`request_type NOT IN ('${propTypes[1]}','${propTypes[2]}','${propScaleType}')`}
   AND ${propAnimationEnabled===true?'1=1':`request_type<>'${propAnimationType}'`}
   AND ${propGenerateMotionEnabled===true?'1=1':`(request_type NOT IN ('${propGenerateType}','${propTypes[1]}') OR json_extract(payload_json,'$.motion') IS NOT 'subtle')`}
@@ -90,13 +90,13 @@ export function openOfficialInbox(directory,{now=Date.now,readSpaceRequest,propI
  const retiredNamedStatus=db.prepare(`SELECT state FROM official_requests WHERE ${retiredNamedWhere}`);
  const retireNamedStatus=db.prepare(`UPDATE official_requests SET state=? WHERE ${retiredNamedWhere} AND state='planned'`);
  const localOwnedStatus=db.prepare(`SELECT state FROM official_requests
-  WHERE official_request_id=? AND source_id='local' AND project_id='binari' AND ${workflowScopeSql}`);
+  WHERE official_request_id=? AND source_id='local' AND ${workflowProjectSql} AND ${workflowScopeSql}`);
  const cancelRow=db.prepare(`UPDATE official_requests SET state='cancelled'
-  WHERE official_request_id=? AND source_id='local' AND project_id='binari'
+  WHERE official_request_id=? AND source_id='local' AND ${workflowProjectSql}
    AND ${cinematicEnabled===true?'1=1':cinematicScopeSql}
   AND ${workflowScopeSql} AND state='registered'`);
  const transition=db.prepare(`UPDATE official_requests SET state=?
-  WHERE official_request_id=? AND ${allowedWorkflowSourceSql} AND project_id='binari'
+  WHERE official_request_id=? AND ${allowedWorkflowSourceSql} AND ${workflowProjectSql}
    AND ${cinematicEnabled===true?'1=1':cinematicScopeSql}
   AND ${workflowScopeSql} AND state=?`);
  function proof(prior,request){
@@ -127,7 +127,7 @@ export function openOfficialInbox(directory,{now=Date.now,readSpaceRequest,propI
     const prior=original.get(sourceId,projectId,idempotencyKey);
     if(prior){
      evidence=proof(prior,request);
-     if(!evidence||!isSite&&!isPlannerChild&&prior.state!=='registered')
+     if(!evidence||!isSite&&!isPlannerChild&&prior.state!=='registered'&&projectId!=='card-company')
       throw Error('OFFICIAL_REQUEST_IDEMPOTENCY_CONFLICT');
     }else{
      if(layerPublicTypes.includes(kind)){

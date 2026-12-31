@@ -1,3 +1,4 @@
+import {cardProjectId,cardAuthoringTypes,cardAuthoringSchema,validateCardAuthoring,validateCardConcept} from './card-authoring-envelope.mjs';
 import {designType,designSchema,validateNPCDesign} from './npc-design-contract.mjs';
 import {requestType as adaptiveLayerType, schemaVersion as adaptiveLayerSchema, validateAdaptiveRequest,adaptiveRequestJsonSchema} from '../workflow-planner/adaptive-background-plan.mjs';
 import {layerTypes,layerSchemas,layerImageType,validateLayer} from './background-layer-envelope.mjs';
@@ -44,6 +45,7 @@ export const retiredStandaloneBackgroundTypes=Object.freeze([
 ]);
 export const retiredStandaloneBackgroundReason='NGS_STANDALONE_BACKGROUND_RETIRED';
 const workflowFamilies=new Map([
+ ...cardAuthoringTypes.map(type=>[type,{schemas:[cardAuthoringSchema],validate:(p,project)=>validateCardAuthoring(p,project,type)}]),
  [adaptiveLayerType,{schemas:[adaptiveLayerSchema],validate:p=>canonical(validateAdaptiveRequest(p))}],
  ...layerTypes.map(type=>[type,{schemas:[layerSchemas[type]],validate:(p,project)=>canonical(validateLayer(type,p,project))}]),
  ...storyTypes.map((type,i)=>[type,{schemas:[storySchemas[i]],validate:v=>validateStory(v,type)}]),
@@ -74,7 +76,7 @@ const workflowFamilies=new Map([
  [propImageType,{schemas:[propImageSchema],validate:validatePropImage}],
  [npcAnimationGenerateType,{schemas:npcAnimationGenerateSchemas,validate:validateNpcAnimationGenerate}],
  [npcAnimationRegenerateType,{schemas:npcAnimationRegenerateSchemas,validate:validateNpcAnimationRegenerate}],
- [conceptCategoryRequestType,{schemas:[conceptCategorySchema],validate:validateConceptCategory}],
+ [conceptCategoryRequestType,{schemas:[conceptCategorySchema],validate:(p,project)=>project===cardProjectId?validateCardConcept(p,project):validateConceptCategory(p,project)}],
  [audioEffectType,{schemas:[audioEffectSchema],validate:validateAudioEffect}],
  [audioRequestType,{schemas:[audioSchema],validate:validateAudioGenerate}],
  [audioDeleteType,{schemas:[audioDeleteSchema],validate:validateAudioDelete}],
@@ -94,6 +96,7 @@ const historiedFamilies=[...workflowFamilies,
 export const workflowScopeSql='('+historiedFamilies.map(([type,{schemas}])=>
  "(request_type='"+type+"' AND schema_version IN ("+schemas.map(schema=>"'"+schema+"'").join(',')+"))").join(' OR ')+')';
 
+export const workflowProjectSql="(project_id='binari' OR (project_id='card-company' AND source_id='local' AND request_type IN ("+[conceptCategoryRequestType,...cardAuthoringTypes].map(t=>"'"+t+"'").join(',')+")))";
 export const knownWorkflowSchema=(type,schema)=>workflowFamilies.get(type)?.schemas.includes(schema)===true;
 
 export function canonicalWorkflowPayload(body,projectId,type,schema){
@@ -107,7 +110,8 @@ function validateSubmit(value,sourceId,allowedType){
  if(!value||typeof value!=='object'||Array.isArray(value)||Object.keys(value).length!==fields.length||
   !fields.every(k=>Object.hasOwn(value,k))||value.sourceId!==sourceId||
   !allowedType(value.requestType)||!workflowFamilies.has(value.requestType)||!ident(value.idempotencyKey))throw Error('REQUEST_SUBMIT_INVALID');
- const projectId='binari',kind=value.requestType;
+ const projectId=value.payload?.projectId,kind=value.requestType;
+ if(projectId===cardProjectId?sourceId!=='local'||![conceptCategoryRequestType,...cardAuthoringTypes].includes(kind):projectId!=='binari'||cardAuthoringTypes.includes(kind))throw Error('REQUEST_SUBMIT_INVALID');
  if(kind===propRegenerateType)throw Error(propRegenerateRetired);
  // Preserve the legacy family-specific error for malformed NPC payloads.
  const payload=workflowFamilies.get(kind).validate(value.payload,projectId);

@@ -44,34 +44,61 @@ export class CardStore{
   const worker=selectWorker(operations[b.kind]),batchId=id('batch'),created=now(),jobs=[];
   this.db.exec('BEGIN IMMEDIATE');try{
    for(let n=1;n<=b.count;n++){
-    const assetId=id(b.kind),job={id:id('job'),batchId,assetId,kind:b.kind,...(source?{parentId:source.id}:{}),status:'queued',operation:operations[b.kind],worker:worker.id,...(official?{officialKey:official.officialKey,officialDigest:official.officialDigest}:{}),input:workerInput(b.kind,b.title,b.brief,concept,n,b.count,source?pin(source):null),createdAt:created,attempts:0};
+    const assetId=id(b.kind),job={id:id('job'),batchId,assetId,kind:b.kind,...(source?{parentId:source.id}:{}),status:'queued',operation:operations[b.kind],worker:worker.id,...(official?{officialRequestId:official.officialRequestId,officialTaskId:official.officialTaskId,officialDigest:official.officialDigest}:{}),input:workerInput(b.kind,b.title,b.brief,concept,official?.ordinal??n,official?.total??b.count,source?pin(source):null),createdAt:created,attempts:0};
     this.putJob(job);jobs.push(job);
    }this.db.exec('COMMIT');
   }catch(e){this.db.exec('ROLLBACK');throw e}return {batchId,jobs};
  }
- request(command){
-  const request=command?.payload,key=command?.idempotencyKey;
-  if(typeof key!=='string'||!/^[a-f0-9-]{36}$/.test(key)||request?.projectId!==PROJECT)throw Error('REQUEST_SUBMIT_INVALID');
-  const digest=hash(json(command)),prior=this.db.prepare("SELECT record FROM jobs WHERE json_extract(record,'$.officialKey')=? ORDER BY rowid LIMIT 1").get(key);
-  if(prior){const j=parse(prior);if(j.officialDigest!==digest)throw Error('OFFICIAL_REQUEST_IDEMPOTENCY_CONFLICT');return {officialRequestId:j.id,status:'registered'};}
-  const official={officialKey:key,officialDigest:digest};
+ // Browser preflight resolves real original pins but never creates a job.
+ preflight(command){
+  const p=command?.payload;if(p?.projectId!==PROJECT)throw Error('REQUEST_SUBMIT_INVALID');
   if(command.requestType==='concept.category.workflow'){
-   if(!['add','update'].includes(request.operation))throw Error('CONCEPT_CATEGORY_REQUEST_INVALID');
-   let target;
-   if(request.operation==='update'){
-    target={id:request.categoryId,revision:request.expectedRevision,sha256:request.expectedSha256};
-    try{this.resolvePin(target,['concept'])}catch{throw Error('CONCEPT_CATEGORY_TARGET_CHANGED')}
-   }
-   const intake=this.enqueueDocument({kind:'concept',title:request.title,brief:request.operation==='add'?request.outline:request.requirements,references:[],...(target?{target}:{})},{...official,conceptRequest:request});
-   return {officialRequestId:intake.jobs[0].id,status:'registered'};
+   if(!['add','update'].includes(p.operation))throw Error('CONCEPT_CATEGORY_REQUEST_INVALID');
+   if(p.operation==='update')this.resolvePin({id:p.categoryId,revision:p.expectedRevision,sha256:p.expectedSha256},['concept']);
+   return command;
   }
-  const {projectId,...input}=request;
-  const operation=operations[input.kind];
-  if(!operation||operation!==command.requestType||input.kind==='concept')throw Error('CARD_REQUEST_UNSUPPORTED');
-  const allowed=documentKind(input.kind)?['kind','title','brief','conceptId','references','parent','target']:['kind','title','brief','conceptId','count','source'];
-  if(Object.keys(input).some(k=>!allowed.includes(k)))throw Error('REQUEST_SUBMIT_INVALID');
-  const intake=documentKind(input.kind)?this.enqueueDocument(input,official):this.enqueue(input,official);
-  return {officialRequestId:intake.jobs[0].id,status:'registered'};
+  const {projectId,schemaVersion,conceptPin,...input}=p;
+  if(operations[input.kind]!==command.requestType||input.kind==='concept')throw Error('CARD_REQUEST_UNSUPPORTED');
+  const b=documentKind(input.kind)?validateDocument(input):validateBatch(input);
+  const concept=this.record(b.conceptId);if(!concept||concept.kind!=='concept')throw Error('CARD_CONCEPT_REQUIRED');
+  if(conceptPin){if(conceptPin.id!==b.conceptId)throw Error('CARD_REFERENCE_CHANGED');this.resolvePin(conceptPin,['concept']);}
+  if(b.source)this.image(this.resolvePin(b.source,['card']).id);
+  for(const ref of b.references??[])this.image(this.resolvePin(ref,['card','variant']).id);
+  if(b.parent)this.resolvePin(b.parent,['deck']);
+  if(b.target){const r=this.resolvePin(b.target,[b.kind]);if(r.parentId!==b.parent?.id)throw Error('CARD_DOCUMENT_PARENT_CHANGED');}
+  return {...command,payload:{projectId,schemaVersion:'ngs.card-authoring.v1',...b,conceptPin:pin(concept)}};
+ }
+ // Only a correctly claimed Planner task can invoke this internal execution
+ // preparation. A stable task binding preserves result IDs across retries.
+ prepareOfficialTask(row){
+  const payload=JSON.parse(row.payload),official={officialRequestId:row.official_request_id,officialTaskId:row.task_id,officialDigest:row.payload_sha256,...JSON.parse(row.task_input)};
+  const prior=parse(this.db.prepare("SELECT record FROM jobs WHERE json_extract(record,'$.officialTaskId')=?").get(row.task_id));
+  if(prior){if(prior.officialDigest!==official.officialDigest||prior.officialRequestId!==official.officialRequestId)throw Error('CARD_JOB_CONTRACT_CHANGED');return prior;}
+  const command={requestType:row.request_type,payload};this.preflight(command);
+  if(row.request_type==='concept.category.workflow'){
+   const target=payload.operation==='update'?{id:payload.categoryId,revision:payload.expectedRevision,sha256:payload.expectedSha256}:undefined;
+   return this.enqueueDocument({kind:'concept',title:payload.title,brief:payload.operation==='add'?payload.outline:payload.requirements,references:[],...(target?{target}:{})},{...official,conceptRequest:payload}).jobs[0];
+  }
+  const {projectId,schemaVersion,conceptPin,...input}=payload;
+  return (documentKind(input.kind)?this.enqueueDocument(input,official):this.enqueue({...input,count:1},official)).jobs[0];
+ }
+ startOfficialTask(job){
+  const j=this.job(job.id);
+  if(j.status==='complete')return j;
+  const existing=this.record(j.assetId);if(existing?.source?.jobId===j.id){if(hash(readFileSync(this.file(existing)))!==existing.sha256)throw Error('CARD_PUBLICATION_CHANGED');j.status='complete';j.result=existing.id;return this.putJob(j);}
+  if(!['queued','failed','interrupted','running'].includes(j.status))throw Error('CARD_JOB_STATE_CONFLICT');
+  j.status='running';j.startedAt=now();j.attempts++;delete j.error;return this.putJob(j);
+ }
+ publication(job){
+  const j=this.job(job.id);if(j.status!=='complete'||!j.officialRequestId||!j.officialTaskId)throw Error('CARD_JOB_STATE_CONFLICT');
+  const record=this.record(j.result);if(!record||record.source?.jobId!==j.id)throw Error('CARD_PUBLICATION_CHANGED');
+  // Directly read the original. The receipt contains only immutable identity,
+  // revision and hash; no duplicate artwork or Markdown is stored.
+  if(hash(readFileSync(this.file(record)))!==record.sha256)throw Error('CARD_PUBLICATION_CHANGED');
+  const dir=join(this.root,'publications');mkdirSync(dir,{mode:0o700,recursive:true});
+  const filename=j.officialTaskId.slice('workflow.task.'.length)+'.json';
+  const receipt={officialRequestId:j.officialRequestId,taskId:j.officialTaskId,assetId:record.id,revision:record.revision,sha256:record.sha256,...(record.parentId?{parentId:record.parentId}:{}),...(record.source?.previous?{previous:record.source.previous}:{})};
+  this.atomic(join(dir,filename),json(receipt));return 'card-company/publication/'+filename;
  }
  enqueueDocument(v,official=null){
   if(v.kind==='concept'&&!official?.conceptRequest)throw Error('CONCEPT_CATEGORY_REQUEST_INVALID');
@@ -79,32 +106,15 @@ export class CardStore{
   const references=b.references.map(p=>{const r=this.resolvePin(p,['card','variant']);this.image(r.id);return pin(r);});
   const parent=b.parent?this.resolvePin(b.parent,['deck']):null,target=b.target?this.resolvePin(b.target,[b.kind]):null;
   if(target&&target.parentId!==parent?.id)throw Error('CARD_DOCUMENT_PARENT_CHANGED');
-  const worker=selectWorker(operations[b.kind]),job={id:id('job'),batchId:id('batch'),assetId:target?.id??id(b.kind),kind:b.kind,...(parent?{parentId:parent.id}:{}),status:'queued',operation:operations[b.kind],worker:worker.id,...(official?{officialKey:official.officialKey,officialDigest:official.officialDigest}:{}),input:{project:PROJECT,kind:b.kind,title:b.title,brief:b.brief,...(official?.conceptRequest?{conceptRequest:official.conceptRequest}:{}),...(concept?{concept:{...pin(concept),markdown:concept.markdown}}:{}),references,...(parent?{parent:{...pin(parent),title:parent.title,markdown:parent.markdown}}:{}),...(target?{target:{...pin(target),title:target.title,markdown:target.markdown}}:{}),variant:1,total:1},createdAt:now(),attempts:0};
+  const worker=selectWorker(operations[b.kind]),job={id:id('job'),batchId:id('batch'),assetId:target?.id??id(b.kind),kind:b.kind,...(parent?{parentId:parent.id}:{}),status:'queued',operation:operations[b.kind],worker:worker.id,...(official?{officialRequestId:official.officialRequestId,officialTaskId:official.officialTaskId,officialDigest:official.officialDigest}:{}),input:{project:PROJECT,kind:b.kind,title:b.title,brief:b.brief,...(official?.conceptRequest?{conceptRequest:official.conceptRequest}:{}),...(concept?{concept:{...pin(concept),markdown:concept.markdown}}:{}),references,...(parent?{parent:{...pin(parent),title:parent.title,markdown:parent.markdown}}:{}),...(target?{target:{...pin(target),title:target.title,markdown:target.markdown}}:{}),variant:1,total:1},createdAt:now(),attempts:0};
   if(target&&this.db.prepare("SELECT id FROM jobs WHERE json_extract(record,'$.assetId')=? AND status IN ('queued','running')").get(target.id))throw Error('CARD_DOCUMENT_BUSY');
   this.putJob(job);return {batchId:job.batchId,jobs:[job]};
  }
  putJob(job){this.db.prepare('INSERT INTO jobs VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET status=excluded.status,record=excluded.record').run(job.id,job.status,json(job));return job}
  job(i){if(!safeId(i))throw Error('CARD_ID_INVALID');return parse(this.db.prepare('SELECT record FROM jobs WHERE id=?').get(i));}
- claim(available=['card-image','card-document']){
-  this.db.exec('BEGIN IMMEDIATE');try{
-   // Validate the persisted knowledge selection before dispatch; never silently reroute.
-   const waiting=this.db.prepare("SELECT record FROM jobs WHERE status='queued' ORDER BY rowid").all().map(parse);
-   let r;
-   for(const j of waiting){
-    let worker;try{worker=selectWorker(j.operation)}catch{}
-    if(!worker||j.worker!==worker.id){j.status='failed';j.error='CARD_JOB_CONTRACT_CHANGED';this.putJob(j);continue;}
-    if(available.includes(worker.worker)){r=j;break}
-   }
-   if(r){r.status='running';r.startedAt=now();r.attempts++;this.putJob(r)}
-   this.db.exec('COMMIT');return r;
-  }catch(e){this.db.exec('ROLLBACK');throw e}
- }
- transition(i,action){
-  const j=this.job(i);if(!j)throw Error('CARD_JOB_NOT_FOUND');if(action==='cancel'&&['queued','failed','interrupted'].includes(j.status))j.status='cancelled';
-  else if(action==='retry'&&['failed','interrupted','cancelled'].includes(j.status)){if(j.error==='CARD_JOB_CONTRACT_CHANGED')throw Error('CARD_JOB_CONTRACT_CHANGED');j.status='queued';delete j.error;}else throw Error('CARD_JOB_STATE_CONFLICT');return this.putJob(j);
- }
  workerData(job){
   const input=job.input;
+  if(input.concept)this.resolvePin(pin(input.concept),['concept']);
   if(job.kind==='variant'){
    const source=this.resolvePin(input.source,['card']),raw=this.image(source.id);
    if(raw.length>8*1024*1024)throw Error('CARD_REFERENCE_TOO_LARGE');
@@ -120,6 +130,7 @@ export class CardStore{
  }
  publish(job,bytes){
   const r=this.job(job.id);if(!r||r.status!=='running')throw Error('CARD_JOB_STATE_CONFLICT');
+  if(r.input.concept)this.resolvePin(pin(r.input.concept),['concept']);
   if(documentKind(r.kind))return this.publishDocument(r,bytes);
   if(!imageKind(r.kind))throw Error('CARD_KIND_INVALID');
   if(r.kind==='variant')this.resolvePin(r.input.source,['card']);

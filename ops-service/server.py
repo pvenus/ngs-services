@@ -37,10 +37,12 @@ ASSETS = {'/': ('index.html','text/html; charset=utf-8'),
 
 def parameters(query):
     if not query: return {}
-    data = parse_qs(query, keep_blank_values=True, strict_parsing=True, max_num_fields=3)
-    if set(data)-{'status','limit','cursor'} or any(len(v)!=1 for v in data.values()):
+    data = parse_qs(query, keep_blank_values=True, strict_parsing=True, max_num_fields=4)
+    if set(data)-{'status','limit','cursor','projectId'} or any(len(v)!=1 for v in data.values()):
         raise ValueError('INVALID_QUERY')
     result = {k:v[0] for k,v in data.items()}
+    if 'projectId' in result and result['projectId'] not in ('binari','card-company'):
+        raise ValueError('INVALID_PROJECT')
     if 'status' in result and result['status'] not in STATES:
         raise ValueError('INVALID_STATUS')
     if 'limit' in result:
@@ -97,6 +99,7 @@ def request_list(filters, call=mcp_call):
     for row in rows:
         if (not isinstance(row,dict) or not set(FIELDS)<=set(row) or row['status'] not in STATES
             or ('status' in filters and row['status']!=filters['status'])
+            or ('projectId' in filters and row['projectId']!=filters['projectId'])
             or any(not isinstance(row[k],str) or len(row[k])>1024 for k in FIELDS[:6])
             or not (isinstance(row['registeredAt'],str) or type(row['registeredAt']) in (int,float))
             or any(row[k] is not None and (not isinstance(row[k],str) or len(row[k])>1024) for k in FIELDS[7:])):

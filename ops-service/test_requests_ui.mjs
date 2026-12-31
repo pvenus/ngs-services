@@ -125,3 +125,28 @@ test('background source conflict has a disclosure, shows exact text not HTML, an
  assert.match(detail.children[1].textContent,/참조 2장/);
  assert.equal(draw({...task,blockedReason:'policy_blocked'}),null);
 });
+
+test('project and request type have separate columns; project and status filter the same ledger and reset pagination',async()=>{
+ const calls=[],elements=new Map();
+ const node=()=>({children:[],textContent:'',dataset:{},append(...children){this.children.push(...children)},replaceChildren(...children){this.children=children},addEventListener(name,fn){this[name]=fn},setAttribute(){}});
+ const document={getElementById(id){if(!elements.has(id))elements.set(id,node());return elements.get(id)},createElement:node,addEventListener(){}};
+ const rows=[{officialRequestId:'request.official.'+'a'.repeat(64),sourceId:'local',projectId:'binari',requestType:'concept.category.workflow',registeredAt:1,status:'registered'}, {officialRequestId:'request.official.'+'b'.repeat(64),sourceId:'local',projectId:'card-company',requestType:'card.original.generate',registeredAt:2,status:'completed'}];
+ runInNewContext(code,{document,AbortController,URLSearchParams,location:{search:''},fetch:async(url)=>{
+  const q=new URLSearchParams(url.split('?')[1]);calls.push(Object.fromEntries(q));
+  const selected=rows.filter(r=>(!q.has('projectId')||r.projectId===q.get('projectId'))&&(!q.has('status')||r.status===q.get('status')));
+  return Response.json({requests:selected,nextCursor:q.has('projectId')?null:'next-page'});
+ }});
+ const tick=()=>new Promise(resolve=>setImmediate(resolve));await tick();
+ assert.deepEqual(elements.get('rows').children.map(r=>r.children.slice(3,5).map(c=>c.textContent)),[['비나리','concept.category.workflow'],['DECK//HACK','card.original.generate']]);
+ elements.get('next').onclick();await tick();
+ assert.equal(calls.at(-1).cursor,'next-page');
+ elements.get('project-filter').change({target:{value:'card-company'}});await tick();
+ assert.deepEqual(calls.at(-1),{limit:'25',projectId:'card-company'});
+ assert.equal(elements.get('rows').children.length,1);
+ elements.get('status-filter').change({target:{value:'completed'}});await tick();
+ assert.deepEqual(calls.at(-1),{limit:'25',status:'completed',projectId:'card-company'});
+ elements.get('project-filter').change({target:{value:''}});await tick();
+ assert.deepEqual(calls.at(-1),{limit:'25',status:'completed'});
+ const html=readFileSync(new URL('./index.html',import.meta.url),'utf8');
+ assert.match(html,/<th scope="col">프로젝트<\/th><th scope="col">유형<\/th>/);
+});

@@ -1,3 +1,4 @@
+import {cardAuthoringTypes} from './card-authoring-envelope.mjs';
 import {designType} from './npc-design-contract.mjs';
 import {requestType as adaptiveLayerType} from '../workflow-planner/adaptive-background-plan.mjs';
 import {layerTypes,layerCreateType,layerUpdateType,layerImageType} from './background-layer-envelope.mjs';
@@ -17,7 +18,7 @@ import {assemblyTypes} from './assembly-contract.mjs';
 import {mapTypes} from './map-contract.mjs';
 /** Operator views and bounded Planner handoff of the official request ledger. */
 import {sha,workflowStatuses} from './one-stop-envelope.mjs';
-import {canonicalWorkflowPayload,knownWorkflowSchema} from './request-envelope.mjs';
+import {canonicalWorkflowPayload,knownWorkflowSchema,workflowProjectSql} from './request-envelope.mjs';
 import {conceptCategoryRequestType} from './concept-category-envelope.mjs';
 import {npcPlanningUpdateType} from './npc-planning-update-envelope.mjs';
 import {npcPlanningAddType} from './npc-planning-add-envelope.mjs';
@@ -59,6 +60,7 @@ const terminalReason=`(SELECT reason FROM official_request_terminal_reasons
 const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS failureReason,
   coalesce(CASE WHEN ${terminalReason}='${unsupportedReason}' THEN official_request_id
   ELSE CASE request_type WHEN '${conceptCategoryRequestType}' THEN json_extract(payload_json,'$.categoryId')
+   ${cardAuthoringTypes.map(t=>"WHEN '"+t+"' THEN coalesce(json_extract(payload_json,'$.target.id'),json_extract(payload_json,'$.source.id'),json_extract(payload_json,'$.parent.id'),official_request_id)").join(' ')}
    WHEN '${npcPlanningUpdateType}' THEN json_extract(payload_json,'$.npcId')
    WHEN 'npc.portrait.regenerate-direction' THEN json_extract(payload_json,'$.npcId')
    WHEN '${eightType}' THEN json_extract(payload_json,'$.npcId')
@@ -123,6 +125,7 @@ const operatorFields=`${basic}, source_id AS sourceId, ${terminalReason} AS fail
    ELSE json_extract(payload_json,'$.character.npcId') END END,'') AS targetNpcId,
   coalesce(CASE WHEN ${terminalReason}='${unsupportedReason}' THEN '지원 종료 요청'
   ELSE CASE request_type WHEN '${conceptCategoryRequestType}' THEN json_extract(payload_json,'$.title')
+   ${cardAuthoringTypes.map(t=>"WHEN '"+t+"' THEN json_extract(payload_json,'$.title')").join(' ')}
    WHEN '${npcPlanningUpdateType}' THEN json_extract(payload_json,'$.role')
    WHEN 'npc.portrait.regenerate-direction' THEN '포트레이트 방향 재생성'
    WHEN '${eightType}' THEN CASE WHEN schema_version='${sixRawSchema}' THEN '6방향 원본 포트레이트' ELSE '8방향 원본 포트레이트' END
@@ -207,24 +210,26 @@ function createPage(db,workflow,{propImageEnabled=false,propGenerateEnabled=fals
  const highest=db.prepare('SELECT coalesce(MAX(rowid),0) AS horizon FROM official_requests');
  const page=db.prepare(`SELECT ${workflow?workflowFields:operatorFields}
   FROM official_requests
-  WHERE rowid<=? AND (? IS NULL OR state=?)
-   ${workflow?`AND ${allowedWorkflowSourceSql} AND project_id='binari'`:""}
+  WHERE rowid<=? AND (? IS NULL OR state=?) AND (? IS NULL OR project_id=?)
+   ${workflow?`AND ${allowedWorkflowSourceSql} AND ${workflowProjectSql}`:""}
    AND (? IS NULL OR registered_at<? OR (registered_at=? AND rowid<?))
   ORDER BY registered_at DESC, rowid DESC LIMIT ?`);
  const invalid=()=>Error(workflow?'REQUEST_WORKFLOW_LIST_INVALID':'REQUEST_LIST_INVALID');
  const failed=()=>Error(workflow?'OFFICIAL_REQUEST_WORKFLOW_LIST_FAILED':'OFFICIAL_REQUEST_LIST_FAILED');
  const retirePage=workflow?createPendingRetirement(db):null;
- const inputs=workflow?['limit','cursor']:['status','limit','cursor'];
+ const inputs=workflow?['limit','cursor']:['status','limit','cursor','projectId'];
  return function list(value){
   if(!value||typeof value!=='object'||Array.isArray(value)||
      Object.keys(value).some(k=>!inputs.includes(k)))throw invalid();
   const status=workflow?'registered':(Object.hasOwn(value,'status')?value.status:null);
-  const scope=workflow?'workflow:registered':status;
+  const project=Object.hasOwn(value,'projectId')?value.projectId:null;
+  if(Object.hasOwn(value,'projectId')&&!['binari','card-company'].includes(project))throw invalid();
+  const scope=workflow?'workflow:registered':project===null?status:'project:'+project+':'+(status??'all');
   const limit=Object.hasOwn(value,'limit')?value.limit:defaultLimit;
   if((Object.hasOwn(value,'status')&&!statuses.includes(status))||!int(limit,1)||limit>maxLimit)throw invalid();
   const cursor=Object.hasOwn(value,'cursor')?readCursor(value.cursor,scope,invalid):null;
   const horizon=cursor?.[2]??highest.get().horizon,at=cursor?.[3]??null,rowId=cursor?.[4]??null;
-  const rows=page.all(horizon,status,status,at,at,at,rowId,limit+1);
+  const rows=page.all(horizon,status,status,project,project,at,at,at,rowId,limit+1);
   const keys=workflow?commonKeys:[...commonKeys,'sourceId','targetNpcId','targetName'];
   if(!rows.every(r=>int(r.internalRowId,1)&&int(r.registeredAt,0)&&statuses.includes(r.status)&&
      keys.every(k=>typeof r[k]==='string')))throw failed();

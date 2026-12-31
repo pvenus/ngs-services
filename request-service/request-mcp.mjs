@@ -1,3 +1,4 @@
+import {cardAuthoringTypes,cardPayloadSchemas,cardConceptPayloadSchema,cardRequestInvalid} from './card-authoring-envelope.mjs';
 import {retiredNpcPlanningTypes,retiredNpcPlanningReason,retiredStandaloneBackgroundTypes,retiredStandaloneBackgroundReason} from './request-envelope.mjs';
 import {designType,designPayloadSchema} from './npc-design-contract.mjs';
 import {ritualAssemblyTarget,ritualAssemblyType} from './ritual-assembly-contract.mjs';
@@ -46,7 +47,7 @@ const known={
  NGS_FILE_UPDATE_PAYLOAD_INVALID:400,NGS_FILE_DELETE_PAYLOAD_INVALID:400,NGS_FILE_DELETE_UNAVAILABLE:503,NGS_MAP_PAYLOAD_INVALID:400,NGS_ASSEMBLY_PAYLOAD_INVALID:400,NGS_ACTOR_PAYLOAD_INVALID:400,NGS_STORY_PAYLOAD_INVALID:400,NGS_TITLE_PAYLOAD_INVALID:400,
  [propImageInvalid]:400,[propImageUnavailable]:503,
  [layerInvalid]:400,[layerUnavailable]:503,[layerChildUnauthorized]:409,
- REQUEST_UNSUPPORTED_RECREATE:422,REQUEST_SPACE_INVALID:400,REQUEST_SPACE_NOT_VERIFIED:403,REQUEST_SUBMIT_INVALID:400,NGS_ONE_STOP_PAYLOAD_INVALID:400,NGS_CONCEPT_CATEGORY_PAYLOAD_INVALID:400,
+ REQUEST_UNSUPPORTED_RECREATE:422,REQUEST_SPACE_INVALID:400,REQUEST_SPACE_NOT_VERIFIED:403,REQUEST_SUBMIT_INVALID:400,NGS_ONE_STOP_PAYLOAD_INVALID:400,NGS_CONCEPT_CATEGORY_PAYLOAD_INVALID:400,[cardRequestInvalid]:400,
  NGS_NPC_PLANNING_UPDATE_PAYLOAD_INVALID:400,NGS_NPC_PLANNING_ADD_PAYLOAD_INVALID:400,NGS_AUDIO_GENERATE_PAYLOAD_INVALID:400,NGS_AUDIO_EFFECT_PAYLOAD_INVALID:400,NGS_AUDIO_TTS_PAYLOAD_INVALID:400,NGS_AUDIO_TTS_UNAVAILABLE:503,NGS_AUDIO_DELETE_PAYLOAD_INVALID:400,
  NGS_NPC_I2V_UNAVAILABLE:503,NGS_NPC_I2V_PAYLOAD_INVALID:400,NGS_NPC_PORTRAIT_SIX_WAY_REQUIRED:410,NGS_NPC_ANIMATION_SCALE_RETIRED:410,NGS_NPC_ANIMATION_GENERATE_VERSION_RETIRED:410,NGS_NPC_ANIMATION_GENERATE_PAYLOAD_INVALID:400,
 
@@ -266,11 +267,13 @@ const placementContent={...exactObject({
 const tool={
  name:submitTool,description:'Register an exact typed NPC, NPC document add/update, concept category, BGM generation, sound-effect generation, BGM removal, BGM separation, 2D motion-preset conversion, selected NPC animation, or local map/assembly/Actor/Story workflow without executing it.',
  inputSchema:{type:'object',properties:{
-  sourceId:{const:'local'},requestType:{enum:[conceptCategoryRequestType,designType,eightType,audioRequestType,audioEffectType,audioDeleteType,audioSeparateType,motionFbxType,npcAnimationRegenerateType,npcAnimationGenerateType,...mapTypes,...assemblyTypes,fileUpdateType,titleType,...actorTypes,...storyTypes]},
+  sourceId:{const:'local'},requestType:{enum:[...cardAuthoringTypes,conceptCategoryRequestType,designType,eightType,audioRequestType,audioEffectType,audioDeleteType,audioSeparateType,motionFbxType,npcAnimationRegenerateType,npcAnimationGenerateType,...mapTypes,...assemblyTypes,fileUpdateType,titleType,...actorTypes,...storyTypes]},
   idempotencyKey:{type:'string',minLength:1,maxLength:200},payload:{type:'object'},
  },required:['sourceId','requestType','idempotencyKey','payload'],additionalProperties:false,
  oneOf:[
   {properties:{requestType:{const:conceptCategoryRequestType},payload:conceptPayload}},
+  {properties:{requestType:{const:conceptCategoryRequestType},payload:cardConceptPayloadSchema}},
+  ...cardAuthoringTypes.map(type=>({properties:{requestType:{const:type},payload:cardPayloadSchemas[type]}})),
   {properties:{requestType:{const:eightType},payload:{type:'object',additionalProperties:false,
     required:['schemaVersion','projectId','npcId','portraits'],properties:{schemaVersion:{const:sixRawSchema},projectId:{const:'binari'},
       npcId:{type:'string',pattern:eightNpcPattern},portraits:{type:'array',minItems:1,maxItems:32,items:{type:'object',additionalProperties:false,
@@ -345,7 +348,7 @@ const rowFields=['officialRequestId','sourceId','projectId','requestType','schem
 const list={
  name:listTool,description:'List a bounded page of official requests for local OPS, without their payloads.',
  inputSchema:{type:'object',properties:{
-  status:{enum:statuses},limit:{type:'integer',minimum:1,maximum:maxLimit,default:defaultLimit},
+  status:{enum:statuses},projectId:{enum:['binari','card-company']},limit:{type:'integer',minimum:1,maximum:maxLimit,default:defaultLimit},
   cursor:{type:'string',minLength:1,maxLength:maxCursor},
  },additionalProperties:false},
  outputSchema:{type:'object',properties:{

@@ -3,7 +3,7 @@
 
 .copy-request-id{margin-left:7px;padding:2px 6px;font-size:.78rem;white-space:nowrap}
 
-.filters{display:flex;align-items:center;gap:8px;margin-top:16px}.filters label{color:#536b5b}.filters select{border:1px solid #aeb9a8;border-radius:7px;padding:5px 10px;background:#fffdf8;color:inherit;font:inherit;min-width:96px}.filters select:focus-visible{outline:2px solid #13543f;outline-offset:2px}
+.filters{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:16px}.filters label{color:#536b5b}.filters select{border:1px solid #aeb9a8;border-radius:7px;padding:5px 10px;background:#fffdf8;color:inherit;font:inherit;min-width:96px}.filters select:focus-visible{outline:2px solid #13543f;outline-offset:2px}
 
 /* Tone the entire row without making the status label look like a button. */
 #rows tr[data-status=registered]{--row-accent:#246148;background:#eff7ec}
@@ -96,3 +96,5 @@ tr[data-deploy-state=failed] .deploy-state{color:#983b35}
 
 .workflow-retry { margin-inline-start: .5rem; white-space: nowrap; }
 #progress-retry-notice:empty { display: none; }
+
+.official-request-table{min-width:790px}.request-project{white-space:nowrap;font-weight:600}
